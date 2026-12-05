@@ -1,0 +1,7 @@
+# Input fields of the whole app (app/src/inputs.rs): right-click menu of a text field.
+undo = Undo
+cut = Cut
+copy = Copy
+paste = Paste
+delete = Delete
+select-all = Select all

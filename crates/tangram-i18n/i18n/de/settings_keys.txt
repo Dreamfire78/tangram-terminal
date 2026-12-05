@@ -1,0 +1,36 @@
+# Einstellungen, Abschnitt Tastenkürzel (app/src/settings/keybindings.rs).
+heading = Kürzel für Aktionen
+reset-all = Alle zurücksetzen
+intro = „+ Kürzel“ drücken und dann die gewünschte Tastenkombination eingeben. Für eine Folge (Akkord) eine zweite Taste drücken, Esc bricht ab. Ohne Kürzel ist eine Aktion nur über Menüs erreichbar. „RDP“: ob ein Kürzel bei fokussiertem RDP-Block an die Remote-Sitzung geht oder bei Tangram Terminal bleibt (Standard: nur Block- und Tab-Navigation; je RDP-Verbindung lässt sie sich an die Sitzung schicken, ein Eintrag hier hat Vorrang).
+reset-all-question[one] = Die {n} geänderte Aktion auf die Standardkürzel zurücksetzen?
+reset-all-question[other] = Alle {n} geänderten Aktionen auf die Standardkürzel zurücksetzen?
+yes-reset = Ja, zurücksetzen
+no-shortcut = kein Kürzel
+reset-tip = Auf die Standardkürzel (und den Standard für RDP) zurücksetzen
+add = + Kürzel
+add-tip = Neues Kürzel durch Drücken aufnehmen
+remove-tip = Dieses Kürzel entfernen
+
+# RDP-Schalter einer Zeile.
+rdp-session = RDP: Sitzung
+rdp-session-tip = Bei fokussiertem RDP-Block gehen diese Tasten an die Remote-Sitzung. Klicken: sie bleiben bei Tangram Terminal (die Aktion läuft).
+rdp-local = RDP: Tangram Terminal
+rdp-local-tip = Bei fokussiertem RDP-Block läuft diese Aktion in Tangram Terminal, die Tasten erreichen die Sitzung nicht. Klicken: sie gehen an die Sitzung.
+
+# Konflikte. {mine}, {theirs}: Kürzel; {other}: die andere Aktion.
+conflict-same = Konflikt: „{mine}“ ist auch „{other}“ zugewiesen
+conflict-hides = Konflikt: „{mine}“ und „{theirs}“ („{other}“) behindern sich
+
+# Aufnahme.
+recording = ● Aufnahme: bitte Tasten drücken   {keys}
+then-join = {a}  dann  {b}
+bare-key = Ohne Strg/Alt würde das Kürzel diese Taste im Terminal abfangen.
+second-key = Zweite Taste drücken für eine Folge, oder übernehmen.
+accept = Übernehmen
+cancel-esc = Abbrechen (Esc)
+taken = „{chord}“ ist belegt durch „{owner}“. Übernehmen (dort entfernen)?
+
+# Einträge der Suche und Verbindungen.
+comma-join = {a}, {b}
+search-label = Kürzel: {action}
+search-description = {category} – {description} – {shortcuts} – {rdp}

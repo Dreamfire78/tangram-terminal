@@ -1,0 +1,13 @@
+# Die Frage zum Remote-Helfer in SSH-Blöcken (app/src/helperbar.rs).
+
+size-mb = {value} MB
+offer-update = Auf {host} liegt eine andere Version des Helfers von Tangram Terminal. Tangram Terminal kann ihn durch den passenden (ca. {size}) in {dir}/ ersetzen.
+offer-update-hint = Aktualisieren: ersetzt ihn jetzt (fragt künftig nur nach Einstellung). Nicht jetzt: fragt beim nächsten Verbinden wieder. Nie: fragt für diesen entfernten Rechner nicht mehr (umstellbar in den Verbindungseinstellungen). Ohne Antwort passiert nichts.
+offer-install = Für Dateien, System und dauerhafte Sitzungen kann Tangram Terminal einen kleinen Helfer (ca. {size}) nach {dir}/ auf {host} kopieren.
+offer-install-hint = Installieren: kopiert ihn jetzt und startet ihn bei Bedarf; danach sind dauerhafte Sitzungen für diese Verbindung eingeschaltet (ausschalten über das Menü des Blocks). Nicht jetzt: fragt beim nächsten Verbinden wieder. Nie: fragt für diesen entfernten Rechner nicht mehr (umstellbar in den Verbindungseinstellungen). Ohne Antwort passiert nichts.
+installing = Kopiert den Helfer nach {dir}/ auf {host} …
+button-update = Aktualisieren
+button-install = Installieren
+button-not-now = Nicht jetzt
+button-never = Nie für diesen entfernten Rechner
+not-saved = Die Einstellung zum Helfer für „{name}“ wurde nicht gespeichert: {error}

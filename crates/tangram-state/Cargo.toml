@@ -1,0 +1,18 @@
+[package]
+name = "tangram-state"
+description = "Persistent state (session layout and terminal scrollback) for Tangram Terminal (no UI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tangram-layout = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tangram-testutil = { workspace = true }

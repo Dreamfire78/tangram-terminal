@@ -1,0 +1,132 @@
+# Description of the settings (crates/tangram-config/src/schema.rs) and of the fields of connections.toml
+# (own.rs): label for settings dialogs, description also as comment in the example files.
+# Key names (font_size, true, "block" …) are the same in both languages.
+
+# Sections of settings.toml.
+section-terminal = Terminal
+section-shell = Shells
+section-window = Window
+section-sidebar = Sidebar
+section-system = System
+section-keybindings = Keyboard shortcuts
+section-rdp-shortcuts = Keyboard shortcuts in the RDP block
+
+# Allowed values (line "Allowed: …" of the example file, hint for an invalid input).
+allowed-bool = true or false
+allowed-int = integer from {min} to {max}
+allowed-float = number from {min} to {max}
+allowed-text = text
+allowed-choice = one of: {list}
+allowed-color = color as #rrggbb or empty
+
+# [terminal]
+terminal-font-family = Font family
+terminal-font-family-desc = Font family of the terminal (a monospaced font; default: Hack Nerd Font Mono, included).
+terminal-font-size = Font size
+terminal-font-size-desc = Font size in points.
+terminal-line-height = Line height
+terminal-line-height-desc = Line height as a factor of the font size (1.0 = default).
+terminal-scrollback-lines = Scrollback lines
+terminal-scrollback-lines-desc = Number of lines you can scroll back to.
+terminal-copy-on-select = Copy on select
+terminal-copy-on-select-desc = Copy selected text to the clipboard right away.
+terminal-theme = Color scheme
+terminal-theme-desc = Name of the color scheme (built-in or file themes/<name>.toml).
+terminal-cursor-shape = Cursor shape
+terminal-cursor-shape-desc = Shape of the cursor.
+terminal-cursor-blink = Blinking cursor
+terminal-cursor-blink-desc = Let the cursor blink.
+terminal-shell-integration = Shell integration
+terminal-shell-integration-desc = Shell integration: the shell reports its current directory (OSC 7), so that splits and new terminals start there. Applies to newly started terminals.
+terminal-paste-protection = Paste protection (confirm multi-line paste)
+terminal-paste-protection-desc = Before clipboard text with line breaks or control characters is pasted into a terminal, a dialog shows the content and asks for confirmation (paste, paste as one line, cancel). Protects against commands that would run at once when pasted (clipboard smuggling). Embedded bracketed-paste markers are always removed. Keys that are not bound to “Paste” and that the shell handles itself (e.g. Ctrl+V after removing its binding) are not protected.
+terminal-prompt-marks = Prompt marks (detection of running commands)
+terminal-prompt-marks-desc = The shell integration sends invisible marks (OSC 133) before and after every command; this lets the question on closing reliably tell whether a command is still running. Off: speeds up the start of PowerShell by about 50 ms, the question then only uses the child processes or the screen. Applies to newly started terminals.
+
+# [shell]
+shell-default = Default shell
+shell-default-desc = ID of the shell profile for new terminals.
+
+# [window]
+window-language = Language
+window-language-desc = Language of the user interface, the error messages and the output of the command line: auto follows the Windows display language (German → German, any other → English), de = German, en = English. Takes effect immediately.
+window-zoom = Zoom
+window-zoom-desc = Global zoom factor of the user interface (1.0 = 100 %).
+window-width = Window width
+window-width-desc = Width of the window at start in pixels.
+window-height = Window height
+window-height-desc = Height of the window at start in pixels.
+window-confirm-close-terminal = Ask before closing a terminal
+window-confirm-close-terminal-desc = Whether to ask before closing a terminal block, also when it is closed with its tab or window: never, only if a program is still running in the shell (default), or always. A terminal whose shell has already exited never asks.
+window-restore-session = Restore session
+window-restore-session-desc = At start, restore the windows, tabs, blocks (shell, directory) and the text of the terminals from last time. Always saved; takes effect at the next start.
+window-second-start = Start while Tangram Terminal is running
+window-second-start-desc = What a start (Start menu, double-click) does while Tangram Terminal is already running: bring the last active window to the front, open a new window of the running instance (saved with it) or start a second instance that saves nothing. Takes effect at the next start.
+window-app-theme = App theme
+window-app-theme-desc = Colors of the user interface (not of the terminals): built-in theme ("Tangram Dark", "Tangram Light") or file app-themes/<name>.toml.
+window-accent-color = Accent color
+window-accent-color-desc = Overrides the accent color of the app theme (focus frame, active tab, selection, switches, highlights). Empty: the accent color of the theme.
+window-transparent = Transparency
+window-transparent-desc = Allow translucent windows (opacity and blur below). Off: normal, opaque windows – the most economical, for example under Remote Desktop. Takes effect only after a restart of the program. Windows only.
+window-background-opacity = Background opacity
+window-background-opacity-desc = Opacity of the window and terminal background in percent (100 = opaque). Below that, the desktop shows through; text, icons and selection stay opaque. Windows only.
+window-background-blur = Blur
+window-background-blur-desc = Show the desktop behind the window blurred (Windows Acrylic, Windows 11 22H2 or later). Only with an opacity below 100 % and only in the active window; inactive windows show a plain area.
+window-magnified-block-size = Size of the magnified block
+window-magnified-block-size-desc = Share of the block area a magnified block takes (1.0 = the whole area); the other blocks stay visible behind it, blurred.
+window-magnified-block-blur = Blur behind the magnified block
+window-magnified-block-blur-desc = Strength of the blur of the other blocks in pixels (0 = none).
+window-magnified-block-opacity = Opacity of the magnified block
+window-magnified-block-opacity-desc = Opacity of the background of a magnified terminal (1.0 = opaque); below that, the blurred other blocks show through.
+
+# [sidebar]
+sidebar-visible = Show sidebar
+sidebar-visible-desc = Show the sidebar with the widgets (terminal, connections, settings, ...).
+sidebar-side = Side of the sidebar
+sidebar-side-desc = On which side of the window the sidebar is.
+sidebar-labels = Show labels
+sidebar-labels-desc = Show icon and label (false: only the icon).
+
+# [system]
+system-show-network-fs = Show network file systems
+system-show-network-fs-desc = Show network drives and network file systems (NFS, SMB, sshfs, ...) in the disk list of the system block.
+system-disk-hide = Hide disks
+system-disk-hide-desc = Mount points left out of the disk list: patterns, separated by semicolons; * stands for any text, ? for one character (e.g. /var/lib/docker/*;/snap/*).
+system-disk-warn = Disk warning level (%)
+system-disk-warn-desc = From this fill level on, the disk list shows the bar in yellow.
+system-disk-crit = Disk error level (%)
+system-disk-crit-desc = From this fill level on, the disk list shows the bar in red.
+
+# Fields of connections.toml: [[ssh]]
+ssh-name = Name of the connection. If it matches a host of ~/.ssh/config, the fields set here only replace the values there.
+ssh-host = Host name or address (like HostName).
+ssh-user = User name on the remote host.
+ssh-port = SSH port.
+ssh-identity-file = Private key for this connection (tried before the keys of ~/.ssh/config).
+ssh-proxy-jump = Jump hosts in ProxyJump notation (several separated by commas); "none" switches off a jump of ~/.ssh/config.
+ssh-shell = Shell profile for this connection (reserved for later versions).
+ssh-init-script = Commands after signing in (reserved for later versions).
+ssh-font-family = Font family for this connection only.
+ssh-font-size = Font size for this connection only.
+ssh-theme = Color scheme for this connection only.
+ssh-durable = Durable sessions: shells keep running on the remote host when the connection drops or Tangram Terminal exits (needs the helper). Not set or true = on, false = normal shells.
+ssh-durable-orphan = A durable session without an attached block ends after: "never", "1d" (default), "7d", "30d".
+ssh-helper = Helper on the remote host (files, system, durable sessions): true = use it and install/update it (consent given), false = never for this host, not set = ask when connecting.
+ssh-helper-update = Other version of the helper on the remote host: "auto" = replace it automatically after consent (default), "ask" = ask every time.
+ssh-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file).
+ssh-passphrase-secret = Name of a stored secret with the passphrase of the key.
+ssh-ignore-ssh-config = true: ignore ~/.ssh/config completely for this connection.
+
+# Fields of connections.toml: [[rdp]]
+rdp-name = Name of the RDP connection.
+rdp-host = Host name or address.
+rdp-port = RDP port.
+rdp-user = User name.
+rdp-domain = Windows domain.
+rdp-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file). If not set, a password remembered in the secret store is used, or it is asked for when connecting.
+rdp-keyboard-layout = Keyboard layout reported to the server: "auto" (default: the layout active right now), "server" (the layout of the server), a language such as "de-DE" or "en-US" or a hexadecimal layout ID such as "0x0407".
+rdp-clipboard = Share the text clipboard with the remote desktop: true (default) or false.
+
+# Docking of dragged blocks
+window-dock-edge-percent = Docking strip of a block
+window-dock-edge-percent-desc = Width of the strip along each side of a block, in percent (10 to 40), where a dragged block docks. In the middle a small square swaps the two blocks; in between nothing happens when you drop.

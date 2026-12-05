@@ -1,0 +1,4 @@
+# Passwörter der RDP-Verbindungen (app/src/rdpcred.rs).
+
+secret-missing = Das Geheimnis „{name}“ gibt es nicht.
+no-store = Auf diesem System gibt es keinen Speicher für Passwörter.

@@ -1,0 +1,9 @@
+# The line a terminal shows when its program has ended or the connection was lost (crates/tangram-term).
+# Written into the terminal once, in the language of that moment.
+
+disconnected = [Connection lost] – Enter: reconnect
+disconnected-reason = [Connection lost: {reason}] – Enter: reconnect
+signal = [Process ended, signal {signal}]
+code = [Process ended, code {code}]
+code-hex = [Process ended, code 0x{code}]
+ended = [Process ended]

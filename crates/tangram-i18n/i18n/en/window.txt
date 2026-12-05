@@ -1,0 +1,23 @@
+# Window: questions over the window and the About dialog (app/src/window.rs).
+
+# Buttons of the close questions.
+cancel = Cancel
+cancel-and-close = Cancel and close
+keep-running = Keep running
+# Last main window with undocked windows.
+close-all-windows = Close all windows
+keep-detached = Keep undocked windows open
+# Ends a durable session on the remote host.
+end-session = End
+save = Save
+dont-save = Don't save
+close = Close
+disconnect = Disconnect
+
+# Key hints under the questions.
+hint-cursor = Enter = {button}, Esc = {keep}
+hint-keep = Enter or Esc = {keep}, Tab = other button
+disconnect-hint = Enter = Disconnect, Esc = Cancel
+
+# About dialog.
+about-notices = Fonts, icons and license notices

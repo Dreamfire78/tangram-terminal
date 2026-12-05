@@ -1,0 +1,39 @@
+# `tt` in a shell on the remote host (crates/tangram-helper/src/tt): help, wrong use, errors. Printed in the language
+# of that shell (LC_ALL / LC_MESSAGES / LANG on the remote host), not in the language of Tangram Terminal.
+
+help = tt – open folders and files of this machine ({host}) in Tangram Terminal\n\nCommands:\n  tt view <path>    open a folder or file in a new block\n                    (folders in a Files block, files by file type)\n  tt edit <file>    open a file in the editor\n  tt help           this help (also: tt, tt -h, tt --help)\n\nExamples:\n  tt view .\n  tt view /var/log/syslog\n  tt edit notes.txt\n\nThe block opens in Tangram Terminal next to the active block and shows the files\nof {host} (not those of the local computer). Nothing is run.\nThis works only in shells that Tangram Terminal started itself, while the\nhelper is running.\n\nExit codes:\n  0  opened (or help shown)\n  1  error (path missing, Tangram Terminal not reachable)\n  2  wrong use
+this-host = this machine
+
+# Wrong use (exit code 2): a line, then the short usage.
+usage = Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\nMore: tt help
+usage-unknown-command = tt: unknown command “{command}”.
+usage-missing-path = tt {mode}: path missing.
+usage-one-path = tt {mode}: exactly one path expected (put paths with spaces in quotes).
+
+# Errors (exit code 1), printed after “tt: ”.
+invalid-path-arg = Invalid path: “{path}”
+path-too-long = The path is too long.
+no-cwd = The current folder cannot be read: {detail}
+no-home = This shell has no connection to Tangram Terminal (no home folder).
+not-connected = Tangram Terminal is not connected to the helper of this connection (disconnected, helper not started, or the shell was not started by Tangram Terminal).
+no-socket = No connection to Tangram Terminal: {detail}
+foreign-socket = The socket does not belong to your own user ({detail}).
+send-failed = Sending failed: {detail}
+no-answer = Tangram Terminal does not answer.
+no-reply = No answer from Tangram Terminal: {detail}
+bad-reply = Invalid answer of the helper: {detail}
+other-version = Answer of another version of the helper.
+bad-request = Invalid request: {detail}
+invalid-path = Invalid path
+not-absolute = “{path}” is not an absolute path
+too-many = Too many requests in a short time; please wait a moment.
+not-found = “{path}” does not exist
+denied = “{path}” cannot be read: access denied
+unreadable = “{path}” cannot be read: {detail}
+is-dir = “{path}” is a folder; only files can be edited (tt view opens folders)
+gone = Tangram Terminal is no longer connected to the helper.
+request-unreadable = Request not readable: {detail}
+unknown = The helper refused the request ({detail}).
+
+# The shell launcher of a connection (`tangram-helper shell`), on stderr in the terminal.
+shell-not-started = tangram-helper: cannot start {shell}: {detail}

@@ -1,0 +1,43 @@
+# Blocks: header (buttons, chips) and start errors (app/src/tiles.rs, block.rs).
+
+# Tooltips of the header buttons; `with-shortcut` adds the keyboard shortcut.
+with-shortcut = {text} ({keys})
+close = Close block
+magnify = Magnify
+unmagnify = Un-magnify
+undock = Undock (own window)
+dock = Dock (back into the tab)
+split-down = Split down
+split-right = Split right
+connection-menu = Connection: end the session or disconnect
+reconnect = Reconnect (Enter)
+restart = Restart (Enter)
+switch-user = Switch user …
+menu = Menu
+back = Back (Alt+←)
+# Window buttons of an undocked block.
+restore-window = Restore
+maximize-window = Maximize
+minimize-window = Minimize
+
+# Title with the zoom of the block.
+title-zoom = {title}  · {percent} %
+
+# Chips: kind and status.
+local = Local
+durable = durable
+asks = asks
+waits-for-enter = waiting for Enter
+start-failed-chip = start failed
+disconnected = disconnected
+waits-for-input = waiting for input
+connecting = connecting …
+connected = connected
+ended = ended
+
+# Errors when a block cannot start.
+error = Error: {e}
+error-retry = Error: {e}. Enter tries again.
+resolve-failed = Error: connection “{name}” cannot be resolved: {e}
+resolve-failed-retry = Error: connection “{name}” cannot be resolved: {e}. Enter tries again.
+start-failed = Error: “{program}” could not be started ({e}). Enter or “Restart” tries again; the program can be changed in settings.toml under [shell].

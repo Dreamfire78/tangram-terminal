@@ -1,0 +1,61 @@
+# Einstellungen, Abschnitt Seitenleiste (app/src/settings/sidebar.rs).
+widgets = Widgets
+intro = Die Knöpfe der Seitenleiste in der Reihenfolge der Anzeige. Änderungen gelten sofort.
+no-widgets = Keine Widgets – die Seitenleiste ist leer.
+drag-tip = Ziehen zum Umsortieren
+delete-widget = Widget löschen?
+summary-command = {kind}: {command}
+summary-connection = {text} · Verbindung {name}
+summary-profile = {text} · Profil {name}
+summary-folder = {text} · {folder}
+
+# Symbolauswahl.
+icon-search-hint = Symbole suchen (englisch)
+icons-popular = Beliebte Symbole · {n} insgesamt, Suche zeigt die Treffer
+icons-found[one] = {n} Treffer
+icons-found[other] = {n} Treffer
+
+# Formular.
+new-widget = Neues Widget
+edit-widget = Widget „{name}“ bearbeiten
+field-kind = Art
+field-label = Beschriftung
+field-icon = Symbol
+icon-hint = Font-Awesome-Name
+icon-tip = Name eines Font-Awesome-Symbols, z. B. house oder brands@github (Solid und Brands). Die Namen der ersten Version (gear, chart, ...) gehen weiterhin.
+close = Schließen
+choose = Auswählen …
+field-choice = Auswahl
+pick-connection = Verbindung beim Öffnen auswählen
+pick-connection-tip = An: Ein Klick zeigt die Liste der Verbindungen (wie Alt+G); die Wahl öffnet einen neuen Block. Aus: Das Widget öffnet die hier eingestellte Verbindung.
+field-connection = Verbindung
+field-profile = Profil
+local = Lokal
+default-shell = Standard-Shell
+chosen-when-opened = wird beim Öffnen gewählt
+field-command = Befehl
+field-start-folder = Startordner
+field-fixed-folder = Fester Ordner
+fixed-folder-tip = Leer: der Ordner des aktiven lokalen Terminals, sonst der Home-Ordner (bei fester Verbindung: dort der Home-Ordner)
+command-needed = Ein Befehl-Widget braucht einen Befehl.
+apply = Übernehmen
+
+# Fußzeile.
+add-label = Neues Widget:
+add = Hinzufügen
+yes-reset = Ja, zurücksetzen
+widgets-lost = Eigene Widgets gehen verloren.
+restore-default = Standard wiederherstellen
+search-label = Widgets der Seitenleiste
+search-description = Startknöpfe für Terminal, Verbindungen, Befehle hinzufügen, ändern, ordnen, löschen
+
+# Ziel der Widgets Verzeichnis, System und Prozesse.
+field-target = Öffnet für
+target-local = Dieser Rechner
+target-active = Wie der aktive Block
+target-connection = Eine feste Verbindung
+target-tip = Welchen Rechner der Block zeigt: diesen Rechner, den Rechner des aktiven Blocks oder eine feste Verbindung.
+summary-target-local = {text} · dieser Rechner
+summary-target-active = {text} · wie der aktive Block
+summary-target-connection = {text} · auf {name}
+connection-needed = Wähle die Verbindung, für die das Widget öffnet.

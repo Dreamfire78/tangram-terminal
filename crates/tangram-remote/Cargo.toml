@@ -1,0 +1,32 @@
+[package]
+name = "tangram-remote"
+description = "Remote helper management of tangram: detect, install/update and start tangram-helper per SSH connection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+tangram-ssh.workspace = true
+# Remembered sudo/su passwords; a workspace crate.
+tangram-secrets.workspace = true
+# The description of a remembered password is worded in the language of that moment.
+tangram-i18n.workspace = true
+tangram-proto.workspace = true
+tangram-fs.workspace = true
+tangram-sys.workspace = true
+# SHA-256 of the embedded helper binaries (compared with the installed one). Already in the dependency tree
+# through russh (same version), so no new crate is shipped.
+sha2 = { version = "0.11", default-features = false }
+# Nonce of the run-as prompt; already a workspace dependency (tangram-ssh).
+getrandom.workspace = true
+
+[dev-dependencies]
+tangram-testutil = { workspace = true }
+# An in-process helper over pipes for the start/handshake tests.
+tangram-helper = { path = "../tangram-helper" }
+
+[lints]
+workspace = true

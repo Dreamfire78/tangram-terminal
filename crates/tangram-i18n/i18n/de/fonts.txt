@@ -1,0 +1,10 @@
+# Schriften, Transparenz und Grafikadapter (app/src/fonts.rs, glass.rs, gpu.rs).
+
+font-substituted = Schriftart „{family}“ nicht gefunden, „{used}“ wird verwendet.
+font-missing = Schriftart „{family}“ nicht gefunden, auch keine Ersatzschrift ({fallbacks}).
+connection-font-missing = Schriftart „{family}“ (connections.toml) nicht gefunden, die Terminalschrift wird verwendet.
+sentences = {first} {second}
+
+# Transparenz des Fensters (glass.rs).
+glass-windows-only = Nur unter Windows verfügbar.
+glass-needs-22h2 = Erst ab Windows 11 Version 22H2 verfügbar.

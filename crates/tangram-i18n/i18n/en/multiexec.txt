@@ -1,0 +1,24 @@
+# Multiexec: typed keys go to all participating terminals of a tab (app/src/multiexec.rs).
+
+# Chip in the block header of a participating terminal (on: takes part, off: excluded).
+chip = Multi
+chip-on-tip = Multiexec: this terminal gets the typed keys of the tab.\nClick: exclude it for now
+chip-off-tip = Multiexec: this terminal is excluded.\nClick: take it back in
+# A participant that does not take input right now (muted chip, dashed frame); tooltip per reason.
+chip-waiting = Multi · waiting
+wait-ended-tip = Multiexec: this terminal is waiting – its program is not running.\nIt gets no typed keys until it runs again.\nClick: exclude it for now
+wait-connecting-tip = Multiexec: this terminal is waiting – the connection is being set up.\nIt gets the typed keys as soon as it is connected.\nClick: exclude it for now
+wait-disconnected-tip = Multiexec: this terminal is waiting – the connection is down.\nIt gets the typed keys as soon as it is connected again.\nClick: exclude it for now
+wait-question-tip = Multiexec: this terminal is waiting – a question is open in it (e.g. password or host key).\nIt gets the typed keys once the question is answered.\nClick: exclude it for now
+
+# Status bar (only while the active tab has the mode on).
+count[one] = Multiexec: {n} terminal
+count[other] = Multiexec: {n} terminals
+# Not all participants take input right now: {active} of {n}.
+count-active[one] = Multiexec: {active} of {n} terminal
+count-active[other] = Multiexec: {active} of {n} terminals
+count-tip = Typed keys go to all participating terminals of this tab that are ready (not mouse, scrolling or pasting).\nWaiting ones (program ended, not connected, open question) show "Multi · waiting".\nExclude a terminal with the chip "Multi" in its title.
+paste-all = Paste to all
+paste-all-tip = Paste the clipboard into all participating terminals of this tab that are ready (asks first if the paste protection says so)
+end = End
+end-tip = End Multiexec in this tab

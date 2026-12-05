@@ -1,0 +1,54 @@
+# Durable sessions: reasons and bars (app/src/durable.rs), menu and questions (durable_ui.rs, durable_ask.rs).
+
+# Why a durable block shows what it shows.
+why-chosen = Normal shell chosen
+why-not-installed = The helper is not installed on the remote host (removed, or “Not now”)
+why-daemon-silent = The session service does not answer.
+why-not-connected = not connected
+why-disconnected = Disconnected
+why-detached-by-you = Disconnected by you
+why-taken-over = The session was opened somewhere else
+why-link-broken = Connection interrupted
+why-detached-remote = detached
+why-unexpected = unexpected: {name}
+why-create-spawn = the shell does not start on the remote host
+why-create-unsafe = the folder ~/.tangram/run on the remote host has unsafe permissions (user only, 0700)
+why-create-daemon = the session service on the remote host does not start
+why-create-limit = too many sessions on the remote host (at most 64)
+
+# Waiting for the helper (explicitly durable block).
+waiting-needs-install = Durable session waits: the helper is not installed on the remote host (answer the question about installing it).
+waiting-needs-update = Durable session waits: the helper on the remote host has to be updated (answer the question about updating it).
+waiting-connection = Durable session waits for the connection …
+waiting-helper = Durable session waits for the helper: {state}
+
+# The bar over a block that is not attached.
+bar-reconnecting = Disconnected – reconnecting … (next attempt in {seconds} s; {reason})
+bar-disconnected = Disconnected – {reason}. Enter: connect
+bar-lost = Session lost: it no longer runs on the remote host (restarted?).
+bar-dropped = Input discarded: the session is not connected right now.
+bar-connect-now = Connect now
+bar-new-shell = New shell
+bar-normal-shell = Start normal shell
+
+# Warnings of the remote host.
+warning-kill-user-processes = On this remote host, systemd-logind ends all processes of the user at logout (KillUserProcesses=yes): durable sessions do not survive a dropped connection there. Only the administrator can fix this (e.g. “loginctl enable-linger”).
+warning-other = Note from the remote host about durable sessions: {note}
+
+# Block menu and the question about turning it on or off.
+menu-turn-off = Turn durable session off
+menu-turn-on = Turn durable session on
+toggle-on-question = Turn durable session on?\nThe running shell is ended, a new one starts as a durable session on the remote host (survives dropped connections and restarts).
+toggle-off-question = Turn durable session off?\nThe durable session is ended on the remote host, a normal shell starts again.
+toggle-on-button = Turn on
+toggle-off-button = Turn off
+toggle-cancel = Cancel
+toggle-esc = Esc = Cancel
+
+# The question at every new SSH shell.
+ask-question = Use a durable session?
+ask-hint = Durable: the shell keeps running on {host} when the connection drops or Tangram Terminal quits, and is attached again afterwards; there is the command “tt” there. Normal: an ordinary shell. “Don't ask again” remembers the answer for this connection (changeable in the connection settings). Enter: choose · ←/→: switch · Space: Don't ask again
+ask-normal = Normal
+ask-durable = Durable
+ask-remember = Don't ask again
+ask-not-saved = The answer about durable sessions for “{name}” was not saved: {error}

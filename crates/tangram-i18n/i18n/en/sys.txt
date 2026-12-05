@@ -1,0 +1,155 @@
+# System and Processes blocks (app/src/view/sys/**).
+
+# Block header: chip, title, tooltip.
+chip = System
+title-system = System
+tooltip-system = CPU, memory, network and disks of the last minute
+title-processes = Processes
+tooltip-processes = Running processes of this computer
+tooltip-processes-remote = Running processes on {host}
+
+# Units and number formats (the decimal separator follows the language).
+unit-b = B
+unit-kb = kB
+unit-mb = MB
+unit-gb = GB
+unit-tb = TB
+size = {value} {unit}
+rate = {size}/s
+pair = {used} / {total} {unit}
+percent = {value}%
+ago-now = now
+ago-seconds = {n} s ago
+ago-minutes = {n} min ago
+dash = –
+
+# Graph titles.
+panel-cpu = CPU
+panel-memory = Memory
+panel-net = Network
+panel-disks = Disks
+panel-disk-io = Disk I/O
+
+# Curves (legend and tooltip).
+curve-cpu = CPU
+curve-cores = Cores
+curve-memory = Memory
+curve-swap = Swap
+curve-rx = Received
+curve-tx = Sent
+curve-disks = Disks
+curve-read = Read
+curve-write = Write
+cores[one] = {n} core, max. {max}
+cores[other] = {n} cores, max. {max}
+hover-line = {label}: {value}
+memory-tip = {value} ({percent})
+
+# Messages in the graph area.
+no-curve = No curve selected. Right-click in the block to show curves.
+collecting = Collecting measurements …
+no-disk-data = No disk data available.
+measure-failed = Measuring could not start ({reason}).
+
+# Disk selector of the I/O graph.
+io-total = Total
+io-total-all = Total of all disks
+io-choose-tip = Choose the disk for the curves
+io-selector = {label} ▾
+disk-model = {name} – {model}
+
+# Disk list.
+sort-name = ↓ Name
+sort-used = ↓ Used
+stale = outdated
+sort-tip = Click: switch the sort order (Name / Used)
+sort-tip-stale = Click: switch the sort order\nUpdate failed: {error}
+reading = Reading …
+no-disks = No disks.
+badge-windows = Windows
+not-reachable = not reachable
+not-readable = not readable
+tip-label = Label: {label}
+tip-device = Device: {device}
+tip-fs = File system: {fs}
+tip-fs-network = File system: {fs} (network)
+tip-fs-windows = File system: {fs} (Windows drive)
+tip-used = Used: {used} of {total}, free {free}
+tip-inodes = Inodes: {used} of {total} ({percent})
+tip-unreachable = Not reachable (timeout)
+tip-unreadable = Not readable
+lines = {first}\n{second}
+
+# Process list: columns.
+col-name = Name
+col-command = Command line
+col-pid = PID
+col-cpu = CPU %
+col-memory = Memory
+col-user = User
+col-started = Started
+col-threads = Threads
+col-parent = Parent
+
+# Process list: toolbar, search, status line.
+mode-compact = Compact
+mode-detailed = Detailed
+tree-view = Tree view
+find-tip = Find (Ctrl+F)
+find-close-tip = Close search (Esc)
+filter-hint = Name, PID or command line …
+banner-close = Close
+status-processes[one] = {n} process
+status-processes[other] = {n} processes
+status-filtered[one] = {shown} of {n} process
+status-filtered[other] = {shown} of {n} processes
+selected-process = {name} (PID {pid})
+loading = Loading processes …
+no-match = No process matches the search.
+list-failed = The process list cannot be read ({reason}).
+
+# Process list: menus.
+menu-copy-pid = Copy PID
+menu-copy-command = Copy command line
+menu-end = End process
+menu-end-tree = End process tree
+menu-find = Find
+menu-compact = Compact
+menu-detailed = Detailed
+menu-tree-toggle = Tree view on/off
+shortcut-del = Del
+shortcut-find = Ctrl+F
+menu-own-remote = Belongs to Tangram Terminal: the helper and session service on this machine cannot be ended here.
+menu-own-self = This is Tangram Terminal itself; the process cannot be ended here.
+menu-own-tree = The process tree contains Tangram Terminal itself.
+
+# Process list: ending processes.
+who = “{name}” (PID {pid})
+who-remote = “{name}” (PID {pid}) on {host}
+own-remote = The helper and session service of Tangram Terminal on {host} cannot be ended here.
+own-self = Tangram Terminal cannot end itself.
+end-title = End process?
+end-tree-title = End process tree?
+end-one = {who} will be ended.
+end-tree[one] = {who} and {n} child process will be ended ({total} in total).
+end-tree[other] = {who} and {n} child processes will be ended ({total} in total).
+end-warning = Unsaved data of these processes will be lost.
+end-button = End
+end-cancel = Cancel
+ended = {who} was ended.
+end-failed = {who} could not be ended: {reason}.
+tree-ended = {who} and {n} more were ended.
+tree-partial = {done} processes ended, {failed} not ({first}).
+pid-reason = PID {pid}: {reason}
+
+# Reasons why a process cannot be ended (by error kind).
+err-not-found = the process is no longer running
+err-denied = access denied
+err-protected = this process is protected
+err-unsupported = not possible on this system
+err-disconnected = connection lost
+err-os = system error {code}
+err-unknown = unknown error
+
+# Entry of the block menu that opens the curve menu
+menu-show = Show …

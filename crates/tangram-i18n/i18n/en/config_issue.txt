@@ -1,0 +1,71 @@
+# Messages when loading and changing the configuration (crates/tangram-config: error.rs, edit.rs, settings.rs,
+# settings_edit.rs, config.rs, own.rs, resolve.rs, ssh_config.rs, paths.rs).
+
+# Location of a message (ConfigIssue::text).
+at-line-column = {file}, line {line}, column {column}: {message}
+at-line = {file}, line {line}: {message}
+in-file = {file}: {message}
+
+# Reading, writing, changing files.
+cannot-read = File cannot be read: {error}
+cannot-save = Cannot save {what}: {error}
+what-settings = settings
+what-connections = connections
+syntax-error = Syntax error: {detail}
+invalid-value = Invalid value: {detail}
+not-a-table = `{table}` is not a table in the file
+not-own-line = `{key}` is not written on a line of its own in the file and cannot be reset automatically; please change the file by hand
+unusual-form = `{key}` has an unusual form in the file; please change it by hand
+
+# Checking the values of settings.toml: "`terminal.font_size` must be a number from 6 to 72 (found: 99)".
+must-be = `{key}` must be {expected} (found: {found})
+expect-bool = true or false
+expect-text = a text in quotes
+expect-int = an integer from {min} to {max}
+expect-float = a number from {min} to {max}
+expect-choice = one of {list}
+expect-color = a color as "#rrggbb"
+# Kind of a found value that is not a number, a text or a boolean.
+type-text = text
+type-number = number
+type-bool = boolean (true/false)
+type-date = date
+type-list = list
+type-table = table
+bad-rdp-route = `{key}` must be "session" (to the RDP session) or "local" (stays with Tangram Terminal) (found: {found})
+profile-incomplete = A shell profile needs a non-empty `id` and a `program`
+profile-twice = Shell profile `{id}` is defined more than once
+unknown-section = Unknown section `[{section}]` (ignored)
+unknown-action-in = Unknown action "{action}" in [{section}] (ignored)
+unknown-setting = Unknown setting `{key}` (ignored)
+
+# Changing settings from the program.
+cannot-change-setting = Unknown setting `{key}`; it cannot be changed
+unknown-action-shortcut = Unknown action "{action}"; keyboard shortcuts can only be set for known actions
+bad-shortcut = "{shortcut}" is not a valid keyboard shortcut: {error}
+default-shell-needs-id = The default shell needs a profile ID
+
+# References in settings.toml that cannot be resolved.
+theme-not-found = Color scheme "{name}" not found, using "{fallback}" (available: {available})
+app-theme-not-found = App theme "{name}" not found, using "{fallback}" (available: {available})
+shell-not-found = Shell profile "{name}" not found, using the first profile (available: {available})
+
+# connections.toml
+ssh-entry-no-name = [[ssh]] entry {index} has no name
+rdp-entry-no-name = [[rdp]] entry {index} has no name
+rdp-keyboard-layout = [[rdp]] "{name}": keyboard_layout: {error}
+unknown-keyboard-layout = Unknown keyboard layout "{layout}" (allowed: auto, server, a language such as de-DE or a hexadecimal layout ID such as 0x0407)
+
+# Typed targets (user@host:port).
+resolve-empty = No target given (expected: name or user@host[:port])
+resolve-invalid-port = Invalid port "{port}" (allowed: 1 to 65535)
+resolve-proxy-loop = ProxyJump is nested too deeply or contains a loop
+
+# ~/.ssh/config
+ssh-config-unreadable = SSH configuration cannot be read: {error}
+ssh-match-skipped = Match block skipped (Match conditions are not evaluated for security reasons)
+ssh-include-too-deep = Include nested too deeply
+ssh-unknown-keyword = Unknown keyword "{keyword}" ignored
+
+# Folders of the program.
+env-not-set = Environment variable {name} is not set

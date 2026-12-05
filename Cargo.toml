@@ -1,0 +1,116 @@
+[workspace]
+resolver = "3"
+# Library crates live in crates/<name>/. Spikes (M0 prototypes) are added explicitly,
+# e.g. "spikes/editor" — a glob over a missing directory makes cargo fail.
+members = ["app", "crates/*"]
+# Modified copies of third-party crates: used via [patch.crates-io], not linted as ours.
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+tangram-pty = { path = "crates/tangram-pty" }
+tangram-layout = { path = "crates/tangram-layout" }
+tangram-config = { path = "crates/tangram-config" }
+tangram-term = { path = "crates/tangram-term" }
+tangram-state = { path = "crates/tangram-state" }
+tangram-ssh = { path = "crates/tangram-ssh" }
+tangram-secrets = { path = "crates/tangram-secrets" }
+tangram-editor = { path = "crates/tangram-editor" }
+tangram-fs = { path = "crates/tangram-fs" }
+tangram-sys = { path = "crates/tangram-sys" }
+tangram-proto = { path = "crates/tangram-proto" }
+tangram-helper = { path = "crates/tangram-helper" }
+tangram-remote = { path = "crates/tangram-remote" }
+tangram-rdp = { path = "crates/tangram-rdp" }
+tangram-testutil = { path = "crates/tangram-testutil" }
+tangram-i18n = { path = "crates/tangram-i18n" }
+tangram-i18n-egui = { path = "crates/tangram-i18n-egui" }
+
+# External
+tempfile = "3"
+portable-pty = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
+
+# Native UI
+# wgpu backends are chosen per platform in app/Cargo.toml (DX12 only on Windows).
+eframe = { version = "0.37", default-features = false, features = ["wgpu_no_default_features"] }
+# The egui of eframe, used directly only by the text wrappers (crates/tangram-i18n-egui).
+egui = { version = "0.37", default-features = false }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl"] }
+alacritty_terminal = { version = "0.26", default-features = false }
+arboard = { version = "3.7", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "Win32_System_Threading"] }
+
+# SSH: russh with the `ring` crypto backend (no CMake/NASM needed),
+# RSA keys, no zlib compression. The Tokio runtime lives inside tangram-ssh.
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "io-util"] }
+hmac = { version = "0.13", default-features = false }
+sha1 = { version = "0.11", default-features = false }
+data-encoding = "2"
+getrandom = "0.4"
+zeroize = "1"
+
+# Editor spike: rope buffer (LF lines only)
+# and syntax highlighting with the pure-Rust regex engine (no onig C library).
+ropey = { version = "1.6", default-features = false, features = ["simd"] }
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
+# Editor search/replace: plain and regex search with Unicode case folding.
+regex = "1.12"
+
+# File views: Markdown parser without the HTML renderer / CLI, image decoders for the
+# formats the image view shows (decoding runs on worker threads), SVG rendering without the
+# compressed svgz reader.
+pulldown-cmark = { version = "0.13", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+
+# egui-wgpu with a small patch for software adapters (WARP), vendor/egui-wgpu/TANGRAM-PATCH.md.
+# Must stay the version eframe uses.
+[patch.crates-io]
+egui-wgpu = { path = "vendor/egui-wgpu" }
+# IronRDP's authentication crates with their exact pins rsa =0.10.0-rc.18 / pkcs1 =0.8.0-rc.4 loosened to the
+# final releases, so russh stays at 0.65.4 (vendor/<crate>/TANGRAM-PATCH.md). Must stay the
+# versions ironrdp-connector uses (it pins picky =7.0.0-rc.26; sspi 0.23.0 / winscard 0.4.0 are built on it).
+picky = { path = "vendor/picky" }
+sspi = { path = "vendor/sspi" }
+winscard = { path = "vendor/winscard" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Runtime paths must not panic; tests may (see clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+
+# Release: optimise for speed (terminal throughput), keep size down with LTO + strip.
+# panic stays "unwind" so a panicking worker thread/task does not take down the whole app.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+debug = false
+
+# Remote helper (scripts/build-helper.ps1): copied to every target host, so optimise for size.
+# panic stays "unwind": the helper answers a panicking request with `Internal` (catch_unwind) instead of dying.
+[profile.helper]
+inherits = "release"
+opt-level = "z"
+
+# Same as release but with symbols, for profiling.
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"

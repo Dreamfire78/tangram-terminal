@@ -1,0 +1,89 @@
+%YAML 1.2
+---
+# Minimal TOML highlighting for the Tangram editor spike (written for this project).
+name: TOML
+file_extensions: [toml]
+first_line_match: '^\s*\[[A-Za-z0-9_.\-]+\]\s*$'
+scope: source.toml
+
+variables:
+  bare_key: '[A-Za-z0-9_\-]+'
+  quoted_key: '(?:"(?:[^"\\]|\\.)*"|''[^'']*'')'
+  key: '(?:{{bare_key}}|{{quoted_key}})'
+
+contexts:
+  main:
+    - include: comment
+    - match: '^\s*(\[\[)\s*([^\]]*?)\s*(\]\])'
+      captures:
+        1: punctuation.definition.table.array.begin.toml
+        2: entity.name.section.table.array.toml
+        3: punctuation.definition.table.array.end.toml
+    - match: '^\s*(\[)\s*([^\]]*?)\s*(\])'
+      captures:
+        1: punctuation.definition.table.begin.toml
+        2: entity.name.section.table.toml
+        3: punctuation.definition.table.end.toml
+    - match: '({{key}}(?:\s*\.\s*{{key}})*)\s*(=)'
+      captures:
+        1: entity.name.tag.key.toml
+        2: keyword.operator.assignment.toml
+    - include: value
+
+  comment:
+    - match: '#.*$\n?'
+      scope: comment.line.number-sign.toml
+
+  value:
+    - match: '"""'
+      scope: punctuation.definition.string.begin.toml
+      push: ml_basic_string
+    - match: "'''"
+      scope: punctuation.definition.string.begin.toml
+      push: ml_literal_string
+    - match: '"'
+      scope: punctuation.definition.string.begin.toml
+      push: basic_string
+    - match: "'"
+      scope: punctuation.definition.string.begin.toml
+      push: literal_string
+    - match: '\b(true|false)\b'
+      scope: constant.language.boolean.toml
+    - match: '\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:\d{2})?|\d{2}:\d{2}:\d{2}(?:\.\d+)?'
+      scope: constant.other.datetime.toml
+    - match: '[+-]?(?:0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|inf|nan|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d[\d_]*)?)\b'
+      scope: constant.numeric.toml
+
+  basic_string:
+    - meta_scope: string.quoted.double.basic.toml
+    - match: '\\(?:[btnfr"\\]|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})'
+      scope: constant.character.escape.toml
+    - match: '"'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+    - match: '\n'
+      scope: invalid.illegal.newline.toml
+      pop: true
+
+  literal_string:
+    - meta_scope: string.quoted.single.literal.toml
+    - match: "'"
+      scope: punctuation.definition.string.end.toml
+      pop: true
+    - match: '\n'
+      scope: invalid.illegal.newline.toml
+      pop: true
+
+  ml_basic_string:
+    - meta_scope: string.quoted.triple.basic.toml
+    - match: '\\(?:[btnfr"\\]|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\s*$)'
+      scope: constant.character.escape.toml
+    - match: '"""'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+
+  ml_literal_string:
+    - meta_scope: string.quoted.triple.literal.toml
+    - match: "'''"
+      scope: punctuation.definition.string.end.toml
+      pop: true

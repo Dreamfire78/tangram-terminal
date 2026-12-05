@@ -1,0 +1,140 @@
+//! What the program knows about the helper of one SSH connection ([`HelperState`]), the per-connection settings
+//! ([`HelperPolicy`]) and the messages for the program ([`HelperEvent`]).
+
+use std::fmt;
+
+use crate::issue::{HelperFailure, NoticeKind, Unsupported};
+
+/// State of the helper on one connection. Cheap to clone; ask [`crate::Helpers::state`] at any time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperState {
+    /// The connection is set to "never" (`helper = false`): nothing is checked, offered or started.
+    Off,
+    /// The SSH connection is not connected (yet or any more).
+    NotConnected,
+    /// Looking at the target: system, architecture, installed helper.
+    Checking,
+    /// The target cannot get a helper: not Linux, an architecture without a build, or this program carries no
+    /// helper. Nothing is offered.
+    Unsupported(Unsupported),
+    /// No helper (`update == false`) or a different version (`update == true`) is installed, and the user has to
+    /// agree first ([`crate::Helpers::install`]).
+    NeedsInstall { update: bool },
+    /// Copying the helper to the target.
+    Installing,
+    /// Installed and current; started on first use.
+    Idle,
+    /// Starting it and waiting for its handshake.
+    Starting,
+    /// Running. `generation` grows with every start: streams (watch, follow, subscribe) of an older generation
+    /// have ended and must be opened again.
+    Ready { generation: u64 },
+    /// Checking, installing or starting failed. [`crate::Helpers::retry`] or a new connection tries again.
+    Failed(HelperFailure),
+}
+
+impl HelperState {
+    pub fn is_ready(&self) -> bool {
+        matches!(self, HelperState::Ready { .. })
+    }
+
+    /// Something is going on that will end by itself (checking, installing, starting).
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            HelperState::Checking | HelperState::Installing | HelperState::Starting
+        )
+    }
+}
+
+/// English text for logs and diagnostics (the program words the state itself).
+impl fmt::Display for HelperState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HelperState::Off => f.write_str("the helper is switched off for this machine"),
+            HelperState::NotConnected => f.write_str("not connected"),
+            HelperState::Checking => f.write_str("checking the helper on the target"),
+            HelperState::Unsupported(u) => u.fmt(f),
+            HelperState::NeedsInstall { update: false } => {
+                f.write_str("the helper is not installed on the target")
+            }
+            HelperState::NeedsInstall { update: true } => {
+                f.write_str("another version of the helper is installed on the target")
+            }
+            HelperState::Installing => f.write_str("copying the helper to the target"),
+            HelperState::Idle => f.write_str("helper ready (starts on demand)"),
+            HelperState::Starting => f.write_str("helper starting"),
+            HelperState::Ready { .. } => f.write_str("helper running"),
+            HelperState::Failed(e) => e.fmt(f),
+        }
+    }
+}
+
+/// Whether the helper may be installed on a connection (`helper` in `connections.toml`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InstallPolicy {
+    /// Not decided yet (`helper` not set): offer it when connecting.
+    #[default]
+    Ask,
+    /// The user agreed once (`helper = true`): installing and updating follow [`UpdatePolicy`].
+    Allowed,
+    /// "Never for this machine" (`helper = false`).
+    Never,
+}
+
+impl InstallPolicy {
+    /// From the `helper` field of the connection.
+    pub fn from_setting(helper: Option<bool>) -> Self {
+        match helper {
+            None => InstallPolicy::Ask,
+            Some(true) => InstallPolicy::Allowed,
+            Some(false) => InstallPolicy::Never,
+        }
+    }
+}
+
+/// How a different version on the target is handled once the user agreed (`helper_update`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdatePolicy {
+    /// Replace it without asking and show a short message (default).
+    #[default]
+    Auto,
+    /// Ask every time.
+    Ask,
+}
+
+/// The settings of one connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HelperPolicy {
+    pub install: InstallPolicy,
+    pub update: UpdatePolicy,
+}
+
+/// The question shown in the SSH blocks of a connection ([`crate::Helpers::offer`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// A different version is installed (else: none).
+    pub update: bool,
+    /// Size of the binary in bytes.
+    pub size: u64,
+}
+
+/// Messages for the program; fetch them with [`crate::Helpers::drain_events`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperEvent {
+    /// A short message, e.g. after an automatic update. `error`: show as error.
+    Notice {
+        key: tangram_ssh::ConnectionKey,
+        kind: NoticeKind,
+        error: bool,
+    },
+    /// The user agreed (install/update from the question or a view) and the installation worked: store
+    /// `helper = true` for the connection. A failed installation stores nothing (no automatic retries).
+    Consented { key: tangram_ssh::ConnectionKey },
+    /// The user ran `tt view` / `tt edit` in a shell of this connection. The helper has checked the path
+    /// (absolute, POSIX, exists); the program opens a view of the **connection's** files, nothing else.
+    Shell {
+        key: tangram_ssh::ConnectionKey,
+        event: tangram_proto::shell::ShellEvent,
+    },
+}

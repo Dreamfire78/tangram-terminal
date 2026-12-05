@@ -1,0 +1,65 @@
+# Settings section Color schemes (app/src/settings/themes.rs).
+all = All color schemes
+theme-missing = The color scheme “{name}” does not exist; the terminal uses Campbell.
+chip-builtin = built-in
+chip-own = custom
+file = File themes/{name}.toml
+rename = Rename
+copy-as = Copy as …
+view = View
+active = active
+use-it = Use
+copy-name = {name} copy
+
+# Questions under the list.
+delete-question = Really delete the color scheme “{name}”?
+delete-active = It is the active color scheme; afterwards the default color scheme applies again.
+deleted-active = “{name}” was active and has been deleted; the default color scheme applies again.
+copy-question = Copy of “{name}” under the name:
+create-copy = Create copy
+create-copy-dots = Create copy …
+rename-question = Rename “{name}” to:
+not-found = The color scheme “{name}” does not exist
+name-taken = A color scheme “{name}” already exists; please choose another name
+
+# Editor.
+editor-builtin = Color scheme “{name}” (built-in, view only)
+editor-own = Edit color scheme “{name}”
+done = Done
+done-tip = Close the editor (Esc)
+builtin-readonly = Built-in color schemes cannot be changed. Create a copy to edit it.
+bad-hex = “{text}” is not a color; expected #rrggbb
+color-foreground = Foreground (text)
+color-background = Background
+color-cursor = Cursor
+color-selection = Selection background
+
+# The 16 ANSI colors.
+ansi-black = Black
+ansi-red = Red
+ansi-green = Green
+ansi-yellow = Yellow
+ansi-blue = Blue
+ansi-magenta = Magenta
+ansi-cyan = Cyan
+ansi-white = White
+ansi-bright-black = Bright black (gray)
+ansi-bright-red = Bright red
+ansi-bright-green = Bright green
+ansi-bright-yellow = Bright yellow
+ansi-bright-blue = Bright blue
+ansi-bright-magenta = Bright magenta
+ansi-bright-cyan = Bright cyan
+ansi-bright-white = Bright white
+
+# Sample terminal (preview): shell prompt and command are the same in every language.
+sample-prompt = user@host:~$ ls --color
+sample-command = $ ls
+sample-selected = selected text
+
+# Search entries.
+search-theme = Color scheme {name}
+search-builtin = built-in color scheme
+search-own = custom color scheme
+search-editor = Color scheme editor
+search-editor-description = Copy, edit with the color picker, rename and delete your own color schemes

@@ -1,0 +1,42 @@
+# Keyboard shortcuts: display names of keys (shown to the user; stored shortcuts stay canonical English,
+# e.g. "Ctrl+Shift+D") and the errors of the shortcut parser (crates/tangram-config: keys.rs).
+
+# Modifier keys (glossary: Ctrl / Shift / Alt).
+mod-ctrl = Strg
+mod-alt = Alt
+mod-shift = Umschalt
+mod-meta = Win
+
+# Named keys.
+key-enter = Eingabe
+key-escape = Esc
+key-tab = Tab
+key-space = Leertaste
+key-backspace = Rücktaste
+key-delete = Entf
+key-insert = Einfg
+key-home = Pos1
+key-end = Ende
+key-page-up = Bild↑
+key-page-down = Bild↓
+key-arrow-up = Hoch
+key-arrow-down = Runter
+key-arrow-left = Links
+key-arrow-right = Rechts
+key-plus = Plus
+key-minus = Minus
+
+# Joins the parts of a shortcut: "Strg+Umschalt", then "+D"; the steps of a chord are separated by a space.
+join-plus = {first}+{second}
+join-chord = {first} {second}
+
+# Errors of the shortcut parser.
+err-empty = Leeres Tastenkürzel
+err-bad-key = Ungültige Taste
+err-unknown-function-key = Unbekannte Funktionstaste „{token}“
+err-unknown-key = Unbekannte Taste „{token}“
+err-cmd = „Cmd“ wird nicht unterstützt, bitte „Alt“ verwenden (Windows/Linux)
+err-unknown-modifier = Unbekannte Modifikatortaste „{token}“
+err-duplicate-modifier = Modifikator „{token}“ doppelt angegeben
+err-missing-key = Es fehlt die Taste nach dem „+“
+err-chord-too-long = Ein Akkord darf höchstens aus zwei Schritten bestehen

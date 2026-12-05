@@ -1,0 +1,32 @@
+# Sidebar widgets (crates/tangram-config: widgets.rs): names of the kinds, messages, header comment of widgets.toml.
+
+# Default names of the kinds (shown when a widget has no label of its own).
+kind-terminal = Terminal
+kind-command = Command
+kind-directory = Directory
+kind-system = System
+kind-processes = Processes
+kind-connections = Connections
+kind-rdp = RDP
+kind-multiexec = Multiexec
+kind-settings = Settings
+
+# Messages.
+what = Widgets
+unknown-entry = Unknown entry `{key}` (ignored)
+list-expected = `widget` must be a list of [[widget]] blocks (ignored)
+not-a-block = Widget {n} is not a [[widget]] block (skipped)
+unknown-field = Widget {n}: unknown field `{key}` (ignored)
+must-be-text = Widget {n}: `{key}` must be a text
+kind-missing = Widget {n}: `kind` is missing
+unknown-kind = Widget {n}: unknown kind "{kind}" (allowed: {list})
+unknown-target = Widget {n}: unknown target "{target}" (allowed: {list})
+target-needs-connection = Widget {n}: `target = "connection"` needs `connection`
+must-be-bool = Widget {n}: `pick_connection` must be true or false
+command-needed = Widget {n}: a command button needs `command`
+skipped = {message} (widget skipped)
+save-no-icon = Widget {n}: the icon must not be empty
+save-no-command = Widget {n}: a command widget needs a command
+
+# Header comment of widgets.toml (every line becomes a comment line).
+file-header = Sidebar widgets of Tangram Terminal, in the order of display.\n\n[[widget]]\nkind = "terminal"      # terminal, command, directory, system, processes, connections, rdp, multiexec or settings\nlabel = "Terminal"     # label (empty or omitted: the default name of the kind)\nicon = "terminal"      # Font Awesome name, e.g. house, server, brands@github (fontawesome.com/search)\nprofile = "pwsh"       # optional: local shell profile\nconnection = "build"   # optional: connection name (empty = local)\ntarget = "local"        # directory, system, processes: local, active (machine of the active block) or connection\ncommand = "htop"       # only with kind = "command"\ncwd = "C:\\\\work"       # optional: start folder (directory: a fixed folder)\npick_connection = false  # terminal only: false = open the fixed connection (default true: list like Alt+G)

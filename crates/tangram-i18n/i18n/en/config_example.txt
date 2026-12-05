@@ -1,0 +1,22 @@
+# Comments of the example files Tangram Terminal creates at the first start (settings.toml: tangram-config settings.rs,
+# connections.toml: own.rs). Written in the language at creation; every line is prefixed with "# ". Keys and
+# values (font_size, "local" …) are the same in both languages.
+
+# settings.toml: head of the file.
+settings-header = Settings of Tangram Terminal\n\nAll settings are listed here with their default value as a comment. To change a value,\nremove the leading "# " of the line and adjust the value. Only values that are set take\neffect; changes to this file are applied immediately. If the file is broken, the last\nvalid settings stay active and the error is reported.
+
+# Line above the template of every setting (recognized when resetting, in both languages).
+allowed = Allowed: {allowed}
+
+# Below [shell]: own shell profiles.
+shell-profiles = Own shell profiles. A profile with the id of a built-in profile (powershell, pwsh, cmd,\ngit-bash on Windows; login on Linux) replaces it. Example:\n  [[shell.profiles]]\n  id = "wsl"\n  name = "Ubuntu (WSL)"\n  program = "wsl.exe"\n  args = ["-d", "Ubuntu"]\n  cwd = "C:\\\\Users\\\\me"\n  env = {{ MY_VARIABLE = "value" }}
+
+# Below [keybindings].
+keybindings-intro = Keyboard shortcuts. Every action has a fixed ID; its default shortcuts are listed here. An own\nlist replaces the default shortcuts of the action completely, an empty list ([]) switches it off.\nNotation: Ctrl+Shift+D, Alt+[, F2, Ctrl+Plus. Chord (two keys one after the other, within\n2 seconds): "Ctrl+Shift+S ArrowUp". "Alt" corresponds to "Cmd" in the documentation of the original.
+
+# Below [rdp_shortcuts].
+rdp-shortcuts-intro = Keyboard shortcuts while an RDP block has the focus: with "session" the keys go to the remote\nsession, with "local" the action runs in Tangram Terminal. Default: the block navigation (focus on another\nblock, magnify block, close block) and the tab switch (tab:next, tab:prev) stay with Tangram Terminal, all\nother shortcuts go to the session. Per RDP connection, send_navigation_keys = true in\nconnections.toml sends the navigation keys (focus switch and tab switch) to the session; an entry\nhere takes precedence over that. Example (new tab also in the RDP block):\n  "tab:new" = "local"
+
+# connections.toml: head of the file and note before the examples.
+connections-header = Connections of Tangram Terminal\n\nOwn SSH connections and deviations for hosts of ~/.ssh/config (the file ~/.ssh/config itself\nis never changed). Changes are applied immediately.
+connections-intro = One connection per [[ssh]] block. Only fields that are set take effect. To try it out,\nuncomment the lines of an example (remove the leading "# ").

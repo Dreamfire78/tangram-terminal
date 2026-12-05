@@ -1,0 +1,11 @@
+# Terminals as another user (app/src/run_as_term.rs): hints in the bar and lines in the terminal.
+
+su-start-hint = Enter starts su; you then type the password of {user} in the terminal.
+su-typing-hint = su asks for the password of {user}: please type it in the terminal.
+su-restored = [As {user} via su] – Enter: start su (type the password in the terminal)
+no-switch = [No user switch]
+canceled = [Switch to {user} canceled] – Enter: start su again
+ended = [Switch to {user} ended] – Enter: try again
+password-not-accepted = [The password was not accepted.]
+sign-in-failed = [Sign-in failed.]
+invalid-user = [“{user}” is not a valid user name]

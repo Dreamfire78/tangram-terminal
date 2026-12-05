@@ -1,0 +1,32 @@
+# Tabs: Tableiste, Farbe und Symbol eines Tabs, Wahl eines Tabs (app/src/tabbar.rs, tabstyle.rs, tabchoice.rs).
+
+# Tooltips in der Tableiste.
+close-tab = Tab schließen
+new-tab = Neuer Tab
+menu = Menü
+
+# Kontextmenü eines Tabs: Farbe und Symbol.
+color = Farbe
+red = Rot
+orange = Orange
+yellow = Gelb
+green = Grün
+turquoise = Türkis
+blue = Blau
+violet = Violett
+pink = Pink
+own-color = Eigene Farbe …
+no-color = Keine
+icon = Symbol …
+
+# Symbolauswahl.
+icon-title = Symbol für den Tab
+icon-search = Symbole suchen (englisch)
+no-icon = Kein Symbol
+icon-keys = Pfeile wählen, Enter übernimmt, Esc bricht ab
+
+# Ein Fenster, benannt wie seine Titelleiste nach seinem aktiven Tab (Wahl eines Tabs für einen neuen Block).
+window = Fenster
+window-numbered = Fenster {n}
+window-named = Fenster „{tab}“
+window-numbered-named = Fenster {n} „{tab}“

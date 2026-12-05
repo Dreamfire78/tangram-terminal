@@ -1,0 +1,16 @@
+# Einfüge-Schutz: der Dialog, bevor Text mit Zeilenumbrüchen oder Steuerzeichen in
+# Terminals geht. Blocktitel sind Daten.
+title = Einfügen bestätigen
+target-one = In „{name}“ einfügen
+target-many[one] = In {n} Terminal einfügen: {list}
+target-many[other] = In {n} Terminals einfügen: {list}
+lines[one] = {n} Zeile
+lines[other] = {n} Zeilen
+chars[one] = {n} Zeichen
+chars[other] = {n} Zeichen
+summary = {lines}, {chars}
+reason = Der Text enthält Zeilenumbrüche oder Steuerzeichen. Ein Zeilenumbruch kann einen Befehl sofort ausführen.
+controls = Hervorgehobene Steuerzeichen werden nicht eingefügt.
+truncated = Nur der Anfang wird angezeigt ({shown} von {total} Zeichen); eingefügt wird der ganze Text.
+paste = Einfügen
+paste-one-line = Als eine Zeile einfügen

@@ -1,0 +1,205 @@
+# Der Verbindungen-Block (app/src/connview.rs, connview/rdp_form.rs, connui.rs): Listen, Schaltflächen, Fragen,
+# Formulare für SSH- und RDP-Verbindungen und die Zeile unter der Liste.
+
+concat = {first}{second}
+lines = {first}\n{second}
+
+# Reiter und Hinweise.
+tab-open = Offen ({n})
+tab-manage = Verwalten ({n})
+tab-open-short = Offen
+tab-manage-short = Verwalten
+tab-secrets = Geheimnisse
+hint-keys-long = ←/→ Bereich · {tab} Schaltflächen · {enter} öffnet
+hint-keys-short = ←/→ Bereich · {enter} öffnet
+search-hint = Tippen, um zu suchen (Name, Ziel, Quelle) …
+list-empty-open = Keine Verbindung offen. Unter „Verwalten“ lässt sich eine öffnen.
+list-empty-manage = Keine Verbindungen.
+list-nothing-found = Nichts gefunden.
+
+# Zeilen von „Offen“.
+row-not-connected = Noch nicht verbunden
+row-connected = Verbunden
+row-ended = Beendet
+row-connecting = Verbindet …
+row-disconnected = Getrennt
+blocks[one] = {n} Block
+blocks[other] = {n} Blöcke
+blocks-ended = {n} getrennt
+blocks-none = kein Block
+blocks-connecting = {base} (verbindet)
+blocks-background-transfers[one] = kein Block · Übertragung läuft
+blocks-background-transfers[other] = kein Block · {n} Übertragungen laufen
+blocks-background-install = kein Block · Helfer wird installiert
+tip-row = {title} – {status}
+tip-views = Terminals: {blocks}, Ansichten: {views}
+tip-ended = Getrennte Blöcke (nicht mitgezählt): {n}
+session-ended = {title} (beendet)
+chip-open = offen
+since-seconds = seit {n} s
+since-minutes = seit {n} Min.
+since-hours = seit {n} Std.
+since-days[one] = seit {n} Tag
+since-days[other] = seit {n} Tagen
+menu-end-session = Beenden …
+menu-remove-helper = Helfer entfernen …
+tip-no-helper = Auf diesem entfernten Rechner ist kein Helfer installiert.
+
+# Zeilen von „Verwalten“.
+chip-ssh-config = ssh/config
+chip-own = eigen
+chip-ssh-config-own = ssh/config + eigen
+chip-wsl = WSL
+chip-local = lokal
+detail-unresolvable = nicht auflösbar
+detail-wsl = WSL-Distribution
+detail-local = lokale Shell
+detail-rdp = RDP · {target}
+detail-rdp-plain = RDP
+detail-remembered = {detail} · Passwort gemerkt
+
+# Schaltflächen.
+btn-cancel = Abbrechen
+btn-save = Speichern
+btn-delete = Löschen
+btn-remove = Entfernen
+btn-end = Beenden
+btn-remove-overrides = Abweichungen entfernen
+btn-disconnect = Trennen
+btn-disconnect-all = Alle trennen
+btn-cancel-transfers[one] = Übertragung abbrechen
+btn-cancel-transfers[other] = {n} Übertragungen abbrechen
+btn-cancel-install = Installation abbrechen
+btn-open-block = In neuem Block öffnen
+btn-to-block = Zum Block
+btn-end-session = Sitzung beenden
+btn-reconnect = Neu verbinden
+btn-connect = Verbinden
+btn-edit = Bearbeiten
+btn-forget = Vergessen
+btn-new-ssh = + SSH
+btn-new-rdp = + RDP
+
+# Fragen.
+confirm-delete = Verbindung „{name}“ aus connections.toml löschen?\nOffene Verbindungen und Blöcke bleiben bestehen. „{cancel}“ lässt alles unverändert.
+confirm-delete-rdp = RDP-Verbindung „{name}“ aus connections.toml löschen?\nOffene Verbindungen und Blöcke bleiben bestehen. „{cancel}“ lässt alles unverändert.
+confirm-delete-rdp-remembered = RDP-Verbindung „{name}“ aus connections.toml löschen? Das gemerkte Passwort wird ebenfalls gelöscht.\nOffene Verbindungen und Blöcke bleiben bestehen. „{cancel}“ lässt alles unverändert.
+confirm-remove-overrides = Die Abweichungen für „{name}“ aus connections.toml entfernen?\nDanach gelten wieder allein die Werte aus ~/.ssh/config (diese Datei wird nicht verändert). „{cancel}“ lässt alles unverändert.
+confirm-end-session = Die dauerhafte Sitzung „{title}“ auf {name} beenden?\nIhre Shell und alle Programme darin werden auf dem entfernten Rechner beendet. „{cancel}“ lässt sie weiterlaufen.
+confirm-remove-helper = Den Helfer von {name} entfernen?\n{running}\nDanach wird {dir} auf dem entfernten Rechner gelöscht; beim nächsten Verbinden fragt Tangram Terminal wieder, ob er installiert werden soll.
+running-none = Dauerhafte Sitzungen laufen dort nicht.
+running-one = Eine dauerhafte Sitzung läuft dort ({title}) und wird beendet, ebenso alle Programme darin.
+running-many[one] = {n} dauerhafte Sitzung läuft dort ({titles}) und wird beendet, ebenso alle Programme darin.
+running-many[other] = {n} dauerhafte Sitzungen laufen dort ({titles}) und werden beendet, ebenso alle Programme darin.
+running-unknown = Ob dauerhafte Sitzungen laufen, ließ sich nicht feststellen; laufende werden beendet.
+
+# Wahl des Tabs in einem abgedockten Block.
+tab-choice-title = In welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
+tab-active = aktiv
+
+# Zeile unter der Liste.
+info-tab-gone = Der Tab ist nicht mehr offen.
+info-deleted = Verbindung gelöscht.
+info-overrides-removed = Abweichungen entfernt.
+info-named = „{name}“: {done}
+info-deleted-named = „{name}“: Verbindung gelöscht.
+info-deleted-password-left = „{name}“ gelöscht, das gemerkte Passwort blieb stehen: {error}
+info-not-in-file = „{name}“ steht nicht in connections.toml.
+info-no-overrides = „{name}“: keine Abweichungen, es gilt allein ~/.ssh/config.
+info-saved-ssh = „{name}“ gespeichert. Offene Blöcke behalten ihre Verbindung.
+info-saved = „{name}“ gespeichert.
+info-password-forgotten = Gemerktes Passwort für {name} vergessen.
+info-password-not-forgotten = Passwort konnte nicht vergessen werden: {error}
+open-failed = Der Block konnte nicht geöffnet werden ({error}).
+
+# Formulare.
+title-new-ssh = Neue SSH-Verbindung
+title-new-rdp = Neue RDP-Verbindung
+title-edit = Verbindung bearbeiten – {name}
+title-overrides = Abweichungen für {name} (aus ssh/config)
+form-hint = Leer gelassene Felder haben den grau gezeigten Standard. Gespeichert wird in connections.toml.
+form-hint-overrides = Leer gelassene Felder gelten wie in ~/.ssh/config (graue Werte). Ausgefüllte Felder werden als Abweichung in connections.toml gespeichert; ~/.ssh/config selbst bleibt unverändert.
+form-hint-rdp = Leer gelassene Felder haben den grau gezeigten Standard. Gespeichert wird in connections.toml; ein gemerktes Passwort liegt im Geheimnisspeicher (nie in der Datei).
+not-editable = nicht änderbar
+
+label-name = Name
+label-host = Host
+label-user = Benutzer
+label-port = Port
+label-identity = Schlüsseldatei
+label-proxy-jump = ProxyJump
+label-shell = Shell
+label-font = Schrift
+label-font-size = Schriftgröße
+label-theme = Farbschema
+label-password-secret = Passwort aus Geheimnis
+label-passphrase-secret = Passphrase aus Geheimnis
+label-helper = Helfer
+label-helper-update = Helfer aktualisieren
+label-durable = Dauerhafte Sitzungen
+label-orphan = Verwaiste Sitzung beenden
+label-domain = Domäne
+label-password = Passwort
+label-remember = Passwort merken
+label-keyboard = Tastaturlayout
+label-clipboard = Zwischenablage
+label-nav-keys = Navigationstasten
+label-certificate = Server-Zertifikat
+label-legacy-security = Altverschlüsselung
+label-send-user-name = Verbindungsbroker
+
+ph-name-ssh = z. B. build
+ph-name-rdp = z. B. buero-pc
+ph-host = wie der Name
+ph-host-rdp = Rechnername oder Adresse
+ph-user = lokaler Benutzername
+ph-user-rdp = beim Verbinden fragen
+ph-identity = Standardschlüssel
+ph-proxy-jump = kein Sprung-Host
+ph-default = Standard
+ph-font = Terminalschrift
+ph-font-size = wie Terminal
+ph-theme-default = Standard (globales Schema)
+ph-no-secret = keins – fragen bzw. gemerkten Wert nutzen
+ph-no-secrets-yet = keins (noch keine benannten Geheimnisse angelegt)
+ph-helper-ask = Beim Verbinden fragen
+ph-helper-update = Vor jeder Aktualisierung fragen
+ph-durable-ask = Bei jeder neuen Shell fragen
+ph-orphan-day = Nach 1 Tag ohne angehängten Block
+ph-domain = keine
+ph-password-kept = gemerkt – leer lassen, um es zu behalten
+ph-password-ask = leer: beim Verbinden fragen
+ph-password-once = gilt nur für die nächste Verbindung, wird nicht gespeichert – leer lassen, um es zu behalten
+ph-keyboard-auto = Automatisch (gerade aktives Layout)
+switch-remember = Im Geheimnisspeicher merken (Nein: gilt nur für die nächste Verbindung, wird nicht gespeichert)
+switch-clipboard = Text-Zwischenablage mit der Sitzung teilen
+switch-nav-keys = Strg+Umschalt/Alt an die Sitzung
+switch-forget-certificate = Vergessen (beim nächsten Verbinden neu bestätigen)
+switch-legacy-security = Unsichere Altverschlüsselung erlauben (RC4 ohne TLS, nur für alte Server)
+switch-send-user-name = Benutzernamen für den Verbindungsbroker senden (geht vor TLS im Klartext)
+
+helper-use = Verwenden (installieren/aktualisieren erlaubt)
+helper-never = Nie für diesen entfernten Rechner
+durable-always = Immer dauerhaft
+durable-never = Immer normal
+orphan-never = Nie
+orphan-week = Nach 7 Tagen
+orphan-month = Nach 30 Tagen
+keyboard-server = Wie der Server (server)
+
+# Prüfung des Formulars.
+err-name-missing = Der Name fehlt.
+err-name-chars = Der Name darf keine Leerzeichen und keines der Zeichen * ? ! , enthalten.
+err-name-taken = Es gibt schon eine eigene Verbindung mit diesem Namen.
+err-host-missing = Der Host fehlt.
+err-host-spaces = Der Host darf keine Leerzeichen enthalten.
+err-user-chars = Der Benutzername darf keine Leerzeichen und kein @ enthalten.
+err-user-control = Der Benutzername darf keine Steuerzeichen enthalten.
+err-font-size = Die Schriftgröße muss eine Zahl von 4 bis 200 sein.
+err-port = Der Port muss eine Zahl von 1 bis 65535 sein.
+err-theme-unknown = Farbschema „{theme}“ ist unbekannt (siehe Ordner themes).
+err-domain = Die Domäne darf keinen Rückwärtsstrich und keine Steuerzeichen enthalten.
+err-secret-missing = Das Geheimnis „{name}“ gibt es nicht (mehr).
+err-not-saved = Nicht gespeichert: {error}
+err-saved-password-failed = Die Verbindung ist gespeichert, aber das Passwort nicht: {error}
+err-saved-pin-failed = Die Verbindung ist gespeichert, aber der Fingerabdruck blieb stehen: {error}

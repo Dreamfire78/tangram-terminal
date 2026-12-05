@@ -1,0 +1,39 @@
+# Seitenleiste mit den Widgets (app/src/sidebar.rs).
+
+# Tooltip eines Widgets: seine Beschriftung, dann was es tut.
+tip-command = Befehl: {command}
+tip-connection = Verbindung: {connection}
+tip-shell = Shell: {profile}
+tip-folder = Ordner: {folder}
+tip-open-folder = Ordner öffnen: {folder}
+tip-open-active-folder = Ordner des aktiven Terminals öffnen
+tip-system = CPU, Speicher und Netz anzeigen
+tip-processes = Prozessliste anzeigen
+tip-connections = Verbindungen öffnen
+tip-rdp = RDP-Ziel wählen
+tip-multiexec = Multiexec im aktiven Tab ein/aus: Tastatureingaben gehen an alle Terminals des Tabs
+tip-settings = Einstellungen öffnen
+
+# Ein wiederhergestellter Befehlsblock wartet auf Enter.
+waiting-command = Befehl: {line}\nEnter führt ihn aus (nach einem Neustart läuft nichts ungefragt).
+
+# Probleme eines Widgets (widgets.toml).
+no-command = Widget „{label}“: Es ist kein Befehl angegeben (widgets.toml, Feld command).
+unknown-connection = Widget „{label}“: Die Verbindung „{connection}“ ist nicht bekannt oder unvollständig ({e}).
+unknown-profile = Widget „{label}“: Das Shell-Profil „{profile}“ gibt es nicht.
+not-absolute = Widget „{label}“: „{folder}“ ist kein absoluter Ordner.
+open-failed = Widget „{label}“: Der Block konnte nicht geöffnet werden ({e}).
+toggle-failed = Die Seitenleiste konnte nicht umgeschaltet werden: {e}
+settings-unknown = Einstellungs-Tab folgt.
+
+# Kontextmenü der Seitenleiste.
+customize = Seitenleiste anpassen …
+hide = Ausblenden
+
+# Ziel der Widgets Verzeichnis, System und Prozesse.
+tip-open-local-folder = Ordner des aktiven lokalen Terminals öffnen, sonst den Home-Ordner
+tip-target-local = Ziel: dieser Rechner
+tip-target-active = Ziel: der Rechner des aktiven Blocks
+tip-target-connection = Ziel: Verbindung {connection}
+target-unknown = Widget „{label}“: die Verbindung „{connection}“ gibt es nicht.
+this-machine = Dieser Rechner

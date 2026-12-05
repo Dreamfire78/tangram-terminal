@@ -1,0 +1,12 @@
+# Dauerhafte Sitzungen im Verbindungen-Block und Entfernen des Helfers (app/src/sesstree.rs).
+
+end-failed = Die Sitzung konnte nicht beendet werden ({detail}).
+end-failed-link = Die Sitzung konnte nicht beendet werden: {why}
+removing = Helfer auf {name} wird entfernt …
+remove-no-thread = Der Helfer konnte nicht entfernt werden (kein Arbeits-Thread).
+removed = Helfer auf {name} entfernt. Beim nächsten Verbinden wird wieder gefragt.
+no-connection = Keine Verbindung.
+no-connection-to = Keine Verbindung zu {name}.
+no-connection-unchanged = Keine Verbindung zu {name}: Der Helfer bleibt unverändert.
+not-installed = Auf {name} ist kein Helfer installiert.
+not-answering = Der Helfer auf {name} antwortet nicht.

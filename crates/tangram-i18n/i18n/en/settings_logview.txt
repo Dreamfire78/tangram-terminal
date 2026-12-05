@@ -1,0 +1,48 @@
+# Settings section Log view (app/src/settings/logview.rs).
+open-as-log = Open as log
+open-intro = Files whose name matches open as a log in the Directory block. One pattern per line: * any text, ? one character, # one or more digits; “from 10 MB” after it opens as a log only from that size. Other files through “Open as log” in the context menu.
+pattern-min-size = {pattern} from {n} MB
+open-file-note = logview.toml → [[open]]
+restore-default = Restore default
+rules = Highlighting rules
+rules-intro = Rules color matches (or the whole line) and can set the level of a line (filter by level). Where rules overlap, the rule further up wins. If a regular expression has a group, only the first group is colored.
+sample-label = Sample line:
+sample-line = 2026-11-29T10:15:02.123Z ERROR [db] 10.0.0.7:5432 Connection lost, "GET /api HTTP/1.1" 503
+rule-on-off = Rule on/off
+flag-regex = Regex
+flag-text = Text
+flag-case = case
+flag-bold = bold
+flag-whole-line = whole line
+flag-level = level {level}
+rule-detail = {pattern}   ({flags})
+rule-disabled = {problem} – the rule is disabled.
+delete-rule = Delete rule?
+no-rules = No rules – logs are shown without highlighting.
+
+# Rule form.
+new-rule = New rule
+new-rule-name = New rule
+edit-rule = Edit rule “{name}”
+field-name = Name
+field-pattern = Pattern
+regex = Regular expression
+match-case = Match case
+field-color = Color
+custom-color = Custom color …
+color-custom = Custom ({color})
+bold = bold
+whole-line = color whole line
+enabled = active
+field-level = Level
+no-level = none (color only)
+field-preview = Preview
+name-empty = The name must not be empty.
+apply = Apply
+yes-reset = Yes, reset
+rules-lost = Your own rules will be lost.
+reset-factory = Reset to factory rules
+
+# Search entries.
+search-open = File patterns that open as a log in the Directory block (*.log, *.out, …)
+search-rules = Colors, bold, whole line, levels (error, warning, info, debug) for logs

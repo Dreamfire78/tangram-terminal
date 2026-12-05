@@ -1,0 +1,54 @@
+# Dauerhafte Sitzungen: Gründe und Leisten (app/src/durable.rs), Menü und Fragen (durable_ui.rs, durable_ask.rs).
+
+# Warum ein dauerhafter Block zeigt, was er zeigt.
+why-chosen = Normale Shell gewählt
+why-not-installed = Der Helfer ist auf dem entfernten Rechner nicht installiert (entfernt oder „Nicht jetzt“)
+why-daemon-silent = Der Sitzungsdienst antwortet nicht.
+why-not-connected = nicht verbunden
+why-disconnected = Verbindung getrennt
+why-detached-by-you = Von dir getrennt
+why-taken-over = Die Sitzung wurde an anderer Stelle geöffnet
+why-link-broken = Verbindung unterbrochen
+why-detached-remote = abgehängt
+why-unexpected = unerwartet: {name}
+why-create-spawn = die Shell startet auf dem entfernten Rechner nicht
+why-create-unsafe = der Ordner ~/.tangram/run auf dem entfernten Rechner hat unsichere Rechte (nur der Benutzer, 0700)
+why-create-daemon = der Sitzungsdienst auf dem entfernten Rechner startet nicht
+why-create-limit = zu viele Sitzungen auf dem entfernten Rechner (höchstens 64)
+
+# Warten auf den Helfer (ausdrücklich dauerhafter Block).
+waiting-needs-install = Dauerhafte Sitzung wartet: Der Helfer ist auf dem entfernten Rechner nicht installiert (Frage zum Installieren beantworten).
+waiting-needs-update = Dauerhafte Sitzung wartet: Der Helfer auf dem entfernten Rechner muss aktualisiert werden (Frage zum Aktualisieren beantworten).
+waiting-connection = Dauerhafte Sitzung wartet auf die Verbindung …
+waiting-helper = Dauerhafte Sitzung wartet auf den Helfer: {state}
+
+# Die Leiste über einem Block, der nicht angehängt ist.
+bar-reconnecting = Getrennt – verbinde neu … (nächster Versuch in {seconds} s; {reason})
+bar-disconnected = Getrennt – {reason}. Enter: verbinden
+bar-lost = Sitzung verloren: Auf dem entfernten Rechner läuft sie nicht mehr (neu gestartet?).
+bar-dropped = Eingabe verworfen: Die Sitzung ist gerade nicht verbunden.
+bar-connect-now = Jetzt verbinden
+bar-new-shell = Neue Shell
+bar-normal-shell = Normale Shell starten
+
+# Warnungen des entfernten Rechners.
+warning-kill-user-processes = Auf diesem entfernten Rechner beendet systemd-logind beim Abmelden alle Prozesse des Benutzers (KillUserProcesses=yes): Dauerhafte Sitzungen überleben einen Verbindungsabbruch dort nicht. Abhilfe nur durch den Administrator (z. B. „loginctl enable-linger“).
+warning-other = Hinweis des entfernten Rechners zu dauerhaften Sitzungen: {note}
+
+# Blockmenü und die Frage zum Ein- und Ausschalten.
+menu-turn-off = Dauerhafte Sitzung ausschalten
+menu-turn-on = Dauerhafte Sitzung einschalten
+toggle-on-question = Dauerhafte Sitzung einschalten?\nDie laufende Shell wird beendet, eine neue startet als dauerhafte Sitzung auf dem entfernten Rechner (überlebt Verbindungsabbrüche und Neustarts).
+toggle-off-question = Dauerhafte Sitzung ausschalten?\nDie dauerhafte Sitzung wird auf dem entfernten Rechner beendet, eine normale Shell startet neu.
+toggle-on-button = Einschalten
+toggle-off-button = Ausschalten
+toggle-cancel = Abbrechen
+toggle-esc = Esc = Abbrechen
+
+# Die Frage bei jeder neuen SSH-Shell.
+ask-question = Dauerhafte Sitzung verwenden?
+ask-hint = Dauerhaft: Die Shell läuft auf {host} weiter, wenn die Verbindung abbricht oder Tangram Terminal beendet wird, und wird danach wieder angehängt; dort gibt es den Befehl „tt“. Normal: eine gewöhnliche Shell. „Nicht mehr fragen“ merkt sich die Antwort für diese Verbindung (änderbar in den Verbindungseinstellungen). Enter: Auswahl · ←/→: wechseln · Leertaste: Nicht mehr fragen
+ask-normal = Normal
+ask-durable = Dauerhaft
+ask-remember = Nicht mehr fragen
+ask-not-saved = Die Antwort zu dauerhaften Sitzungen für „{name}“ wurde nicht gespeichert: {error}

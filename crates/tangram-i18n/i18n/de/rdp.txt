@@ -1,0 +1,112 @@
+# RDP blocks and their dialogs (app/src/rdp.rs, app/src/view/rdp.rs, app/src/rdp/text.rs).
+
+# Block view: header, menu, states.
+chip = RDP
+tooltip = RDP: {connection}
+tooltip-target = RDP: {connection} ({target})
+chip-insecure = RDP · unsicher
+tooltip-insecure = Unsicher verschlüsselt: alte „Standard RDP Security“ (RC4 mit 128 bit, ohne TLS)
+not-connected = Nicht verbunden
+not-connected-hint = Nicht verbunden. Eingabe oder Klick verbindet.
+connecting-to = Verbinde mit {target} …
+checking-certificate = Serverzertifikat prüfen …
+waiting-for-image = Warte auf das Bild …
+enter-connects = Eingabe: Verbinden
+button-connect = Verbinden
+button-reconnect = Neu verbinden
+button-cancel = Abbrechen
+menu-disconnect = Trennen
+menu-reconnect = Neu verbinden
+menu-ctrl-alt-del = Strg+Alt+Entf senden
+menu-not-connected = Dieser Block ist nicht verbunden
+menu-after-connect = Erst nach dem Verbinden möglich
+
+# Messages of the app.
+not-entered = nicht eingetragen
+no-entry = Die RDP-Verbindung „{name}“ gibt es nicht (mehr) in connections.toml.
+no-host = Für die RDP-Verbindung „{name}“ ist kein Host eingetragen.
+start-failed = RDP konnte nicht gestartet werden: {error}
+user-required = Bitte einen Benutzernamen eingeben.
+not-remembered = „{name}“ konnte nicht gemerkt werden: {error}
+password-not-saved = {name}: Das Passwort konnte nicht gespeichert werden: {error}
+notice = {name}: {text}
+refused-secret = Anmeldung fehlgeschlagen: Das Passwort aus dem Geheimnis „{secret}“ wurde abgelehnt.
+refused-stored = Anmeldung fehlgeschlagen: Das gespeicherte Passwort wurde abgelehnt.
+refused-once = Anmeldung fehlgeschlagen: Das im Verbindungs-Editor eingegebene Passwort wurde abgelehnt.
+
+# Session states.
+state-connecting = Verbindet …
+state-trust-changed = Serverzertifikat geändert – Bestätigung nötig
+state-trust-unknown = Unbekanntes Serverzertifikat – Bestätigung nötig
+state-logging-in = Meldet an …
+state-connected = Verbunden
+
+# Reasons why a session ended or could not start (from tangram_rdp::DisconnectReason).
+with-detail = {what} ({detail})
+reason-disconnected = Getrennt
+reason-net-resolve = Hostname nicht gefunden
+reason-net-refused = Verbindung abgelehnt (läuft dort ein RDP-Dienst?)
+reason-net-unreachable = Ziel nicht erreichbar
+reason-net-timeout = Zeitüberschreitung beim Verbinden
+reason-net-lost = Verbindung unterbrochen
+reason-net-other = Netzwerkfehler
+reason-cert-changed = Geändertes Serverzertifikat nicht vertraut – Verbindung abgebrochen
+reason-cert-unknown = Serverzertifikat nicht vertraut – Verbindung abgebrochen
+reason-cert-store = Liste der vertrauten RDP-Zertifikate (rdp_known_hosts.toml) nicht lesbar
+reason-tls-incompatible = TLS: keine gemeinsame Protokollversion oder Verschlüsselung (der Server kann evtl. nur TLS 1.0/1.1)
+reason-tls = TLS-Fehler
+reason-auth-failed = Anmeldung fehlgeschlagen
+reason-auth-bad-credentials = Anmeldung fehlgeschlagen: Benutzername oder Passwort falsch
+reason-auth-password-expired = Anmeldung fehlgeschlagen: Passwort abgelaufen
+reason-auth-password-must-change = Anmeldung fehlgeschlagen: Passwort muss geändert werden
+reason-auth-account-disabled = Anmeldung fehlgeschlagen: Konto deaktiviert
+reason-auth-account-locked = Anmeldung fehlgeschlagen: Konto gesperrt
+reason-auth-account-expired = Anmeldung fehlgeschlagen: Konto abgelaufen
+reason-auth-account-restriction = Anmeldung fehlgeschlagen: Kontoeinschränkung
+reason-auth-logon-time = Anmeldung fehlgeschlagen: Anmeldung zu dieser Zeit nicht erlaubt
+reason-auth-no-remote-access = Anmeldung fehlgeschlagen: keine Berechtigung für Remotedesktop
+reason-nla-required = Der Server verlangt Netzwerkebenen-Authentifizierung (NLA)
+reason-nla-unsupported = Der Server unterstützt keine Netzwerkebenen-Authentifizierung (NLA)
+reason-standard-security-only = Der Server kann nur die alte „Standard RDP Security“ (RC4), sie ist für diese Verbindung nicht erlaubt (Verbindungs-Editor: „Altverschlüsselung“)
+reason-nego-no-certificate = Der Server hat kein Zertifikat für TLS
+reason-nego-client-certificate = Der Server verlangt ein Client-Zertifikat
+reason-nego-entra = Der Server verlangt eine Microsoft-Entra-Anmeldung
+reason-nego-failed = Aushandlung der Sicherheit fehlgeschlagen
+reason-redirected = Der Server leitet auf einen anderen Host um (Verbindungsbroker) – nicht unterstützt
+reason-licensing = Lizenzierung fehlgeschlagen
+reason-signed-out = Abgemeldet
+reason-server-disconnected = Vom Server getrennt
+reason-server-disconnected-cause = Vom Server getrennt: {cause}
+reason-protocol = RDP-Protokollfehler
+reason-legacy-rejected = Alte „Standard RDP Security“ nicht bestätigt – Verbindung abgebrochen
+reason-legacy-no-encryption = Der Server bietet keine Verschlüsselung an – Verbindung abgebrochen
+reason-legacy-unsupported = Die Verschlüsselung des Servers („Standard RDP Security“) wird nicht unterstützt
+reason-integrity = Datenprüfung fehlgeschlagen (Daten unterwegs verändert?) – Verbindung getrennt
+reason-legacy-weak-bits = Der Server bietet nur RC4 mit {bits} bit an; Tangram Terminal akzeptiert nur 128 bit – Verbindung abgebrochen
+reason-legacy-weak-low = Der Server verschlüsselt seine eigenen Daten nicht (Verschlüsselungsstufe „niedrig“) – Verbindung abgebrochen
+
+# Causes the server gives for ending the session.
+cause-disconnected-by-admin = von einem Administrator getrennt
+cause-logged-off-by-admin = von einem Administrator abgemeldet
+cause-idle-timeout = Leerlaufzeit überschritten
+cause-session-time-limit = maximale Sitzungsdauer erreicht
+cause-taken-over = eine andere Verbindung hat die Sitzung übernommen
+cause-out-of-memory = Server hat zu wenig Speicher
+cause-refused = Server hat die Verbindung verweigert
+cause-no-remote-access = keine Berechtigung für Remotedesktop
+cause-new-credentials = Server verlangt neue Anmeldedaten
+cause-disconnected-by-user = vom Benutzer am Server getrennt
+cause-logged-off = abgemeldet
+cause-shutting-down = Server wird heruntergefahren
+cause-restarting = Server wird neu gestartet
+cause-licensing = Lizenzfehler (RDS-Lizenzierung)
+cause-broker = Fehler des Verbindungsbrokers
+
+# Warnings during a session (from tangram_rdp::RdpWarning).
+warn-clipboard-exchange = Zwischenablage: Austausch mit dem Server fehlgeschlagen ({detail})
+warn-clipboard-unreadable = Zwischenablage: Text vom Server nicht lesbar
+warn-clipboard-offer-too-large = Zwischenablage: Text ist zu groß (über 16 MiB) und wird dem Server nicht angeboten
+warn-clipboard-too-large = Zwischenablage: Text ist zu groß (über 16 MiB) und wird nicht übernommen
+warn-resize = Größenänderung nicht möglich ({detail})
+warn-cert-not-saved = Zertifikat konnte nicht dauerhaft gespeichert werden ({detail}); es gilt nur für diese Verbindung
+warn-key-not-saved = Serverschlüssel konnte nicht dauerhaft gespeichert werden ({detail}); er gilt nur für diese Verbindung

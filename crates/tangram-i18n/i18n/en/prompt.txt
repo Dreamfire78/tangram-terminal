@@ -1,0 +1,81 @@
+# Questions of a connection as dialogs over a block (app/src/prompt.rs): host key, password, passphrase,
+# keyboard-interactive, changed host key, RDP certificate and sign-in.
+
+concat = {first}{second}
+remember-label = Remember in the Windows Credential Manager
+remember-label-run-as = Remember password (in the Windows Credential Manager)
+
+# Buttons.
+btn-trust-save = Trust and save
+btn-trust-once = Only this time
+btn-cancel = Cancel
+btn-connect = Connect
+btn-continue = Continue
+btn-close = Close
+btn-back = Back
+btn-send = Send
+btn-forget = Forget remembered password
+btn-switch = Switch
+btn-remove-old = Remove old key …
+btn-replace-old = Replace old key …
+btn-remove-reconnect = Remove and reconnect
+btn-replace-reconnect = Replace and reconnect
+btn-trust-new-cert = Trust new certificate
+btn-trust-new-key = Trust new key
+
+# Unknown host key.
+hostkey-title = Unknown host key – {host}
+hostkey-intro = The authenticity of {host} cannot be verified – the host is not in known_hosts yet.\nKey: {key_type}\nFingerprint: {fingerprint}\n
+hostkey-other = Note: Keys of another type are already stored for this host ({types}).\n
+hostkey-outro = Compare the fingerprint with the one of the server. “Trust and save” remembers the key permanently, “Only this time” connects without saving, “Cancel” ends the connection attempt.
+hostkey-saved-in = \nIt is saved in {file}.
+
+# Password, passphrase, keyboard-interactive.
+password-title = Password – {host}
+password-text = Password for {host}:\n(Cancel ends the connection attempt.)
+password-text-retry = Wrong password. Password for {host}:\n(Cancel ends the connection attempt.)
+passphrase-title = Passphrase – {host}
+passphrase-text = Passphrase for the key {key}:\n(Cancel ends the connection attempt.)
+passphrase-text-retry = Wrong passphrase. Passphrase for the key {key}:\n(Cancel ends the connection attempt.)
+field-password = Password
+field-passphrase = Passphrase
+field-answer = Answer
+field-user = User name
+field-user-rdp = User name (also DOMAIN\\name or name@domain)
+kbd-title = Sign-in – {host}
+kbd-text = The server {host} asks for sign-in data.
+kbd-line = \n{line}
+kbd-cancel = \n(Cancel ends the connection attempt.)
+
+# Remembering.
+what-passwords = Passwords
+what-passphrases = Passphrases
+not-storable = \n(Note: {what} cannot be stored on this system yet.)
+rejected-password = Stored password was rejected
+rejected-passphrase = Stored passphrase was rejected
+rejected = {what}.
+rejected-named = {what} (secret “{name}”).
+
+# Changed host key.
+changed-title = WARNING: Host key changed
+changed-text = The host key of {host} has changed! Someone may be eavesdropping on the connection (man-in-the-middle), or the server was reinstalled.\nThe connection was refused; no sign-in data was sent.\n\nNew key ({key_type}): {new}\nStored key: {old}\nEntry: {file}, line {line}\n\nRemove the old key only if you are sure the server was set up anew (when in doubt, ask the administrator). “Close” leaves everything unchanged.
+confirm-title = Really remove the old host key?
+confirm-text = The entry for {lookup} in {file}, line {line} will be deleted. Then the connection is made again; the new key ({fingerprint}) must then be confirmed once more.\n“Back” leaves everything unchanged.
+# The old entry is in a file that is only read (shared known_hosts in portable mode).
+confirm-title-read-only = Really replace the old host key?
+confirm-text-read-only = The entry for {lookup} in {file}, line {line} stays unchanged, because this file is only read in portable mode. Instead, {own} records that this key was replaced for {lookup}; it then no longer counts. Then the connection is made again; the new key ({fingerprint}) must then be confirmed once more.\n“Back” leaves everything unchanged.
+
+# RDP certificate and sign-in.
+rdpcert-unknown-title = Unknown server certificate – {name}
+rdpcert-unknown-text = The RDP server {target} shows a certificate that is not known yet. Compare the fingerprint (e.g. with the administrator) before you trust it. No sign-in data has been sent yet.\n\nFingerprint (SHA-256):\n{fingerprint}\n\nIt is saved in {file}. “Cancel” ends the connection attempt.
+rdpcert-changed-title = WARNING: Server certificate changed – {name}
+rdpcert-changed-text = The certificate of {target} has changed! Someone may be eavesdropping on the connection (man-in-the-middle), or the server got a new certificate. No sign-in data has been sent.\n\nNew fingerprint (SHA-256):\n{new}\n\nStored fingerprint:\n{old}\n\nTrust the new certificate only if you are sure it is genuine (when in doubt, ask the administrator); it then replaces the stored fingerprint in {file}. “Cancel” ends the connection attempt and leaves everything unchanged.
+rdplegacy-unknown-title = WARNING: Insecure encryption – {name}
+rdplegacy-unknown-text = The RDP server {target} only speaks the old “Standard RDP Security”: RC4 with {bits} bit, without TLS. This encryption is considered insecure, and the server identifies itself only by its key. Connect only if there is no other way. No sign-in data has been sent yet.\n\nFingerprint of the server key (SHA-256, RSA with {key_bits} bit):\n{fingerprint}\n\n“Trust and save” keeps the key in {file}; if the server later shows a different key, you are warned again. “Cancel” ends the connection attempt.
+rdplegacy-changed-title = WARNING: Server key changed – {name}
+rdplegacy-changed-text = The key of {target} has changed! Someone may be eavesdropping on the connection (man-in-the-middle), or the server got a new key. The connection would also be insecurely encrypted (old “Standard RDP Security”, RC4 with {bits} bit, without TLS). No sign-in data has been sent.\n\nNew fingerprint (SHA-256, RSA with {key_bits} bit):\n{new}\n\nStored fingerprint:\n{old}\n\nTrust the new key only if you are sure it is genuine (when in doubt, ask the administrator); it then replaces the stored fingerprint in {file}. “Cancel” ends the connection attempt and leaves everything unchanged.
+rdplegacy-downgrade-title = WARNING: Server no longer offers TLS – {name}
+rdplegacy-downgrade-text = {target} used TLS with a stored certificate so far and now only offers the old, insecure “Standard RDP Security” (RC4 with {bits} bit). This may be an attack that forces the connection down to the weak encryption (man-in-the-middle). No sign-in data has been sent.\n\nFingerprint of the server key (SHA-256, RSA with {key_bits} bit):\n{new}\n\nStored certificate:\n{old}\n\nContinue only if you are sure the server was changed this way (when in doubt, ask the administrator); the key then replaces the stored certificate in {file}. “Cancel” ends the connection attempt and leaves everything unchanged.
+rdplogin-title = Sign-in – {name}
+rdplogin-text = Sign-in data for the RDP server {target}.
+rdplogin-text-not-stored = Sign-in data for the RDP server {target}. The password is only used for this connection and is not stored.

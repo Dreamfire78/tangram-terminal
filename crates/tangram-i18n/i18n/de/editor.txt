@@ -1,0 +1,45 @@
+# File editor widget (crates/tangram-editor): find / replace bar, go-to-line bar, status bar.
+find-hint = Suchen
+find-case-label = Aa
+find-case-tip = Groß-/Kleinschreibung beachten
+find-regex-tip = Regulärer Ausdruck
+find-prev-tip = Vorheriger Treffer (Umschalt+F3)
+find-next-tip = Nächster Treffer (F3)
+count-capped = {n}+ Treffer
+count-none = Kein Treffer
+count[one] = {n} Treffer
+count[other] = {n} Treffer
+close-tip = Schließen (Esc)
+replace-open = Ersetzen ▴
+replace-closed = Ersetzen ▾
+replace-hint = Ersetzen durch
+replace = Ersetzen
+replace-all = Alle ersetzen
+goto-label = Gehe zu Zeile:
+goto-error = Zeile 1 bis {n} angeben
+goto-help = Zeile oder Zeile:Spalte
+
+# Status bar.
+status-position = Z. {line}, Sp. {col}
+status-selected = ({n} ausgewählt)
+status-zoom = {percent} %
+status-mixed = {label} (gemischt)
+status-plain = Nur Text
+status-modified = geändert
+status-read-only = Nur lesen
+status-wrap = Umbruch
+status-zoom-tip = Zoom zurücksetzen
+status-wrap-tip = Zeilenumbruch (Alt+Z)
+status-omitted = Ausgeblendet (Block zu schmal): {parts}
+
+# Names of encodings and indentation.
+indent-tabs = Tabs
+indent-spaces = {n} Leerzeichen
+enc-utf8-bom = UTF-8 mit BOM
+enc-utf16-le-nobom = UTF-16 LE ohne BOM
+enc-utf16-be-nobom = UTF-16 BE ohne BOM
+concat = {a}{b}
+
+enc-utf8 = UTF-8
+enc-utf16-le = UTF-16 LE
+enc-utf16-be = UTF-16 BE

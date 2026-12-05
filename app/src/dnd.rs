@@ -1,0 +1,1325 @@
+//! Drag & drop of tabs (reorder, move to another window) and blocks (move next to / swap with
+//! another block, also in another tab or window).
+//!
+//! A drag starts in one window (egui drag on a tab or a block header) and is tracked there:
+//! Windows captures the mouse while the button is down, so the source window keeps getting
+//! pointer events outside its area. The pointer is kept in screen pixels, so every window can
+//! show the drop indicator when the pointer is over it. The drop is applied at the end of the
+//! frame from the layout each window recorded ([`HitInfo`]).
+//!
+//! Released outside all windows, a block is detached into its own slim window and a
+//! tab opens in a new window, both at the pointer (undock.rs). Dragging the title of a
+//! detached block moves its window instead ([`WindowMove`]); where it can dock (a drop target
+//! of another window under the pointer, [`hides_moving_window`]) it is hidden and the drag
+//! continues as a normal block drag. Over a detached window or a place without a target it
+//! stays visible and stays where it is released.
+//!
+//! Entries of a directory block are dragged the same way ([`DragKind::Files`]): dropped on another directory
+//! block (also in another window or a detached one) they are copied there ([`FileDrag`]); released elsewhere,
+//! nothing happens.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align2, FontFamily, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, ViewportCommand,
+    ViewportId, pos2, vec2,
+};
+use tangram_layout::{BlockId, Direction, DropZone, TabId, WindowId, drop_zone_at, edge_dock_rect};
+
+use tangram_i18n::{Text, t};
+use tangram_i18n_egui::PainterText;
+
+use crate::app::{ACCENT, GAP, TangramApp, from_layout, to_layout};
+use crate::palette::{AppColor, Tok};
+use crate::style;
+use crate::window::WinState;
+
+/// How far above/below the tab bar a dragged tab still counts as "over the bar".
+const BAR_SLACK: f32 = 28.0;
+/// How far (points) the pointer has to move before a drag counts: a press on a header button
+/// also starts a drag, and releasing it on the spot must stay a click (not a drop, which outside
+/// all windows would detach the block).
+pub(crate) const DRAG_SLOP: f32 = 4.0;
+/// Thickness (points, so it follows the UI scale) of the strips along the four edges of the
+/// block area where a dragged block docks to the whole tab.
+pub(crate) const EDGE_STRIP: f32 = 14.0;
+
+/// Whether the pointer went from `start` to `now` farther than `slop` (same unit).
+pub(crate) fn moved_beyond(start: Pos2, now: Pos2, slop: f32) -> bool {
+    (now - start).length() > slop
+}
+
+/// How long a block is held over a tab before that tab becomes active.
+const HOVER_ACTIVATE: Duration = Duration::from_millis(350);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragKind {
+    Tab(TabId),
+    Block(BlockId),
+    /// Entries of the directory block (the entries are in `TangramApp::file_drag`).
+    Files(BlockId),
+}
+
+/// The entries of a drag of [`DragKind::Files`].
+pub(crate) struct FileDrag {
+    pub src: std::sync::Arc<crate::view::source::SourceHandle>,
+    /// Paths on `src`.
+    pub paths: Vec<String>,
+}
+
+/// Where dropped entries go: a folder of a directory block (`BlockContent::file_drop`).
+pub(crate) struct FileDrop {
+    pub dst: std::sync::Arc<crate::view::source::SourceHandle>,
+    pub dir: String,
+}
+
+/// A drag in progress.
+#[derive(Debug, Clone)]
+pub(crate) struct Drag {
+    pub kind: DragKind,
+    /// Window the drag started in (it gets the pointer events).
+    pub source: WindowId,
+    /// Pointer in the source window (points).
+    pub local: Pos2,
+    /// Pointer on the screen (physical pixels); `None` if the window position is unknown.
+    pub screen: Option<Pos2>,
+    pub released: bool,
+    pub cancelled: bool,
+    /// Tab under the pointer while dragging a block, since when.
+    pub hover: Option<(WindowId, TabId, Instant)>,
+    /// Shown next to the pointer.
+    pub label: Text,
+    /// Pointer minus the top-left of the dragged thing at the start (points): of the block, or
+    /// of the window for a tab. Places a window opened by dropping outside all windows.
+    pub grab: Vec2,
+    /// Size of the dragged block, or of the window for a tab (points).
+    pub size: Vec2,
+    /// Set while the drag moves the source window (title of a detached block).
+    pub window_move: Option<WindowMove>,
+    /// Pointer in the source window at the start (points).
+    pub start: Pos2,
+    /// The pointer moved farther than [`DRAG_SLOP`]; before that a release drops nothing.
+    pub moved: bool,
+}
+
+/// A detached window following the pointer (physical screen pixels).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WindowMove {
+    /// Pointer minus the outer top-left corner of the window.
+    pub grab: Vec2,
+    /// Outer top-left corner at the start (points), for Esc.
+    pub start: Pos2,
+    /// Pointer at the press (physical pixels).
+    pub press: Pos2,
+    /// Points per pixel of the window at the start.
+    pub ppp: f32,
+    /// The window is hidden (the pointer is over another window).
+    pub hidden: bool,
+    /// Last position sent (points).
+    pub sent: Option<Pos2>,
+    /// egui of the window may still take the press as a click (on a header button, a double
+    /// click on the title). The window does not move before egui rules that out.
+    pub click_possible: bool,
+    /// The window was maximized at the start: its normal outer top-left (points), where Esc
+    /// puts it back before maximizing it again. `grab` is then for the restored window.
+    pub maximized_from: Option<Pos2>,
+}
+
+/// Where things were in a window last frame (window coordinates, points).
+#[derive(Debug, Clone)]
+pub(crate) struct HitInfo {
+    pub bar: Rect,
+    /// All tabs in order (also those scrolled out of view).
+    pub tabs: Vec<(TabId, Rect)>,
+    /// Area of the blocks.
+    pub area: Rect,
+    pub tab: Option<TabId>,
+    pub blocks: Vec<(BlockId, Rect)>,
+    /// The settings tab of the window: blocks cannot be dropped into it.
+    pub settings_tab: Option<TabId>,
+    /// The slim window of a detached block: nothing can be dropped into it.
+    pub detached: bool,
+    /// Thickness of the tab edge strips; 0 = none.
+    pub edge_strip: f32,
+}
+
+impl Default for HitInfo {
+    fn default() -> Self {
+        Self {
+            bar: Rect::NOTHING,
+            tabs: Vec::new(),
+            area: Rect::NOTHING,
+            tab: None,
+            blocks: Vec::new(),
+            settings_tab: None,
+            detached: false,
+            edge_strip: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum DropTarget {
+    /// Insert the dragged tab before tab number `n` (0-based; `n` = count: at the end).
+    TabSlot(usize),
+    /// Drop the block on this block.
+    Block {
+        block: BlockId,
+        zone: DropZone,
+        rect: Rect,
+    },
+    /// Move the block into this tab (its empty area or its label in the bar).
+    IntoTab(TabId),
+    /// Dock the block to this edge of the whole tab (full height/width).
+    TabEdge { tab: TabId, dir: Direction },
+}
+
+/// Thickness of the tab edge strips of `hit` (at most a quarter of the area); 0 = none.
+fn edge_strip_size(hit: &HitInfo) -> f32 {
+    hit.edge_strip
+        .min(hit.area.width() / 4.0)
+        .min(hit.area.height() / 4.0)
+        .max(0.0)
+}
+
+/// The tab edge whose strip contains `pos`, if any. The left and right strips run over the full
+/// height, so the corners belong to them; the block zones start right inside the strips.
+pub(crate) fn edge_strip_at(hit: &HitInfo, pos: Pos2) -> Option<Direction> {
+    let (a, strip) = (hit.area, edge_strip_size(hit));
+    if strip <= 0.0 || !a.contains(pos) {
+        return None;
+    }
+    if pos.x < a.min.x + strip {
+        Some(Direction::Left)
+    } else if pos.x > a.max.x - strip {
+        Some(Direction::Right)
+    } else if pos.y < a.min.y + strip {
+        Some(Direction::Up)
+    } else if pos.y > a.max.y - strip {
+        Some(Direction::Down)
+    } else {
+        None
+    }
+}
+
+/// The tab of `hit` a dragged block `id` can dock to the edges of: not the settings tab, not an
+/// empty one, and not for a block that is alone in it.
+fn edge_dock_tab(hit: &HitInfo, id: BlockId) -> Option<TabId> {
+    let tab = hit.tab.filter(|t| Some(*t) != hit.settings_tab)?;
+    let alone = matches!(hit.blocks.as_slice(), [(only, _)] if *only == id);
+    (!hit.detached && !hit.blocks.is_empty() && !alone).then_some(tab)
+}
+
+/// The tab and edge a block `id` dragged to `pos` would dock to.
+fn edge_dock_at(hit: &HitInfo, id: BlockId, pos: Pos2) -> Option<(TabId, Direction)> {
+    Some((edge_dock_tab(hit, id)?, edge_strip_at(hit, pos)?))
+}
+
+/// The insert position for a tab dropped at `x`: the number of tabs whose middle is left of it.
+pub(crate) fn tab_gap(tabs: &[(TabId, Rect)], x: f32) -> usize {
+    tabs.iter().filter(|(_, r)| r.center().x < x).count()
+}
+
+/// Final index for `Window::move_tab` / `Session::move_tab_to_window` from an insert position.
+/// `from` is the tab's current index if it is in the same window (it leaves its slot first).
+pub(crate) fn final_index(gap: usize, from: Option<usize>) -> usize {
+    match from {
+        Some(f) if gap > f => gap - 1,
+        _ => gap,
+    }
+}
+
+/// What is under `pos` for a drag of `kind`. `own_tab` is the tab of a dragged block (dropping
+/// it into its own tab via the bar does nothing).
+pub(crate) fn drop_target(
+    kind: DragKind,
+    hit: &HitInfo,
+    pos: Pos2,
+    own_tab: Option<TabId>,
+    edge_percent: u32,
+) -> Option<DropTarget> {
+    if hit.detached {
+        return None;
+    }
+    match kind {
+        DragKind::Tab(_) => {
+            let band = hit.bar.expand2(vec2(0.0, BAR_SLACK));
+            band.contains(pos)
+                .then(|| DropTarget::TabSlot(tab_gap(&hit.tabs, pos.x)))
+        }
+        DragKind::Files(_) => None,
+        DragKind::Block(id) => {
+            if hit.bar.contains(pos) {
+                let (tab, _) = hit.tabs.iter().find(|(_, r)| r.contains(pos))?;
+                return (Some(*tab) != own_tab && Some(*tab) != hit.settings_tab)
+                    .then_some(DropTarget::IntoTab(*tab));
+            }
+            if !hit.area.contains(pos) {
+                return None;
+            }
+            if hit.blocks.is_empty() {
+                return hit
+                    .tab
+                    .filter(|t| Some(*t) != own_tab && Some(*t) != hit.settings_tab)
+                    .map(DropTarget::IntoTab);
+            }
+            if let Some((tab, dir)) = edge_dock_at(hit, id, pos) {
+                return Some(DropTarget::TabEdge { tab, dir });
+            }
+            let (block, rect) = hit.blocks.iter().find(|(_, r)| r.contains(pos))?;
+            if *block == id {
+                return None;
+            }
+            let p = tangram_layout::Point::new(pos.x, pos.y);
+            let zone = drop_zone_at(to_layout(*rect), p, edge_percent)?;
+            Some(DropTarget::Block {
+                block: *block,
+                zone,
+                rect: *rect,
+            })
+        }
+    }
+}
+
+/// Whether a detached window moved by its block title (`kind`) is hidden while the pointer is
+/// at `pos` over a window laid out as `hit`: only where the block can dock, i.e. over a drop
+/// target. Over a detached window or a place without a
+/// target it stays visible. A window that is `hidden` already stays hidden in the gap between
+/// two blocks or two tabs, so that it does not flicker while crossing it.
+pub(crate) fn hides_moving_window(
+    kind: DragKind,
+    hit: &HitInfo,
+    pos: Pos2,
+    own_tab: Option<TabId>,
+    hidden: bool,
+    edge_percent: u32,
+) -> bool {
+    if drop_target(kind, hit, pos, own_tab, edge_percent).is_some() {
+        return true;
+    }
+    hidden && !hit.detached && in_gap(hit, pos)
+}
+
+/// `pos` lies between two blocks of the block area or between two tabs of the tab bar.
+fn in_gap(hit: &HitInfo, pos: Pos2) -> bool {
+    let between = |rects: &mut dyn Iterator<Item = Rect>| {
+        let rects: Vec<Rect> = rects.collect();
+        let bounds = rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+        rects.len() > 1 && bounds.contains(pos) && !rects.iter().any(|r| r.contains(pos))
+    };
+    let blocks_tab = hit.tab.is_some() && hit.tab != hit.settings_tab;
+    (blocks_tab && hit.area.contains(pos) && between(&mut hit.blocks.iter().map(|(_, r)| *r)))
+        || (hit.bar.contains(pos) && between(&mut hit.tabs.iter().map(|(_, r)| *r)))
+}
+
+/// The part of `rect` a block dropped in `zone` would take.
+pub(crate) fn zone_rect(rect: Rect, zone: DropZone) -> Rect {
+    let c = rect.center();
+    match zone {
+        DropZone::Left => Rect::from_min_max(rect.min, pos2(c.x, rect.max.y)),
+        DropZone::Right => Rect::from_min_max(pos2(c.x, rect.min.y), rect.max),
+        DropZone::Top => Rect::from_min_max(rect.min, pos2(rect.max.x, c.y)),
+        DropZone::Bottom => Rect::from_min_max(pos2(rect.min.x, c.y), rect.max),
+        DropZone::Center => rect,
+    }
+}
+
+/// The swap square of the block under `pos` while a block is dragged over it: shown
+/// as a hint so that it can be found. `None` for other drags, over the dragged block itself
+/// and where nothing can be dropped.
+pub(crate) fn swap_hint(
+    kind: DragKind,
+    hit: &HitInfo,
+    pos: Pos2,
+    edge_percent: u32,
+) -> Option<Rect> {
+    let DragKind::Block(id) = kind else {
+        return None;
+    };
+    if hit.detached
+        || hit.bar.contains(pos)
+        || !hit.area.contains(pos)
+        || edge_dock_at(hit, id, pos).is_some()
+    {
+        return None;
+    }
+    let (block, rect) = hit.blocks.iter().find(|(_, r)| r.contains(pos))?;
+    if *block == id {
+        return None;
+    }
+    let r = tangram_layout::swap_rect(to_layout(*rect), edge_percent);
+    Some(Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h)))
+}
+
+impl TangramApp {
+    /// Width of the dock edge strips in percent (setting, clamped).
+    pub(crate) fn dock_edge_percent(&self) -> u32 {
+        tangram_layout::clamp_dock_edge_percent(self.config.settings.window.dock_edge_percent)
+    }
+
+    /// Starts dragging a tab or block in the current window.
+    pub(crate) fn start_drag(&mut self, kind: DragKind, pos: Pos2) {
+        let label = match kind {
+            // Names of tabs and blocks are data.
+            DragKind::Tab(t) => self.session.tab(t).map(|t| Text::data(t.name.clone())),
+            DragKind::Block(b) => Some(Text::data(self.block_title(b))),
+            DragKind::Files(_) => self.file_drag.as_ref().map(|f| files_label(&f.paths)),
+        }
+        .unwrap_or_else(|| Text::data(""));
+        let window_size = self.win.screen.map_or(vec2(800.0, 600.0), |r| r.size());
+        let (grab, size) = match kind {
+            DragKind::Block(b) => self
+                .win
+                .hit
+                .blocks
+                .iter()
+                .find(|(id, _)| *id == b)
+                .map_or((vec2(40.0, 12.0), vec2(640.0, 400.0)), |(_, r)| {
+                    (pos - r.min, r.size())
+                }),
+            DragKind::Tab(_) | DragKind::Files(_) => (pos.to_vec2(), window_size),
+        };
+        let window_move = match kind {
+            DragKind::Block(_) if self.window_is_detached(self.win.id) => self.window_move_start(),
+            _ => None,
+        };
+        // The drag gets the pointer from now on, including the release of this press.
+        self.end_capture();
+        self.drag = Some(Drag {
+            kind,
+            source: self.win.id,
+            local: pos,
+            screen: self.win.local_to_screen(pos),
+            released: false,
+            cancelled: false,
+            hover: None,
+            label,
+            grab,
+            size,
+            window_move,
+            start: pos,
+            moved: false,
+        });
+    }
+
+    /// Pointer moved / button released in the current window (only the source window of a
+    /// drag reports).
+    pub(crate) fn drag_pointer(&mut self, pos: Pos2, released: bool) {
+        let screen = self.win.local_to_screen(pos);
+        if let Some(d) = self.drag.as_mut().filter(|d| d.source == self.win.id) {
+            d.local = pos;
+            if d.window_move.is_none() {
+                // A moving window reads the pointer from the system (undock.rs).
+                d.screen = screen;
+                d.moved |= moved_beyond(d.start, pos, DRAG_SLOP);
+            }
+            d.released |= released;
+        }
+    }
+
+    pub(crate) fn cancel_drag(&mut self) {
+        if let Some(d) = &mut self.drag {
+            d.cancelled = true;
+        }
+    }
+
+    pub(crate) fn drag_own_tab(&self, kind: DragKind) -> Option<TabId> {
+        match kind {
+            DragKind::Block(b) => self.session.locate_block(b).map(|(_, t)| t),
+            DragKind::Tab(_) | DragKind::Files(_) => None,
+        }
+    }
+
+    /// The pointer of the drag in the current window's coordinates, if it is over it.
+    fn drag_pos_here(&self) -> Option<Pos2> {
+        let d = self.drag.as_ref()?;
+        if d.window_move.is_some() && d.source == self.win.id {
+            return None; // the window itself follows the pointer
+        }
+        let pos = match d.screen {
+            Some(s) => self.win.screen_to_local(s)?,
+            None if d.source == self.win.id => d.local,
+            None => return None,
+        };
+        if !self.win.hit.area.union(self.win.hit.bar).contains(pos) {
+            return None;
+        }
+        // A window above this one (e.g. a detached window over it) takes the pointer: the drop
+        // goes there (`window_under`), so this window shows no target.
+        if let Some(s) = d.screen
+            && self.covered_by_other_window(d, s)
+        {
+            return None;
+        }
+        Some(pos)
+    }
+
+    /// Another window lies over the current one at `screen` (physical pixels), judged like
+    /// [`TangramApp::window_under`]: the source window of the drag first, then the most recently
+    /// focused; a source window that moves with the pointer does not count.
+    fn covered_by_other_window(&self, d: &Drag, screen: Pos2) -> bool {
+        let source_first = d.window_move.is_none();
+        if source_first && self.win.id == d.source {
+            return false;
+        }
+        self.windows.values().any(|w| {
+            let above = if w.id == d.source {
+                source_first
+            } else {
+                w.focus_time > self.win.focus_time
+            };
+            w.id != self.win.id
+                && !w.minimized
+                && above
+                && w.screen_to_local(screen)
+                    .is_some_and(|p| w.hit.area.union(w.hit.bar).contains(p))
+        })
+    }
+
+    /// While dragging a block over a tab of this window, activates that tab after a moment.
+    /// Returns when to look again.
+    pub(crate) fn drag_hover_tabs(&mut self, now: Instant) -> Option<Duration> {
+        let d = self.drag.as_ref()?;
+        if !matches!(d.kind, DragKind::Block(_) | DragKind::Files(_)) || d.released {
+            return None;
+        }
+        let pos = self.drag_pos_here()?;
+        let wid = self.win.id;
+        let over = self
+            .win
+            .hit
+            .tabs
+            .iter()
+            .find(|(_, r)| r.contains(pos))
+            .map(|(t, _)| *t);
+        let active = self.tab_id();
+        let d = self.drag.as_mut()?;
+        match over {
+            Some(tab) if Some(tab) != active => match d.hover {
+                Some((w, t, since)) if w == wid && t == tab => {
+                    let waited = now.saturating_duration_since(since);
+                    if waited >= HOVER_ACTIVATE {
+                        d.hover = None;
+                        if let Some(w) = self.session.window_mut(wid) {
+                            let _ = w.activate(tab);
+                        }
+                        None
+                    } else {
+                        Some(HOVER_ACTIVATE - waited)
+                    }
+                }
+                _ => {
+                    d.hover = Some((wid, tab, now));
+                    Some(HOVER_ACTIVATE)
+                }
+            },
+            _ => {
+                if d.hover.is_some_and(|(w, _, _)| w == wid) {
+                    d.hover = None;
+                }
+                None
+            }
+        }
+    }
+
+    /// Drop indicator and the dragged thing's label, if the pointer is over this window.
+    pub(crate) fn paint_drag(&self, ui: &egui::Ui) {
+        let Some(d) = &self.drag else {
+            return;
+        };
+        let Some(pos) = self.drag_pos_here() else {
+            return;
+        };
+        let p = ui.painter();
+        let stroke = Stroke::new(2.0, ACCENT);
+        let edge = self.dock_edge_percent();
+        // The small swap square, so that it can be found in the dead zone.
+        if let Some(r) = swap_hint(d.kind, &self.win.hit, pos, edge) {
+            p.rect_stroke(
+                r,
+                style::round(style::RADIUS_SM),
+                Stroke::new(1.5, ACCENT.c().gamma_multiply(0.7)),
+                StrokeKind::Inside,
+            );
+            crate::icons::paint(
+                p,
+                "right-left",
+                r.center(),
+                (r.width() * 0.45).clamp(12.0, 28.0),
+                ACCENT.c().gamma_multiply(0.8),
+            );
+        }
+        self.paint_edge_strips(p, d.kind);
+        match drop_target(d.kind, &self.win.hit, pos, self.drag_own_tab(d.kind), edge) {
+            Some(DropTarget::TabEdge { tab, dir }) => {
+                // The final size: the layout is computed from the area like this afterwards.
+                let exclude = match d.kind {
+                    DragKind::Block(b) => Some(b),
+                    _ => None,
+                };
+                let columns = self
+                    .session
+                    .tab(tab)
+                    .map_or(1, |t| t.layout.edge_columns(exclude, dir));
+                let r = from_layout(edge_dock_rect(
+                    to_layout(self.win.hit.area),
+                    GAP,
+                    dir,
+                    columns,
+                ));
+                let c = Tok(AppColor::DropEdge);
+                p.rect_filled(r, style::round(style::RADIUS_SM), c);
+                p.rect_stroke(
+                    r,
+                    style::round(style::RADIUS_SM),
+                    Stroke::new(2.5, c.c().to_opaque()),
+                    StrokeKind::Inside,
+                );
+            }
+            Some(DropTarget::TabSlot(n)) => {
+                let tabs = &self.win.hit.tabs;
+                let x = match tabs.get(n) {
+                    Some((_, r)) => r.min.x,
+                    None => tabs
+                        .last()
+                        .map_or(self.win.hit.bar.min.x + 4.0, |(_, r)| r.max.x),
+                };
+                let bar = self.win.hit.bar;
+                p.line_segment(
+                    [pos2(x, bar.min.y + 3.0), pos2(x, bar.max.y - 3.0)],
+                    Stroke::new(3.0, ACCENT),
+                );
+            }
+            Some(DropTarget::Block { zone, rect, .. }) => {
+                let r = zone_rect(rect, zone).shrink(2.0);
+                p.rect_filled(r, style::round(style::RADIUS_SM), Tok(AppColor::DropZone));
+                p.rect_stroke(
+                    r,
+                    style::round(style::RADIUS_SM),
+                    stroke,
+                    StrokeKind::Inside,
+                );
+            }
+            Some(DropTarget::IntoTab(tab)) => {
+                let r = self
+                    .win
+                    .hit
+                    .tabs
+                    .iter()
+                    .find(|(t, r)| *t == tab && r.contains(pos))
+                    .map_or(self.win.hit.area, |(_, r)| *r)
+                    .shrink(2.0);
+                p.rect_filled(r, style::round(style::RADIUS_SM), Tok(AppColor::DropZone));
+                p.rect_stroke(
+                    r,
+                    style::round(style::RADIUS_SM),
+                    stroke,
+                    StrokeKind::Inside,
+                );
+            }
+            None => {}
+        }
+        // Label next to the pointer.
+        let font = FontId::new(12.5, FontFamily::Proportional);
+        let galley = p.layout_no_wrap_t(&d.label, font, Tok(AppColor::ToastText).c());
+        let r = Rect::from_min_size(pos + vec2(14.0, 10.0), galley.size() + vec2(16.0, 8.0));
+        p.rect_filled(r, style::round(style::RADIUS_SM), Tok(AppColor::ToastBg));
+        p.rect_stroke(
+            r,
+            style::round(style::RADIUS_SM),
+            Stroke::new(1.0, ACCENT),
+            StrokeKind::Inside,
+        );
+        p.text_t(
+            r.left_center() + vec2(8.0, 0.0),
+            Align2::LEFT_CENTER,
+            &d.label,
+            FontId::new(12.5, FontFamily::Proportional),
+            Tok(AppColor::ToastText).c(),
+        );
+    }
+
+    /// While a block is dragged over a tab with other blocks: the four strips along the tab
+    /// edges where it docks to the whole tab, in the colour of the edge preview.
+    fn paint_edge_strips(&self, p: &egui::Painter, kind: DragKind) {
+        let DragKind::Block(id) = kind else {
+            return;
+        };
+        let hit = &self.win.hit;
+        if edge_dock_tab(hit, id).is_none() {
+            return;
+        }
+        let (a, t) = (hit.area, edge_strip_size(hit));
+        let c = Tok(AppColor::DropEdge).c();
+        let strips = [
+            Rect::from_min_max(a.min, pos2(a.min.x + t, a.max.y)),
+            Rect::from_min_max(pos2(a.max.x - t, a.min.y), a.max),
+            Rect::from_min_max(pos2(a.min.x + t, a.min.y), pos2(a.max.x - t, a.min.y + t)),
+            Rect::from_min_max(pos2(a.min.x + t, a.max.y - t), pos2(a.max.x - t, a.max.y)),
+        ];
+        for r in strips {
+            p.rect_filled(r, 0.0, c.gamma_multiply(0.45));
+        }
+        // The line on the inner side of each strip marks where the block zones begin.
+        let line = Stroke::new(1.0, c.to_opaque());
+        p.line_segment(
+            [pos2(a.min.x + t, a.min.y), pos2(a.min.x + t, a.max.y)],
+            line,
+        );
+        p.line_segment(
+            [pos2(a.max.x - t, a.min.y), pos2(a.max.x - t, a.max.y)],
+            line,
+        );
+        p.line_segment(
+            [
+                pos2(a.min.x + t, a.min.y + t),
+                pos2(a.max.x - t, a.min.y + t),
+            ],
+            line,
+        );
+        p.line_segment(
+            [
+                pos2(a.min.x + t, a.max.y - t),
+                pos2(a.max.x - t, a.max.y - t),
+            ],
+            line,
+        );
+    }
+
+    /// The window under the drag pointer and the pointer in its coordinates. The source window
+    /// wins where windows overlap (the press brought it to the front), then the most recently
+    /// focused one; the real stacking order is not known to egui. A window moved by the drag
+    /// is under the pointer itself and does not count.
+    pub(crate) fn window_under(&self, d: &Drag) -> Option<(WindowId, Pos2)> {
+        let Some(screen) = d.screen else {
+            return Some((d.source, d.local));
+        };
+        let source = self
+            .windows
+            .get(&d.source)
+            .filter(|_| d.window_move.is_none())
+            .into_iter();
+        // Then the others, most recently focused first (probably higher in the stacking order).
+        let mut others: Vec<&WinState> =
+            self.windows.values().filter(|w| w.id != d.source).collect();
+        others.sort_by_key(|w| std::cmp::Reverse(w.focus_time));
+        for w in source.chain(others) {
+            if w.minimized {
+                continue;
+            }
+            if let Some(pos) = w.screen_to_local(screen)
+                && w.hit.area.union(w.hit.bar).contains(pos)
+            {
+                return Some((w.id, pos));
+            }
+        }
+        None
+    }
+
+    /// Applies a released drag (end of the frame, all windows are in `self.windows`).
+    pub(crate) fn finish_drag(&mut self, ctx: &egui::Context) {
+        let Some(d) = &self.drag else {
+            return;
+        };
+        let exists = match d.kind {
+            DragKind::Tab(t) => self.session.tab(t).is_some(),
+            DragKind::Block(b) | DragKind::Files(b) => self.session.locate_block(b).is_some(),
+        };
+        if d.cancelled || !exists {
+            if matches!(d.kind, DragKind::Files(_)) {
+                self.file_drag = None;
+            }
+            if let Some(d) = self.drag.take() {
+                self.end_window_move(ctx, &d, true);
+            }
+            ctx.request_repaint_of(ViewportId::ROOT);
+            return;
+        }
+        if !d.released {
+            return;
+        }
+        let Some(d) = self.drag.take() else {
+            return;
+        };
+        ctx.request_repaint_of(ViewportId::ROOT);
+        if let DragKind::Files(from) = d.kind {
+            let files = self.file_drag.take();
+            if d.moved
+                && let Some(files) = files
+            {
+                self.drop_files(ctx, &d, from, files);
+            }
+            return;
+        }
+        if !d.moved {
+            // Released on the spot: a click (e.g. on a header button), not a drop.
+            self.end_window_move(ctx, &d, true);
+            return;
+        }
+        let Some((wid, pos)) = self.window_under(&d) else {
+            self.drop_outside(ctx, &d);
+            return;
+        };
+        let Some(ws) = self.windows.get(&wid) else {
+            self.end_window_move(ctx, &d, false);
+            return;
+        };
+        let (area, viewport) = (ws.hit.area, ws.viewport);
+        let edge = self.dock_edge_percent();
+        let target = drop_target(d.kind, &ws.hit, pos, self.drag_own_tab(d.kind), edge);
+        match (d.kind, target) {
+            (DragKind::Tab(tab), Some(DropTarget::TabSlot(gap))) => {
+                let from = self.session.window(wid).and_then(|w| w.tab_index(tab));
+                let to = final_index(gap, from);
+                if let Ok(emptied) = self.session.move_tab_to_window(tab, wid, to) {
+                    if let Some(e) = emptied {
+                        self.windows.remove(&e);
+                    }
+                    if let Some(w) = self.session.window_mut(wid) {
+                        let _ = w.activate(tab);
+                    }
+                }
+            }
+            (DragKind::Block(b), Some(DropTarget::Block { block, zone, .. })) => {
+                let _ = self.session.move_block(b, block, zone);
+            }
+            (DragKind::Block(b), Some(DropTarget::TabEdge { tab, dir })) => {
+                let _ = self.session.move_block_to_tab_edge(b, tab, dir);
+            }
+            (DragKind::Block(b), Some(DropTarget::IntoTab(tab))) => {
+                let _ = self.session.move_block_to_tab(b, tab, to_layout(area), GAP);
+            }
+            _ => {
+                // Over a window but not on a target: a moved window stays at the pointer.
+                self.end_window_move(ctx, &d, false);
+                return;
+            }
+        }
+        // Docked out of a detached window: it is gone (else it is shown again).
+        self.end_window_move(ctx, &d, false);
+        if wid != d.source {
+            ctx.send_viewport_cmd_to(viewport, ViewportCommand::Focus);
+        }
+        if let Some(w) = self.windows.get_mut(&wid) {
+            w.scroll_to_active = true;
+        }
+    }
+}
+
+/// Label of dragged entries: the name of one, else the count.
+fn files_label(paths: &[String]) -> Text {
+    match paths {
+        [one] => {
+            let name = one
+                .rsplit(['/', '\\'])
+                .find(|s| !s.is_empty())
+                .unwrap_or(one);
+            t::dnd::copy_one(name)
+        }
+        _ => t::dnd::copy_many(paths.len()),
+    }
+}
+
+impl TangramApp {
+    /// Pointer of a drag of entries over the current window (window points); `None` for other drags.
+    pub(crate) fn file_drag_pos(&self) -> Option<Pos2> {
+        let d = self.drag.as_ref()?;
+        if !matches!(d.kind, DragKind::Files(_)) || d.released || !d.moved {
+            return None;
+        }
+        self.drag_pos_here()
+    }
+
+    /// Starts dragging entries of the directory block `block`.
+    pub(crate) fn start_file_drag(&mut self, block: BlockId, files: FileDrag, pos: Pos2) {
+        if self.drag.is_some() || files.paths.is_empty() {
+            return;
+        }
+        self.file_drag = Some(files);
+        self.start_drag(DragKind::Files(block), pos);
+        if let Some(d) = &mut self.drag {
+            // Started only after the pointer moved (the view checks that).
+            d.moved = true;
+        }
+    }
+
+    /// Entries released over a window: copy them into the directory block under the pointer.
+    fn drop_files(&mut self, ctx: &egui::Context, d: &Drag, from: BlockId, files: FileDrag) {
+        let Some((wid, pos)) = self.window_under(d) else {
+            return; // outside all windows: nothing (no detaching)
+        };
+        let Some(ws) = self.windows.get(&wid) else {
+            return;
+        };
+        let viewport = ws.viewport;
+        let Some(block) = ws
+            .hit
+            .blocks
+            .iter()
+            .find(|(_, r)| r.contains(pos))
+            .map(|(b, _)| *b)
+        else {
+            return;
+        };
+        // Copying inside the same block is not offered.
+        if block == from {
+            return;
+        }
+        let Some(target) = self.views.get(&block).and_then(|v| v.top().file_drop(pos)) else {
+            return;
+        };
+        self.start_copy(block, Some(from), files, target);
+        // The target block shows the progress and asks about conflicts: it gets the keyboard.
+        if let Some((_, tab)) = self.session.locate_block(block)
+            && let Some(t) = self.session.tab_mut(tab)
+        {
+            let _ = t.focus(block);
+        }
+        if wid != d.source {
+            ctx.send_viewport_cmd_to(viewport, ViewportCommand::Focus);
+        }
+    }
+
+    /// Copy dragged entries into `target`, shown in `block`.
+    pub(crate) fn start_copy(
+        &mut self,
+        block: BlockId,
+        from: Option<BlockId>,
+        files: FileDrag,
+        target: FileDrop,
+    ) {
+        use crate::transfers::Verb;
+        let verb = match (files.src.is_local(), target.dst.is_local()) {
+            (true, false) => Verb::Upload,
+            (false, true) => Verb::Download,
+            _ => Verb::Copy,
+        };
+        let conns = [files.src.connection_key(), target.dst.connection_key()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let spec = tangram_fs::transfer::TransferSpec {
+            src: files.src.fs().fs().clone(),
+            items: files.paths,
+            dst: target.dst.fs().fs().clone(),
+            dst_dir: target.dir,
+            rename: None,
+            replace_without_asking: false,
+            same_fs: files.src.source() == target.dst.source(),
+        };
+        let waker = self.waker.clone();
+        if let Err(e) = self.transfers.start(
+            block,
+            from,
+            verb,
+            spec,
+            true,
+            conns,
+            Arc::new(move || waker()),
+        ) {
+            self.transfers.fail(block, e);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect::from_min_size(pos2(x, y), vec2(w, h))
+    }
+
+    fn hit() -> HitInfo {
+        HitInfo {
+            bar: r(0.0, 0.0, 800.0, 30.0),
+            tabs: vec![
+                (TabId(1), r(4.0, 0.0, 100.0, 30.0)),
+                (TabId(2), r(104.0, 0.0, 100.0, 30.0)),
+                (TabId(3), r(204.0, 0.0, 100.0, 30.0)),
+            ],
+            area: r(0.0, 30.0, 800.0, 570.0),
+            tab: Some(TabId(1)),
+            blocks: vec![
+                (BlockId(10), r(0.0, 30.0, 398.0, 570.0)),
+                (BlockId(11), r(402.0, 30.0, 398.0, 570.0)),
+            ],
+            settings_tab: None,
+            detached: false,
+            edge_strip: 0.0,
+        }
+    }
+
+    /// Like `hit()` with the 14 point edge strips switched on.
+    fn hit_strips() -> HitInfo {
+        HitInfo {
+            edge_strip: EDGE_STRIP,
+            ..hit()
+        }
+    }
+
+    #[test]
+    fn tab_gap_and_final_index() {
+        let h = hit();
+        assert_eq!(tab_gap(&h.tabs, 0.0), 0);
+        assert_eq!(tab_gap(&h.tabs, 53.0), 0);
+        assert_eq!(tab_gap(&h.tabs, 55.0), 1);
+        assert_eq!(tab_gap(&h.tabs, 160.0), 2);
+        assert_eq!(tab_gap(&h.tabs, 700.0), 3);
+        // Same window, tab 0 dragged right past tab 1: ends at index 1.
+        assert_eq!(final_index(2, Some(0)), 1);
+        // Dropped on its own slot (either side): stays.
+        assert_eq!(final_index(0, Some(0)), 0);
+        assert_eq!(final_index(1, Some(0)), 0);
+        // Tab 2 dragged to the front.
+        assert_eq!(final_index(0, Some(2)), 0);
+        // To the end.
+        assert_eq!(final_index(3, Some(0)), 2);
+        // From another window: the insert position as is.
+        assert_eq!(final_index(3, None), 3);
+    }
+
+    #[test]
+    fn tab_drop_needs_the_bar() {
+        let h = hit();
+        let k = DragKind::Tab(TabId(1));
+        assert_eq!(
+            drop_target(k, &h, pos2(160.0, 10.0), None, 20),
+            Some(DropTarget::TabSlot(2))
+        );
+        // Slightly below the bar still counts, deep in the blocks not.
+        assert_eq!(
+            drop_target(k, &h, pos2(500.0, 50.0), None, 20),
+            Some(DropTarget::TabSlot(3))
+        );
+        assert_eq!(drop_target(k, &h, pos2(500.0, 300.0), None, 20), None);
+    }
+
+    #[test]
+    fn swap_square_hint_only_over_other_blocks() {
+        let h = hit();
+        let k = DragKind::Block(BlockId(10));
+        // Over the other block: the square in its middle (79.6 px, centred), also in the dead zone.
+        let sq = swap_hint(k, &h, pos2(500.0, 200.0), 20).expect("hint");
+        assert!((sq.width() - 79.6).abs() < 0.1 && sq.center().distance(pos2(601.0, 315.0)) < 0.1);
+        // Over the dragged block itself, the bar, outside and for tabs/files: none.
+        assert_eq!(swap_hint(k, &h, pos2(100.0, 300.0), 20), None);
+        assert_eq!(swap_hint(k, &h, pos2(150.0, 10.0), 20), None);
+        assert_eq!(swap_hint(k, &h, pos2(500.0, 700.0), 20), None);
+        assert_eq!(
+            swap_hint(DragKind::Tab(TabId(1)), &h, pos2(500.0, 200.0), 20),
+            None
+        );
+        let mut d = hit();
+        d.detached = true;
+        assert_eq!(swap_hint(k, &d, pos2(500.0, 200.0), 20), None);
+    }
+
+    #[test]
+    fn block_drop_targets() {
+        let h = hit();
+        let k = DragKind::Block(BlockId(10));
+        // On the other block: edge zone / centre.
+        assert_eq!(
+            drop_target(k, &h, pos2(790.0, 300.0), Some(TabId(1)), 20),
+            Some(DropTarget::Block {
+                block: BlockId(11),
+                zone: DropZone::Right,
+                rect: h.blocks[1].1
+            })
+        );
+        assert!(matches!(
+            drop_target(k, &h, pos2(600.0, 300.0), Some(TabId(1)), 20),
+            Some(DropTarget::Block {
+                zone: DropZone::Center,
+                ..
+            })
+        ));
+        // Dead zone between the edge strips and the swap square: no target, no preview.
+        assert_eq!(
+            drop_target(k, &h, pos2(500.0, 200.0), Some(TabId(1)), 20),
+            None
+        );
+        assert_eq!(
+            drop_target(k, &h, pos2(700.0, 450.0), Some(TabId(1)), 20),
+            None
+        );
+        // The edge strip follows the setting: 40 % makes (500, 200) a left edge.
+        assert!(matches!(
+            drop_target(k, &h, pos2(500.0, 200.0), Some(TabId(1)), 40),
+            Some(DropTarget::Block {
+                zone: DropZone::Left,
+                ..
+            })
+        ));
+        // On itself, in the gap, outside: nothing.
+        assert_eq!(
+            drop_target(k, &h, pos2(100.0, 300.0), Some(TabId(1)), 20),
+            None
+        );
+        assert_eq!(
+            drop_target(k, &h, pos2(400.0, 300.0), Some(TabId(1)), 20),
+            None
+        );
+        assert_eq!(
+            drop_target(k, &h, pos2(100.0, 700.0), Some(TabId(1)), 20),
+            None
+        );
+        // On a tab label: into that tab, but not into its own.
+        assert_eq!(
+            drop_target(k, &h, pos2(150.0, 10.0), Some(TabId(1)), 20),
+            Some(DropTarget::IntoTab(TabId(2)))
+        );
+        assert_eq!(
+            drop_target(k, &h, pos2(50.0, 10.0), Some(TabId(1)), 20),
+            None
+        );
+        assert_eq!(
+            drop_target(k, &h, pos2(600.0, 10.0), Some(TabId(1)), 20),
+            None
+        );
+        // Empty tab: the whole area.
+        let mut empty = hit();
+        empty.blocks.clear();
+        empty.tab = Some(TabId(2));
+        assert_eq!(
+            drop_target(k, &empty, pos2(300.0, 300.0), Some(TabId(1)), 20),
+            Some(DropTarget::IntoTab(TabId(2)))
+        );
+        // The settings tab takes no blocks: neither its area nor its label is a target.
+        empty.settings_tab = Some(TabId(2));
+        assert_eq!(
+            drop_target(k, &empty, pos2(300.0, 300.0), Some(TabId(1)), 20),
+            None
+        );
+        assert_eq!(
+            drop_target(k, &empty, pos2(150.0, 10.0), Some(TabId(1)), 20),
+            None
+        );
+    }
+
+    #[test]
+    fn nothing_drops_into_a_detached_window() {
+        let mut h = hit();
+        h.detached = true;
+        let k = DragKind::Block(BlockId(99));
+        assert_eq!(drop_target(k, &h, pos2(600.0, 300.0), None, 20), None);
+        assert_eq!(drop_target(k, &h, pos2(150.0, 10.0), None, 20), None);
+        let k = DragKind::Tab(TabId(7));
+        assert_eq!(drop_target(k, &h, pos2(150.0, 10.0), None, 20), None);
+    }
+
+    #[test]
+    fn a_moving_detached_window_hides_only_where_it_can_dock() {
+        // The dragged block lives in its own detached window (tab 50).
+        let k = DragKind::Block(BlockId(99));
+        let own = Some(TabId(50));
+        let h = hit();
+        for hidden in [false, true] {
+            // On a block or a tab label of a normal window: it can dock there.
+            assert!(hides_moving_window(
+                k,
+                &h,
+                pos2(30.0, 300.0),
+                own,
+                hidden,
+                20
+            ));
+            // The swap square in the middle of a block docks (swaps) too.
+            assert!(hides_moving_window(
+                k,
+                &h,
+                pos2(199.0, 315.0),
+                own,
+                hidden,
+                20
+            ));
+            assert!(hides_moving_window(
+                k,
+                &h,
+                pos2(150.0, 10.0),
+                own,
+                hidden,
+                20
+            ));
+            // The free part of the tab bar and below the blocks: no target, stays visible.
+            assert!(!hides_moving_window(
+                k,
+                &h,
+                pos2(600.0, 10.0),
+                own,
+                hidden,
+                20
+            ));
+            assert!(!hides_moving_window(
+                k,
+                &h,
+                pos2(100.0, 700.0),
+                own,
+                hidden,
+                20
+            ));
+        }
+        // In the dead zone of a block: visible, nothing to drop on;
+        // a bigger edge strip moves the border.
+        assert!(!hides_moving_window(
+            k,
+            &h,
+            pos2(100.0, 300.0),
+            own,
+            false,
+            20
+        ));
+        assert!(!hides_moving_window(
+            k,
+            &h,
+            pos2(100.0, 300.0),
+            own,
+            true,
+            20
+        ));
+        assert!(hides_moving_window(
+            k,
+            &h,
+            pos2(100.0, 300.0),
+            own,
+            false,
+            40
+        ));
+        // Between two blocks: only a hidden window stays hidden (no flicker), a visible one
+        // is not hidden there.
+        assert!(!hides_moving_window(
+            k,
+            &h,
+            pos2(400.0, 300.0),
+            own,
+            false,
+            20
+        ));
+        assert!(hides_moving_window(
+            k,
+            &h,
+            pos2(400.0, 300.0),
+            own,
+            true,
+            20
+        ));
+        // Over another detached window: never hidden.
+        let mut d = hit();
+        d.detached = true;
+        for (p, hidden) in [(pos2(100.0, 300.0), false), (pos2(400.0, 300.0), true)] {
+            assert!(!hides_moving_window(k, &d, p, own, hidden, 20));
+        }
+        // Over the settings tab: no target, also not in a "gap".
+        let mut st = hit();
+        st.blocks.clear();
+        st.settings_tab = st.tab;
+        assert!(!hides_moving_window(
+            k,
+            &st,
+            pos2(300.0, 300.0),
+            own,
+            true,
+            20
+        ));
+    }
+
+    #[test]
+    fn a_press_without_movement_is_no_drag() {
+        let p = pos2(100.0, 20.0);
+        assert!(!moved_beyond(p, p, DRAG_SLOP));
+        assert!(!moved_beyond(p, pos2(103.0, 22.0), DRAG_SLOP));
+        assert!(moved_beyond(p, pos2(105.0, 20.0), DRAG_SLOP));
+        assert!(moved_beyond(p, pos2(100.0, 14.0), DRAG_SLOP));
+    }
+
+    #[test]
+    fn zone_rects() {
+        let rect = r(0.0, 0.0, 100.0, 50.0);
+        assert_eq!(zone_rect(rect, DropZone::Left), r(0.0, 0.0, 50.0, 50.0));
+        assert_eq!(zone_rect(rect, DropZone::Bottom), r(0.0, 25.0, 100.0, 25.0));
+        assert_eq!(zone_rect(rect, DropZone::Center), rect);
+    }
+
+    #[test]
+    fn edge_strips_win_inside_their_width_only() {
+        let h = hit_strips();
+        let k = DragKind::Block(BlockId(10));
+        let at = |x, y| drop_target(k, &h, pos2(x, y), Some(TabId(1)), 20);
+        let edge = |dir| Some(DropTarget::TabEdge { tab: TabId(1), dir });
+        // Block 11 spans 402..800: its right zone starts right inside the strip (786).
+        assert_eq!(at(795.0, 300.0), edge(Direction::Right));
+        assert!(matches!(
+            at(785.0, 300.0),
+            Some(DropTarget::Block {
+                block: BlockId(11),
+                zone: DropZone::Right,
+                ..
+            })
+        ));
+        // Left strip: also over the dragged block itself (it would only be resized).
+        assert_eq!(at(5.0, 300.0), edge(Direction::Left));
+        assert_eq!(at(100.0, 300.0), None);
+        // Top and bottom of the area (30..600) between the vertical strips.
+        assert_eq!(at(500.0, 35.0), edge(Direction::Up));
+        assert_eq!(at(500.0, 595.0), edge(Direction::Down));
+        assert!(matches!(
+            at(500.0, 45.0),
+            Some(DropTarget::Block {
+                zone: DropZone::Top,
+                ..
+            })
+        ));
+        // Corners belong to the left/right strips.
+        assert_eq!(at(5.0, 35.0), edge(Direction::Left));
+        assert_eq!(at(795.0, 595.0), edge(Direction::Right));
+        // The gap between the blocks is not an edge.
+        assert_eq!(at(400.0, 300.0), None);
+        // Without strips (0) the old behaviour: the right zone of block 11.
+        assert!(matches!(
+            drop_target(k, &hit(), pos2(795.0, 300.0), Some(TabId(1)), 20),
+            Some(DropTarget::Block {
+                zone: DropZone::Right,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn edge_strips_are_limited_to_valid_targets() {
+        let k = DragKind::Block(BlockId(10));
+        let p = pos2(5.0, 300.0);
+        // Settings tab, detached window, alone in the tab: no edge dock.
+        let mut h = hit_strips();
+        h.settings_tab = Some(TabId(1));
+        assert_eq!(drop_target(k, &h, p, None, 20), None);
+        let mut h = hit_strips();
+        h.detached = true;
+        assert_eq!(drop_target(k, &h, p, None, 20), None);
+        let mut h = hit_strips();
+        h.blocks.truncate(1);
+        assert_eq!(drop_target(k, &h, p, None, 20), None);
+        // A block of another tab or window can dock to a tab with a single block.
+        assert_eq!(
+            drop_target(DragKind::Block(BlockId(99)), &h, p, None, 20),
+            Some(DropTarget::TabEdge {
+                tab: TabId(1),
+                dir: Direction::Left
+            })
+        );
+        // Not for tabs or files, and no swap hint in a strip.
+        let h = hit_strips();
+        assert_eq!(
+            drop_target(DragKind::Files(BlockId(10)), &h, p, None, 20),
+            None
+        );
+        assert_eq!(swap_hint(k, &h, pos2(795.0, 300.0), 20), None);
+        assert!(swap_hint(k, &h, pos2(500.0, 200.0), 20).is_some());
+        // Tiny areas: the strip is at most a quarter.
+        let mut h = hit_strips();
+        h.area = r(0.0, 30.0, 40.0, 40.0);
+        assert_eq!(edge_strip_at(&h, pos2(9.0, 50.0)), Some(Direction::Left));
+        assert_eq!(edge_strip_at(&h, pos2(11.0, 50.0)), None);
+    }
+}

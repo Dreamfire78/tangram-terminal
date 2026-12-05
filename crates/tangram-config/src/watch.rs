@@ -1,0 +1,371 @@
+//! Reload on change: a background thread polls modification time and size of `settings.toml`,
+//! `connections.toml`, the files in `themes/` and `app-themes/` and the `ssh_config` files (including `Include`s)
+//! and reports a freshly loaded [`Config`] (or the error).
+//!
+//! Polling needs no extra dependency and no OS-specific watcher; once per second is cheap.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime};
+
+use crate::config::Config;
+use crate::error::ConfigIssue;
+use crate::paths::Paths;
+use crate::shell::{ShellProfile, detect_builtin_profiles};
+use crate::ssh_config::SshLocations;
+
+/// Default polling interval.
+pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Result of a reload.
+#[derive(Debug, Clone)]
+pub enum ReloadEvent {
+    /// A changed configuration was loaded successfully.
+    Loaded(Box<Config>),
+    /// The changed files are invalid; the previously valid configuration stays in effect.
+    Failed(ConfigIssue),
+}
+
+type Fingerprint = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
+
+fn fingerprint(paths: &Paths, extra: &[PathBuf]) -> Fingerprint {
+    let mut files = vec![
+        paths.settings_file(),
+        paths.connections_file(),
+        paths.widgets_file(),
+        paths.log_view_file(),
+    ];
+    files.extend(extra.iter().cloned());
+    for dir in [paths.themes_dir(), paths.app_themes_dir()] {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            let mut themes: Vec<PathBuf> = rd
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+                })
+                .collect();
+            themes.sort();
+            files.extend(themes);
+        }
+    }
+    files
+        .into_iter()
+        .map(|p| {
+            let meta = std::fs::metadata(&p)
+                .ok()
+                .map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+            (p, meta)
+        })
+        .collect()
+}
+
+/// Handle of the background watcher. Dropping it stops the thread.
+pub struct ConfigWatcher {
+    events: Receiver<ReloadEvent>,
+    /// Asks the thread to look at the files now; dropping it stops the thread.
+    stop: Option<Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ConfigWatcher {
+    /// Starts watching. The current state of the files counts as already seen: only later
+    /// changes produce events. `wake` is called (from the watcher thread) after each event was
+    /// queued, e.g. to request a repaint of the UI.
+    pub fn start(
+        paths: Paths,
+        interval: Duration,
+        wake: impl Fn() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_with(
+            paths,
+            interval,
+            detect_builtin_profiles,
+            SshLocations::detect(),
+            wake,
+        )
+    }
+
+    /// Like [`ConfigWatcher::start`], with a custom provider for the built-in shell profiles
+    /// (for tests). The `ssh_config` files are not watched.
+    pub fn start_with_shells(
+        paths: Paths,
+        interval: Duration,
+        shells: impl Fn() -> Vec<ShellProfile> + Send + 'static,
+        wake: impl Fn() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_with(paths, interval, shells, SshLocations::none(), wake)
+    }
+
+    /// Like [`ConfigWatcher::start`], with custom built-in shell profiles and `ssh_config`
+    /// locations.
+    pub fn start_with(
+        paths: Paths,
+        interval: Duration,
+        shells: impl Fn() -> Vec<ShellProfile> + Send + 'static,
+        ssh: SshLocations,
+        wake: impl Fn() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        // Files the loaded configuration depends on besides the fixed ones (ssh_config and its
+        // Includes); refreshed after every reload.
+        let mut extra = crate::resolve::Connections::load(&paths, &ssh).watch_paths();
+        let mut seen = fingerprint(&paths, &extra);
+        let thread = std::thread::Builder::new()
+            .name("tangram-config-watch".into())
+            .spawn(move || {
+                loop {
+                    match stop_rx.recv_timeout(interval) {
+                        // time to look, or `check_now`
+                        Err(RecvTimeoutError::Timeout) | Ok(()) => {}
+                        Err(RecvTimeoutError::Disconnected) => return, // handle dropped
+                    }
+                    let now = fingerprint(&paths, &extra);
+                    if now == seen {
+                        continue;
+                    }
+                    let ev = match Config::load_with(&paths, shells(), &ssh) {
+                        Ok(c) => {
+                            extra = c.connections.watch_paths();
+                            ReloadEvent::Loaded(Box::new(c))
+                        }
+                        Err(e) => ReloadEvent::Failed(e),
+                    };
+                    seen = fingerprint(&paths, &extra);
+                    if tx.send(ev).is_err() {
+                        return;
+                    }
+                    wake();
+                }
+            })?;
+        Ok(Self {
+            events: rx,
+            stop: Some(stop_tx),
+            thread: Some(thread),
+        })
+    }
+
+    /// Looks at the files right away instead of at the next interval (e.g. after the program
+    /// wrote a setting itself, so that it takes effect at once).
+    pub fn check_now(&self) {
+        if let Some(s) = &self.stop {
+            let _ = s.send(());
+        }
+    }
+
+    /// The next pending event, if any (never blocks).
+    pub fn try_recv(&self) -> Option<ReloadEvent> {
+        self.events.try_recv().ok()
+    }
+
+    /// The channel itself, for `recv_timeout` etc.
+    pub fn receiver(&self) -> &Receiver<ReloadEvent> {
+        &self.events
+    }
+}
+
+impl Drop for ConfigWatcher {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::testutil::TempDir;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn start(paths: &Paths) -> ConfigWatcher {
+        ConfigWatcher::start_with_shells(paths.clone(), Duration::from_millis(20), Vec::new, || {})
+            .unwrap()
+    }
+
+    #[test]
+    fn reports_changes_errors_and_recovery() {
+        let dir = TempDir::new("watch");
+        let paths = Paths::in_home(&dir.0);
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 12\n").unwrap();
+        let w = start(&paths);
+
+        // no change, no event
+        assert!(
+            w.receiver()
+                .recv_timeout(Duration::from_millis(150))
+                .is_err()
+        );
+
+        std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 18\n").unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert_eq!(c.settings.terminal.font_size, 18.0),
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 9999\n").unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Failed(e) => assert_eq!(e.line, Some(2)),
+            other => panic!("unexpected: {other:?}"),
+        }
+        // the broken file is reported once, not on every poll
+        assert!(
+            w.receiver()
+                .recv_timeout(Duration::from_millis(150))
+                .is_err()
+        );
+
+        std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 20\n").unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert_eq!(c.settings.terminal.font_size, 20.0),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn check_now_does_not_wait_for_the_interval() {
+        let dir = TempDir::new("watch-now");
+        let paths = Paths::in_home(&dir.0);
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        let w = ConfigWatcher::start_with_shells(
+            paths.clone(),
+            Duration::from_secs(3600),
+            Vec::new,
+            || {},
+        )
+        .unwrap();
+        std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 17\n").unwrap();
+        w.check_now();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert_eq!(c.settings.terminal.font_size, 17.0),
+            other => panic!("unexpected: {other:?}"),
+        }
+        // nothing changed: looking again reports nothing
+        w.check_now();
+        assert!(
+            w.receiver()
+                .recv_timeout(Duration::from_millis(150))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn new_theme_file_triggers_reload_and_drop_stops_thread() {
+        let dir = TempDir::new("watch-theme");
+        let paths = Paths::in_home(&dir.0);
+        std::fs::create_dir_all(paths.themes_dir()).unwrap();
+        let w = start(&paths);
+        let mut t = crate::theme::builtin_themes().swap_remove(0);
+        t.name = "Neu".into();
+        std::fs::write(paths.themes_dir().join("Neu.toml"), t.to_toml()).unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert!(c.themes.get("Neu").is_some()),
+            other => panic!("unexpected: {other:?}"),
+        }
+        drop(w); // joins the thread; must not hang
+    }
+
+    #[test]
+    fn app_theme_file_triggers_reload() {
+        let dir = TempDir::new("watch-app-theme");
+        let paths = Paths::in_home(&dir.0);
+        std::fs::create_dir_all(paths.app_themes_dir()).unwrap();
+        let w = start(&paths);
+        let t = crate::app_theme::default_app_theme().copy_as("Neu");
+        std::fs::write(paths.app_themes_dir().join("Neu.toml"), t.to_toml()).unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert!(c.app_themes.get("Neu").is_some()),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn connections_and_ssh_config_changes_trigger_reload() {
+        let dir = TempDir::new("watch-conn");
+        let paths = Paths::in_home(dir.0.join("app"));
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        let loc = SshLocations::with_home(dir.0.join("home"));
+        let ssh_dir = dir.0.join("home").join(".ssh");
+        std::fs::create_dir_all(&ssh_dir).unwrap();
+        std::fs::write(
+            ssh_dir.join("config"),
+            "Host a
+Include extra
+",
+        )
+        .unwrap();
+        let w = ConfigWatcher::start_with(
+            paths.clone(),
+            Duration::from_millis(20),
+            Vec::new,
+            loc,
+            || {},
+        )
+        .unwrap();
+        assert!(
+            w.receiver()
+                .recv_timeout(Duration::from_millis(150))
+                .is_err()
+        );
+
+        std::fs::write(
+            paths.connections_file(),
+            "[[ssh]]
+name = \"own\"
+",
+        )
+        .unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert_eq!(c.connections.entries().len(), 2),
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // an Include that appears later is picked up, and so is a change inside it
+        std::fs::write(
+            ssh_dir.join("extra"),
+            "Host fromextra
+",
+        )
+        .unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert_eq!(c.connections.entries().len(), 3),
+            other => panic!("unexpected: {other:?}"),
+        }
+        std::fs::write(
+            ssh_dir.join("extra"),
+            "Host fromextra
+Host more
+",
+        )
+        .unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => assert_eq!(c.connections.entries().len(), 4),
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // broken connections.toml: warning, the rest keeps working
+        std::fs::write(
+            paths.connections_file(),
+            "[[ssh]
+",
+        )
+        .unwrap();
+        match w.receiver().recv_timeout(WAIT).unwrap() {
+            ReloadEvent::Loaded(c) => {
+                assert_eq!(c.connections.entries().len(), 3);
+                assert!(!c.warnings.is_empty());
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "watch_edit_tests.rs"]
+mod edit_tests;

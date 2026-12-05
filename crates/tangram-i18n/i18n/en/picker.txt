@@ -1,0 +1,18 @@
+# The connection picker (Alt+G, app/src/picker.rs).
+
+group-typed = New SSH connection
+group-typed-rdp = New RDP connection
+group-local = Local
+group-wsl = WSL
+group-ssh = SSH
+group-rdp = RDP
+detail-default = Default
+detail-ssh-config = ssh_config
+detail-ssh-config-own = ssh_config + own
+detail-own = own
+detail-no-host = no host
+detail-connect = connect
+connect-rdp = Connect via RDP
+hint = Choose a connection – typing filters, user@host:port or rdp://host connects
+hint-rdp-only = Choose an RDP target – typing filters, rdp://user@host:port connects
+nothing-found = Nothing found

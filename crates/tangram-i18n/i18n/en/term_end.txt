@@ -1,0 +1,25 @@
+# Lines in the terminal of an SSH or durable shell that has ended or waits (app/src/remote.rs, durable.rs, run_as_term.rs).
+# They are written into the terminal once, in the language of that moment.
+
+connecting = Connecting to {name} …
+session-ended = [Session ended] – Enter: new session
+shell-start-failed = [Could not start the shell: {detail}] – Enter: try again
+shell-start-failed-plain = [Could not start the shell: {detail}]
+needs-input = Connection to {name} – Enter: connect ({why})
+connect-canceled-reason = Connecting canceled
+connect-canceled = [Connecting canceled] – Enter: reconnect
+no-connection = [No connection to {name}: {why}] – Enter: reconnect
+
+# Durable sessions.
+durable-output-gap = [Part of the output during the disconnection is lost]
+durable-not-possible = [Durable session not possible: {why}] – Enter: try again; block menu ⋯ → “Turn durable session off”: normal shell
+durable-not-started = [Durable session could not be started: {why}] – Enter: try again
+durable-daemon-silent = [{why}] – Enter: try again
+durable-lost = [Session lost (remote host restarted?)] – Enter: new shell
+durable-not-installed-line = [Normal shell, not durable: the helper is not installed on the remote host. It can be installed at the next connect.]
+
+# Why the shell did not start (tangram-ssh: OpenFailure).
+open-no-connection = no established connection
+open-channel-refused = the server refused the channel ({reason})
+open-shell-refused = the server refused to start the shell
+open-command-refused = the server refused to start the command

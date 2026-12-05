@@ -1,0 +1,38 @@
+[package]
+name = "tangram-helper"
+description = "Remote helper of tangram: serves tangram-fs and tangram-sys over the helper protocol on stdin/stdout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tangram-helper"
+path = "src/main.rs"
+
+[dependencies]
+tangram-proto.workspace = true
+tangram-fs.workspace = true
+tangram-sys.workspace = true
+# Words of `tt` in the language of the remote shell. No dependencies on Unix; only the
+# messages the helper uses are linked.
+tangram-i18n.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# Durable sessions: PTY, setsid, poll, SO_PEERCRED, flock; SO_PEERCRED and gethostname for `tt`.
+# Already a dependency of tangram-sys on Unix.
+libc = "0.2"
+
+[lints]
+workspace = true
+
+[features]
+# Tests only: a helper of session protocol generation 2 (see `tangram_proto::session::SESSION_GENERATION`).
+test-next-session-generation = ["tangram-proto/test-next-session-generation"]
+
+[dev-dependencies]
+tangram-testutil = { workspace = true }

@@ -1,0 +1,24 @@
+# Multiexec: Tastatureingaben gehen an alle teilnehmenden Terminals eines Tabs (app/src/multiexec.rs).
+
+# Chip im Blocktitel eines teilnehmenden Terminals (an: nimmt teil, aus: ausgeschlossen).
+chip = Multi
+chip-on-tip = Multiexec: Dieses Terminal bekommt die Tastatureingaben des Tabs.\nKlick: vorübergehend ausschließen
+chip-off-tip = Multiexec: Dieses Terminal ist ausgeschlossen.\nKlick: wieder aufnehmen
+# Ein Teilnehmer, der gerade keine Eingaben annimmt (gedämpfter Chip, gestrichelter Rahmen); Tooltip je Grund.
+chip-waiting = Multi · wartet
+wait-ended-tip = Multiexec: Dieses Terminal wartet – das Programm läuft nicht.\nEs bekommt keine Tastatureingaben, bis es wieder läuft.\nKlick: vorübergehend ausschließen
+wait-connecting-tip = Multiexec: Dieses Terminal wartet – die Verbindung wird aufgebaut.\nEs bekommt die Tastatureingaben, sobald es verbunden ist.\nKlick: vorübergehend ausschließen
+wait-disconnected-tip = Multiexec: Dieses Terminal wartet – die Verbindung ist getrennt.\nEs bekommt die Tastatureingaben, sobald es wieder verbunden ist.\nKlick: vorübergehend ausschließen
+wait-question-tip = Multiexec: Dieses Terminal wartet – in ihm steht eine Frage offen (z. B. Passwort oder Hostschlüssel).\nEs bekommt die Tastatureingaben erst, wenn die Frage beantwortet ist.\nKlick: vorübergehend ausschließen
+
+# Statusleiste (nur solange der aktive Tab den Modus an hat).
+count[one] = Multiexec: {n} Terminal
+count[other] = Multiexec: {n} Terminals
+# Nicht alle Teilnehmer nehmen gerade Eingaben an: {active} von {n}.
+count-active[one] = Multiexec: {active} von {n} Terminal
+count-active[other] = Multiexec: {active} von {n} Terminals
+count-tip = Tastatureingaben gehen an alle teilnehmenden Terminals dieses Tabs, die gerade bereit sind (nicht Maus, Scrollen oder Einfügen).\nWartende (Programm beendet, nicht verbunden, offene Frage) zeigen „Multi · wartet“.\nEin Terminal schließt man mit dem Chip „Multi“ im Blocktitel aus.
+paste-all = In alle einfügen
+paste-all-tip = Zwischenablage in alle teilnehmenden Terminals dieses Tabs einfügen, die gerade bereit sind (mit Rückfrage, wenn der Einfüge-Schutz es verlangt)
+end = Beenden
+end-tip = Multiexec in diesem Tab beenden

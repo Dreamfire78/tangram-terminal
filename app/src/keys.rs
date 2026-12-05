@@ -1,0 +1,533 @@
+//! Keyboard translation: egui keys to the key types of `tangram-config` (shortcuts) and
+//! `tangram-term` (terminal input), plus the Windows AltGr lookup.
+
+use eframe::egui;
+use tangram_config as cfg;
+use tangram_term as term;
+
+/// The character of a key that produces one (letters lower case), as far as egui tells us.
+fn key_char(key: egui::Key) -> Option<char> {
+    use egui::Key::*;
+    Some(match key {
+        A => 'a',
+        B => 'b',
+        C => 'c',
+        D => 'd',
+        E => 'e',
+        F => 'f',
+        G => 'g',
+        H => 'h',
+        I => 'i',
+        J => 'j',
+        K => 'k',
+        L => 'l',
+        M => 'm',
+        N => 'n',
+        O => 'o',
+        P => 'p',
+        Q => 'q',
+        R => 'r',
+        S => 's',
+        T => 't',
+        U => 'u',
+        V => 'v',
+        W => 'w',
+        X => 'x',
+        Y => 'y',
+        Z => 'z',
+        Num0 => '0',
+        Num1 => '1',
+        Num2 => '2',
+        Num3 => '3',
+        Num4 => '4',
+        Num5 => '5',
+        Num6 => '6',
+        Num7 => '7',
+        Num8 => '8',
+        Num9 => '9',
+        Colon => ':',
+        Comma => ',',
+        Backslash => '\\',
+        Slash => '/',
+        Pipe => '|',
+        Questionmark => '?',
+        Exclamationmark => '!',
+        OpenBracket => '[',
+        CloseBracket => ']',
+        OpenCurlyBracket => '{',
+        CloseCurlyBracket => '}',
+        Backtick => '`',
+        Minus => '-',
+        Period => '.',
+        Plus => '+',
+        Equals => '=',
+        Semicolon => ';',
+        Quote => '\'',
+        _ => return None,
+    })
+}
+
+fn is_digit_key(key: egui::Key) -> bool {
+    key_char(key).is_some_and(|c| c.is_ascii_digit())
+}
+
+/// The key used for shortcut matching. Letters follow the keyboard layout (egui's logical
+/// key); for the digit row the physical key counts, so `Ctrl+Shift+1` works although the
+/// layout turns Shift+1 into `!` (German, US) or needs Shift for digits (French).
+fn shortcut_key(key: egui::Key, physical: Option<egui::Key>) -> egui::Key {
+    // Only symbol keys: named keys (arrows, Home, ...) keep their meaning even when they come
+    // from the keypad, whose physical keys egui reports as digits.
+    let is_symbol = key_char(key).is_some_and(|c| !c.is_ascii_alphabetic());
+    match physical {
+        Some(p) if is_symbol && is_digit_key(p) => p,
+        _ => key,
+    }
+}
+
+/// Pairs every event with "this is text that does not directly follow a key press".
+///
+/// Programs that type text (password managers, on-screen keyboards, `SendInput` with
+/// `KEYEVENTF_UNICODE`) send `VK_PACKET` events: winit reports plain text without a key press.
+/// A handled key (Enter, a shortcut) tells the text that normally follows it to stay out
+/// (`suppress_text`); Enter and many shortcuts produce no text, so the flag lingered and
+/// swallowed the first character of the next, unrelated text. The caller resets the flag for
+/// text marked `true`.
+///
+/// Modifier keys (egui reports them as keys too, with auto-repeat while held) produce no text: they
+/// leave the mark as it is, so text that follows a held Shift is still bare.
+pub fn mark_bare_text(events: Vec<egui::Event>) -> Vec<(egui::Event, bool)> {
+    use egui::Key as K;
+    let mut after_key_press = false;
+    events
+        .into_iter()
+        .map(|ev| match &ev {
+            egui::Event::Key {
+                key:
+                    K::ShiftLeft
+                    | K::ShiftRight
+                    | K::ControlLeft
+                    | K::ControlRight
+                    | K::AltLeft
+                    | K::AltRight
+                    | K::SuperLeft
+                    | K::SuperRight,
+                ..
+            } => (ev, false),
+            egui::Event::Key { pressed, .. } => {
+                after_key_press = *pressed;
+                (ev, false)
+            }
+            egui::Event::Text(_) => {
+                let bare = !after_key_press;
+                after_key_press = false;
+                (ev, bare)
+            }
+            _ => (ev, false),
+        })
+        .collect()
+}
+
+/// Whether egui text goes to the focused view block. A captured RDP block (`rdpkeys`) gets every
+/// typed key from the window messages; text that follows a key press came from a key that was
+/// passed on as a local shortcut and must not reach the session. Bare text (programs,
+/// `VK_PACKET`) still does.
+pub fn text_reaches_view(bare: bool, rdp_capturing: bool) -> bool {
+    bare || !rdp_capturing
+}
+
+/// Whether text gets the ESC prefix of an Alt chord: only text that belongs to a key press made
+/// with Alt. Bare text (`VK_PACKET`) is plain text, even when an earlier shortcut (Alt+K) set
+/// `last_key_alt`.
+pub fn text_alt(bare: bool, last_key_alt: bool) -> bool {
+    last_key_alt && !bare
+}
+
+/// Converts a key press into a shortcut combo (`None` for keys shortcuts cannot use).
+pub fn combo(
+    key: egui::Key,
+    physical: Option<egui::Key>,
+    m: egui::Modifiers,
+) -> Option<cfg::KeyCombo> {
+    use egui::Key as E;
+    let key = shortcut_key(key, physical);
+    let k = match key {
+        E::Enter => cfg::Key::Enter,
+        E::Escape => cfg::Key::Escape,
+        E::Tab => cfg::Key::Tab,
+        E::Space => cfg::Key::Space,
+        E::Backspace => cfg::Key::Backspace,
+        E::Delete => cfg::Key::Delete,
+        E::Insert => cfg::Key::Insert,
+        E::Home => cfg::Key::Home,
+        E::End => cfg::Key::End,
+        E::PageUp => cfg::Key::PageUp,
+        E::PageDown => cfg::Key::PageDown,
+        E::ArrowUp => cfg::Key::ArrowUp,
+        E::ArrowDown => cfg::Key::ArrowDown,
+        E::ArrowLeft => cfg::Key::ArrowLeft,
+        E::ArrowRight => cfg::Key::ArrowRight,
+        _ => match function_key(key) {
+            Some(n) => cfg::Key::F(n),
+            None => cfg::Key::Char(key_char(key)?),
+        },
+    };
+    Some(cfg::KeyCombo {
+        mods: cfg::Modifiers {
+            ctrl: m.ctrl,
+            alt: m.alt,
+            shift: m.shift,
+            meta: false,
+        },
+        key: k,
+    })
+}
+
+/// Alternative combo for shortcut lookup: a punctuation key that needs Shift on the active
+/// layout (e.g. `+` on a US keyboard is Shift+=) also matches the binding without Shift.
+pub fn combo_without_shift(c: cfg::KeyCombo) -> Option<cfg::KeyCombo> {
+    match c.key {
+        cfg::Key::Char(ch) if c.mods.shift && ch.is_ascii_punctuation() => Some(cfg::KeyCombo {
+            mods: cfg::Modifiers {
+                shift: false,
+                ..c.mods
+            },
+            key: c.key,
+        }),
+        _ => None,
+    }
+}
+
+/// Whether a key that a view block did not use may still run a shortcut: combos with Ctrl or
+/// Alt, and function keys (with or without modifiers). Other keys without Ctrl/Alt stay with the
+/// view, because they also arrive as typed text (F7 bound to `block:system` did nothing
+/// while a view block had the keyboard).
+pub fn view_passes_to_shortcuts(key: egui::Key, mods: egui::Modifiers) -> bool {
+    mods.ctrl || mods.alt || is_function_key(key)
+}
+
+/// F1 … F24.
+pub fn is_function_key(key: egui::Key) -> bool {
+    function_key(key).is_some()
+}
+
+fn function_key(key: egui::Key) -> Option<u8> {
+    use egui::Key::*;
+    Some(match key {
+        F1 => 1,
+        F2 => 2,
+        F3 => 3,
+        F4 => 4,
+        F5 => 5,
+        F6 => 6,
+        F7 => 7,
+        F8 => 8,
+        F9 => 9,
+        F10 => 10,
+        F11 => 11,
+        F12 => 12,
+        F13 => 13,
+        F14 => 14,
+        F15 => 15,
+        F16 => 16,
+        F17 => 17,
+        F18 => 18,
+        F19 => 19,
+        F20 => 20,
+        F21 => 21,
+        F22 => 22,
+        F23 => 23,
+        F24 => 24,
+        _ => return None,
+    })
+}
+
+/// Converts a key press into a terminal key (`None` for keys the terminal does not know).
+pub fn term_key(key: egui::Key, physical: Option<egui::Key>) -> Option<term::Key> {
+    use egui::Key as E;
+    Some(match key {
+        E::Enter => term::Key::Enter,
+        E::Escape => term::Key::Escape,
+        E::Tab => term::Key::Tab,
+        E::Backspace => term::Key::Backspace,
+        E::Delete => term::Key::Delete,
+        E::Insert => term::Key::Insert,
+        E::Home => term::Key::Home,
+        E::End => term::Key::End,
+        E::PageUp => term::Key::PageUp,
+        E::PageDown => term::Key::PageDown,
+        E::ArrowUp => term::Key::Up,
+        E::ArrowDown => term::Key::Down,
+        E::ArrowLeft => term::Key::Left,
+        E::ArrowRight => term::Key::Right,
+        E::Space => term::Key::Char(' '),
+        _ => match function_key(key) {
+            Some(n) => term::Key::F(n),
+            // Ctrl+digit: the physical digit (Ctrl+2 = NUL etc. regardless of the layout).
+            None => term::Key::Char(key_char(shortcut_key(key, physical))?),
+        },
+    })
+}
+
+/// Converts egui modifiers for the terminal.
+pub fn term_mods(m: egui::Modifiers) -> term::Modifiers {
+    term::Modifiers {
+        shift: m.shift,
+        alt: m.alt,
+        ctrl: m.ctrl,
+    }
+}
+
+/// AltGr lookup (Ctrl+Alt acts as AltGr on Windows); single implementation shared with the editor.
+pub use tangram_editor::altgr::ctrl_alt_char;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::Key as E;
+
+    fn m(ctrl: bool, alt: bool, shift: bool) -> egui::Modifiers {
+        egui::Modifiers {
+            alt,
+            ctrl,
+            shift,
+            mac_cmd: false,
+            command: ctrl,
+        }
+    }
+
+    fn parse(s: &str) -> cfg::KeyCombo {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn shortcut_combos() {
+        assert_eq!(
+            combo(E::D, Some(E::D), m(false, true, false)),
+            Some(parse("Alt+D"))
+        );
+        assert_eq!(
+            combo(E::D, Some(E::D), m(false, true, true)),
+            Some(parse("Alt+Shift+D"))
+        );
+        assert_eq!(
+            combo(E::ArrowLeft, Some(E::ArrowLeft), m(true, false, true)),
+            Some(parse("Ctrl+Shift+ArrowLeft"))
+        );
+        assert_eq!(
+            combo(E::F2, Some(E::F2), m(false, false, false)),
+            Some(parse("F2"))
+        );
+        assert_eq!(
+            combo(E::Plus, Some(E::CloseBracket), m(true, false, false)),
+            Some(parse("Ctrl+Plus"))
+        );
+        assert_eq!(
+            combo(E::Equals, Some(E::Equals), m(true, false, false)),
+            Some(parse("Ctrl+Equal"))
+        );
+        assert_eq!(
+            combo(E::Num0, Some(E::Num0), m(true, false, false)),
+            Some(parse("Ctrl+0"))
+        );
+        assert_eq!(
+            combo(E::OpenBracket, Some(E::OpenBracket), m(false, true, false)),
+            Some(parse("Alt+["))
+        );
+        assert_eq!(
+            combo(E::Space, None, m(true, false, false)),
+            Some(parse("Ctrl+Space"))
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_arrows_are_shortcuts_not_altgr_text() {
+        use egui::Key as E;
+        // Arrow keys produce no character with Ctrl+Alt (AltGr), so they reach the shortcuts;
+        // AltGr characters (at sign, pipe, backslash) still resolve to text first.
+        for k in [E::ArrowLeft, E::ArrowRight] {
+            assert_eq!(ctrl_alt_char(Some(k), false), None);
+            assert!(combo(k, Some(k), m(true, true, false)).is_some());
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            combo(E::ArrowLeft, Some(E::ArrowLeft), m(true, true, false)),
+            Some(parse("Ctrl+Alt+ArrowLeft"))
+        );
+    }
+
+    #[test]
+    fn view_blocks_pass_function_keys_and_ctrl_alt_combos_to_shortcuts() {
+        use egui::Key as E;
+        let none = egui::Modifiers::NONE;
+        let shift = egui::Modifiers::SHIFT;
+        assert!(view_passes_to_shortcuts(E::F7, none));
+        assert!(view_passes_to_shortcuts(E::F12, shift));
+        assert!(view_passes_to_shortcuts(E::F24, none));
+        assert!(view_passes_to_shortcuts(E::Y, m(false, true, true)));
+        assert!(view_passes_to_shortcuts(E::N, m(true, false, false)));
+        // Plain and shifted keys type text in a view: they never run a shortcut.
+        assert!(!view_passes_to_shortcuts(E::A, none));
+        assert!(!view_passes_to_shortcuts(E::A, shift));
+        assert!(!view_passes_to_shortcuts(E::Enter, none));
+        assert!(!view_passes_to_shortcuts(E::Escape, none));
+        assert!(!view_passes_to_shortcuts(E::Delete, none));
+    }
+
+    fn key_ev(key: egui::Key, pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn text_without_a_key_press_is_marked() {
+        let text = |s: &str| egui::Event::Text(s.into());
+        let flags = |evs: Vec<egui::Event>| -> Vec<bool> {
+            mark_bare_text(evs).into_iter().map(|(_, f)| f).collect()
+        };
+        // VK_PACKET: text only.
+        assert_eq!(flags(vec![text("d"), text("9")]), [true, true]);
+        // Enter (no text) in front of it: the text is still bare.
+        assert_eq!(
+            flags(vec![
+                key_ev(E::Enter, true),
+                key_ev(E::Enter, false),
+                text("x")
+            ]),
+            [false, false, true]
+        );
+        // Typing a key: the text belongs to the press, once.
+        assert_eq!(
+            flags(vec![key_ev(E::A, true), text("a"), text("b")]),
+            [false, false, true]
+        );
+        // Nothing else changes.
+        assert_eq!(flags(vec![key_ev(E::F5, true)]), [false]);
+        // A held modifier (auto-repeat) produces no text: program text after it is still bare,
+        // a typed key after it still owns its text.
+        assert_eq!(
+            flags(vec![key_ev(E::ShiftLeft, true), text("x")]),
+            [false, true]
+        );
+        assert_eq!(
+            flags(vec![
+                key_ev(E::AltLeft, true),
+                key_ev(E::M, true),
+                key_ev(E::AltRight, true),
+                text("m")
+            ]),
+            [false, false, false, false]
+        );
+    }
+
+    #[test]
+    fn text_of_a_local_key_never_reaches_a_captured_rdp_block() {
+        // Alt+M with Alt released first, M repeating: egui saw a plain M and its text.
+        assert!(!text_reaches_view(false, true));
+        // Text typed by programs (VK_PACKET) still goes to the session.
+        assert!(text_reaches_view(true, true));
+        // Other view blocks (and an RDP block before the capture) get all text as before.
+        assert!(text_reaches_view(false, false));
+        assert!(text_reaches_view(true, false));
+    }
+
+    #[test]
+    fn bare_text_never_inherits_alt() {
+        assert!(text_alt(false, true));
+        assert!(!text_alt(true, true));
+        assert!(!text_alt(false, false));
+        assert!(!text_alt(true, false));
+    }
+
+    #[test]
+    fn digit_row_uses_the_physical_key() {
+        // German/US: Ctrl+Shift+1 arrives as logical '!' with physical Num1.
+        assert_eq!(
+            combo(E::Exclamationmark, Some(E::Num1), m(true, false, true)),
+            Some(parse("Ctrl+Shift+1"))
+        );
+        // Keypad arrows (NumLock off) are reported with digit physical keys.
+        assert_eq!(
+            combo(E::ArrowUp, Some(E::Num8), m(false, false, false)),
+            Some(parse("ArrowUp"))
+        );
+        assert_eq!(
+            combo(E::ArrowLeft, Some(E::Num4), m(true, false, true)),
+            Some(parse("Ctrl+Shift+ArrowLeft"))
+        );
+        // Letters follow the layout: on a German keyboard the Z key is at the physical Y.
+        assert_eq!(
+            combo(E::Z, Some(E::Y), m(true, false, false)),
+            Some(parse("Ctrl+Z"))
+        );
+    }
+
+    #[test]
+    fn shift_fallback_for_punctuation() {
+        // US layout: Ctrl+Shift+= produces '+'.
+        let c = combo(E::Plus, Some(E::Equals), m(true, false, true)).unwrap();
+        assert_eq!(combo_without_shift(c), Some(parse("Ctrl+Plus")));
+        // Not for letters or named keys.
+        assert_eq!(combo_without_shift(parse("Ctrl+Shift+C")), None);
+        assert_eq!(combo_without_shift(parse("Shift+Home")), None);
+        assert_eq!(combo_without_shift(parse("Ctrl+Plus")), None);
+    }
+
+    #[test]
+    fn terminal_keys() {
+        assert_eq!(term_key(E::Enter, None), Some(term::Key::Enter));
+        assert_eq!(term_key(E::ArrowUp, None), Some(term::Key::Up));
+        assert_eq!(term_key(E::F12, None), Some(term::Key::F(12)));
+        assert_eq!(term_key(E::C, Some(E::C)), Some(term::Key::Char('c')));
+        assert_eq!(term_key(E::Space, None), Some(term::Key::Char(' ')));
+        assert_eq!(term_key(E::OpenBracket, None), Some(term::Key::Char('[')));
+        assert_eq!(
+            term_key(E::Exclamationmark, Some(E::Num2)),
+            Some(term::Key::Char('2'))
+        );
+        assert_eq!(term_key(E::Copy, None), None);
+        assert_eq!(
+            term_mods(m(true, false, true)),
+            term::Modifiers {
+                shift: true,
+                alt: false,
+                ctrl: true
+            }
+        );
+    }
+
+    #[test]
+    fn translated_keys_encode_like_xterm() {
+        // The translation feeds tangram-term's encoder: check a few end-to-end results.
+        let mode = term::KeyMode::default();
+        let enc = |k: E, mods: egui::Modifiers| {
+            term::encode_key(term_key(k, Some(k)).unwrap(), term_mods(mods), mode)
+        };
+        assert_eq!(enc(E::C, m(true, false, false)), Some(vec![0x03]));
+        assert_eq!(
+            enc(E::ArrowUp, m(false, false, false)),
+            Some(b"\x1b[A".to_vec())
+        );
+        assert_eq!(
+            enc(E::ArrowRight, m(true, false, false)),
+            Some(b"\x1b[1;5C".to_vec())
+        );
+        // Printable keys without Ctrl come as text.
+        assert_eq!(enc(E::A, m(false, false, false)), None);
+        assert_eq!(enc(E::A, m(false, false, true)), None);
+    }
+
+    #[test]
+    fn scan_codes_cover_letters_and_digits() {
+        use tangram_editor::altgr::scan_code;
+        assert_eq!(scan_code(E::Q), Some(0x10));
+        assert_eq!(scan_code(E::M), Some(0x32));
+        assert_eq!(scan_code(E::Num0), Some(0x0B));
+        assert_eq!(scan_code(E::IntlBackslash), Some(0x56));
+        assert_eq!(scan_code(E::Enter), None);
+    }
+}

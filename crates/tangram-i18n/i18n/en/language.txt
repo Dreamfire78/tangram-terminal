@@ -1,0 +1,9 @@
+# The language setting `window.language` (settings page "Window").
+
+label = Language
+description = Language of the user interface, error messages and command line output. Automatic follows the Windows display language (German → German, any other → English). Takes effect immediately in all windows.
+
+# Choices. Language names are always written in their own language.
+auto = Automatic (Windows)
+de = Deutsch
+en = English

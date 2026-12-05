@@ -1,0 +1,25 @@
+# Zeilen im Terminal einer SSH- oder dauerhaften Shell, die beendet ist oder wartet (app/src/remote.rs, durable.rs, run_as_term.rs).
+# Sie werden einmal ins Terminal geschrieben, in der Sprache dieses Augenblicks.
+
+connecting = Verbinde mit {name} …
+session-ended = [Sitzung beendet] – Enter: neue Sitzung
+shell-start-failed = [Shell konnte nicht gestartet werden: {detail}] – Enter: erneut versuchen
+shell-start-failed-plain = [Shell konnte nicht gestartet werden: {detail}]
+needs-input = Verbindung zu {name} – Enter: verbinden ({why})
+connect-canceled-reason = Verbindungsaufbau abgebrochen
+connect-canceled = [Verbindungsaufbau abgebrochen] – Enter: neu verbinden
+no-connection = [Keine Verbindung zu {name}: {why}] – Enter: neu verbinden
+
+# Dauerhafte Sitzungen.
+durable-output-gap = [Ein Teil der Ausgabe während der Trennung ist verloren]
+durable-not-possible = [Dauerhafte Sitzung nicht möglich: {why}] – Enter: erneut versuchen; Blockmenü ⋯ → „Dauerhafte Sitzung ausschalten“: normale Shell
+durable-not-started = [Dauerhafte Sitzung konnte nicht starten: {why}] – Enter: erneut versuchen
+durable-daemon-silent = [{why}] – Enter: erneut versuchen
+durable-lost = [Sitzung verloren (entfernter Rechner neu gestartet?)] – Enter: neue Shell
+durable-not-installed-line = [Normale Shell, nicht dauerhaft: Der Helfer ist auf dem entfernten Rechner nicht installiert. Installieren lässt er sich beim nächsten Verbinden.]
+
+# Warum die Shell nicht startete (tangram-ssh: OpenFailure).
+open-no-connection = keine Verbindung aufgebaut
+open-channel-refused = Der Server hat den Kanal abgelehnt ({reason})
+open-shell-refused = Der Server hat den Start der Shell abgelehnt
+open-command-refused = Der Server hat den Start des Befehls abgelehnt

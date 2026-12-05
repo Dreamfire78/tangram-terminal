@@ -1,0 +1,27 @@
+[package]
+name = "tangram-config"
+description = "Paths, settings, colour schemes and key bindings for Tangram Terminal (no UI dependencies)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+# Log view rules: the same regex engine as the editor search.
+regex = { workspace = true }
+# Visible texts (schema labels, messages, comments of the example files) come from the catalogs.
+tangram-i18n = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Registry access for the WSL distribution list (feature added on top of the workspace features).
+windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tangram-testutil = { workspace = true }

@@ -1,0 +1,597 @@
+//! Keeps window sizes within what the GPU can draw, whoever changes them.
+//!
+//! eframe/egui-wgpu configure a window's wgpu surface with the window's client size as it is.
+//! A surface larger than `max_texture_dimension_2d` (egui-wgpu asks for 8192 by default) is a
+//! wgpu validation error, and wgpu's default handler panics – the whole program ends with all
+//! its shells. Window sizes are not only ours to choose: other programs (window managers such
+//! as PowerToys FancyZones, test helpers, `MoveWindow` from anywhere), snapping, monitor and
+//! DPI changes move and resize our windows. So on Windows every window of the event loop
+//! thread is subclassed when it is created:
+//!
+//! - `WM_WINDOWPOSCHANGING`: width and height are clamped (every size change – `SetWindowPos`,
+//!   `MoveWindow`, maximize, snap, DPI change, dragging – passes here) to the GPU limit and to
+//!   the size of the virtual screen (all monitors) plus a margin. The second limit matters as
+//!   much: a 16384×16384 window is within the DX12 limit but needs 1 GiB of video memory per
+//!   swap chain buffer – buffer creation then failed and egui-wgpu panicked
+//!   (`renderer.rs`, "Failed to create staging buffer"). A window larger than all monitors
+//!   shows nothing more anyway;
+//! - `WM_GETMINMAXINFO`: the same limits for maximizing and interactive sizing;
+//! - the invisible root window (rootwin.rs) keeps its size, position and visibility,
+//!   is never minimized or maximized and keeps its tool-window style (winit rewrites the
+//!   extended style from its own flags now and then, which dropped it);
+//! - the session windows have no system title bar (frame.rs): `WM_NCHITTEST` answers
+//!   the edge codes in a border of [`crate::frame::RESIZE_BORDER`] points inside the window
+//!   (winit's undecorated windows have no non-client area), and on creation DWM is asked for
+//!   rounded corners (Windows 11; Windows 10 ignores it);
+//! - `WM_SETCURSOR` in the client area shows the RDP server's pointer while the mouse is over an
+//!   RDP image (`rdpcursor.rs`), and its private refresh message re-applies the cursor;
+//! - translucent windows (glass.rs; only with `window.transparent` at start,
+//!   Otherwise windows are opaque, always in the "opaque" state below, and no
+//!   backdrop is set): under the composition swap chain lies
+//!   the GDI redirection surface of the window (`WS_EX_NOREDIRECTIONBITMAP` would remove it,
+//!   but it can only be set at creation and egui-winit does not pass it on). It shows where
+//!   the swap chain has not drawn yet – for a moment at the new edge when the window grows.
+//!   Translucent: `WM_ERASEBKGND` clears it black, which the blur-behind that winit switches on
+//!   for transparent windows makes see-through. Opaque: blur-behind is switched off and the
+//!   surface is cleared in the window colour, so a growing window shows its colour at the
+//!   edge, not the desktop. The Acrylic backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`) is switched
+//!   for all windows as well; new windows get the current state with the next frame.
+//!
+//! The hook that does the subclassing (`WH_CBT`, `HCBT_CREATEWND`) is a thread hook of our own
+//! event loop thread; it does not touch windows of other programs.
+
+/// Smallest `max_texture_dimension_2d` a device may have here: egui-wgpu requires 8192 (main.rs
+/// raises it to what the adapter supports, which is known once the device exists).
+const MIN_MAX_SIDE: u32 = 8192;
+
+// Win32 values (cross-platform copies so that the rules below can be tested anywhere).
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOMOVE: u32 = 0x0002;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_HIDEWINDOW: u32 = 0x0080;
+
+/// Room beyond the virtual screen (pixels): maximized windows reach over the monitor edge by
+/// their frame, and a window may hang over the screen edges a little.
+const SCREEN_MARGIN: i32 = 512;
+
+/// The part of a `WINDOWPOS` that the guard looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PosChange {
+    flags: u32,
+    cx: i32,
+    cy: i32,
+}
+
+/// Largest allowed window width and height in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Limits {
+    w: i32,
+    h: i32,
+}
+
+/// The limits for a GPU limit (`max_texture_dimension_2d`) and a virtual screen of
+/// `screen_w`×`screen_h` pixels (0 = unknown: only the GPU limit applies).
+fn limits(max_texture_side: u32, screen_w: i32, screen_h: i32) -> Limits {
+    let tex = i32::try_from(max_texture_side).unwrap_or(i32::MAX);
+    let side = |screen: i32| {
+        if screen > 0 {
+            tex.min(screen.saturating_add(SCREEN_MARGIN))
+        } else {
+            tex
+        }
+    };
+    Limits {
+        w: side(screen_w),
+        h: side(screen_h),
+    }
+}
+
+/// The change a window may make. Any window: width and height within the limits (the client
+/// area is never larger than the window, so it fits the surface limit too). The root window:
+/// no move, no resize, no hiding, no activation – only z-order and frame changes pass.
+fn guard_pos(c: PosChange, root: bool, lim: Limits) -> PosChange {
+    let mut c = c;
+    if root {
+        c.flags = (c.flags | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) & !SWP_HIDEWINDOW;
+    }
+    if c.flags & SWP_NOSIZE == 0 {
+        c.cx = c.cx.clamp(0, lim.w);
+        c.cy = c.cy.clamp(0, lim.h);
+    }
+    c
+}
+
+/// A maximum size from `WM_GETMINMAXINFO`, limited to `max`.
+fn clamp_max(v: i32, max: i32) -> i32 {
+    v.clamp(0, max)
+}
+
+/// Show commands that would minimize or maximize a window (refused for the root window).
+fn changes_min_max(cmd: i32) -> bool {
+    // SW_SHOWMINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWMINNOACTIVE, SW_FORCEMINIMIZE
+    matches!(cmd, 2 | 3 | 6 | 7 | 11)
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+
+    use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmEnableBlurBehindWindow, DwmSetWindowAttribute,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateRectRgn, CreateSolidBrush, DeleteObject, FillRect, HDC, InvalidateRect,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, CallWindowProcW, EnumThreadWindows, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC,
+        GetClassNameW, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+        HCBT_CREATEWND, HCBT_MINMAX, HTCLIENT, IsIconic, IsZoomed, MINMAXINFO, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN, STYLESTRUCT, SetWindowLongPtrW, SetWindowsHookExW, WH_CBT, WINDOWPOS,
+        WM_CREATE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KILLFOCUS, WM_NCHITTEST, WM_SETCURSOR,
+        WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WNDPROC, WS_SIZEBOX,
+    };
+
+    use super::{Limits, MIN_MAX_SIDE, PosChange, changes_min_max, clamp_max, guard_pos, limits};
+    use crate::frame::{RESIZE_BORDER, RESIZE_CORNER, edge_at, hit_code};
+
+    type Proc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+    /// Window class of winit's windows (`WindowAttributesExtWindows::with_class_name` default).
+    const WINIT_CLASS: &str = "Window Class";
+
+    /// The CBT hook (kept for the life of the process).
+    static HOOK: AtomicIsize = AtomicIsize::new(0);
+    /// winit's window procedure, replaced by ours on every winit window.
+    static CLASS_PROC: AtomicIsize = AtomicIsize::new(0);
+    /// The root window (0 until eframe has set it up; it is not guarded before).
+    static ROOT: AtomicIsize = AtomicIsize::new(0);
+    /// GPU limit for window sides in pixels.
+    static MAX_SIDE: AtomicU32 = AtomicU32::new(MIN_MAX_SIDE);
+    /// The event loop thread (0 until `install`): its windows are ours.
+    static THREAD: AtomicU32 = AtomicU32::new(0);
+    /// Acrylic backdrop wanted for the session windows (glass.rs).
+    static BACKDROP: AtomicBool = AtomicBool::new(false);
+    /// The window background is opaque (glass.rs; winit creates windows see-through).
+    static OPAQUE: AtomicBool = AtomicBool::new(false);
+    /// Colour (`COLORREF`) for the redirection surface of opaque windows.
+    static SURFACE_COLOR: AtomicU32 = AtomicU32::new(0);
+    /// A window was created since the last [`set_glass`].
+    static NEW_WINDOW: AtomicBool = AtomicBool::new(true);
+
+    pub fn install() {
+        // SAFETY: no preconditions.
+        THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+        // SAFETY: a thread hook (thread id of the calling thread, no module handle) whose
+        // procedure lives in this executable for the life of the process.
+        let hook = unsafe {
+            SetWindowsHookExW(
+                WH_CBT,
+                Some(cbt_proc),
+                std::ptr::null_mut(),
+                GetCurrentThreadId(),
+            )
+        };
+        HOOK.store(hook as isize, Ordering::Relaxed);
+    }
+
+    pub fn attach(cc: &eframe::CreationContext<'_>) {
+        if let Some(rs) = cc.wgpu_render_state.as_ref() {
+            let max = rs.device.limits().max_texture_dimension_2d;
+            MAX_SIDE.store(max.max(1), Ordering::Relaxed);
+        }
+        if let Ok(handle) = cc.window_handle()
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            ROOT.store(h.hwnd.get(), Ordering::Relaxed);
+        }
+    }
+
+    /// The limits now (monitors come and go, so the virtual screen is read every time; the
+    /// process is per-monitor DPI aware, the values are physical pixels).
+    fn current_limits() -> Limits {
+        // SAFETY: GetSystemMetrics has no preconditions.
+        let (w, h) = unsafe {
+            (
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            )
+        };
+        limits(MAX_SIDE.load(Ordering::Relaxed), w, h)
+    }
+
+    fn is_winit_window(hwnd: HWND) -> bool {
+        let mut buf = [0u16; 64];
+        // SAFETY: `buf` is valid for `buf.len()` UTF-16 units; `hwnd` is a window being created
+        // on this thread.
+        let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        let n = usize::try_from(n).unwrap_or(0).min(buf.len());
+        String::from_utf16_lossy(&buf[..n]) == WINIT_CLASS
+    }
+
+    fn class_proc() -> WNDPROC {
+        let p = CLASS_PROC.load(Ordering::Relaxed);
+        if p == 0 {
+            return None;
+        }
+        // SAFETY: `p` was read from GWLP_WNDPROC of a winit window, i.e. it is a valid window
+        // procedure of this process (winit's), stored unchanged.
+        Some(unsafe { std::mem::transmute::<isize, Proc>(p) })
+    }
+
+    /// The edge hit code for the screen point in `lparam` of `WM_NCHITTEST`, if the window is
+    /// resizable and neither maximized, minimized nor full screen (winit drops `WS_SIZEBOX` for
+    /// full screen).
+    fn edge_hit(hwnd: HWND, lparam: LPARAM) -> Option<isize> {
+        // SAFETY: plain queries on a live window of this thread; `r` is a valid RECT.
+        let mut r = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let (style, zoomed, iconic, dpi, ok) = unsafe {
+            (
+                GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
+                IsZoomed(hwnd) != 0,
+                IsIconic(hwnd) != 0,
+                GetDpiForWindow(hwnd),
+                GetWindowRect(hwnd, &mut r) != 0,
+            )
+        };
+        if !ok || style & WS_SIZEBOX == 0 || zoomed || iconic {
+            return None;
+        }
+        // Screen coordinates, signed 16-bit each (GET_X_LPARAM / GET_Y_LPARAM).
+        let x = (lparam & 0xffff) as u16 as i16 as i32;
+        let y = ((lparam >> 16) & 0xffff) as u16 as i16 as i32;
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        edge_at(
+            (x - r.left) as f32,
+            (y - r.top) as f32,
+            (r.right - r.left) as f32,
+            (r.bottom - r.top) as f32,
+            (RESIZE_BORDER * scale).round(),
+            (RESIZE_CORNER * scale).round(),
+        )
+        .map(hit_code)
+    }
+
+    /// Rounded corners for a new window (Windows 11; earlier versions refuse the attribute,
+    /// the corners stay square).
+    fn round_corners(hwnd: HWND) {
+        let pref = DWMWCP_ROUND;
+        // SAFETY: `pref` lives for the call and has the size given; `hwnd` is a live window.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                (&pref as *const i32).cast(),
+                std::mem::size_of_val(&pref) as u32,
+            );
+        }
+    }
+
+    /// Acrylic behind the window, or no system backdrop (Windows 11 22H2+; earlier versions
+    /// refuse the attribute, which glass.rs does not ask for there).
+    fn apply_backdrop(hwnd: HWND, on: bool) {
+        let kind = if on {
+            DWMSBT_TRANSIENTWINDOW
+        } else {
+            DWMSBT_NONE
+        };
+        // SAFETY: `kind` lives for the call and has the size given; `hwnd` is a live window.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                (&kind as *const i32).cast(),
+                std::mem::size_of_val(&kind) as u32,
+            );
+        }
+    }
+
+    /// See-through redirection surface (winit's blur-behind with an empty region) or an
+    /// opaque one.
+    fn apply_surface(hwnd: HWND, opaque: bool) {
+        // SAFETY: plain DWM/GDI calls on a live window; the region lives until it is deleted
+        // after the call (DWM copies it).
+        unsafe {
+            let region = if opaque {
+                std::ptr::null_mut()
+            } else {
+                CreateRectRgn(0, 0, -1, -1)
+            };
+            let bb = DWM_BLURBEHIND {
+                dwFlags: if opaque {
+                    DWM_BB_ENABLE
+                } else {
+                    DWM_BB_ENABLE | DWM_BB_BLURREGION
+                },
+                fEnable: i32::from(!opaque),
+                hRgnBlur: region,
+                fTransitionOnMaximized: 0,
+            };
+            DwmEnableBlurBehindWindow(hwnd, &bb);
+            if !region.is_null() {
+                DeleteObject(region);
+            }
+            // Cleared again (black or the window colour) with the next paint.
+            InvalidateRect(hwnd, std::ptr::null(), 1);
+        }
+    }
+
+    /// Takes over the state of glass.rs for all session windows: what changed, and everything
+    /// for windows created since the last call (winit sets blur-behind after `WM_CREATE`).
+    pub fn set_glass(opaque: bool, surface_rgb: [u8; 3], acrylic: bool) {
+        let thread = THREAD.load(Ordering::Relaxed);
+        if thread == 0 {
+            return;
+        }
+        let [r, g, b] = surface_rgb;
+        SURFACE_COLOR.store(
+            u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16),
+            Ordering::Relaxed,
+        );
+        let fresh = NEW_WINDOW.swap(false, Ordering::Relaxed);
+        let opaque_changed = OPAQUE.swap(opaque, Ordering::Relaxed) != opaque;
+        let acrylic_changed = BACKDROP.swap(acrylic, Ordering::Relaxed) != acrylic;
+        if !(fresh || opaque_changed || acrylic_changed) {
+            return;
+        }
+        unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> i32 {
+            if hwnd as isize != ROOT.load(Ordering::Relaxed) && is_winit_window(hwnd) {
+                apply_surface(hwnd, OPAQUE.load(Ordering::Relaxed));
+                apply_backdrop(hwnd, BACKDROP.load(Ordering::Relaxed));
+            }
+            1
+        }
+        // SAFETY: enumerates the top-level windows of our own event loop thread; the callback
+        // only reads their class and sets DWM attributes.
+        unsafe {
+            EnumThreadWindows(thread, Some(each), 0);
+        }
+    }
+
+    /// Clears the GDI redirection surface (see the module documentation).
+    fn erase(hwnd: HWND, hdc: HDC) {
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let color = if OPAQUE.load(Ordering::Relaxed) {
+            SURFACE_COLOR.load(Ordering::Relaxed)
+        } else {
+            0 // black: see-through with blur-behind
+        };
+        // SAFETY: `hdc` is the device context of `WM_ERASEBKGND` for `hwnd`; `rc` is valid;
+        // the brush is deleted after use.
+        unsafe {
+            if GetClientRect(hwnd, &mut rc) != 0 {
+                let brush = CreateSolidBrush(color);
+                if !brush.is_null() {
+                    FillRect(hdc, &rc, brush);
+                    DeleteObject(brush);
+                }
+            }
+        }
+    }
+
+    unsafe extern "system" fn cbt_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let hwnd = wparam as HWND;
+        if code >= 0 {
+            let code = code as u32;
+            if code == HCBT_CREATEWND && is_winit_window(hwnd) {
+                // SAFETY: `hwnd` is a winit window that is being created on this thread; its
+                // procedure is winit's class procedure, which `wnd_proc` forwards to.
+                let ours = wnd_proc as Proc as usize as isize;
+                let old = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ours) };
+                if old != 0 && old != ours {
+                    CLASS_PROC.store(old, Ordering::Relaxed);
+                }
+            } else if code == HCBT_MINMAX
+                && hwnd as isize == ROOT.load(Ordering::Relaxed)
+                && changes_min_max((lparam & 0xffff) as i32)
+            {
+                // Non-zero refuses the operation.
+                return 1;
+            }
+        }
+        // SAFETY: passing the hook call on unchanged.
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+    }
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let root = hwnd as isize == ROOT.load(Ordering::Relaxed);
+        let next = class_proc();
+        // SAFETY (all blocks below): `lparam` points to the structure Windows documents for the
+        // message, valid for the duration of the call; `next` is winit's window procedure.
+        match msg {
+            WM_WINDOWPOSCHANGING if lparam != 0 => {
+                let lim = current_limits();
+                let wp = lparam as *mut WINDOWPOS;
+                let guard = |wp: *mut WINDOWPOS| unsafe {
+                    let c = guard_pos(
+                        PosChange {
+                            flags: (*wp).flags,
+                            cx: (*wp).cx,
+                            cy: (*wp).cy,
+                        },
+                        root,
+                        lim,
+                    );
+                    (*wp).flags = c.flags;
+                    (*wp).cx = c.cx;
+                    (*wp).cy = c.cy;
+                };
+                guard(wp);
+                let r = unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) };
+                // winit may adjust the position for full screen: check once more.
+                guard(wp);
+                r
+            }
+            WM_GETMINMAXINFO if lparam != 0 => {
+                let lim = current_limits();
+                let r = unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) };
+                let mmi = lparam as *mut MINMAXINFO;
+                unsafe {
+                    (*mmi).ptMaxSize.x = clamp_max((*mmi).ptMaxSize.x, lim.w);
+                    (*mmi).ptMaxSize.y = clamp_max((*mmi).ptMaxSize.y, lim.h);
+                    (*mmi).ptMaxTrackSize.x = clamp_max((*mmi).ptMaxTrackSize.x, lim.w);
+                    (*mmi).ptMaxTrackSize.y = clamp_max((*mmi).ptMaxTrackSize.y, lim.h);
+                }
+                r
+            }
+            WM_NCHITTEST if !root => {
+                let r = unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) };
+                if r == HTCLIENT as LRESULT {
+                    edge_hit(hwnd, lparam).unwrap_or(r)
+                } else {
+                    r
+                }
+            }
+            WM_CREATE => {
+                let r = unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) };
+                round_corners(hwnd);
+                NEW_WINDOW.store(true, Ordering::Relaxed);
+                r
+            }
+            WM_ERASEBKGND if wparam != 0 => {
+                erase(hwnd, wparam as HDC);
+                1
+            }
+            WM_KILLFOCUS => {
+                // A focused RDP block releases its keys in the session at once (rdpkeys.rs).
+                crate::rdpkeys::focus_lost(hwnd as isize);
+                unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) }
+            }
+            // The RDP server's pointer over an RDP image (rdpcursor.rs).
+            WM_SETCURSOR => crate::rdpcursor::on_set_cursor(hwnd, lparam)
+                .unwrap_or_else(|| unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) }),
+            WM_STYLECHANGING if root && wparam as i32 == GWL_EXSTYLE && lparam != 0 => {
+                let ss = lparam as *mut STYLESTRUCT;
+                unsafe {
+                    (*ss).styleNew = crate::rootwin::root_ex_style((*ss).styleNew);
+                    CallWindowProcW(next, hwnd, msg, wparam, lparam)
+                }
+            }
+            _ => crate::rdpcursor::on_message(hwnd, msg, wparam, lparam)
+                .unwrap_or_else(|| unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) }),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    // Linux (M9): X11/Wayland windows need the same limit (e.g. via the viewport's maximum
+    // inner size); the GPU error handler (errlog.rs) already keeps a too-large surface from
+    // ending the program.
+    pub fn install() {}
+    pub fn attach(_cc: &eframe::CreationContext<'_>) {}
+    pub fn set_glass(_opaque: bool, _surface_rgb: [u8; 3], _acrylic: bool) {}
+}
+
+/// Before eframe creates its windows: guard every window of this thread from creation on.
+pub fn install() {
+    imp::install();
+}
+
+/// The translucency state of glass.rs for all session windows (every frame; only changes and
+/// new windows cost anything): opaque background (and the colour of the window base), Acrylic
+/// backdrop (only `true` where Windows supports it).
+pub fn set_glass(opaque: bool, surface_rgb: [u8; 3], acrylic: bool) {
+    imp::set_glass(opaque, surface_rgb, acrylic);
+}
+
+/// Once eframe has created the root window and the GPU device: the real GPU limit, and the
+/// root window becomes fixed.
+pub fn attach(cc: &eframe::CreationContext<'_>) {
+    imp::attach(cc);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(flags: u32, cx: i32, cy: i32) -> PosChange {
+        PosChange { flags, cx, cy }
+    }
+
+    const TEX: Limits = Limits { w: 8192, h: 8192 };
+
+    #[test]
+    fn limits_follow_the_gpu_and_the_screens() {
+        // One 4K monitor, DX12 limit: the screen (plus margin) decides.
+        assert_eq!(limits(16_384, 3840, 2160), Limits { w: 4352, h: 2672 });
+        // Three 4K monitors side by side: still within the GPU limit.
+        assert_eq!(limits(16_384, 11_520, 2160).w, 12_032);
+        // The GPU limit when it is smaller, or when the screen is unknown.
+        assert_eq!(limits(8192, 11_520, 2160), Limits { w: 8192, h: 2672 });
+        assert_eq!(limits(8192, 0, 0), TEX);
+        // No overflow at the extremes.
+        assert_eq!(limits(u32::MAX, i32::MAX, 1).w, i32::MAX);
+    }
+
+    #[test]
+    fn window_sides_are_clamped() {
+        // The size of the crash and other out-of-range values.
+        assert_eq!(
+            guard_pos(change(0, 1278, 32711), false, TEX),
+            change(0, 1278, 8192)
+        );
+        let screen = limits(16_384, 3840, 2160);
+        assert_eq!(
+            guard_pos(change(0, 20_000, 20_000), false, screen),
+            change(0, 4352, 2672)
+        );
+        assert_eq!(guard_pos(change(0, -57, -1), false, TEX), change(0, 0, 0));
+        assert_eq!(guard_pos(change(0, 0, 0), false, TEX), change(0, 0, 0));
+        assert_eq!(guard_pos(change(0, 1, 1), false, TEX), change(0, 1, 1));
+        assert_eq!(
+            guard_pos(change(0, 8192, 8192), false, TEX),
+            change(0, 8192, 8192)
+        );
+        // With SWP_NOSIZE, cx/cy are meaningless and stay as they are.
+        assert_eq!(
+            guard_pos(change(SWP_NOSIZE, 99_999, 0), false, TEX),
+            change(SWP_NOSIZE, 99_999, 0)
+        );
+    }
+
+    #[test]
+    fn the_root_window_stays_where_and_as_it_is() {
+        let c = guard_pos(change(SWP_HIDEWINDOW, 1278, 32711), true, TEX);
+        let fixed = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        assert_eq!(c.flags & fixed, fixed);
+        assert_eq!(c.flags & SWP_HIDEWINDOW, 0);
+        // Other flags (z-order, frame changes) pass.
+        let c = guard_pos(change(0x0020, 0, 0), true, TEX);
+        assert_eq!(c.flags & 0x0020, 0x0020);
+    }
+
+    #[test]
+    fn max_sizes_and_show_commands() {
+        assert_eq!(clamp_max(40_000, 4352), 4352);
+        assert_eq!(clamp_max(3840, 4352), 3840);
+        assert_eq!(clamp_max(-1, 4352), 0);
+        for cmd in [2, 3, 6, 7, 11] {
+            assert!(changes_min_max(cmd), "{cmd}");
+        }
+        // SW_HIDE, SW_SHOWNORMAL, SW_SHOWNOACTIVATE, SW_SHOW, SW_SHOWNA, SW_RESTORE
+        for cmd in [0, 1, 4, 5, 8, 9] {
+            assert!(!changes_min_max(cmd), "{cmd}");
+        }
+    }
+}

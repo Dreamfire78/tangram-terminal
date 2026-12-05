@@ -1,0 +1,93 @@
+# What the program tells about the helper of a remote host and about starting it as another user
+# (app/src/remote_text.rs, built from the structured kinds of tangram-remote).
+
+# State of the helper.
+state-off = The helper is switched off for this remote host (connection settings).
+state-not-connected = Not connected.
+state-checking = Checking the helper on the remote host …
+state-missing = The helper is not installed on the remote host.
+state-missing-update = Another version of the helper is installed on the remote host.
+state-installing = Copying the helper to the remote host …
+state-idle = Helper ready (starts when needed).
+state-starting = Helper starting …
+state-ready = Helper running.
+
+# Why a remote host gets no helper.
+os-unknown = unknown
+unsupported-not-linux = The helper exists for Linux only (remote host: {os}).
+unsupported-unknown-arch = There is no helper for the architecture “{arch}”.
+unsupported-not-built = This Tangram Terminal version contains no helper for {arch}.
+
+# Why the helper failed.
+failure-no-answer = The remote host {host} does not answer the check of the helper.
+failure-probe = The helper on {host} could not be checked ({why}).
+probe-output = Output: {output}
+failure-crash-loop = The helper on {host} ended several times in a row.
+failure-no-thread = No worker thread for the helper ({detail}).
+failure-not-started = The helper could not be started.
+
+# How a script ended (details of an installation or removal that failed).
+script-no-confirmation = no confirmation: {output}
+script-code = code {code}
+script-code-stderr = code {code}: {stderr}
+script-silent = ended without a reply
+
+# Installation of the helper.
+install-symlink = {dir} on {host} is a symbolic link. For safety, Tangram Terminal installs nothing there; please remove the link.
+install-mkdir = The folder {dir} cannot be created on {host} (no permission or no space).
+install-not-own = The folder {dir} on {host} belongs to another user, or its permissions cannot be set to 0700.
+install-no-space = There is not enough space on {host} for the helper.
+install-write-no-space = There is not enough space on {host} (or the quota is used up).
+install-write = The helper could not be written on {host} (usually no space or quota used up).
+install-create = No file can be created in {dir} on {host} (no permission or read-only).
+install-size = The transfer to {host} was incomplete. The helper was not installed.
+install-checksum = The checksum of the transferred helper does not match on {host}. It was deleted and not run.
+install-chmod = The permissions of the helper cannot be set on {host}.
+install-noexec = Programs may not run in {dir} on {host} (probably the home folder is mounted with “noexec”). The helper was not installed.
+install-version = The transferred helper reports an unexpected version on {host}. It was not installed.
+install-rename = The helper could not be replaced in {dir} on {host}.
+install-code = The installation on {host} failed (code {code}).
+install-other = The installation on {host} failed ({why}).
+install-timeout = The installation on {host} took too long and was canceled.
+install-deferred = A new version of the helper for {host} is waiting: running durable sessions keep using the current version until they end. It is updated at a later connect, when none is running.
+
+# Short messages.
+notice-installed = Helper installed on {host} (in {dir}).
+notice-updated = Helper on {host} updated.
+notice-updated-auto = Helper on {host} updated automatically (in {dir}).
+notice-password-not-stored = The password could not be remembered: {detail}
+
+# Removing the helper.
+remove-timeout = Removing the helper on {host} took too long and was canceled.
+remove-bad-dir = The folder {dir} on {host} is not a valid path ($HOME not set?). Nothing was deleted.
+remove-symlink = {dir} on {host} is a symbolic link. For safety, Tangram Terminal deletes nothing there; please remove the link yourself.
+remove-not-own = {dir} on {host} is not a folder or belongs to another user. Nothing was deleted.
+remove-left = {dir} on {host} could not be deleted completely (no permission or file in use).
+remove-other = Removing the helper on {host} failed ({why}).
+
+# Forgetting a remembered password.
+forget-no-run-as = No user switch.
+
+# Helper for durable sessions.
+session-link-no-sessions = The helper on the remote host offers no durable sessions.
+session-link-not-started = The helper for sessions could not be started.
+
+# A block as another user: states (user = target, login = login user).
+run-as-idle = Switches to {user} when needed.
+run-as-authenticating = Signing in on {host} as {user} …
+run-as-ready = Running as {user}.
+run-as-needs-sudo = Password needed: sudo needs the password of {login} to work as {user} on {host}.
+run-as-needs-su = Password needed: su needs the password of {user} on {host}.
+run-as-wrong-password = The password was refused.
+run-as-stored-rejected = The remembered password was refused; it will not be sent again.
+run-as-refused-asked = sudo does not allow {login} to work as {user} on {host} (no sudo rights, or only for certain commands). Try su with the password of {user}?
+run-as-refused-silent = sudo refuses on {host} without asking for a password. Try su with the password of {user}?
+run-as-no-tool = sudo or su is not installed on {host}.
+run-as-no-such-user = The user {user} does not exist on {host}.
+run-as-no-exec-dir = There is no folder on {host} where {user} may start the helper.
+run-as-su-without-prompt = su cannot be used on {host} without a terminal.
+run-as-timeout = Unexpected question while switching user – not supported.
+run-as-invalid-request = “{user}” is not a valid user name.
+run-as-channel-lost = The connection ended while switching user.
+run-as-unexpected = Unexpected course of events while switching user.
+run-as-failed = The switch to {user} failed.

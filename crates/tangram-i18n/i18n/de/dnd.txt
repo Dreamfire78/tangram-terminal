@@ -1,0 +1,4 @@
+# Ziehen von Tabs, Blöcken und Dateien (app/src/dnd.rs): Beschriftung neben dem Zeiger.
+copy-one = „{name}“ kopieren
+copy-many[one] = {n} Element kopieren
+copy-many[other] = {n} Elemente kopieren

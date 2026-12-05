@@ -1,0 +1,22 @@
+[package]
+name = "tangram-sys"
+description = "System metrics, process list and process termination behind a trait for Tangram Terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Cross-platform metrics/process list (MIT). Only the pieces we use; no rayon, no disks/components (disk usage
+# is read on probe threads with a time limit, see src/disk).
+sysinfo = { version = "0.37", default-features = false, features = ["system", "user", "network"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_WindowsProgramming", "Win32_NetworkManagement_WNet"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

@@ -1,0 +1,8 @@
+# Search bar in a terminal block (app/src/search.rs).
+bad-regex = Invalid expression
+close = Close (Esc)
+next = Next match (Enter, F3)
+previous = Previous match (Shift+Enter, Shift+F3)
+regex = Regular expression (Alt+R)
+case = Match case (Alt+C)
+hint = Find

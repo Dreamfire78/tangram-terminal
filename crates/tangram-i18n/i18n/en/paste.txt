@@ -1,0 +1,16 @@
+# Paste protection: the dialog before text with line breaks or control characters goes
+# into terminals. Block titles are data.
+title = Confirm paste
+target-one = Paste into “{name}”
+target-many[one] = Paste into {n} terminal: {list}
+target-many[other] = Paste into {n} terminals: {list}
+lines[one] = {n} line
+lines[other] = {n} lines
+chars[one] = {n} character
+chars[other] = {n} characters
+summary = {lines}, {chars}
+reason = The text contains line breaks or control characters. A line break can run a command at once.
+controls = Highlighted control characters are not pasted.
+truncated = Only the beginning is shown ({shown} of {total} characters); the whole text is pasted.
+paste = Paste
+paste-one-line = Paste as one line

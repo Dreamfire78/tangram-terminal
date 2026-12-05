@@ -1,0 +1,41 @@
+# What the helper protocol reports as codes (app/src/remote_text.rs): failed handshakes, how a channel
+# ended, failed requests. Free text of the remote host or the helper (stderr, details) is only ever a parameter.
+
+# Why the handshake with a started helper failed (tangram_proto::HandshakeFault).
+hs-transport = The connection to the helper failed ({detail})
+hs-rejected = The helper {version} does not fit this program (protocol {min}–{max}, needed {need_min}–{need_max})
+hs-protocol = Protocol error of the helper ({detail})
+hs-timeout = The helper does not answer (no answer within {seconds} s)
+hs-not-installed = The helper is not installed on the remote host
+hs-not-installed-detail = The helper is not installed on the remote host ({detail})
+hs-unexpected = Unexpected answer instead of the helper: “{output}”
+hs-exited = The helper ended without answering
+hs-exited-code = The helper ended without answering (code {code})
+hs-exited-stderr = The helper ended without answering: {stderr}
+hs-exited-code-stderr = The helper ended without answering (code {code}): {stderr}
+# The same as a sentence about a host (state of a helper).
+handshake-on-host = {host}: {fault}.
+
+# How a command on the remote host ended without an exit code (tangram_remote::exec::ChannelEnd).
+end-signal = ended by signal {name}
+end-closed = ended without an exit status
+end-disconnected = connection ended: {reason}
+
+# A request to the helper failed (tangram_proto::RemoteError).
+err-unsupported = The helper does not offer this ({detail})
+err-cancelled = Canceled
+err-bad-request = The helper refused the request ({detail})
+err-too-large = Too large for the helper ({detail})
+err-busy = The helper is busy (too many requests at once)
+err-internal = Error in the helper ({detail})
+err-disconnected = The connection to the helper was interrupted
+err-sys = The helper could not read the system data ({detail})
+
+# A request about durable sessions failed (tangram_proto::session::SessionErrorKind).
+session-not-found = The session no longer exists on the remote host
+session-exists = The session already exists on the remote host
+session-no-prompt = The session did not wait for a password; nothing was sent
+session-other = The session service on the remote host reports an error ({detail})
+
+# Run as: the helper as the other user ended several times in a row.
+run-as-crash-loop = The helper as {user} on {host} ended several times in a row.

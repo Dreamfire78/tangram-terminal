@@ -1,0 +1,9 @@
+# The line a terminal shows when its program has ended or the connection was lost (crates/tangram-term).
+# Written into the terminal once, in the language of that moment.
+
+disconnected = [Verbindung getrennt] – Enter: neu verbinden
+disconnected-reason = [Verbindung getrennt: {reason}] – Enter: neu verbinden
+signal = [Prozess beendet, Signal {signal}]
+code = [Prozess beendet, Code {code}]
+code-hex = [Prozess beendet, Code 0x{code}]
+ended = [Prozess beendet]

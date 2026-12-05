@@ -1,0 +1,10 @@
+# Fonts, transparency and graphics adapter (app/src/fonts.rs, glass.rs, gpu.rs).
+
+font-substituted = Font “{family}” not found, “{used}” is used instead.
+font-missing = Font “{family}” not found, and no substitute either ({fallbacks}).
+connection-font-missing = Font “{family}” (connections.toml) not found, the terminal font is used.
+sentences = {first} {second}
+
+# Transparency of the window (glass.rs).
+glass-windows-only = Only available on Windows.
+glass-needs-22h2 = Only available from Windows 11 version 22H2 on.

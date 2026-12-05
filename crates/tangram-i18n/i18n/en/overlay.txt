@@ -1,0 +1,7 @@
+# Things drawn over the blocks (app/src/overlay.rs).
+
+# A key chord waits for its second key.
+chord-pending = {first} … (Esc cancels)
+close-notice = Close message
+# Hint in an empty tab.
+empty-tab = {key}: new terminal

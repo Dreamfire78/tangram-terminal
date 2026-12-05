@@ -1,0 +1,43 @@
+# Blöcke: Kopfzeile (Knöpfe, Chips) und Startfehler (app/src/tiles.rs, block.rs).
+
+# Tooltips der Knöpfe in der Kopfzeile; `with-shortcut` hängt das Tastenkürzel an.
+with-shortcut = {text} ({keys})
+close = Block schließen
+magnify = Maximieren
+unmagnify = Verkleinern
+undock = Abdocken (eigenes Fenster)
+dock = Andocken (zurück in den Tab)
+split-down = Unten teilen
+split-right = Rechts teilen
+connection-menu = Verbindung: Sitzung beenden oder Verbindung trennen
+reconnect = Neu verbinden (Enter)
+restart = Neu starten (Enter)
+switch-user = Benutzer wechseln …
+menu = Menü
+back = Zurück (Alt+←)
+# Fensterknöpfe eines abgedockten Blocks.
+restore-window = Wiederherstellen
+maximize-window = Maximieren
+minimize-window = Minimieren
+
+# Titel mit dem Zoom des Blocks.
+title-zoom = {title}  · {percent} %
+
+# Chips: Art und Zustand.
+local = Lokal
+durable = dauerhaft
+asks = fragt
+waits-for-enter = wartet auf Enter
+start-failed-chip = Start fehlgeschlagen
+disconnected = getrennt
+waits-for-input = wartet auf Eingabe
+connecting = verbindet …
+connected = verbunden
+ended = beendet
+
+# Fehler, wenn ein Block nicht starten kann.
+error = Fehler: {e}
+error-retry = Fehler: {e}. Enter versucht es erneut.
+resolve-failed = Fehler: Verbindung „{name}“ kann nicht aufgelöst werden: {e}
+resolve-failed-retry = Fehler: Verbindung „{name}“ kann nicht aufgelöst werden: {e}. Enter versucht es erneut.
+start-failed = Fehler: „{program}“ konnte nicht gestartet werden ({e}). Enter oder „Neu starten“ versucht es erneut; das Programm lässt sich in settings.toml unter [shell] ändern.

@@ -1,0 +1,95 @@
+# Settings tab (app/src/settings/*): page frame, shared rows, search.
+
+# Shared rows (widgets.rs).
+changed = changed
+differs-from-default = Differs from the default value
+reset = Reset
+reset-to-default = Reset to the default value
+problem-line = ⚠ {text}
+on = On
+off = Off
+color-empty = empty (from the app theme)
+color-hint-from-theme = from theme
+default-and-key = Default: {default}  ·  {key}
+not-a-number = “{text}” is not a number; allowed: {allowed}. Not saved.
+not-an-integer = “{text}” is not a whole number; allowed: {allowed}. Not saved.
+not-a-color = “{text}” is not a color; expected #rrggbb. Not saved.
+
+# Labels of choice values.
+choice-cursor-block = Block
+choice-cursor-underline = Underline
+choice-cursor-beam = Bar
+choice-side-right = Right
+choice-side-left = Left
+choice-second-focus = Bring the running window to the front
+choice-second-new-window = New window of the running instance
+choice-second-read-only = Second instance (read-only)
+choice-close-never = Never
+choice-close-running = When a program is running
+choice-close-always = Always
+
+# Page frame (mod.rs).
+tab-name = Settings
+title = Settings
+search-hint = Search all sections ({key})
+clear-search = Clear search
+open-folder = Open folder
+open-folder-tip = Open the configuration folder in Explorer
+open-file = Open file
+open-file-tip = Open settings.toml in the default editor (for advanced users)
+saved-in = Saved in {path}
+search-results = Search results
+nothing-found = Nothing found for “{query}”.
+go-to = Go to “{section}”
+not-saved = Not saved: {reason}
+not-saved-file = Not saved – {reason}
+
+# Section titles.
+section-terminal = Terminal
+section-shells = Shells
+section-connections = Connections
+section-window = Window
+section-app-themes = App theme
+section-themes = Color schemes
+section-keybindings = Keyboard shortcuts
+section-sidebar = Sidebar
+section-system = System
+section-secrets = Secrets
+section-log-view = Log view
+
+# Section Terminal (terminal.rs).
+font-bundled = {font} (bundled)
+fonts-searching = Searching for fonts …
+fonts-none = No monospace fonts found
+fonts-installed = Installed monospace fonts
+font-family-hint = Font family
+font-family-missing = Please enter a font family. Not saved.
+font-unknown = “{font}” is not among the installed monospace fonts. If it is not installed at all, the terminal uses a fallback font (Hack Nerd Font Mono, Consolas).
+
+# Section Connections (connections.rs).
+connections-intro = Create, edit and delete SSH and RDP connections. Your own entries are stored in connections.toml; entries from ~/.ssh/config are only read (you can add your own overrides).
+connections-search-description = SSH and RDP connections and WSL distributions: create, edit, delete, connect
+connections-own-ssh = Own SSH connection (connections.toml)
+connections-own-rdp = Own RDP connection (connections.toml)
+
+# Section Window (window.rs).
+restart-hint = Takes effect after a restart.
+windows-only = Only available on Windows.
+transparency-after-restart = Transparency takes effect after a restart; then this can be set.
+transparency-needed = Only available with transparency switched on (above).
+not-a-percentage = “{text}” is not a percentage; allowed: 0 to 100. Not saved.
+blur-needs-opacity = Only has an effect with an opacity below 100 %.
+
+# Shared buttons and phrases of the sections.
+no = No
+yes-delete = Yes, delete
+confirm-delete = Really delete?
+delete = Delete
+edit = Edit
+save = Save
+cancel = Cancel
+dot-join = {a}   ·   {b}
+
+# Sample content shown in color previews (the same in every language).
+hex-hint = #rrggbb
+comma-join = {a}, {b}

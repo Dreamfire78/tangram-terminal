@@ -1,0 +1,5 @@
+# Messages of the program start (app/src/main.rs): shown as notices in the first window.
+
+config-dir-not-found = Configuration folder not found ({detail}); using {path}.
+file-not-created = {path} could not be created: {detail}
+config-invalid = {issue} – the default settings apply until the file is corrected.

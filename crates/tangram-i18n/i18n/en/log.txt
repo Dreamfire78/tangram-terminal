@@ -1,0 +1,60 @@
+# Log view (app/src/view/log).
+level-error = Error
+level-warning = Warning
+level-info = Info
+level-debug = Debug
+level-none = No level
+level-count = {label} {count}
+marker-truncated = File was truncated – continuing at the start of the file
+marker-rotated = File was rotated (new file) – continuing in the new file
+what-read = The file cannot be read
+missing = The file does not exist (any more) – the view waits until it returns.
+opening = Opening …
+empty = The file is empty.
+no-match = No line matches the filter.
+
+# Chip and menus.
+chip-following = Log ▸ following
+chip-paused = Log ‖ paused
+menu-copy-lines = Copy lines
+menu-select-all = Select all
+menu-pause = Pause following
+menu-follow = Jump to end and follow
+menu-filter-close = Close filter
+menu-filter = Filter
+menu-wrap-off = Wrap off
+menu-wrap-on = Wrap on
+menu-copy-path = Copy path
+menu-rules = Highlighting rules …
+key-ctrl-c = Ctrl+C
+key-ctrl-a = Ctrl+A
+key-ctrl-f = Ctrl+F
+key-ctrl-end = Ctrl+End
+
+# Tool line and filter bar.
+tip-pause = Pause following
+tip-follow = Jump to end and follow (Ctrl+End)
+tip-filter = Filter (Ctrl+F)
+tip-wrap = Wrap lines
+lines-loaded = {n} lines loaded
+tip-case = Match case
+tip-regex = Regular expression
+tip-bad-regex = Invalid regular expression: {detail}
+tip-filter-close = Close filter (Esc)
+count-of = {shown} of {total} lines
+tip-level-shown = Shown – click to hide
+tip-level-hidden = Hidden – click to show
+label-show = Show
+hint-show = only lines with …
+label-hide = Hide
+hint-hide = hide lines with …
+label-search = Find
+hint-search = F3 / Shift+F3
+tip-prev-hit = Previous match (Shift+F3)
+tip-next-hit = Next match (F3)
+no-hit = no match
+context = Context
+tip-ctx-less = Fewer context lines
+tip-ctx-more = More context lines (before and after)
+new-lines = {n} new lines ↓
+to-end = To end ↓

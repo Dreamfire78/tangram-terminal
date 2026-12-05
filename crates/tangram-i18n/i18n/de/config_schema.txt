@@ -1,0 +1,132 @@
+# Beschreibung der Einstellungen (crates/tangram-config/src/schema.rs) und der Felder von connections.toml
+# (own.rs): Beschriftung für Einstellungsdialoge, Beschreibung auch als Kommentar in den Beispieldateien.
+# Schlüsselnamen (font_size, true, "block" …) bleiben in beiden Sprachen gleich.
+
+# Abschnitte von settings.toml.
+section-terminal = Terminal
+section-shell = Shells
+section-window = Fenster
+section-sidebar = Seitenleiste
+section-system = System
+section-keybindings = Tastenkürzel
+section-rdp-shortcuts = Tastenkürzel im RDP-Block
+
+# Erlaubte Werte (Zeile „Erlaubt: …“ der Beispieldatei, Hinweis bei ungültiger Eingabe).
+allowed-bool = true oder false
+allowed-int = ganze Zahl von {min} bis {max}
+allowed-float = Zahl von {min} bis {max}
+allowed-text = Text
+allowed-choice = einer von: {list}
+allowed-color = Farbe als #rrggbb oder leer
+
+# [terminal]
+terminal-font-family = Schriftfamilie
+terminal-font-family-desc = Schriftfamilie des Terminals (eine Festbreitenschrift; Standard: Hack Nerd Font Mono, mitgeliefert).
+terminal-font-size = Schriftgröße
+terminal-font-size-desc = Schriftgröße in Punkt.
+terminal-line-height = Zeilenhöhe
+terminal-line-height-desc = Zeilenhöhe als Faktor der Schriftgröße (1.0 = Standard).
+terminal-scrollback-lines = Verlaufszeilen
+terminal-scrollback-lines-desc = Anzahl der Zeilen, die nach oben scrollbar bleiben.
+terminal-copy-on-select = Beim Markieren kopieren
+terminal-copy-on-select-desc = Markierten Text sofort in die Zwischenablage kopieren.
+terminal-theme = Farbschema
+terminal-theme-desc = Name des Farbschemas (eingebaut oder Datei themes/<Name>.toml).
+terminal-cursor-shape = Cursorform
+terminal-cursor-shape-desc = Form des Cursors.
+terminal-cursor-blink = Cursor blinkt
+terminal-cursor-blink-desc = Cursor blinken lassen.
+terminal-shell-integration = Shell-Integration
+terminal-shell-integration-desc = Shell-Integration: Die Shell meldet ihr aktuelles Verzeichnis (OSC 7), damit Teilen und neue Terminals dort starten. Gilt für neu gestartete Terminals.
+terminal-paste-protection = Einfüge-Schutz (mehrzeiliges Einfügen bestätigen)
+terminal-paste-protection-desc = Bevor Text aus der Zwischenablage mit Zeilenumbrüchen oder Steuerzeichen in ein Terminal eingefügt wird, zeigt ein Dialog den Inhalt und fragt nach (Einfügen, Als eine Zeile einfügen, Abbrechen). Schützt vor Befehlen, die beim Einfügen sofort ausgeführt würden (Clipboard-Smuggling). Eingebettete Bracketed-Paste-Marken werden immer entfernt. Nicht geschützt sind Tasten, die nicht an „Einfügen“ gebunden sind und von der Shell selbst ausgewertet werden (z. B. Strg+V, wenn seine Belegung entfernt wurde).
+terminal-prompt-marks = Prompt-Marken (Erkennung laufender Befehle)
+terminal-prompt-marks-desc = Die Shell-Integration sendet unsichtbare Marken (OSC 133) vor und nach jedem Befehl; damit erkennt die Rückfrage beim Schließen zuverlässig, ob noch ein Befehl läuft. Aus: beschleunigt den Start von PowerShell um ca. 50 ms, die Rückfrage nutzt dann nur die Kindprozesse bzw. den Bildschirm. Gilt für neu gestartete Terminals.
+
+# [shell]
+shell-default = Standard-Shell
+shell-default-desc = Kennung (id) des Shell-Profils für neue Terminals.
+
+# [window]
+window-language = Sprache
+window-language-desc = Sprache der Oberfläche, der Fehlermeldungen und der Ausgaben der Kommandozeile: auto folgt der Windows-Anzeigesprache (Deutsch → Deutsch, jede andere → Englisch), de = Deutsch, en = Englisch. Wirkt sofort.
+window-zoom = Zoom
+window-zoom-desc = Globaler Zoomfaktor der Oberfläche (1.0 = 100 %).
+window-width = Fensterbreite
+window-width-desc = Breite des Fensters beim Start in Pixeln.
+window-height = Fensterhöhe
+window-height-desc = Höhe des Fensters beim Start in Pixeln.
+window-confirm-close-terminal = Rückfrage beim Schließen eines Terminals
+window-confirm-close-terminal-desc = Ob vor dem Schließen eines Terminal-Blocks gefragt wird, auch wenn er mit seinem Tab oder Fenster geschlossen wird: nie, nur wenn in der Shell noch ein Programm läuft (Standard), oder immer. Ein Terminal, dessen Shell schon beendet ist, fragt nie.
+window-restore-session = Sitzung wiederherstellen
+window-restore-session-desc = Beim Start Fenster, Tabs, Blöcke (Shell, Verzeichnis) und den Text der Terminals vom letzten Mal wiederherstellen. Gespeichert wird immer; wirkt beim nächsten Start.
+window-second-start = Start bei laufendem Tangram Terminal
+window-second-start-desc = Was ein Start (Startmenü, Doppelklick) tut, während Tangram Terminal schon läuft: das zuletzt aktive Fenster nach vorn holen, ein neues Fenster der laufenden Instanz öffnen (wird mitgespeichert) oder eine zweite Instanz starten, die nichts speichert. Wirkt beim nächsten Start.
+window-app-theme = App-Design
+window-app-theme-desc = Farben der Oberfläche (nicht der Terminals): eingebautes Design („Tangram Dunkel“, „Tangram Hell“) oder Datei app-themes/<Name>.toml.
+window-accent-color = Akzentfarbe
+window-accent-color-desc = Überschreibt die Akzentfarbe des App-Designs (Fokusrahmen, aktiver Tab, Auswahl, Schalter, Hervorhebungen). Leer: die Akzentfarbe des Designs.
+window-transparent = Transparenz
+window-transparent-desc = Durchscheinende Fenster erlauben (Deckkraft und Unschärfe unten). Aus: normale, deckende Fenster – am sparsamsten, etwa unter Remote Desktop. Wird erst nach einem Neustart des Programms wirksam. Nur unter Windows.
+window-background-opacity = Deckkraft Hintergrund
+window-background-opacity-desc = Deckkraft des Fenster- und Terminalhintergrunds in Prozent (100 = deckend). Darunter scheint der Desktop durch; Text, Symbole und Auswahl bleiben deckend. Nur unter Windows.
+window-background-blur = Unschärfe
+window-background-blur-desc = Den durchscheinenden Desktop hinter dem Fenster unscharf zeigen (Windows-Acrylic, ab Windows 11 22H2). Wirkt nur bei einer Deckkraft unter 100 % und nur im aktiven Fenster; inaktive Fenster zeigen eine einfarbige Fläche.
+window-magnified-block-size = Größe des maximierten Blocks
+window-magnified-block-size-desc = Anteil der Blockfläche, den ein maximierter Block einnimmt (1.0 = ganze Fläche); dahinter bleiben die übrigen Blöcke unscharf sichtbar.
+window-magnified-block-blur = Unschärfe hinter dem maximierten Block
+window-magnified-block-blur-desc = Stärke der Unschärfe der übrigen Blöcke in Pixeln (0 = keine).
+window-magnified-block-opacity = Deckkraft des maximierten Blocks
+window-magnified-block-opacity-desc = Deckkraft des Hintergrunds eines maximierten Terminals (1.0 = deckend); darunter scheinen die unscharfen übrigen Blöcke durch.
+
+# [sidebar]
+sidebar-visible = Seitenleiste anzeigen
+sidebar-visible-desc = Seitenleiste mit den Widgets (Terminal, Verbindungen, Einstellungen, ...) anzeigen.
+sidebar-side = Seite der Seitenleiste
+sidebar-side-desc = Auf welcher Fensterseite die Seitenleiste steht.
+sidebar-labels = Beschriftungen anzeigen
+sidebar-labels-desc = Symbol und Beschriftung zeigen (false: nur das Symbol).
+
+# [system]
+system-show-network-fs = Netzwerk-Dateisysteme zeigen
+system-show-network-fs-desc = Netzlaufwerke und Netz-Dateisysteme (NFS, SMB, sshfs, ...) in der Datenträgerliste des System-Blocks zeigen.
+system-disk-hide = Datenträger ausblenden
+system-disk-hide-desc = Einhängepunkte, die in der Datenträgerliste fehlen: Muster, getrennt durch Semikolon; * steht für beliebigen Text, ? für ein Zeichen (z. B. /var/lib/docker/*;/snap/*).
+system-disk-warn = Warnschwelle Datenträger (%)
+system-disk-warn-desc = Ab diesem Füllstand zeigt die Datenträgerliste den Balken gelb.
+system-disk-crit = Fehlerschwelle Datenträger (%)
+system-disk-crit-desc = Ab diesem Füllstand zeigt die Datenträgerliste den Balken rot.
+
+# Felder von connections.toml: [[ssh]]
+ssh-name = Name der Verbindung. Entspricht er einem Host aus ~/.ssh/config, ersetzen die hier gesetzten Felder nur die dortigen Werte.
+ssh-host = Rechnername oder Adresse (wie HostName).
+ssh-user = Benutzername auf dem entfernten Rechner.
+ssh-port = SSH-Port.
+ssh-identity-file = Privater Schlüssel für diese Verbindung (wird vor den Schlüsseln aus ~/.ssh/config versucht).
+ssh-proxy-jump = Sprungserver in ProxyJump-Schreibweise (mehrere durch Komma); "none" schaltet einen Sprung aus ~/.ssh/config ab.
+ssh-shell = Shell-Profil für diese Verbindung (für spätere Versionen vorgemerkt).
+ssh-init-script = Befehle nach der Anmeldung (für spätere Versionen vorgemerkt).
+ssh-font-family = Schriftfamilie nur für diese Verbindung.
+ssh-font-size = Schriftgröße nur für diese Verbindung.
+ssh-theme = Farbschema nur für diese Verbindung.
+ssh-durable = Dauerhafte Sitzungen: Shells laufen auf dem entfernten Rechner weiter, wenn die Verbindung abreißt oder Tangram Terminal beendet wird (braucht das Hilfsprogramm). Nicht gesetzt oder true = an, false = normale Shells.
+ssh-durable-orphan = Dauerhafte Sitzung ohne angehängten Block endet nach: "never" (nie), "1d" (Standard), "7d", "30d".
+ssh-helper = Hilfsprogramm auf dem entfernten Rechner (Dateien, System, dauerhafte Sitzungen): true = verwenden und installieren/aktualisieren (Zustimmung erteilt), false = nie für diesen Rechner, nicht gesetzt = beim Verbinden fragen.
+ssh-helper-update = Andere Version des Hilfsprogramms auf dem entfernten Rechner: "auto" = nach der Zustimmung automatisch ersetzen (Standard), "ask" = jedes Mal fragen.
+ssh-password-secret = Name eines gespeicherten Geheimnisses mit dem Anmelde-Passwort (das Passwort selbst steht nie in dieser Datei).
+ssh-passphrase-secret = Name eines gespeicherten Geheimnisses mit der Passphrase des Schlüssels.
+ssh-ignore-ssh-config = true: ~/.ssh/config für diese Verbindung ganz ignorieren.
+
+# Felder von connections.toml: [[rdp]]
+rdp-name = Name der RDP-Verbindung.
+rdp-host = Rechnername oder Adresse.
+rdp-port = RDP-Port.
+rdp-user = Benutzername.
+rdp-domain = Windows-Domäne.
+rdp-password-secret = Name eines gespeicherten Geheimnisses mit dem Anmelde-Passwort (das Passwort selbst steht nie in dieser Datei). Ohne Angabe wird ein im Geheimnisspeicher gemerktes Passwort verwendet oder beim Verbinden gefragt.
+rdp-keyboard-layout = Tastaturlayout, das dem Server gemeldet wird: "auto" (Standard: das gerade aktive Layout), "server" (das Layout des Servers), eine Sprache wie "de-DE" oder "en-US" oder eine hexadezimale Layout-Kennung wie "0x0407".
+rdp-clipboard = Text-Zwischenablage mit dem Remote-Desktop teilen: true (Standard) oder false.
+
+# Andocken beim Verschieben von Blöcken
+window-dock-edge-percent = Andockstreifen eines Blocks
+window-dock-edge-percent-desc = Breite des Streifens an jeder Seite eines Blocks in Prozent (10 bis 40), in dem ein verschobener Block andockt. In der Mitte tauscht eine kleine Fläche die beiden Blöcke; dazwischen passiert beim Loslassen nichts.

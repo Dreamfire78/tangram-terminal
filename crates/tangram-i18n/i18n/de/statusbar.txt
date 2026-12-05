@@ -1,0 +1,13 @@
+# Statusleiste unten in jedem Fenster (app/src/statusbar.rs).
+
+# Bereich Verbindungen: Chips neben dem Stecker.
+no-connection = Keine Verbindung
+connections[one] = {n} Verbindung
+connections[other] = {n} Verbindungen
+connecting = {n} verbindet …
+
+# Tooltip des Bereichs Verbindungen: was gezählt wird.
+tooltip = Verbindungen: öffnen, verbinden, verwalten\nGrün gezählt: {up} bestehende Verbindungen\nGelb: {busy} werden gerade aufgebaut (zählen nicht als verbunden)\nGetrennt: {down} (nicht mitgezählt, auch wenn Blöcke sie noch zeigen)
+
+# Rechts: globaler Zoom.
+zoom = Zoom {percent} %

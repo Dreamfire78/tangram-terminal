@@ -1,0 +1,3 @@
+# Built-in shell profiles (crates/tangram-config: shell.rs): names that are not product names.
+cmd = Eingabeaufforderung
+login = Login-Shell

@@ -1,0 +1,39 @@
+# Die Anwendung: Meldungen und Fragen des ganzen Programms (app/src/app.rs, persist.rs).
+
+# Meldungen unten in den Fenstern.
+config-not-watched = Änderungen an der Konfiguration werden nicht überwacht: {e}
+config-reload-failed = {issue} – die letzte gültige Konfiguration bleibt aktiv.
+view-failed = tangram view: {e}
+rdp-invalid-target = „{input}“ ist kein gültiges RDP-Ziel (rdp://[benutzer@]host[:port])
+connection-warning = {connection}: {text}
+remember-failed = „{typed}“ konnte nicht gemerkt werden: {e}
+not-removed = Nicht entfernt: {e}
+
+# Zustand über Neustarts sichern (persist.rs).
+state-unusable = Der Zustand kann weder geladen noch gespeichert werden: {e}
+session-not-loaded = Die letzte Sitzung konnte nicht geladen werden: {e}
+state-not-saved = Der Zustand wird nicht gespeichert: Die Sperrdatei im Zustandsordner konnte nicht angelegt werden.
+state-save-failed = Der Zustand konnte nicht gespeichert werden: {e}
+# Trennlinie unter wiederhergestelltem Terminaltext (Tag, Monat, Stunde, Minute: zweistellig).
+restored = ── wiederhergestellt {day}.{month}. {hour}:{minute} ──
+
+# Standardnamen.
+shell = Shell
+terminal = Terminal
+
+# Frage vor dem Trennen einer Verbindung, die mehrere Blöcke nutzen.
+terminals[one] = {n} Terminal
+terminals[other] = {n} Terminals
+views[one] = {n} Ansicht
+views[other] = {n} Ansichten
+users-both = {terminals} und {views}
+no-block = Kein Block
+connect = Verbinden
+disconnect-one[one] = Verbindung {key} trennen?\n{users} nutzt diese Verbindung; die Sitzungen enden. Der Inhalt bleibt stehen, Enter im Terminal und „{connect}“ in der Ansicht verbinden neu.\n„{cancel}“ lässt alles unverändert.
+disconnect-one[other] = Verbindung {key} trennen?\n{users} nutzen diese Verbindung; die Sitzungen enden. Der Inhalt bleibt stehen, Enter im Terminal und „{connect}“ in der Ansicht verbinden neu.\n„{cancel}“ lässt alles unverändert.
+disconnect-all = Alle {n} Verbindungen trennen?\n{blocks} Blöcke nutzen sie; ihre Sitzungen enden. Der Inhalt bleibt stehen, Enter im Block verbindet neu.\n„{cancel}“ lässt alles unverändert.
+
+# Blöcke öffnen (opening.rs) und Befehle aus einer entfernten Shell (`tt`, shellcmd.rs).
+block-open-failed = Der Block konnte nicht geöffnet werden ({e}).
+shell-bad-path = Ungültiger Pfad von {connection}: „{path}“
+shell-folder-not-editable = „{path}“ ist ein Ordner und lässt sich nicht bearbeiten

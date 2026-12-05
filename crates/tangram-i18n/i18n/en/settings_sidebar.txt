@@ -1,0 +1,61 @@
+# Settings section Sidebar (app/src/settings/sidebar.rs).
+widgets = Widgets
+intro = The buttons of the sidebar in the order they are shown. Changes apply immediately.
+no-widgets = No widgets – the sidebar is empty.
+drag-tip = Drag to reorder
+delete-widget = Delete widget?
+summary-command = {kind}: {command}
+summary-connection = {text} · Connection {name}
+summary-profile = {text} · Profile {name}
+summary-folder = {text} · {folder}
+
+# Icon chooser.
+icon-search-hint = Search icons (English)
+icons-popular = Popular icons · {n} in total, the search shows the matches
+icons-found[one] = {n} match
+icons-found[other] = {n} matches
+
+# Form.
+new-widget = New widget
+edit-widget = Edit widget “{name}”
+field-kind = Kind
+field-label = Label
+field-icon = Icon
+icon-hint = Font Awesome name
+icon-tip = Name of a Font Awesome icon, e.g. house or brands@github (Solid and Brands). The names of the first version (gear, chart, ...) still work.
+close = Close
+choose = Choose …
+field-choice = Choice
+pick-connection = Choose the connection when opening
+pick-connection-tip = On: a click shows the list of connections (like Alt+G); the choice opens a new block. Off: the widget opens the connection set here.
+field-connection = Connection
+field-profile = Profile
+local = Local
+default-shell = Default shell
+chosen-when-opened = chosen when opened
+field-command = Command
+field-start-folder = Start folder
+field-fixed-folder = Fixed folder
+fixed-folder-tip = Empty: the folder of the active local terminal, otherwise the home folder (for a fixed connection: the home folder there)
+command-needed = A command widget needs a command.
+apply = Apply
+
+# Footer.
+add-label = New widget:
+add = Add
+yes-reset = Yes, reset
+widgets-lost = Your own widgets will be lost.
+restore-default = Restore default
+search-label = Sidebar widgets
+search-description = Add, change, reorder and delete launch buttons for terminals, connections and commands
+
+# Target of the widgets Directory, System and Processes.
+field-target = Opens for
+target-local = This computer
+target-active = Like the active block
+target-connection = A fixed connection
+target-tip = Which machine the block shows: this computer, the machine of the active block, or a fixed connection.
+summary-target-local = {text} · this computer
+summary-target-active = {text} · like the active block
+summary-target-connection = {text} · on {name}
+connection-needed = Choose the connection this widget opens.

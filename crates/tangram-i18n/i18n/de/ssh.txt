@@ -1,0 +1,90 @@
+# Texte zu den strukturierten Arten von tangram-ssh und tangram-secrets (app/src/conntext.rs): warum eine Verbindung
+# endete, Verbindungszustände, Warnungen, Fehler des Geheimnisspeichers, known_hosts-Fehler.
+
+# Verbindungszustände.
+state-connecting = Verbindet …
+state-waiting = Wartet auf Eingabe
+state-connected = Verbunden
+state-disconnected = Getrennt: {reason}
+state-needs-input = {what} – {enter}: verbinden
+
+# Was gebraucht wird (Modus ohne Rückfragen).
+needs-host-key = Host-Schlüssel muss bestätigt werden
+needs-password = Passwort nötig
+needs-passphrase = Passphrase für Schlüssel {path} nötig
+needs-kbd = Eingabe für die Anmeldung nötig
+
+# Warum eine Verbindung endete.
+reason-by-user = Verbindung getrennt
+reason-cancelled = Verbindungsaufbau abgebrochen
+reason-resolve = Host „{host}“ nicht gefunden – Name prüfen ({detail})
+reason-no-address = keine Adresse
+reason-unreachable = Host {host}:{port} nicht erreichbar – läuft dort ein SSH-Server? ({detail})
+reason-unreachable-via = Host {host}:{port} nicht erreichbar – läuft dort ein SSH-Server? (über Sprung-Host {via}: {detail})
+reason-timeout = Host {host} nicht erreichbar (Zeitüberschreitung nach {secs} s)
+reason-host-key-changed = WARNUNG: Der Host-Schlüssel von {host} hat sich geändert! Möglicherweise hört jemand die Verbindung ab (Man-in-the-Middle), oder der Server wurde neu installiert. Verbindung abgelehnt. Neuer Schlüssel {key_type} {new}, gespeicherter Schlüssel {old} in {file} Zeile {line}.
+reason-host-key-revoked = Der Host-Schlüssel von {host} ({fingerprint}) ist als widerrufen markiert ({file} Zeile {line}). Verbindung abgelehnt.
+reason-host-key-not-trusted = Der Host-Schlüssel von {host} ({fingerprint}) ist unbekannt und StrictHostKeyChecking verbietet Rückfragen. Verbindung abgelehnt.
+reason-auth-failed = Anmeldung an {host} abgelehnt: {issues}
+reason-keepalive = Verbindung hängt: Server antwortet seit {secs} s nicht mehr
+reason-server-closed = Der Server hat die Verbindung beendet
+reason-server-closed-message = Der Server hat die Verbindung beendet: {message}
+reason-lost = Verbindung unterbrochen ({cause})
+reason-jump = Sprung-Host {hop}: {reason}
+reason-protocol = SSH-Protokollfehler: {issue}
+
+# Teile einer fehlgeschlagenen Anmeldung.
+auth-key-not-allowed = Schlüssel-Anmeldung vom Server nicht erlaubt
+auth-no-key = kein Schlüssel vorhanden (Agent leer oder nicht verfügbar, keine Schlüsseldatei gefunden)
+auth-no-key-agent = kein Schlüssel vorhanden (Agent leer oder nicht verfügbar, keine Schlüsseldatei gefunden); {agent}
+auth-no-matching-key = kein passender Schlüssel ({tried} geprüft)
+auth-password-wrong = Passwort falsch
+auth-kbd-failed = Anmeldung mit Rückfrage fehlgeschlagen
+auth-password-not-allowed = Passwort-Anmeldung vom Server nicht erlaubt
+auth-no-method = keine erlaubte Anmeldemethode
+agent-unreachable = Agent nicht erreichbar ({detail})
+agent-failed = Agent-Fehler: {detail}
+agent-not-responding = Agent antwortet nicht
+
+# Warum eine Verbindung verloren ging / Protokollprobleme.
+lost-no-data = Zeitüberschreitung, keine Daten vom Server
+lost-closed = Verbindung vom Server geschlossen
+lost-closed-login = Der Server hat die Verbindung während der Anmeldung geschlossen
+lost-login = Verbindung während der Anmeldung verloren
+lost-ended = Verbindung beendet
+protocol-host-certificates = Host-Zertifikate werden nicht unterstützt
+protocol-no-common-algorithm = kein gemeinsames Verfahren mit dem Server ({detail})
+protocol-no-connection = keine Verbindung
+
+# Warnungen bei der Anmeldung.
+secret-kind-password = Passwort
+secret-kind-passphrase = Passphrase
+warn-known-hosts = Der Host-Schlüssel von {host} konnte nicht in {file} gespeichert werden: {error}
+warn-secret-missing = Das Geheimnis „{name}“ für {what} gibt es nicht (mehr) – es wird nicht verwendet.
+warn-secret-unreadable = Das Geheimnis „{name}“ ist nicht lesbar: {error}
+warn-remembered-unreadable = Gemerkte {what} nicht lesbar: {error}
+warn-not-remembered = {what} konnte nicht gemerkt werden: {error}
+warn-not-removed = Gemerkte {what} konnte nicht entfernt werden: {error}
+
+# Fehler des Geheimnisspeichers.
+secret-invalid-name = Ungültiger Name für das Geheimnis: {why}.
+secret-name-empty = der Name ist leer
+secret-name-too-long = höchstens {max} Zeichen erlaubt
+secret-name-control = Steuerzeichen sind nicht erlaubt
+secret-name-prefix = ungültiges Präfix
+secret-too-large = Der Wert ist zu lang für den Anmeldeinformationsspeicher (höchstens {max} Zeichen).
+secret-key-too-long = Der Name des Eintrags ist zu lang für den Anmeldeinformationsspeicher.
+secret-not-found = Das Geheimnis wurde nicht gefunden.
+secret-exists = Es gibt bereits ein Geheimnis mit diesem Namen. Wähle einen anderen Namen.
+secret-os = Der Windows-Anmeldeinformationsspeicher ist nicht erreichbar (Fehler 0x{code}).
+secret-unavailable = Der Geheimnisspeicher ist auf diesem System noch nicht verfügbar.
+
+# known_hosts.
+known-hosts-io = known_hosts: Datei-Fehler: {error}
+known-hosts-not-found = known_hosts: Eintrag nicht gefunden (die Datei wurde inzwischen geändert); nichts entfernt
+known-hosts-encode = known_hosts: Schlüssel ungültig: {error}
+known-hosts-read-only = known_hosts: Der Eintrag steht in einer Datei, die nur gelesen wird, und es gibt keine eigene Datei für den Vermerk; nichts geändert
+
+# Aufzählungen.
+join-comma = {first}, {second}
+named-description = Tangram Terminal: benanntes Geheimnis

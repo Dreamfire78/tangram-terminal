@@ -1,0 +1,35 @@
+[package]
+name = "tangram-ssh"
+description = "Headless SSH connections for tangram: russh client, authentication, known_hosts, shared connections, shell channels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+russh = { workspace = true }
+tokio = { workspace = true }
+hmac = { workspace = true }
+sha1 = { workspace = true }
+data-encoding = { workspace = true }
+getrandom = { workspace = true }
+zeroize = { workspace = true }
+# Stored passwords / passphrases.
+tangram-secrets = { workspace = true }
+# The description of a remembered secret is worded in the language of that moment.
+tangram-i18n = { workspace = true }
+
+[dev-dependencies]
+tangram-testutil = { workspace = true }
+# End-to-end test of the helper handshake over exec channels (tests/wsl_exec.rs).
+tangram-proto = { workspace = true }
+# Linux helper end to end (tests/wsl_helper.rs): the FileSystem/SystemSource traits used through tangram-proto.
+tangram-fs = { workspace = true }
+tangram-sys = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
+rand = "0.10"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

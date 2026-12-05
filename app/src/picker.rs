@@ -1,0 +1,1128 @@
+//! Connection picker (`block:shell`, Alt+G): one list over the
+//! block, grouped into local shells, WSL distributions and SSH hosts (`~/.ssh/config` and
+//! `connections.toml`). Typing filters; a typed `user@host[:port]` can be connected directly.
+//! Arrows move, Enter takes the selected entry (the block restarts with it), Esc or a click
+//! outside closes the list.
+
+use eframe::egui::{self, Align2, FontFamily, FontId, Id, Rect, Sense, Stroke, pos2, vec2};
+use tangram_config::{
+    ConnectionEntry, ConnectionKind, ConnectionSource, OwnRdp, ShellProfile, WslDistribution,
+};
+use tangram_i18n::{Text, t};
+use tangram_i18n_egui::PainterText;
+use tangram_layout::{BlockSpec, Connection};
+
+use crate::fit;
+use crate::palette::{AppColor, Tok};
+use crate::style::{self, Tone};
+
+const BG: Tok = Tok(AppColor::MenuBg);
+const BORDER: Tok = Tok(AppColor::MenuBorder);
+const SELECTED_BG: Tok = Tok(AppColor::SelectionBg);
+const HOVER_BG: Tok = Tok(AppColor::MenuHover);
+const TEXT: Tok = Tok(AppColor::Text);
+const DIM: Tok = Tok(AppColor::TextSecondary);
+/// Height of an entry and of a group header (also the tab choice of the connections block).
+pub(crate) const ROW_H: f32 = 24.0;
+pub(crate) const HEADER_ROW_H: f32 = 20.0;
+
+/// What the user picked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// A local shell profile (ID).
+    Local(String),
+    /// A WSL distribution (name).
+    Wsl(String),
+    /// An SSH host: alias, or a typed `user@host[:port]` (`typed`: remember it once connected).
+    Ssh { name: String, typed: bool },
+    /// An RDP target: name of the `[[rdp]]` entry.
+    Rdp(String),
+    /// A typed `rdp://[user@]host[:port]`: the input as typed. The app resolves it to an existing
+    /// entry or opens the block with a new one that is saved once the connection works.
+    RdpNew(String),
+}
+
+impl Choice {
+    /// The entry a block shows now (marked in the list).
+    #[cfg(test)]
+    pub fn of_spec(spec: Option<&BlockSpec>) -> Option<Choice> {
+        match spec? {
+            BlockSpec::Terminal {
+                profile,
+                connection,
+                ..
+            } => Some(match connection {
+                Connection::Local => Choice::Local(profile.clone()),
+                Connection::Wsl { distro } => Choice::Wsl(distro.clone()),
+                Connection::Ssh { name } => Choice::Ssh {
+                    name: name.clone(),
+                    typed: false,
+                },
+            }),
+            BlockSpec::Rdp { connection } => Some(Choice::Rdp(connection.clone())),
+            BlockSpec::Connections { .. }
+            | BlockSpec::Directory { .. }
+            | BlockSpec::System { .. }
+            | BlockSpec::Processes { .. }
+            | BlockSpec::Log { .. }
+            | BlockSpec::File { .. }
+            | BlockSpec::Unknown => None,
+        }
+    }
+
+    fn same_entry(&self, other: &Choice) -> bool {
+        match (self, other) {
+            (Choice::Local(a), Choice::Local(b)) => a == b,
+            (Choice::Wsl(a), Choice::Wsl(b)) => a.eq_ignore_ascii_case(b),
+            (Choice::Ssh { name: a, .. }, Choice::Ssh { name: b, .. }) => a.eq_ignore_ascii_case(b),
+            (Choice::Rdp(a), Choice::Rdp(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        }
+    }
+}
+
+/// Spec of a new block after choosing `choice` in the picker of a terminal widget: a local shell
+/// starts in the widget's folder (if any), a remote connection in its home folder.
+pub fn new_block_spec(cwd: Option<&str>, choice: &Choice) -> BlockSpec {
+    if let Choice::Rdp(connection) = choice {
+        return BlockSpec::Rdp {
+            connection: connection.clone(),
+        };
+    }
+    let template = BlockSpec::Terminal {
+        profile: String::new(),
+        connection: Connection::Local,
+        cwd: cwd.filter(|c| !c.trim().is_empty()).map(str::to_owned),
+        zoom_percent: tangram_layout::DEFAULT_ZOOM_PERCENT,
+        run: None,
+        durable: None,
+        durable_mode: None,
+        run_as: None,
+    };
+    spec_for(Some(&template), choice)
+}
+
+/// The block's spec after choosing `choice`: the block keeps its zoom; a local shell keeps the
+/// working directory, a remote connection starts in its home folder. The local profile is kept
+/// for switching back.
+pub fn spec_for(current: Option<&BlockSpec>, choice: &Choice) -> BlockSpec {
+    if let Choice::Rdp(connection) = choice {
+        return BlockSpec::Rdp {
+            connection: connection.clone(),
+        };
+    }
+    let (profile, cwd, zoom_percent) = match current {
+        Some(BlockSpec::Terminal {
+            profile,
+            cwd,
+            zoom_percent,
+            ..
+        }) => (profile.clone(), cwd.clone(), *zoom_percent),
+        _ => (String::new(), None, tangram_layout::DEFAULT_ZOOM_PERCENT),
+    };
+    match choice {
+        Choice::Local(id) => BlockSpec::Terminal {
+            profile: id.clone(),
+            connection: Connection::Local,
+            cwd,
+            zoom_percent,
+            run: None,
+            durable: None,
+            durable_mode: None,
+            run_as: None,
+        },
+        Choice::Wsl(distro) => BlockSpec::Terminal {
+            profile,
+            connection: Connection::Wsl {
+                distro: distro.clone(),
+            },
+            cwd: None,
+            zoom_percent,
+            run: None,
+            durable: None,
+            durable_mode: None,
+            run_as: None,
+        },
+        Choice::Ssh { name, .. } => BlockSpec::Terminal {
+            profile,
+            connection: Connection::Ssh {
+                name: name.trim().to_owned(),
+            },
+            cwd: None,
+            zoom_percent,
+            run: None,
+            durable: None,
+            durable_mode: None,
+            run_as: None,
+        },
+        // Handled above (a typed one is resolved to an entry by the app before a block opens).
+        Choice::Rdp(_) | Choice::RdpNew(_) => BlockSpec::Unknown,
+    }
+}
+
+/// Group of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// The typed `user@host[:port]`.
+    Typed,
+    /// The typed `rdp://[user@]host[:port]`.
+    TypedRdp,
+    Local,
+    Wsl,
+    Ssh,
+    Rdp,
+}
+
+impl Group {
+    /// Font Awesome name of the group's icon.
+    fn icon(self) -> &'static str {
+        match self {
+            Group::Typed => "plus",
+            Group::TypedRdp => "plus",
+            Group::Local => "terminal",
+            Group::Wsl => "linux",
+            Group::Ssh => "server",
+            Group::Rdp => "desktop",
+        }
+    }
+
+    fn title(self) -> Text {
+        match self {
+            Group::Typed => t::picker::group_typed(),
+            Group::TypedRdp => t::picker::group_typed_rdp(),
+            Group::Local => t::picker::group_local(),
+            Group::Wsl => t::picker::group_wsl(),
+            Group::Ssh => t::picker::group_ssh(),
+            Group::Rdp => t::picker::group_rdp(),
+        }
+    }
+}
+
+/// One entry of the list.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub group: Group,
+    pub choice: Choice,
+    /// Name of the profile, distribution or host (data), or a label of a typed entry.
+    pub name: Text,
+    /// Small text on the right (profile ID, source of an SSH host, ...).
+    pub detail: Text,
+}
+
+/// All entries: local shells, WSL distributions, SSH hosts and RDP targets.
+pub fn items(
+    shells: &[ShellProfile],
+    wsl: &[WslDistribution],
+    entries: &[ConnectionEntry],
+    rdp: &[OwnRdp],
+) -> Vec<Item> {
+    let mut out: Vec<Item> = shells
+        .iter()
+        .map(|p| Item {
+            group: Group::Local,
+            choice: Choice::Local(p.id.clone()),
+            name: Text::data(p.name.clone()),
+            detail: Text::data(p.id.clone()),
+        })
+        .collect();
+    out.extend(wsl.iter().map(|d| Item {
+        group: Group::Wsl,
+        choice: Choice::Wsl(d.name.clone()),
+        name: Text::data(d.name.clone()),
+        detail: if d.is_default {
+            t::picker::detail_default()
+        } else {
+            Text::data(String::new())
+        },
+    }));
+    out.extend(
+        entries
+            .iter()
+            .filter(|e| e.kind == ConnectionKind::Ssh)
+            .map(|e| Item {
+                group: Group::Ssh,
+                choice: Choice::Ssh {
+                    name: e.id.clone(),
+                    typed: false,
+                },
+                name: Text::data(e.name.clone()),
+                detail: match e.source {
+                    ConnectionSource::SshConfig => t::picker::detail_ssh_config(),
+                    ConnectionSource::SshConfigWithOverrides => t::picker::detail_ssh_config_own(),
+                    _ => t::picker::detail_own(),
+                },
+            }),
+    );
+    out.extend(rdp_items(rdp));
+    out
+}
+
+/// The RDP targets only (the widget "RDP"): name and `host:port`.
+pub fn rdp_items(rdp: &[OwnRdp]) -> Vec<Item> {
+    rdp.iter()
+        .map(|r| Item {
+            group: Group::Rdp,
+            choice: Choice::Rdp(r.name.clone()),
+            name: Text::data(r.name.clone()),
+            detail: match r.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+                Some(h) => Text::data(crate::prompt::rdp_target(h, r.port_or_default())),
+                None => t::picker::detail_no_host(),
+            },
+        })
+        .collect()
+}
+
+/// Indices of the entries matching `filter`: every word must occur in the name, the detail or
+/// the group (ignoring case). The order of the list is kept.
+pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| {
+            let id = match &it.choice {
+                Choice::Local(s)
+                | Choice::Wsl(s)
+                | Choice::Rdp(s)
+                | Choice::RdpNew(s)
+                | Choice::Ssh { name: s, .. } => s,
+            };
+            // The words of the current language (names and titles resolve when searched).
+            let hay = format!(
+                "{} {} {} {}",
+                it.name.resolve(),
+                id,
+                it.detail.resolve(),
+                it.group.title().resolve()
+            )
+            .to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The entry for a typed target (`user@host[:port]`, also `host:port`), unless it is not one or
+/// an SSH entry of that name exists.
+pub fn typed_item(items: &[Item], filter: &str) -> Option<Item> {
+    let t = filter.trim();
+    if t.is_empty() || t.contains(char::is_whitespace) || !t.contains(['@', ':']) || is_rdp_input(t)
+    {
+        return None;
+    }
+    tangram_config::parse_target(t).ok()?;
+    let exists = items
+        .iter()
+        .any(|it| matches!(&it.choice, Choice::Ssh { name, .. } if name.eq_ignore_ascii_case(t)));
+    (!exists).then(|| Item {
+        group: Group::Typed,
+        choice: Choice::Ssh {
+            name: t.to_owned(),
+            typed: true,
+        },
+        name: Text::data(t.to_owned()),
+        detail: t::picker::detail_connect(),
+    })
+}
+
+/// Whether the input starts with `rdp://` (any case): it is meant as an RDP target, never as an SSH one.
+fn is_rdp_input(t: &str) -> bool {
+    t.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("rdp://"))
+}
+
+/// The entry "RDP verbinden" for a typed `rdp://[user@]host[:port]`; `None` unless the input is a valid one.
+pub fn typed_rdp_item(filter: &str) -> Option<Item> {
+    let t = filter.trim();
+    let target = tangram_config::parse_rdp_target(t).ok()?;
+    let host = if target.host.contains(':') {
+        format!("[{}]", target.host)
+    } else {
+        target.host.clone()
+    };
+    let mut detail = String::new();
+    if let Some(d) = &target.domain {
+        detail.push_str(d);
+        detail.push('\\');
+    }
+    if let Some(u) = &target.user {
+        detail.push_str(u);
+        detail.push('@');
+    }
+    detail.push_str(&format!("{host}:{}", target.port.unwrap_or(3389)));
+    Some(Item {
+        group: Group::TypedRdp,
+        choice: Choice::RdpNew(t.to_owned()),
+        name: t::picker::connect_rdp(),
+        detail: Text::data(detail),
+    })
+}
+
+/// What the picker wants after an input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerOutcome {
+    /// Nothing to do (or the input was used).
+    None,
+    /// Close without choosing.
+    Close,
+    /// Open a new terminal block with this connection.
+    Choose(Choice),
+}
+
+/// What the choice of the picker is applied to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerTarget {
+    /// A new terminal block opens (Alt+G, terminal widget of the sidebar); `cwd`
+    /// is the start folder, used for a local choice. The connection of an existing block is
+    /// never changed.
+    NewBlock { cwd: Option<String> },
+}
+
+/// The open picker of one block or of a new block.
+#[derive(Debug, Clone)]
+pub struct ConnPicker {
+    /// What the choice is applied to.
+    pub target: PickerTarget,
+    /// What the block runs now (marked in the list).
+    current: Option<Choice>,
+    items: Vec<Item>,
+    filter: String,
+    /// Index into the shown entries.
+    selected: usize,
+    /// First row shown (the list scrolls), the entry selected at the last draw, wheel rest.
+    first: usize,
+    seen: Option<usize>,
+    wheel: f32,
+    /// The list of the widget "RDP": no typed `user@host` entry (that is an SSH target); `rdp://...` is one.
+    rdp_only: bool,
+}
+
+impl ConnPicker {
+    /// Opens the picker with the block's current entry selected.
+    pub fn new(target: PickerTarget, current: Option<Choice>, items: Vec<Item>) -> Self {
+        let selected = current
+            .as_ref()
+            .and_then(|c| items.iter().position(|it| it.choice.same_entry(c)))
+            .unwrap_or(0);
+        Self {
+            target,
+            current,
+            items,
+            filter: String::new(),
+            selected,
+            first: 0,
+            seen: None,
+            wheel: 0.0,
+            rdp_only: false,
+        }
+    }
+
+    /// The list of the widget "RDP": only RDP targets, no typed target.
+    pub fn rdp_only(target: PickerTarget, items: Vec<Item>) -> Self {
+        let mut p = Self::new(target, None, items);
+        p.rdp_only = true;
+        p
+    }
+
+    /// The filter text typed so far.
+    #[cfg(test)]
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    /// The entries shown for the current filter.
+    pub fn shown(&self) -> Vec<Item> {
+        let mut v: Vec<Item> = typed_item(&self.items, &self.filter)
+            .filter(|_| !self.rdp_only)
+            .into_iter()
+            .collect();
+        v.extend(typed_rdp_item(&self.filter));
+        v.extend(
+            filter_items(&self.items, &self.filter)
+                .into_iter()
+                .filter_map(|i| self.items.get(i).cloned()),
+        );
+        v
+    }
+
+    /// Typed text (from a text event).
+    pub fn text(&mut self, text: &str) {
+        let before = self.filter.len();
+        self.filter.extend(text.chars().filter(|c| !c.is_control()));
+        if self.filter.len() != before {
+            self.selected = 0;
+        }
+    }
+
+    /// A key press. Keys the picker does not use are ignored (it is modal).
+    pub fn key(&mut self, key: egui::Key, mods: egui::Modifiers) -> PickerOutcome {
+        let shown = self.shown();
+        match key {
+            egui::Key::Escape => return PickerOutcome::Close,
+            egui::Key::Enter => {
+                return shown.get(self.selected).map_or(PickerOutcome::None, |it| {
+                    PickerOutcome::Choose(it.choice.clone())
+                });
+            }
+            egui::Key::ArrowDown | egui::Key::Tab if !mods.shift => {
+                if !shown.is_empty() {
+                    self.selected = (self.selected + 1) % shown.len();
+                }
+            }
+            egui::Key::ArrowUp | egui::Key::Tab => {
+                if !shown.is_empty() {
+                    self.selected = (self.selected + shown.len() - 1) % shown.len();
+                }
+            }
+            // Only while the filter field has no keyboard (then they move its caret).
+            egui::Key::Home => self.selected = 0,
+            egui::Key::End => self.selected = shown.len().saturating_sub(1),
+            _ => {}
+        }
+        PickerOutcome::None
+    }
+
+    /// Draws the picker at the top of `body` (the block's terminal area), moved into `area` (the
+    /// window) when the block is small, and handles clicks and the wheel. Returns the outcome
+    /// and the area it covers (clicks there must not reach the terminal). `active`: the block has
+    /// the keyboard (the filter field then has egui's focus).
+    pub fn paint(
+        &mut self,
+        ui: &egui::Ui,
+        body: Rect,
+        area: Rect,
+        active: bool,
+    ) -> (PickerOutcome, Rect) {
+        let shown = self.shown();
+        if self.selected >= shown.len() {
+            self.selected = shown.len().saturating_sub(1);
+        }
+        // Rows: a header before each group, then its entries.
+        let mut rows: Vec<Option<usize>> = Vec::new();
+        let mut last_group = None;
+        for (i, it) in shown.iter().enumerate() {
+            if last_group != Some(it.group) {
+                rows.push(None);
+                last_group = Some(it.group);
+            }
+            rows.push(Some(i));
+        }
+        let heights: Vec<f32> = rows
+            .iter()
+            .map(|r| if r.is_some() { ROW_H } else { HEADER_ROW_H })
+            .collect();
+        let want_list = if rows.is_empty() {
+            ROW_H
+        } else {
+            heights.iter().sum()
+        };
+        let chrome = ROW_H + 8.0 + 10.0;
+        let want_w = (body.width() - 16.0).clamp(160.0, 420.0);
+        let placed = fit::place(
+            body,
+            area,
+            vec2(want_w, chrome + want_list),
+            fit::HAlign::Center,
+            8.0,
+        );
+        let width = placed.rect.width();
+        let avail = (placed.rect.height() - chrome).max(0.0);
+
+        // The wheel scrolls the list while the pointer is over it.
+        let over = ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|p| placed.rect.contains(p));
+        if over {
+            self.wheel += ui.input(|i| i.smooth_scroll_delta.y) / ROW_H;
+        }
+        let steps = self.wheel.trunc();
+        self.wheel -= steps;
+        let sel_row = rows
+            .iter()
+            .position(|r| *r == Some(self.selected))
+            .unwrap_or(0);
+        let moved = self.seen != Some(self.selected);
+        self.seen = Some(self.selected);
+        let mut first = self.first;
+        if steps != 0.0 {
+            first = (first as f32 - steps).max(0.0) as usize;
+        }
+        let first = fit::first_row(&heights, first, sel_row, avail, moved && steps == 0.0);
+        self.first = first;
+        let mut list_h = 0.0;
+        let mut visible = 0;
+        for h in heights.iter().skip(first) {
+            if list_h + h > avail {
+                break;
+            }
+            list_h += h;
+            visible += 1;
+        }
+        let list_h = if rows.is_empty() { ROW_H } else { list_h };
+        let rect = Rect::from_min_size(
+            placed.rect.min,
+            vec2(width, (chrome + list_h).min(placed.rect.height())),
+        );
+        let clipped_painter = ui.painter().with_clip_rect(rect);
+        let p = &clipped_painter;
+        p.rect_filled(rect, style::round(style::RADIUS), BG);
+        p.rect_stroke(
+            rect,
+            style::round(style::RADIUS),
+            Stroke::new(1.0, BORDER),
+            egui::StrokeKind::Inside,
+        );
+
+        let font = FontId::new(13.0, FontFamily::Proportional);
+        let small = FontId::new(11.5, FontFamily::Proportional);
+        let field = Rect::from_min_size(rect.min + vec2(8.0, 6.0), vec2(width - 16.0, ROW_H));
+        // The filter is egui's text field; it has the keyboard while the picker is open.
+        let fid = Id::unique(("picker-filter", ()));
+        let owner = Id::unique(("picker", ()));
+        let mut wui = crate::inputs::child_ui(ui, owner, rect, rect);
+        let resp = wui.put(
+            field,
+            crate::inputs::Field::new(
+                fid,
+                tangram_i18n_egui::hint_text(
+                    egui::TextEdit::singleline(&mut self.filter),
+                    if self.rdp_only {
+                        t::picker::hint_rdp_only()
+                    } else {
+                        t::picker::hint()
+                    },
+                )
+                .min_size(field.size()),
+            ),
+        );
+        if resp.changed() {
+            self.selected = 0;
+        }
+        let want = if active {
+            crate::inputs::Want::Field(fid)
+        } else {
+            crate::inputs::Want::Nothing
+        };
+        crate::inputs::sync_focus(ui.ctx(), owner, &[fid], want);
+
+        let mut outcome = PickerOutcome::None;
+        let mut y = field.max.y + 6.0;
+        if shown.is_empty() {
+            p.text_t(
+                pos2(rect.min.x + 14.0, y + ROW_H / 2.0),
+                Align2::LEFT_CENTER,
+                t::picker::nothing_found(),
+                font.clone(),
+                DIM.c(),
+            );
+        }
+        for (k, row) in rows.iter().enumerate().skip(first).take(visible) {
+            let Some(n) = *row else {
+                // Group header: the group of the next row.
+                let group = rows
+                    .get(k + 1)
+                    .copied()
+                    .flatten()
+                    .and_then(|i| shown.get(i))
+                    .map(|it| it.group);
+                if let Some(g) = group {
+                    crate::icons::paint(
+                        p,
+                        g.icon(),
+                        pos2(rect.min.x + 18.0, y + HEADER_ROW_H / 2.0 + 1.0),
+                        11.0,
+                        DIM.c(),
+                    );
+                    p.text_t(
+                        pos2(rect.min.x + 32.0, y + HEADER_ROW_H / 2.0 + 1.0),
+                        Align2::LEFT_CENTER,
+                        g.title(),
+                        small.clone(),
+                        DIM.c(),
+                    );
+                }
+                y += HEADER_ROW_H;
+                continue;
+            };
+            let Some(item) = shown.get(n) else {
+                continue;
+            };
+            let r = Rect::from_min_size(pos2(rect.min.x + 4.0, y), vec2(width - 8.0, ROW_H));
+            y += ROW_H;
+            let resp = ui.interact(r, Id::unique(("conn-picker", (), k)), Sense::CLICK);
+            if n == self.selected {
+                p.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
+            } else if resp.hovered() {
+                p.rect_filled(r, style::round(style::RADIUS_SM), HOVER_BG);
+            }
+            let is_current = self
+                .current
+                .as_ref()
+                .is_some_and(|c| c.same_entry(&item.choice))
+                && !matches!(item.group, Group::Typed | Group::TypedRdp);
+            if is_current {
+                crate::icons::paint(
+                    p,
+                    "check",
+                    r.left_center() + vec2(14.0, 0.0),
+                    12.0,
+                    style::accent(),
+                );
+            }
+            crate::icons::paint(
+                p,
+                item.group.icon(),
+                r.left_center() + vec2(36.0, 0.0),
+                12.0,
+                DIM.c(),
+            );
+            p.with_clip_rect(r).text_t(
+                r.left_center() + vec2(52.0, 0.0),
+                Align2::LEFT_CENTER,
+                &item.name,
+                font.clone(),
+                TEXT.c(),
+            );
+            let mut right = r.right_center().x - 8.0;
+            // RDP targets carry a chip (the same style as the chips of the connections block).
+            if matches!(item.group, Group::Rdp | Group::TypedRdp) {
+                let chip =
+                    style::paint_chip_right(p, right, r.center().y, &t::rdp::chip(), Tone::Info);
+                right = chip.min.x - 8.0;
+            }
+            p.with_clip_rect(Rect::from_min_max(
+                pos2(r.min.x + 52.0, r.min.y),
+                pos2(right, r.max.y),
+            ))
+            .text_t(
+                pos2(right, r.center().y),
+                Align2::RIGHT_CENTER,
+                &item.detail,
+                small.clone(),
+                DIM.c(),
+            );
+            if resp.clicked() {
+                outcome = PickerOutcome::Choose(item.choice.clone());
+            }
+        }
+
+        // A scroll bar thumb when not all rows fit.
+        if first > 0 || first + visible < rows.len() {
+            let top = field.max.y + 6.0;
+            let track = Rect::from_min_max(
+                pos2(rect.max.x - 6.0, top),
+                pos2(rect.max.x - 2.0, (top + list_h).min(rect.max.y - 4.0)),
+            );
+            let total: f32 = heights.iter().sum();
+            let before: f32 = heights.iter().take(first).sum();
+            if total > 0.0 && track.height() > 0.0 {
+                let th = (track.height() * list_h / total).clamp(16.0, track.height());
+                let ty = track.min.y + (track.height() - th) * before / (total - list_h).max(1.0);
+                p.rect_filled(
+                    Rect::from_min_size(pos2(track.min.x, ty.min(track.max.y - th)), vec2(4.0, th)),
+                    2.0,
+                    Tok(AppColor::Scrollbar).c(),
+                );
+            }
+        }
+
+        // A press outside closes the picker (the edit menu of its filter field counts as inside).
+        let lists = crate::inputs::popup_rects(ui.ctx());
+        let pressed_outside = ui.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer.interact_pos().is_some_and(|pos| {
+                    !rect.contains(pos) && !lists.iter().any(|l| l.contains(pos))
+                })
+        });
+        if pressed_outside && outcome == PickerOutcome::None {
+            outcome = PickerOutcome::Close;
+        }
+        (outcome, rect)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use tangram_i18n::Lang;
+
+    fn profiles() -> Vec<ShellProfile> {
+        [
+            ("powershell", "Windows PowerShell"),
+            ("pwsh", "PowerShell 7"),
+            ("cmd", "Eingabeaufforderung"),
+        ]
+        .iter()
+        .map(|(id, name)| ShellProfile {
+            id: (*id).into(),
+            name: (*name).into(),
+            program: format!("{id}.exe"),
+            args: vec![],
+            cwd: None,
+            env: BTreeMap::new(),
+            builtin: true,
+        })
+        .collect()
+    }
+
+    fn all() -> Vec<Item> {
+        let wsl = vec![
+            WslDistribution::new("kali-linux", true),
+            WslDistribution::new("Ubuntu", false),
+        ];
+        let ssh = vec![
+            ConnectionEntry {
+                id: "server1".into(),
+                name: "server1".into(),
+                source: ConnectionSource::SshConfig,
+                kind: ConnectionKind::Ssh,
+            },
+            ConnectionEntry {
+                id: "u@build:2222".into(),
+                name: "u@build:2222".into(),
+                source: ConnectionSource::Own,
+                kind: ConnectionKind::Ssh,
+            },
+            ConnectionEntry {
+                id: "desk".into(),
+                name: "desk".into(),
+                source: ConnectionSource::Own,
+                kind: ConnectionKind::Rdp,
+            },
+        ];
+        items(&profiles(), &wsl, &ssh, &rdp_entries())
+    }
+
+    fn rdp_entries() -> Vec<OwnRdp> {
+        vec![
+            OwnRdp {
+                name: "desk".into(),
+                host: Some("10.0.0.5".into()),
+                ..OwnRdp::default()
+            },
+            OwnRdp {
+                name: "server-2".into(),
+                host: Some("srv.example".into()),
+                port: Some(3390),
+                ..OwnRdp::default()
+            },
+        ]
+    }
+
+    fn names(p: &ConnPicker) -> Vec<String> {
+        p.shown()
+            .into_iter()
+            .map(|i| i.name.resolve_in(Lang::De))
+            .collect()
+    }
+
+    #[test]
+    fn list_is_grouped_with_rdp_last() {
+        let it = all();
+        let groups: Vec<Group> = it.iter().map(|i| i.group).collect();
+        assert_eq!(
+            groups,
+            [
+                Group::Local,
+                Group::Local,
+                Group::Local,
+                Group::Wsl,
+                Group::Wsl,
+                Group::Ssh,
+                Group::Ssh,
+                Group::Rdp,
+                Group::Rdp
+            ]
+        );
+        assert_eq!(it[7].choice, Choice::Rdp("desk".into()));
+        assert_eq!(it[7].detail.resolve_in(Lang::De), "10.0.0.5:3389");
+        assert_eq!(it[8].detail.resolve_in(Lang::De), "srv.example:3390");
+        assert_eq!(it[3].detail.resolve_in(Lang::De), "Standard");
+        assert_eq!(it[5].detail.resolve_in(Lang::De), "ssh_config");
+        assert_eq!(it[6].detail.resolve_in(Lang::De), "eigene");
+    }
+
+    #[test]
+    fn filter_matches_name_id_detail_and_group() {
+        let it = all();
+        assert_eq!(filter_items(&it, "power"), [0, 1]);
+        assert_eq!(filter_items(&it, "PWSH"), [1]);
+        assert_eq!(filter_items(&it, "kali"), [3]);
+        assert_eq!(filter_items(&it, "wsl"), [3, 4]);
+        assert_eq!(filter_items(&it, "ssh"), [5, 6]);
+        assert_eq!(filter_items(&it, "ssh serv"), [5]);
+        assert_eq!(filter_items(&it, "rdp"), [7, 8]);
+        assert_eq!(filter_items(&it, "srv.example"), [8]);
+        assert_eq!(filter_items(&it, "desk"), [7]);
+        assert!(filter_items(&it, "zsh").is_empty());
+    }
+
+    #[test]
+    fn typed_target_is_offered_first() {
+        let mut p = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, all());
+        p.text("tangramtest@127.0.0.1:2222");
+        assert_eq!(names(&p), ["tangramtest@127.0.0.1:2222"]);
+        assert_eq!(
+            p.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "tangramtest@127.0.0.1:2222".into(),
+                typed: true
+            })
+        );
+        // A remembered target is an entry, not offered again.
+        let mut p = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, all());
+        p.text("u@build:2222");
+        assert_eq!(names(&p), ["u@build:2222"]);
+        assert_eq!(
+            p.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "u@build:2222".into(),
+                typed: false
+            })
+        );
+        // Not a target: plain words, a bad port.
+        assert!(typed_item(&all(), "server1").is_none());
+        assert!(typed_item(&all(), "a@b:0").is_none());
+        assert!(typed_item(&all(), "a b@c").is_none());
+        assert!(typed_item(&all(), "host:22").is_some());
+    }
+
+    #[test]
+    fn keys_move_filter_and_choose() {
+        let none = egui::Modifiers::NONE;
+        let current = Some(Choice::Local("cmd".into()));
+        let mut k = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, current, all());
+        // Starts on the current entry.
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Local("cmd".into()))
+        );
+        k.key(egui::Key::ArrowDown, none);
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Wsl("kali-linux".into()))
+        );
+        k.key(egui::Key::End, none);
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Rdp("server-2".into()))
+        );
+        k.key(egui::Key::ArrowUp, none);
+        k.key(egui::Key::ArrowUp, none);
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "u@build:2222".into(),
+                typed: false
+            })
+        );
+        // Wraps around.
+        k.key(egui::Key::End, none);
+        k.key(egui::Key::ArrowDown, none);
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Local("powershell".into()))
+        );
+
+        // Typing filters and selects the first hit.
+        k.text("serv");
+        assert_eq!(k.filter(), "serv");
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "server1".into(),
+                typed: false
+            })
+        );
+        // Editing the filter is egui's text field; the picker leaves Backspace alone.
+        k.key(egui::Key::Backspace, none);
+        assert_eq!(k.filter(), "serv");
+        k.filter.clear();
+
+        // No hit: Enter does nothing; Esc closes; control characters are not typed.
+        k.text("xyz\u{8}");
+        assert_eq!(k.filter(), "xyz");
+        assert_eq!(k.key(egui::Key::Enter, none), PickerOutcome::None);
+        assert_eq!(k.key(egui::Key::Escape, none), PickerOutcome::Close);
+    }
+
+    #[test]
+    fn current_ssh_entry_is_selected() {
+        let current = Some(Choice::Ssh {
+            name: "SERVER1".into(),
+            typed: false,
+        });
+        let mut k = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, current, all());
+        assert_eq!(
+            k.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "server1".into(),
+                typed: false
+            })
+        );
+    }
+
+    #[test]
+    fn choice_to_spec() {
+        let local = BlockSpec::Terminal {
+            profile: "pwsh".into(),
+            connection: Connection::Local,
+            cwd: Some("C:\\x".into()),
+            zoom_percent: 121,
+            run: None,
+            durable: None,
+            durable_mode: None,
+            run_as: None,
+        };
+        let ssh = spec_for(
+            Some(&local),
+            &Choice::Ssh {
+                name: " web ".into(),
+                typed: false,
+            },
+        );
+        assert_eq!(
+            ssh,
+            BlockSpec::Terminal {
+                profile: "pwsh".into(),
+                connection: Connection::Ssh { name: "web".into() },
+                cwd: None,
+                zoom_percent: 121,
+                run: None,
+                durable: None,
+                durable_mode: None,
+                run_as: None,
+            }
+        );
+        let wsl = spec_for(Some(&ssh), &Choice::Wsl("kali-linux".into()));
+        assert!(matches!(
+            &wsl,
+            BlockSpec::Terminal { connection: Connection::Wsl { distro }, cwd: None, profile, .. }
+                if distro == "kali-linux" && profile == "pwsh"
+        ));
+        // Back to a local shell: that profile, the directory of the local block is kept.
+        let back = spec_for(Some(&local), &Choice::Local("cmd".into()));
+        assert!(matches!(
+            &back,
+            BlockSpec::Terminal { connection: Connection::Local, profile, cwd: Some(d), zoom_percent: 121, run: None, .. }
+                if profile == "cmd" && d == "C:\\x"
+        ));
+        assert_eq!(
+            Choice::of_spec(Some(&ssh)),
+            Some(Choice::Ssh {
+                name: "web".into(),
+                typed: false
+            })
+        );
+        // No current block: defaults.
+        assert_eq!(
+            spec_for(None, &Choice::Local("cmd".into())),
+            BlockSpec::terminal("cmd")
+        );
+    }
+
+    #[test]
+    fn new_block_from_the_widget_list() {
+        // Local: the chosen profile and the widget's folder; remote: home folder, no widget folder.
+        assert!(matches!(
+            new_block_spec(Some("C:\\work"), &Choice::Local("cmd".into())),
+            BlockSpec::Terminal { connection: Connection::Local, profile, cwd: Some(d), .. }
+                if profile == "cmd" && d == "C:\\work"
+        ));
+        assert!(matches!(
+            new_block_spec(None, &Choice::Ssh { name: "web".into(), typed: false }),
+            BlockSpec::Terminal { connection: Connection::Ssh { name }, cwd: None, run_as: None, .. }
+                if name == "web"
+        ));
+    }
+
+    #[test]
+    fn rdp_choice_opens_an_rdp_block() {
+        assert_eq!(
+            new_block_spec(Some("C:\\work"), &Choice::Rdp("desk".into())),
+            BlockSpec::Rdp {
+                connection: "desk".into()
+            }
+        );
+        let spec = BlockSpec::Rdp {
+            connection: "desk".into(),
+        };
+        assert_eq!(
+            Choice::of_spec(Some(&spec)),
+            Some(Choice::Rdp("desk".into()))
+        );
+        let none = egui::Modifiers::NONE;
+        let mut k = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, all());
+        k.text("srv");
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Rdp("server-2".into()))
+        );
+    }
+
+    #[test]
+    fn rdp_widget_list_shows_only_rdp_targets() {
+        let target = PickerTarget::NewBlock { cwd: None };
+        let mut k = ConnPicker::rdp_only(target, rdp_items(&rdp_entries()));
+        assert_eq!(names(&k), ["desk", "server-2"]);
+        // A typed `user@host` is an SSH target: not offered here.
+        k.text("u@build:2222");
+        assert!(k.shown().is_empty());
+        assert_eq!(
+            k.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::None
+        );
+        k.filter.clear();
+        k.text("srv");
+        assert_eq!(names(&k), ["server-2"]);
+        assert_eq!(
+            k.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Choose(Choice::Rdp("server-2".into()))
+        );
+        // No RDP target: an empty list.
+        assert!(rdp_items(&[]).is_empty());
+    }
+
+    #[test]
+    fn typed_rdp_target_is_offered_in_the_list_and_in_the_rdp_widget() {
+        let none = egui::Modifiers::NONE;
+        let target = PickerTarget::NewBlock { cwd: None };
+        for mut k in [
+            ConnPicker::new(target.clone(), None, all()),
+            ConnPicker::rdp_only(target.clone(), rdp_items(&rdp_entries())),
+        ] {
+            k.text(r"RDP://CORP\bob@[::1]:3391");
+            let shown = k.shown();
+            // Only the RDP entry: never also a bogus SSH one.
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].group, Group::TypedRdp);
+            assert_eq!(shown[0].name.resolve_in(Lang::De), "RDP verbinden");
+            assert_eq!(shown[0].detail.resolve_in(Lang::De), r"CORP\bob@[::1]:3391");
+            assert_eq!(
+                k.key(egui::Key::Enter, none),
+                PickerOutcome::Choose(Choice::RdpNew(r"RDP://CORP\bob@[::1]:3391".into()))
+            );
+        }
+        let mut k = ConnPicker::new(target, None, all());
+        k.text("rdp://u@h");
+        assert_eq!(k.shown()[0].detail.resolve_in(Lang::De), "u@h:3389");
+    }
+
+    #[test]
+    fn invalid_rdp_input_is_no_entry_and_plain_user_at_host_stays_ssh() {
+        let target = PickerTarget::NewBlock { cwd: None };
+        let mut k = ConnPicker::new(target.clone(), None, all());
+        for bad in ["rdp://", "rdp://u@", "rdp://h:0", "rdp://h:abc"] {
+            k.filter.clear();
+            k.text(bad);
+            assert!(typed_rdp_item(bad).is_none(), "{bad}");
+            assert!(k.shown().is_empty(), "{bad}");
+        }
+        // `user@host` without the scheme: SSH in the list, nothing in the RDP widget.
+        assert!(typed_rdp_item("u@h:22").is_none());
+        let mut k = ConnPicker::new(target, None, all());
+        k.text("u@h:22");
+        assert_eq!(k.shown()[0].group, Group::Typed);
+        assert!(typed_item(&all(), "rdp://u@h:22").is_none());
+    }
+}

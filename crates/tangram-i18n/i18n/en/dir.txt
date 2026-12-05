@@ -1,0 +1,188 @@
+# Folder blocks, file dialogs, transfers and file errors (app/src/view/dir, transfers.rs, filedlg.rs, view/fileinfo.rs).
+chip = Files
+
+# Context menu and block menu.
+menu-open = Open
+menu-edit = Edit
+menu-open-as-log = Open as log
+menu-open-default = Open with default program
+menu-rename = Rename
+menu-trash = Move to Recycle Bin
+menu-delete = Delete permanently…
+menu-download = Download…
+menu-upload = Upload…
+menu-upload-folder = Upload folder…
+menu-copy-path = Copy path
+menu-copy-name = Copy name
+menu-terminal-here = Open terminal here
+menu-show-in-explorer = Show in Explorer
+menu-new-folder = New folder
+menu-new-file = New file
+menu-reload = Reload
+menu-hide-hidden = Hide hidden files
+menu-show-hidden = Show hidden files
+menu-filter = Filter
+menu-enter-path = Enter path
+menu-back-to-folder = Back to folder
+
+# Shortcut names shown in menus and tooltips.
+key-del = Del
+key-shift-del = Shift+Del
+key-ctrl-f = Ctrl+F
+key-ctrl-l = Ctrl+L
+
+# Toolbar tooltips, filter bar, column headers.
+tip-back = Back (Alt+←)
+tip-forward = Forward (Alt+→)
+tip-up = Parent folder (Alt+↑)
+tip-filter = Filter (Ctrl+F)
+tip-reload = Reload (F5)
+tip-filter-close = Close filter (Esc)
+filter-hint = Filter names …
+filter-count = {shown} of {total}
+col-name = Name
+col-size = Size
+col-modified = Modified
+col-type = Type
+col-permissions = Permissions
+label-path = Path
+banner-close = Close
+
+# Status line.
+items[one] = {n} item
+items[other] = {n} items
+items-filtered = {shown} of {total} items
+hidden = {n} hidden
+selected = {n} selected
+
+# List states.
+loading = Loading …
+loading-slow = Loading … (the drive is not responding)
+empty-no-match = No name matches the filter.
+empty-only-hidden = Only hidden entries (show them with the eye button).
+empty = This folder is empty.
+
+# Types of entries (type column).
+kind-folder = File folder
+kind-link-folder = Link (folder)
+kind-link = Link
+kind-other = Other
+kind-file = File
+kind-file-ext = {ext} file
+
+# Sizes and dates (the decimal separator and the order of the date follow the language).
+size-bytes = {n} B
+size-unit = {value} {unit}
+date = {year}-{month}-{day} {hour}:{minute}
+
+# Default names of new entries.
+new-folder-name = New folder
+new-file-name = New file.txt
+
+# Name prompt and questions.
+prompt-new-folder = New folder
+prompt-new-file = New file
+prompt-rename = Rename
+prompt-create = Create
+prompt-rename-ok = Rename
+cancel = Cancel
+confirm-trash-title = Move to the Recycle Bin?
+confirm-trash-ok = Move to Recycle Bin
+confirm-delete-title = Delete permanently?
+confirm-delete-ok = Delete permanently
+confirm-delete-warning = The entries are deleted permanently and cannot be restored.
+reason-no-trash = These entries cannot be moved to the Recycle Bin.
+reason-no-trash-folders = These entries cannot be moved to the Recycle Bin. Folders are deleted with their contents.
+reason-no-bin-drive = There is no Recycle Bin on network drives and removable media.
+names-many = {n} items: {names}
+names-many-more = {n} items: {names} and {more} more
+quoted = “{name}”
+
+# Problems with a new name.
+name-empty = The name must not be empty.
+name-not-allowed = This name is not allowed.
+name-slash = The name must not contain a slash (/).
+name-chars = The name must not contain any of these characters: \\ / : * ? " < > |
+name-dot-space = The name must not end with a period or a space.
+name-reserved = This name is reserved by Windows.
+
+# Banners: what failed, why.
+not-local = This only works on this computer.
+what-list = The folder cannot be shown
+what-path = This path does not work
+what-mkdir = The folder could not be created
+what-mkfile = The file could not be created
+what-rename = Renaming did not work
+what-delete = “{name}” could not be deleted
+what-move = “{name}” could not be moved
+what-trash = The Recycle Bin did not accept this
+open-failed = Opening could not be started: {detail}
+explorer-failed = Explorer could not be started: {detail}
+filemanager-failed = The file manager could not be started: {detail}
+err = {what}: {why}
+why-not-found = The path does not exist (any more).
+why-denied = No access (missing permission).
+why-exists = An entry with this name already exists.
+why-not-dir = This is not a folder.
+why-is-dir = This is a folder.
+why-read-only = The entry is read-only.
+why-invalid-path = The path is not valid.
+why-unsupported = Not possible at this location.
+why-not-empty = The folder is not empty.
+why-disconnected = The connection is closed.
+why-unknown = Unknown error.
+join-lines = {a}\n{b}
+why-detail = Error: {detail}
+
+# File dialogs.
+dlg-download-to = Download to
+dlg-download-folder = Choose the target folder for the download
+dlg-download-here = Download here
+dlg-upload-folder = Choose the folder to upload
+dlg-upload-ok = Upload
+dlg-upload-files = Choose the files to upload
+dlg-failed = The file dialog could not be opened: {detail}
+dlg-unavailable = File dialogs are not available on this system yet.
+
+# Transfers: strip, question, results.
+answer-replace = Replace
+answer-skip = Skip
+answer-keep-both = Keep both
+verb-upload = Upload
+verb-download = Download
+verb-copy = Copy
+strip-title = {verb}: {name}
+strip-cancelling = {verb}: cancelling …
+strip-more = {title} (+{n} more)
+q-title = “{name}” already exists at the destination
+q-existing = Existing: {what}
+q-new = New: {what}
+q-folder = Folder, modified {date}
+q-file = {size}, modified {date}
+q-merge-note = “Replace” copies into the existing folder and replaces files of the same name; other files in it stay.
+q-all = For all further conflicts
+files[one] = {n} file
+files[other] = {n} files
+done-upload = {files} uploaded.
+done-download = {files} downloaded.
+done-copy = {files} copied.
+cancelled = {verb} cancelled.
+cancelled-done[one] = {verb} cancelled. {n} file was already done.
+cancelled-done[other] = {verb} cancelled. {n} files were already done.
+cancelled-why = {verb} cancelled: {why}
+skipped = {n} skipped.
+error-one = Error: {why}
+error-many = {n} errors, e.g. {why}
+join-words = {a} {b}
+start-failed = The transfer could not be started: {detail}
+err-helper-old = The helper on the target computer is too old for transfers. Please update: accept the update the next time you connect (connection settings).
+err-into-itself = {name}: A folder cannot be copied into itself.
+err-disk-full = There is no space left at the destination.
+err-folder-in-way = {name}: There is a folder with this name at the destination.
+err-file-in-way = {name}: There is a file with this name at the destination.
+progress-scanning = Counting … {files}
+progress = {done} of {files} · {pct}%
+progress-rate = {done} of {files} · {pct}% · {rate}/s
+
+# Info view for files that cannot be shown (view/fileinfo.rs).
+fi-cannot-show = This file cannot be shown here.

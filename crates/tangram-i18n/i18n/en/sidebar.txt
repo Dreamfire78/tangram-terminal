@@ -1,0 +1,39 @@
+# Sidebar with the widgets (app/src/sidebar.rs).
+
+# Tooltip of a widget: its label, then what it does.
+tip-command = Command: {command}
+tip-connection = Connection: {connection}
+tip-shell = Shell: {profile}
+tip-folder = Folder: {folder}
+tip-open-folder = Open folder: {folder}
+tip-open-active-folder = Open the folder of the active terminal
+tip-system = Show CPU, memory and network
+tip-processes = Show the process list
+tip-connections = Open connections
+tip-rdp = Choose an RDP target
+tip-multiexec = Multiexec on/off in the active tab: typed keys go to all terminals of the tab
+tip-settings = Open settings
+
+# A restored command block waits for Enter.
+waiting-command = Command: {line}\nEnter runs it (after a restart nothing runs without asking).
+
+# Problems of a widget (widgets.toml).
+no-command = Widget “{label}”: no command is given (widgets.toml, field command).
+unknown-connection = Widget “{label}”: the connection “{connection}” is unknown or incomplete ({e}).
+unknown-profile = Widget “{label}”: the shell profile “{profile}” does not exist.
+not-absolute = Widget “{label}”: “{folder}” is not an absolute folder.
+open-failed = Widget “{label}”: the block could not be opened ({e}).
+toggle-failed = The sidebar could not be shown or hidden: {e}
+settings-unknown = This settings tab is not available yet.
+
+# Context menu of the sidebar.
+customize = Customize sidebar …
+hide = Hide
+
+# Target of the widgets Directory, System and Processes.
+tip-open-local-folder = Open the folder of the active local terminal, otherwise the home folder
+tip-target-local = Target: this computer
+tip-target-active = Target: the machine of the active block
+tip-target-connection = Target: connection {connection}
+target-unknown = Widget “{label}”: the connection “{connection}” does not exist.
+this-machine = This machine

@@ -1,0 +1,90 @@
+%YAML 1.2
+---
+# Minimal PowerShell highlighting for the Tangram editor spike (written for this project).
+name: PowerShell
+file_extensions: [ps1, psm1, psd1]
+scope: source.powershell
+
+variables:
+  var_name: '(?:\{[^}]*\}|(?:(?i:global|local|script|private|using|env|variable|function):)?[A-Za-z_][\w]*|[$?^_])'
+
+contexts:
+  main:
+    - match: '<#'
+      scope: punctuation.definition.comment.begin.powershell
+      push: block_comment
+    - match: '#.*$\n?'
+      scope: comment.line.number-sign.powershell
+    - match: '@"\s*$'
+      scope: punctuation.definition.string.begin.powershell
+      push: here_string_double
+    - match: "@'\\s*$"
+      scope: punctuation.definition.string.begin.powershell
+      push: here_string_single
+    - match: '"'
+      scope: punctuation.definition.string.begin.powershell
+      push: string_double
+    - match: "'"
+      scope: punctuation.definition.string.begin.powershell
+      push: string_single
+    - include: variable
+    - match: '(?i)\b(?:begin|break|catch|class|continue|data|default|do|dynamicparam|else|elseif|end|enum|exit|filter|finally|for|foreach|function|hidden|if|in|param|process|return|static|switch|throw|trap|try|until|using|while|workflow)\b'
+      scope: keyword.control.powershell
+    - match: '(?i)(?<![\w-])-(?:c|i)?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split|join|is|isnot|as)\b|(?i)(?<![\w-])-(?:and|or|not|xor|band|bor|bxor|bnot|shl|shr|f)\b'
+      scope: keyword.operator.powershell
+    - match: '\[[A-Za-z_][\w.]*(?:\[\])?\]'
+      scope: storage.type.powershell
+    - match: '\b[A-Za-z]+-[A-Za-z][A-Za-z0-9]*\b'
+      scope: support.function.powershell
+    - match: '(?<![\w-])-[A-Za-z][\w]*'
+      scope: variable.parameter.powershell
+    - match: '\b(?:0x[0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:[kKmMgGtTpP][bB])?\b'
+      scope: constant.numeric.powershell
+    - match: '(?i)\$(?:true|false|null)\b'
+      scope: constant.language.powershell
+
+  variable:
+    - match: '(?i)\$(?:true|false|null)\b'
+      scope: constant.language.powershell
+    - match: '\$(?:{{var_name}})'
+      scope: variable.other.powershell
+
+  block_comment:
+    - meta_scope: comment.block.powershell
+    - match: '#>'
+      scope: punctuation.definition.comment.end.powershell
+      pop: true
+
+  string_double:
+    - meta_scope: string.quoted.double.powershell
+    - match: '`.'
+      scope: constant.character.escape.powershell
+    - match: '""'
+      scope: constant.character.escape.powershell
+    - include: variable
+    - match: '"'
+      scope: punctuation.definition.string.end.powershell
+      pop: true
+
+  string_single:
+    - meta_scope: string.quoted.single.powershell
+    - match: "''"
+      scope: constant.character.escape.powershell
+    - match: "'"
+      scope: punctuation.definition.string.end.powershell
+      pop: true
+
+  here_string_double:
+    - meta_scope: string.quoted.double.heredoc.powershell
+    - match: '^"@'
+      scope: punctuation.definition.string.end.powershell
+      pop: true
+    - match: '`.'
+      scope: constant.character.escape.powershell
+    - include: variable
+
+  here_string_single:
+    - meta_scope: string.quoted.single.heredoc.powershell
+    - match: "^'@"
+      scope: punctuation.definition.string.end.powershell
+      pop: true

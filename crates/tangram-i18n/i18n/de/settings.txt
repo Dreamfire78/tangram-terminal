@@ -1,0 +1,95 @@
+# Einstellungen-Tab (app/src/settings/*): Seitenrahmen, gemeinsame Zeilen, Suche.
+
+# Gemeinsame Zeilen (widgets.rs).
+changed = geändert
+differs-from-default = Weicht vom Standardwert ab
+reset = Zurücksetzen
+reset-to-default = Auf den Standardwert zurücksetzen
+problem-line = ⚠ {text}
+on = An
+off = Aus
+color-empty = leer (aus dem App-Design)
+color-hint-from-theme = aus Design
+default-and-key = Standard: {default}  ·  {key}
+not-a-number = „{text}“ ist keine Zahl; erlaubt: {allowed}. Nicht gespeichert.
+not-an-integer = „{text}“ ist keine ganze Zahl; erlaubt: {allowed}. Nicht gespeichert.
+not-a-color = „{text}“ ist keine Farbe; erwartet wird #rrggbb. Nicht gespeichert.
+
+# Beschriftungen von Auswahlwerten.
+choice-cursor-block = Block
+choice-cursor-underline = Unterstrich
+choice-cursor-beam = Strich
+choice-side-right = Rechts
+choice-side-left = Links
+choice-second-focus = Laufendes Fenster nach vorn
+choice-second-new-window = Neues Fenster der laufenden Instanz
+choice-second-read-only = Zweite Instanz (schreibgeschützt)
+choice-close-never = Nie
+choice-close-running = Bei laufendem Programm
+choice-close-always = Immer
+
+# Seitenrahmen (mod.rs).
+tab-name = Einstellungen
+title = Einstellungen
+search-hint = Suchen in allen Abschnitten ({key})
+clear-search = Suche leeren
+open-folder = Ordner öffnen
+open-folder-tip = Konfigurationsordner im Explorer öffnen
+open-file = Datei öffnen
+open-file-tip = settings.toml im Standard-Editor öffnen (für Fortgeschrittene)
+saved-in = Gespeichert in {path}
+search-results = Suchergebnisse
+nothing-found = Nichts gefunden für „{query}“.
+go-to = Zu „{section}“
+not-saved = Nicht gespeichert: {reason}
+not-saved-file = Nicht gespeichert – {reason}
+
+# Titel der Abschnitte.
+section-terminal = Terminal
+section-shells = Shells
+section-connections = Verbindungen
+section-window = Fenster
+section-app-themes = App-Design
+section-themes = Farbschemata
+section-keybindings = Tastenkürzel
+section-sidebar = Seitenleiste
+section-system = System
+section-secrets = Geheimnisse
+section-log-view = Log-Ansicht
+
+# Abschnitt Terminal (terminal.rs).
+font-bundled = {font} (mitgeliefert)
+fonts-searching = Schriften werden gesucht …
+fonts-none = Keine Festbreitenschriften gefunden
+fonts-installed = Installierte Festbreitenschriften
+font-family-hint = Schriftfamilie
+font-family-missing = Bitte eine Schriftfamilie angeben. Nicht gespeichert.
+font-unknown = „{font}“ ist nicht unter den installierten Festbreitenschriften. Ist sie gar nicht installiert, nimmt das Terminal eine Ersatzschrift (Hack Nerd Font Mono, Consolas).
+
+# Abschnitt Verbindungen (connections.rs).
+connections-intro = SSH- und RDP-Verbindungen anlegen, bearbeiten und löschen. Eigene Einträge stehen in connections.toml; Einträge aus ~/.ssh/config werden nur gelesen (eigene Abweichungen sind möglich).
+connections-search-description = SSH- und RDP-Verbindungen sowie WSL-Distributionen: anlegen, bearbeiten, löschen, verbinden
+connections-own-ssh = Eigene SSH-Verbindung (connections.toml)
+connections-own-rdp = Eigene RDP-Verbindung (connections.toml)
+
+# Abschnitt Fenster (window.rs).
+restart-hint = Wird nach einem Neustart wirksam.
+windows-only = Nur unter Windows verfügbar.
+transparency-after-restart = Transparenz wird nach einem Neustart wirksam; dann ist dies einstellbar.
+transparency-needed = Nur mit eingeschalteter Transparenz (oben) verfügbar.
+not-a-percentage = „{text}“ ist keine Prozentzahl; erlaubt: 0 bis 100. Nicht gespeichert.
+blur-needs-opacity = Wirkt erst bei einer Deckkraft unter 100 %.
+
+# Gemeinsame Schaltflächen und Wendungen der Abschnitte.
+no = Nein
+yes-delete = Ja, löschen
+confirm-delete = Wirklich löschen?
+delete = Löschen
+edit = Bearbeiten
+save = Speichern
+cancel = Abbrechen
+dot-join = {a}   ·   {b}
+
+# Beispielinhalt in Farbvorschauen (in jeder Sprache gleich).
+hex-hint = #rrggbb
+comma-join = {a}, {b}

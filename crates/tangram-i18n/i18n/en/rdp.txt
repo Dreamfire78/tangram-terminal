@@ -1,0 +1,112 @@
+# RDP blocks and their dialogs (app/src/rdp.rs, app/src/view/rdp.rs, app/src/rdp/text.rs).
+
+# Block view: header, menu, states.
+chip = RDP
+tooltip = RDP: {connection}
+tooltip-target = RDP: {connection} ({target})
+chip-insecure = RDP · insecure
+tooltip-insecure = Insecurely encrypted: old “Standard RDP Security” (RC4 with 128 bit, no TLS)
+not-connected = Not connected
+not-connected-hint = Not connected. Typing or a click connects.
+connecting-to = Connecting to {target} …
+checking-certificate = Checking the server certificate …
+waiting-for-image = Waiting for the image …
+enter-connects = Enter: Connect
+button-connect = Connect
+button-reconnect = Reconnect
+button-cancel = Cancel
+menu-disconnect = Disconnect
+menu-reconnect = Reconnect
+menu-ctrl-alt-del = Send Ctrl+Alt+Del
+menu-not-connected = This block is not connected
+menu-after-connect = Only possible after connecting
+
+# Messages of the app.
+not-entered = not entered
+no-entry = The RDP connection “{name}” does not exist (any more) in connections.toml.
+no-host = No host is entered for the RDP connection “{name}”.
+start-failed = RDP could not be started: {error}
+user-required = Please enter a user name.
+not-remembered = “{name}” could not be remembered: {error}
+password-not-saved = {name}: The password could not be saved: {error}
+notice = {name}: {text}
+refused-secret = Sign-in failed: the password from the secret “{secret}” was rejected.
+refused-stored = Sign-in failed: the stored password was rejected.
+refused-once = Sign-in failed: the password entered in the connection editor was rejected.
+
+# Session states.
+state-connecting = Connecting …
+state-trust-changed = Server certificate changed – confirmation needed
+state-trust-unknown = Unknown server certificate – confirmation needed
+state-logging-in = Signing in …
+state-connected = Connected
+
+# Reasons why a session ended or could not start (from tangram_rdp::DisconnectReason).
+with-detail = {what} ({detail})
+reason-disconnected = Disconnected
+reason-net-resolve = Host name not found
+reason-net-refused = Connection refused (is an RDP service running there?)
+reason-net-unreachable = Target not reachable
+reason-net-timeout = Timeout while connecting
+reason-net-lost = Connection lost
+reason-net-other = Network error
+reason-cert-changed = Changed server certificate not trusted – connection aborted
+reason-cert-unknown = Server certificate not trusted – connection aborted
+reason-cert-store = The list of trusted RDP certificates (rdp_known_hosts.toml) cannot be read
+reason-tls-incompatible = TLS: no common protocol version or encryption (the server may only speak TLS 1.0/1.1)
+reason-tls = TLS error
+reason-auth-failed = Sign-in failed
+reason-auth-bad-credentials = Sign-in failed: wrong user name or password
+reason-auth-password-expired = Sign-in failed: password expired
+reason-auth-password-must-change = Sign-in failed: password must be changed
+reason-auth-account-disabled = Sign-in failed: account disabled
+reason-auth-account-locked = Sign-in failed: account locked out
+reason-auth-account-expired = Sign-in failed: account expired
+reason-auth-account-restriction = Sign-in failed: account restriction
+reason-auth-logon-time = Sign-in failed: sign-in not allowed at this time
+reason-auth-no-remote-access = Sign-in failed: no permission for Remote Desktop
+reason-nla-required = The server requires Network Level Authentication (NLA)
+reason-nla-unsupported = The server does not support Network Level Authentication (NLA)
+reason-standard-security-only = The server only speaks the old “Standard RDP Security” (RC4), which is not allowed for this connection (connection editor: “Legacy encryption”)
+reason-nego-no-certificate = The server has no certificate for TLS
+reason-nego-client-certificate = The server requires a client certificate
+reason-nego-entra = The server requires a Microsoft Entra sign-in
+reason-nego-failed = Negotiating the security failed
+reason-redirected = The server redirects to another host (connection broker) – not supported
+reason-licensing = Licensing failed
+reason-signed-out = Signed out
+reason-server-disconnected = Disconnected by the server
+reason-server-disconnected-cause = Disconnected by the server: {cause}
+reason-protocol = RDP protocol error
+reason-legacy-rejected = Old “Standard RDP Security” not confirmed – connection aborted
+reason-legacy-no-encryption = The server offers no encryption – connection aborted
+reason-legacy-unsupported = The server’s encryption (“Standard RDP Security”) is not supported
+reason-integrity = Integrity check failed (data changed in transit?) – connection dropped
+reason-legacy-weak-bits = The server only offers RC4 with {bits} bit; Tangram Terminal accepts only 128 bit – connection aborted
+reason-legacy-weak-low = The server does not encrypt its own data (encryption level “low”) – connection aborted
+
+# Causes the server gives for ending the session.
+cause-disconnected-by-admin = disconnected by an administrator
+cause-logged-off-by-admin = signed out by an administrator
+cause-idle-timeout = idle time limit exceeded
+cause-session-time-limit = maximum session time reached
+cause-taken-over = another connection took over the session
+cause-out-of-memory = the server is out of memory
+cause-refused = the server refused the connection
+cause-no-remote-access = no permission for Remote Desktop
+cause-new-credentials = the server requires new credentials
+cause-disconnected-by-user = disconnected by the user at the server
+cause-logged-off = signed out
+cause-shutting-down = the server is shutting down
+cause-restarting = the server is restarting
+cause-licensing = licensing error (RDS licensing)
+cause-broker = connection broker error
+
+# Warnings during a session (from tangram_rdp::RdpWarning).
+warn-clipboard-exchange = Clipboard: the exchange with the server failed ({detail})
+warn-clipboard-unreadable = Clipboard: the text from the server is not readable
+warn-clipboard-offer-too-large = Clipboard: the text is too large (over 16 MiB) and is not offered to the server
+warn-clipboard-too-large = Clipboard: the text is too large (over 16 MiB) and is not taken over
+warn-resize = The size cannot be changed ({detail})
+warn-cert-not-saved = The certificate could not be saved permanently ({detail}); it only applies to this connection
+warn-key-not-saved = The server key could not be saved permanently ({detail}); it only applies to this connection

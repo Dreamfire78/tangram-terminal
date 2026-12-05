@@ -1,0 +1,18 @@
+[package]
+name = "tangram-secrets"
+description = "Secret store (Windows Credential Manager) for Tangram Terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+zeroize = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Win32 Cred* API; this feature set is deliberately kept to this crate.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading"] }
+
+[lints]
+workspace = true

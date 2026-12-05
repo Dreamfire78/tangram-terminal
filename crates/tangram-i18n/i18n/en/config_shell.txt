@@ -1,0 +1,3 @@
+# Built-in shell profiles (crates/tangram-config: shell.rs): names that are not product names.
+cmd = Command Prompt
+login = Login shell

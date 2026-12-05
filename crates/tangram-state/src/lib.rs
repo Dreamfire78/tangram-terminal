@@ -1,0 +1,36 @@
+//! Persistent state of tangram: the layout session and per-block scrollback text.
+//!
+//! No UI. The app passes the state folder (`tangram_config::Paths::state_dir`), loads once at
+//! start with [`StateStore::load_session`] and then hands a [`StateStore`] to a [`StateWriter`],
+//! which saves in the background.
+//!
+//! ```
+//! use tangram_layout::{BlockSpec, Session};
+//! use tangram_state::StateStore;
+//!
+//! # let dir = tangram_testutil::TestDir::new("state-doc");
+//! let store = StateStore::open(&dir).unwrap();
+//! let mut session = Session::new();
+//! let w = session.new_window(None, BlockSpec::terminal("pwsh"));
+//! store.save_session(&session).unwrap();
+//! store.save_scrollback(w.block, "C:\\> dir\n").unwrap();
+//!
+//! let loaded = store.load_session().unwrap();
+//! assert_eq!(loaded.session, session);
+//! assert_eq!(store.load_scrollback(w.block).as_deref(), Some("C:\\> dir\n"));
+//! # drop(store);
+//! ```
+
+mod error;
+mod fsutil;
+mod store;
+#[cfg(test)]
+mod testutil;
+mod writer;
+
+pub use error::{IoAction, StateError, StateNotice};
+pub use store::{DEFAULT_SCROLLBACK_LIMIT, LoadOutcome, LoadSource, StateStore};
+pub use writer::{DEFAULT_MIN_INTERVAL, StateWriter};
+
+#[cfg(test)]
+mod tests;

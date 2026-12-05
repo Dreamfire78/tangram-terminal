@@ -1,0 +1,36 @@
+# Settings section Keyboard shortcuts (app/src/settings/keybindings.rs).
+heading = Shortcuts for actions
+reset-all = Reset all
+intro = Press “+ Shortcut” and then the key combination you want. For a sequence (chord) press a second key; Esc cancels. An action without a shortcut can only be reached through menus. “RDP”: whether a shortcut goes to the remote session or stays with Tangram Terminal while an RDP block has the focus (default: only block and tab navigation; each RDP connection can send them to the session, an entry here takes precedence).
+reset-all-question[one] = Reset the {n} changed action to the default shortcuts?
+reset-all-question[other] = Reset all {n} changed actions to the default shortcuts?
+yes-reset = Yes, reset
+no-shortcut = no shortcut
+reset-tip = Reset to the default shortcuts (and the default for RDP)
+add = + Shortcut
+add-tip = Record a new shortcut by pressing it
+remove-tip = Remove this shortcut
+
+# RDP switch of a row.
+rdp-session = RDP: session
+rdp-session-tip = While an RDP block has the focus, these keys go to the remote session. Click: they stay with Tangram Terminal (the action runs).
+rdp-local = RDP: Tangram Terminal
+rdp-local-tip = While an RDP block has the focus, this action runs in Tangram Terminal and the keys do not reach the session. Click: they go to the session.
+
+# Conflicts. {mine}, {theirs}: shortcuts; {other}: the other action.
+conflict-same = Conflict: “{mine}” is also assigned to “{other}”
+conflict-hides = Conflict: “{mine}” and “{theirs}” (“{other}”) get in each other’s way
+
+# Recording.
+recording = ● Recording: please press keys   {keys}
+then-join = {a}  then  {b}
+bare-key = Without Ctrl/Alt the shortcut would intercept this key in the terminal.
+second-key = Press a second key for a sequence, or accept.
+accept = Accept
+cancel-esc = Cancel (Esc)
+taken = “{chord}” is used by “{owner}”. Take it over (remove it there)?
+
+# Search entries and joins.
+comma-join = {a}, {b}
+search-label = Shortcut: {action}
+search-description = {category} – {description} – {shortcuts} – {rdp}

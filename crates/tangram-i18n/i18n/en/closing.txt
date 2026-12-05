@@ -1,0 +1,94 @@
+# Questions before closing blocks, tabs, windows and the program (app/src/closing.rs).
+
+# Kind of a block, in the list of windows that close along.
+kind-terminal = Terminal
+kind-wsl = WSL
+kind-ssh = SSH
+kind-connections = Connections
+kind-rdp = RDP
+kind-directory = Directory
+kind-system = System
+kind-processes = Processes
+kind-log = Log
+kind-editor = Editor
+kind-markdown = Markdown
+kind-table = Table
+kind-image = Image
+kind-file = File
+kind-block = Block
+
+# Pieces of lists and paragraphs (the names are data).
+quoted = “{name}”
+list = {first}, {rest}
+list-more[one] = {list} and {n} more
+list-more[other] = {list} and {n} more
+lines = {first}\n{second}
+paragraphs = {first}\n\n{second}
+
+# Detached windows that close along.
+detached-quit = This is the last main window. These undocked windows are still open:
+detached-quit-hint = "{all}" quits {app}. "{keep}" closes only the main window; {app} keeps running until the last undocked window is closed.
+detached[one] = Closing this window also closes this undocked window:
+detached[other] = Closing this window also closes these undocked windows:
+detached-entry = • {kind}
+detached-entry-named = • {kind} – {name}
+
+# Closing one terminal block.
+block-command = A command is still running in “{title}”. Close anyway?
+block-programs[one] = {programs} is still running in “{title}”. Close anyway?
+block-programs[other] = {programs} are still running in “{title}”. Close anyway?
+block-unknown = A program may still be running in “{title}”. Close anyway?
+block-idle = Close terminal “{title}”?
+
+# Closing a tab, a window or the program with terminals that ask: “{place} {what}:”, a line per terminal,
+# then the question.
+head = {place}, {what}:
+place-window = In this window
+place-windows = In these windows
+place-tab = In the tab “{name}”
+place-app = In {app}
+what-terminal = a terminal is still open
+what-terminals = terminals are still open
+what-program = a program is still running
+what-programs = programs are still running
+entry = • {title}
+entry-command = • {title} – running a command
+entry-programs = • {title} – {programs}
+entry-unknown = • {title} – a program may be running
+quit = Quit {app}?
+quit-busy[one] = Quit {app}? The program will be ended.
+quit-busy[other] = Quit {app}? The programs will be ended.
+close-tab = Close the tab?
+close-tab-busy[one] = Close the tab and end the program?
+close-tab-busy[other] = Close the tab and end the programs?
+close-window = Close the window?
+close-window-busy[one] = Close the window and end the program?
+close-window-busy[other] = Close the window and end the programs?
+
+# Unsaved files.
+unsaved[one] = Unsaved changes in {list}. {action}
+unsaved[other] = Unsaved changes in the files {list}. {action}
+save-before-close = Save before closing?
+save-before-quit = Save before quitting?
+
+# Running file transfers.
+transfer-block = the block
+transfer-tab = the tab
+transfer-window = the window
+transfer-app = the program
+transfer-running[one] = A transfer is running in {place}.
+transfer-running[other] = {n} transfers are running in {place}.
+transfer-quit = The program then ends
+transfer-close = Closing ends them
+transfer = Transfer running – cancel and close?\n{running} {end}; no partly transferred file is left behind. “{keep}” leaves everything as it is.
+
+# Durable sessions.
+durable-one = “{title}” is a durable session.
+durable-many = {n} blocks are durable sessions ({list}).
+durable-unsaved = {what} They keep running on the remote host.
+durable = {what}\n“{end}” ends the shell on the remote host. “{keep}” keeps it running there; open it again from the Connections block (under the connection).
+
+# Button that confirms.
+close-all = Close all
+quit-button = Quit
+close = Close

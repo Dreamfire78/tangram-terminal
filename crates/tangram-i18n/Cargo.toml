@@ -1,0 +1,18 @@
+[package]
+name = "tangram-i18n"
+description = "Language catalogs (de/en) of tangram: text type, compile-time checked keys and placeholders, language detection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No dependencies: the catalogs (`i18n/<lang>/<area>.txt`) are parsed and checked by build.rs with the same
+# parser the tests use (src/catalog.rs), and compiled into accessor functions.
+
+[target.'cfg(windows)'.dependencies]
+# The Windows display language (GetUserDefaultUILanguage).
+windows-sys = { workspace = true, features = ["Win32_Globalization"] }
+
+[lints]
+workspace = true

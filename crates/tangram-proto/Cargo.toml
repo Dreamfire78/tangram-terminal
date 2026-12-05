@@ -1,0 +1,22 @@
+[package]
+name = "tangram-proto"
+description = "Remote helper protocol: messages, framing, handshake and the RemoteFs/RemoteSystem client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Data types carried by the protocol. No other dependencies: the encoding is our own.
+tangram-fs.workspace = true
+tangram-sys.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Tests only: builds session protocol generation 2, to try an incompatible helper update with two real
+# helpers. Never in a release.
+test-next-session-generation = []

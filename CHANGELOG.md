@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is 0, the configuration format
+and the command line may still change; such changes are listed here.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-05
+
+First public version.
+
+### Added
+
+- Native user interface (Rust, egui on wgpu), multiple windows, workspaces and tabs; tiled blocks that can be
+  split, resized, moved by drag and drop, maximised and focused from the keyboard; layout survives a restart.
+- Terminal blocks (ConPTY on Windows): scrollback, search, selection and clipboard, Unicode and box drawing,
+  configurable shells, themes and key bindings, typing into all terminals of a tab at once (multi-exec).
+- SSH connections (password, key, agent) with a connection manager, jump hosts and a status bar overview of open
+  connections.
+- Remote helper installed per host on request: remote directory, system and process views, file transfer in both
+  directions, `tt` command in remote shells, and durable sessions that survive a lost connection.
+- Run as another user (sudo/su) for terminals and file access on remote hosts.
+- RDP blocks (native client): NTLM/NLA authentication, keyboard and mouse input, clipboard text, scaling.
+- Directory block with sorting, history, create/rename/delete, upload/download of folders with progress and
+  conflict handling.
+- Editor with syntax highlighting, search and replace, read-only detection and unsaved-changes warning; Markdown
+  preview, image view, CSV table view and a log view that follows a file.
+- System block with CPU, memory, network and disk charts and a process list (local and remote).
+- Settings dialog, German and English user interface, `tt view|edit` command to open folders and files from a shell.
+- Version number (semantic versioning) and Git commit shown in the About dialog, in `--version` and in the file
+  properties of the executable.
+- The program is called **Tangram Terminal**: the executable is `tangram.exe` (the shell command stays `tt`), settings
+  live in `%APPDATA%\tangram`, state in `%LOCALAPPDATA%\tangram`, the helper on servers in `~/.tangram`, and the
+  `TANGRAM_HOME` environment variable moves all folders.
+- SSH checks a connection after wake-up or a network change within ServerAliveInterval x ServerAliveCountMax
+  (`ServerAliveInterval 0` turns the check off); running transfers and helper installations keep their SSH
+  connection open, shown and cancellable in the Connections block.
+- RDP: insecure legacy encryption (128-bit RC4 only) for old servers without TLS can be allowed per connection,
+  with a warning that can be accepted once or permanently; such blocks are marked as insecure.
+- RDP: sending the user name for a connection broker (mstshash) can be switched on per connection.
+- RDP: a password entered without "remember" is used for the next connection attempt only and never stored.
+- "Arrange blocks automatically" (tab menu, tab context menu, action): small blocks such as system, directory and
+  processes go to a side column or bottom row depending on the window shape, the others fill an even grid.
+- Installing the remote helper on first connect also switches on durable sessions for that connection and its open block.
+- RDP: the server mouse pointer is shown as the real Windows cursor, so moving the mouse no longer redraws the picture.
+- Processes block can be zoomed; in the processes and directory blocks truncated names show the full text on hover
+  and column widths can be dragged in the header (double-click resets).
+- Right-clicking a sidebar widget offers "This machine" and the open connections (for system, directory and
+  processes only those with a running helper).
+- Markdown and SVG: pictures with an absolute or network path load only after clicking "Load external pictures";
+  the approval lasts while the block is open.
+- Closing the last main window while detached windows are open offers to keep them open; a session that ends
+  with only detached windows comes back as one window with all blocks docked in one tab.
+- Licensed under the GNU General Public License, version 3 or (at your option) any later version (`LICENSE`).
+
+### Fixed
+
+- A click on a block header no longer starts a drag; dragging begins after a small pointer movement.
+
+### Privacy
+
+- No telemetry and no network access except to targets the user chooses (SSH and RDP hosts).

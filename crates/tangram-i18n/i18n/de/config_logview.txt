@@ -1,0 +1,56 @@
+# Log view (crates/tangram-config: logview.rs): colors, levels, factory rule names, messages and the header
+# comment of logview.toml.
+
+# Names of the colors a rule may use.
+color-error = Fehler (rot)
+color-warning = Warnung (gelb)
+color-ok = Erfolg (grün)
+color-info = Info (blau)
+color-accent = Akzent
+color-purple = Violett
+color-cyan = Türkis
+color-orange = Orange
+color-strong = Hervorgehoben
+color-secondary = Sekundär
+color-muted = Gedimmt
+
+# Levels of a log line.
+level-error = Fehler
+level-warning = Warnung
+level-info = Info
+level-debug = Debug
+
+# Names of the factory rules (stored in English; every language is recognized when loading).
+rule-level-error = Stufe Fehler
+rule-level-warning = Stufe Warnung
+rule-level-info = Stufe Info
+rule-level-debug = Stufe Debug
+rule-timestamp-iso = Zeitstempel (ISO 8601)
+rule-timestamp-syslog = Zeitstempel (Syslog)
+rule-ip-address = IP-Adresse
+rule-http-error = HTTP-Fehlercode (4xx/5xx)
+rule-exception = Ausnahme / Stacktrace
+
+# Messages.
+rule-numbered = Regel {n}
+what = Log-Ansicht
+unknown-entry = Unbekannter Eintrag `{key}` (wird ignoriert)
+open-not-a-block = Das {n}. Muster ist kein [[open]]-Block (übersprungen)
+open-unknown-field = Muster {n}: unbekanntes Feld `{key}` (wird ignoriert)
+open-no-pattern = Muster {n}: `pattern` fehlt (übersprungen)
+open-bad-size = Muster {n}: `min_size_mb` muss eine Zahl ≥ 0 sein (0 verwendet)
+rule-not-a-block = Die {n}. Regel ist kein [[rule]]-Block (übersprungen)
+rule-unknown-field = Regel {n}: unbekanntes Feld `{key}` (wird ignoriert)
+rule-must-be-text = Regel {n}: `{key}` muss ein Text sein
+rule-must-be-bool = Regel {n}: `{key}` muss true oder false sein
+rule-unknown-level = Regel {n}: unbekannte Stufe „{level}“ (erlaubt: error, warning, info, debug)
+rule-skipped = {message} (Regel übersprungen)
+rule-disabled = Regel „{name}“: {problem} (Regel ist deaktiviert)
+list-expected = `{key}` muss eine Liste von [[{key}]]-Blöcken sein (Werkseinstellung)
+problem-empty = Das Muster ist leer
+problem-regex = Ungültiger regulärer Ausdruck: {detail}
+problem-color = Unbekannte Farbe „{color}“
+save-empty-pattern = Muster {n}: das Muster darf nicht leer sein
+
+# Header comment of logview.toml (every line becomes a comment line).
+file-header = Log-Ansicht von Tangram Terminal: welche Dateien als Log öffnen und Regeln für die Hervorhebung.\nWird in den Einstellungen (Abschnitt „Log-Ansicht“) bearbeitet.\n\n[[open]]\npattern = "*.log"         # * beliebiger Text, ? ein Zeichen, # eine oder mehr Ziffern\nmin_size_mb = 10          # optional: nur ab dieser Größe\n\n[[rule]]\nname = "Fehler"\npattern = 'ERROR'\nregex = false             # true: regulärer Ausdruck\ncase_sensitive = true\ncolor = "error"           # error, warning, ok, info, accent, purple, cyan, orange, strong, secondary, muted oder #rrggbb\nbold = true\nwhole_line = false        # true: ganze Zeile färben\nlevel = "error"           # optional: error, warning, info, debug (bestimmt die Stufe der Zeile)\nenabled = true

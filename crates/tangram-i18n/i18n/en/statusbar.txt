@@ -1,0 +1,13 @@
+# Status bar at the bottom of every window (app/src/statusbar.rs).
+
+# Connections area: chips next to the plug.
+no-connection = No connection
+connections[one] = {n} connection
+connections[other] = {n} connections
+connecting = {n} connecting …
+
+# Tooltip of the connections area: what is counted.
+tooltip = Connections: open, connect, manage\nCounted in green: {up} established connections\nYellow: {busy} being established (not counted as connected)\nDisconnected: {down} (not counted, even if blocks still show them)
+
+# Right side: global zoom.
+zoom = Zoom {percent}%

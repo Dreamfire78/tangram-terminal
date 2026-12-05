@@ -1,0 +1,45 @@
+# The app menu (☰ in the tab bar) and the About dialog (app/src/menu.rs).
+
+new-window = New window
+new-tab = New tab
+close-window = Close window
+copy = Copy
+paste = Paste
+find = Find
+zoom-in = Zoom in
+zoom-out = Zoom out
+zoom-reset = Reset zoom
+fullscreen = Full screen
+toggle-sidebar = Show/hide sidebar
+# Switch with a check mark: Multiexec in the active tab.
+multiexec = Multiexec on/off
+# Arrange the blocks of the active tab automatically.
+arrange = Arrange blocks automatically
+# Section heading: blocks to open.
+open = Open
+directory = Directory
+system = System
+processes = Processes
+connections = Connections
+settings = Settings
+open-settings-file = Open settings file
+open-config-dir = Open configuration folder
+about = About Tangram Terminal
+quit = Quit
+
+# Connection menu of an SSH block.
+end-session = End this session
+disconnect = Disconnect
+
+# Opening files and folders with the system's program.
+open-failed = “{path}” could not be opened
+open-failed-because = “{path}” could not be opened: {e}
+editor-failed = The editor could not be started: {e}
+
+# About dialog.
+about-version = Version {version}
+about-license = License: {license}
+about-config = Configuration: {path}
+about-data = Data: {path}
+about-portable = Portable mode – data in {path}
+about-no-telemetry = No telemetry, no network access.

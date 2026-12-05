@@ -1,0 +1,205 @@
+# The connections block (app/src/connview.rs, connview/rdp_form.rs, connui.rs): lists, buttons, questions,
+# forms for SSH and RDP connections and the line below the list.
+
+concat = {first}{second}
+lines = {first}\n{second}
+
+# Tabs and hints.
+tab-open = Open ({n})
+tab-manage = Manage ({n})
+tab-open-short = Open
+tab-manage-short = Manage
+tab-secrets = Secrets
+hint-keys-long = ←/→ section · {tab} buttons · {enter} opens
+hint-keys-short = ←/→ section · {enter} opens
+search-hint = Type to search (name, target, source) …
+list-empty-open = No connection is open. One can be opened under “Manage”.
+list-empty-manage = No connections.
+list-nothing-found = Nothing found.
+
+# Rows of “Open”.
+row-not-connected = Not connected yet
+row-connected = Connected
+row-ended = Ended
+row-connecting = Connecting …
+row-disconnected = Disconnected
+blocks[one] = {n} block
+blocks[other] = {n} blocks
+blocks-ended = {n} disconnected
+blocks-none = no block
+blocks-connecting = {base} (connecting)
+blocks-background-transfers[one] = no block · transfer running
+blocks-background-transfers[other] = no block · {n} transfers running
+blocks-background-install = no block · installing the helper
+tip-row = {title} – {status}
+tip-views = Terminals: {blocks}, views: {views}
+tip-ended = Disconnected blocks (not counted): {n}
+session-ended = {title} (ended)
+chip-open = open
+since-seconds = for {n} s
+since-minutes = for {n} min
+since-hours = for {n} h
+since-days[one] = for {n} day
+since-days[other] = for {n} days
+menu-end-session = End …
+menu-remove-helper = Remove helper …
+tip-no-helper = No helper is installed on this remote host.
+
+# Rows of “Manage”.
+chip-ssh-config = ssh/config
+chip-own = own
+chip-ssh-config-own = ssh/config + own
+chip-wsl = WSL
+chip-local = local
+detail-unresolvable = cannot be resolved
+detail-wsl = WSL distribution
+detail-local = local shell
+detail-rdp = RDP · {target}
+detail-rdp-plain = RDP
+detail-remembered = {detail} · password remembered
+
+# Buttons.
+btn-cancel = Cancel
+btn-save = Save
+btn-delete = Delete
+btn-remove = Remove
+btn-end = End
+btn-remove-overrides = Remove overrides
+btn-disconnect = Disconnect
+btn-disconnect-all = Disconnect all
+btn-cancel-transfers[one] = Cancel transfer
+btn-cancel-transfers[other] = Cancel {n} transfers
+btn-cancel-install = Cancel installation
+btn-open-block = Open in new block
+btn-to-block = Go to block
+btn-end-session = End session
+btn-reconnect = Reconnect
+btn-connect = Connect
+btn-edit = Edit
+btn-forget = Forget
+btn-new-ssh = + SSH
+btn-new-rdp = + RDP
+
+# Questions.
+confirm-delete = Delete connection “{name}” from connections.toml?\nOpen connections and blocks stay open. “{cancel}” leaves everything unchanged.
+confirm-delete-rdp = Delete RDP connection “{name}” from connections.toml?\nOpen connections and blocks stay open. “{cancel}” leaves everything unchanged.
+confirm-delete-rdp-remembered = Delete RDP connection “{name}” from connections.toml? The remembered password is deleted as well.\nOpen connections and blocks stay open. “{cancel}” leaves everything unchanged.
+confirm-remove-overrides = Remove the overrides for “{name}” from connections.toml?\nThen only the values from ~/.ssh/config apply again (that file is not changed). “{cancel}” leaves everything unchanged.
+confirm-end-session = End the durable session “{title}” on {name}?\nIts shell and all programs in it are ended on the remote host. “{cancel}” keeps it running.
+confirm-remove-helper = Remove the helper from {name}?\n{running}\nThen {dir} is deleted on the remote host; the next time you connect, Tangram Terminal asks again whether to install it.
+running-none = No durable sessions are running there.
+running-one = One durable session is running there ({title}) and will be ended, as will all programs in it.
+running-many[one] = {n} durable session is running there ({titles}) and will be ended, as will all programs in it.
+running-many[other] = {n} durable sessions are running there ({titles}) and will be ended, as will all programs in them.
+running-unknown = It could not be determined whether durable sessions are running; running ones will be ended.
+
+# Choosing the tab in a detached block.
+tab-choice-title = Open in which tab? ({enter} chooses, {esc} cancels)
+tab-active = active
+
+# The line below the list.
+info-tab-gone = The tab is no longer open.
+info-deleted = Connection deleted.
+info-overrides-removed = Overrides removed.
+info-named = “{name}”: {done}
+info-deleted-named = “{name}”: connection deleted.
+info-deleted-password-left = “{name}” deleted, the remembered password was left behind: {error}
+info-not-in-file = “{name}” is not in connections.toml.
+info-no-overrides = “{name}”: no overrides, only ~/.ssh/config applies.
+info-saved-ssh = “{name}” saved. Open blocks keep their connection.
+info-saved = “{name}” saved.
+info-password-forgotten = Remembered password for {name} forgotten.
+info-password-not-forgotten = The password could not be forgotten: {error}
+open-failed = The block could not be opened ({error}).
+
+# Forms.
+title-new-ssh = New SSH connection
+title-new-rdp = New RDP connection
+title-edit = Edit connection – {name}
+title-overrides = Overrides for {name} (from ssh/config)
+form-hint = Fields left empty use the default shown in gray. Saved to connections.toml.
+form-hint-overrides = Fields left empty apply as in ~/.ssh/config (gray values). Fields you fill in are saved as an override in connections.toml; ~/.ssh/config itself stays unchanged.
+form-hint-rdp = Fields left empty use the default shown in gray. Saved to connections.toml; a remembered password is kept in the secret store (never in the file).
+not-editable = cannot be changed
+
+label-name = Name
+label-host = Host
+label-user = User
+label-port = Port
+label-identity = Key file
+label-proxy-jump = ProxyJump
+label-shell = Shell
+label-font = Font
+label-font-size = Font size
+label-theme = Color scheme
+label-password-secret = Password from secret
+label-passphrase-secret = Passphrase from secret
+label-helper = Helper
+label-helper-update = Update helper
+label-durable = Durable sessions
+label-orphan = End orphaned session
+label-domain = Domain
+label-password = Password
+label-remember = Remember password
+label-keyboard = Keyboard layout
+label-clipboard = Clipboard
+label-nav-keys = Navigation keys
+label-certificate = Server certificate
+label-legacy-security = Legacy encryption
+label-send-user-name = Connection broker
+
+ph-name-ssh = e.g. build
+ph-name-rdp = e.g. office-pc
+ph-host = same as the name
+ph-host-rdp = computer name or address
+ph-user = local user name
+ph-user-rdp = ask when connecting
+ph-identity = default key
+ph-proxy-jump = no jump host
+ph-default = Default
+ph-font = terminal font
+ph-font-size = same as terminal
+ph-theme-default = Default (global scheme)
+ph-no-secret = none – ask or use the remembered value
+ph-no-secrets-yet = none (no named secrets created yet)
+ph-helper-ask = Ask when connecting
+ph-helper-update = Ask before every update
+ph-durable-ask = Ask for every new shell
+ph-orphan-day = After 1 day without an attached block
+ph-domain = none
+ph-password-kept = remembered – leave empty to keep it
+ph-password-ask = empty: ask when connecting
+ph-password-once = valid for the next connection only, not stored – leave empty to keep it
+ph-keyboard-auto = Automatic (currently active layout)
+switch-remember = Remember in the secret store (No: valid for the next connection only, not stored)
+switch-clipboard = Share the text clipboard with the session
+switch-nav-keys = Send Ctrl+Shift/Alt to the session
+switch-forget-certificate = Forget (confirm again the next time you connect)
+switch-legacy-security = Allow insecure legacy encryption (RC4 without TLS, only for old servers)
+switch-send-user-name = Send the user name for the connection broker (travels in clear text before TLS)
+
+helper-use = Use (installing/updating allowed)
+helper-never = Never for this remote host
+durable-always = Always durable
+durable-never = Always normal
+orphan-never = Never
+orphan-week = After 7 days
+orphan-month = After 30 days
+keyboard-server = Like the server (server)
+
+# Checking the form.
+err-name-missing = The name is missing.
+err-name-chars = The name must not contain spaces or any of the characters * ? ! ,
+err-name-taken = There is already an own connection with this name.
+err-host-missing = The host is missing.
+err-host-spaces = The host must not contain spaces.
+err-user-chars = The user name must not contain spaces or @.
+err-user-control = The user name must not contain control characters.
+err-font-size = The font size must be a number from 4 to 200.
+err-port = The port must be a number from 1 to 65535.
+err-theme-unknown = Color scheme “{theme}” is unknown (see the themes folder).
+err-domain = The domain must not contain a backslash or control characters.
+err-secret-missing = The secret “{name}” does not exist (any more).
+err-not-saved = Not saved: {error}
+err-saved-password-failed = The connection was saved, but the password was not: {error}
+err-saved-pin-failed = The connection was saved, but the fingerprint was left behind: {error}

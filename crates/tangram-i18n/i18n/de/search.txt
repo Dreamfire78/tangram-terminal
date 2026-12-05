@@ -1,0 +1,8 @@
+# Suchleiste in einem Terminal-Block (app/src/search.rs).
+bad-regex = Ungültiger Ausdruck
+close = Schließen (Esc)
+next = Nächster Treffer (Enter, F3)
+previous = Vorheriger Treffer (Umschalt+Enter, Umschalt+F3)
+regex = Regulärer Ausdruck (Alt+R)
+case = Groß-/Kleinschreibung beachten (Alt+C)
+hint = Suchen

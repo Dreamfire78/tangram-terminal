@@ -1,0 +1,65 @@
+# Einstellungen, Abschnitt Farbschemata (app/src/settings/themes.rs).
+all = Alle Farbschemata
+theme-missing = Das Farbschema „{name}“ gibt es nicht; das Terminal nimmt Campbell.
+chip-builtin = eingebaut
+chip-own = eigen
+file = Datei themes/{name}.toml
+rename = Umbenennen
+copy-as = Kopieren als …
+view = Ansehen
+active = aktiv
+use-it = Verwenden
+copy-name = {name} Kopie
+
+# Fragen unter der Liste.
+delete-question = Farbschema „{name}“ wirklich löschen?
+delete-active = Es ist das aktive Farbschema; danach gilt wieder das Standard-Farbschema.
+deleted-active = „{name}“ war aktiv und ist gelöscht; es gilt wieder das Standard-Farbschema.
+copy-question = Kopie von „{name}“ unter dem Namen:
+create-copy = Kopie anlegen
+create-copy-dots = Kopie anlegen …
+rename-question = „{name}“ umbenennen in:
+not-found = Das Farbschema „{name}“ gibt es nicht
+name-taken = Ein Farbschema „{name}“ gibt es schon; bitte einen anderen Namen wählen
+
+# Editor.
+editor-builtin = Farbschema „{name}“ (eingebaut, nur ansehen)
+editor-own = Farbschema „{name}“ bearbeiten
+done = Fertig
+done-tip = Editor schließen (Esc)
+builtin-readonly = Eingebaute Farbschemata lassen sich nicht ändern. Zum Bearbeiten eine Kopie anlegen.
+bad-hex = „{text}“ ist keine Farbe; erwartet wird #rrggbb
+color-foreground = Vordergrund (Text)
+color-background = Hintergrund
+color-cursor = Cursor
+color-selection = Auswahl-Hintergrund
+
+# Die 16 ANSI-Farben.
+ansi-black = Schwarz
+ansi-red = Rot
+ansi-green = Grün
+ansi-yellow = Gelb
+ansi-blue = Blau
+ansi-magenta = Magenta
+ansi-cyan = Cyan
+ansi-white = Weiß
+ansi-bright-black = Hell-Schwarz (grau)
+ansi-bright-red = Hell-Rot
+ansi-bright-green = Hell-Grün
+ansi-bright-yellow = Hell-Gelb
+ansi-bright-blue = Hell-Blau
+ansi-bright-magenta = Hell-Magenta
+ansi-bright-cyan = Hell-Cyan
+ansi-bright-white = Hell-Weiß
+
+# Beispielterminal (Vorschau): Prompt und Befehl sind in jeder Sprache gleich.
+sample-prompt = user@host:~$ ls --color
+sample-command = $ ls
+sample-selected = markierter Text
+
+# Einträge der Suche.
+search-theme = Farbschema {name}
+search-builtin = eingebautes Farbschema
+search-own = eigenes Farbschema
+search-editor = Farbschema-Editor
+search-editor-description = Eigene Farbschemata kopieren, mit Farbwähler bearbeiten, umbenennen und löschen

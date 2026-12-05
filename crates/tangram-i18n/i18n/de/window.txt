@@ -1,0 +1,23 @@
+# Fenster: Fragen über dem Fenster und der Über-Dialog (app/src/window.rs).
+
+# Knöpfe der Schließen-Fragen.
+cancel = Abbrechen
+cancel-and-close = Abbrechen und schließen
+keep-running = Weiterlaufen lassen
+# Letztes Hauptfenster mit abgedockten Fenstern.
+close-all-windows = Alle Fenster schließen
+keep-detached = Abgedockte Fenster offen lassen
+# Beendet eine dauerhafte Sitzung auf dem entfernten Rechner.
+end-session = Beenden
+save = Speichern
+dont-save = Nicht speichern
+close = Schließen
+disconnect = Trennen
+
+# Tastenhinweise unter den Fragen.
+hint-cursor = Enter = {button}, Esc = {keep}
+hint-keep = Enter oder Esc = {keep}, Tab = anderer Knopf
+disconnect-hint = Enter = Trennen, Esc = Abbrechen
+
+# Über-Dialog.
+about-notices = Schriften, Symbole und Lizenzhinweise

@@ -1,0 +1,116 @@
+# File views: editor, Markdown preview, table, picture, "cannot be shown" (app/src/view/files).
+# Header chip and tooltips.
+chip-editor = Editor
+chip-markdown = Markdown
+chip-table = Table
+chip-image = Image
+chip-log = Log
+chip-file = File
+tooltip-unsaved = {path}\nUnsaved changes (Ctrl+S saves)
+tip-back-to-preview = Back to preview (Ctrl+E)
+tip-edit = Edit (Ctrl+E)
+
+# Menu.
+menu-save = Save
+menu-back-to-preview = Back to preview
+menu-edit = Edit
+menu-find = Find
+menu-filter = Filter
+menu-header = First row is header
+menu-reload = Reload
+menu-open-default = Open with default program
+menu-show-in-explorer = Show in Explorer
+menu-back = Back
+key-ctrl-s = Ctrl+S
+key-ctrl-e = Ctrl+E
+key-ctrl-f = Ctrl+F
+menu-open-as-text = Open as text (editor)
+menu-open-as-markdown = Open as Markdown preview
+menu-open-as-table = Open as table (CSV)
+menu-open-as-image = Open as image
+menu-open-as-log = Open as log
+
+# Loading and failures.
+loading = Loading …
+what-open-file = The file cannot be opened
+what-open-image = The image cannot be opened
+what-save = The file could not be saved
+is-folder = That is a folder.
+not-text = The file contains no text (or an unsupported encoding).
+view-failed = The view could not be built.
+read-only-save = The file is read-only; changes cannot be saved.
+read-only-hint = Read-only: changes cannot be saved.
+bar-hide = Hide
+bar-keep = Keep
+outside-changed = The file was changed outside.
+outside-reload-discard = Reload (discard own changes)
+outside-reload = Reload
+outside-deleted = The file was deleted. Saving creates it again.
+
+# Questions over the view.
+ask-save = Save
+ask-discard = Discard
+ask-cancel = Cancel
+ask-overwrite = Overwrite
+ask-open-anyway = Open anyway
+ask-open-as-log = Open as log
+ask-back = Back
+ask-unsaved = “{name}” has unsaved changes.
+ask-conflict = “{name}” was changed outside since it was loaded. Overwrite it with your version?
+ask-large = “{name}” is {size}. Large files need a lot of memory.
+
+# Search and filter bar.
+close-tip = Close (Esc)
+find-md-hint = Search in the preview
+find-none = no matches
+find-pos = {pos} of {n}
+find-table-hint = Filter rows (all columns)
+
+# Markdown preview.
+img-alt = [Image]
+img-alt-named = [Image: {alt}]
+img-unreadable = [Image not readable: {name}]
+img-loading = Loading image …
+ext-pics[one] = This file includes {count} picture outside its folder (local or network).
+ext-pics[other] = This file includes {count} pictures outside its folder (local or network).
+ext-pics-load = Load external pictures
+ext-pics-loading = Loading external pictures …
+ext-pics-failed[one] = {count} external picture could not be loaded.
+ext-pics-failed[other] = {count} external pictures could not be loaded.
+link-unsupported = {url} (will not be opened)
+
+# Table.
+delim-semicolon = Delimiter semicolon ( ; )
+delim-comma = Delimiter comma ( , )
+delim-tab = Delimiter tab
+delim-pipe = Delimiter vertical bar ( | )
+delim-name-semicolon = semicolon
+delim-name-comma = comma
+delim-name-tab = tab
+delim-name-pipe = vertical bar
+thousands-join = {a},{b}
+filtering = filtering …
+matches = {n} matches
+no-rows = No rows.
+filtering-big = Filtering …
+no-row-matches = No row matches the filter.
+column-n = Column {n}
+head-tip = Click to sort (ascending, descending, off); drag the edge to change the width
+rows[one] = {count} row
+rows[other] = {count} rows
+columns[one] = {count} column
+columns[other] = {count} columns
+delimiter = Delimiter {name}
+filtered = filtered: {n}
+sorting = sorting …
+
+# Picture.
+pic-read-failed = The image could not be read ({detail}).
+svg-read-failed = The SVG file could not be read ({detail}).
+svg-too-large = The SVG file is too large.
+pic-fitted = fitted
+pic-reduced = shown reduced (larger than the maximum texture size)
+pic-help = Ctrl+wheel zoom · 1 = 100% · 0 = fit
+pic-percent = {pct}%
+
+key-alt-left = Alt+←

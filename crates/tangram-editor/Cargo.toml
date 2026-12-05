@@ -1,0 +1,37 @@
+[package]
+name = "tangram-editor"
+description = "Text editor widget for egui: rope buffer, undo, search/replace, wrapping, background syntax highlighting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+eframe = { workspace = true }
+ropey = { workspace = true }
+syntect = { workspace = true }
+regex = { workspace = true }
+arboard = { workspace = true }
+# Texts of the bars in German and English.
+tangram-i18n = { workspace = true }
+tangram-i18n-egui = { workspace = true }
+
+[build-dependencies]
+# Compiles our own syntax definitions (syntaxes/*.sublime-syntax) into a binary dump at build
+# time, so the YAML parser is not part of the program.
+syntect = { workspace = true, features = ["yaml-load"] }
+
+[target.'cfg(windows)'.dependencies]
+# AltGr characters: keyboard layout lookup (see altgr.rs).
+windows-sys = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The demo opens its own window (DX12 only, like the app).
+wgpu = { workspace = true, features = ["dx12"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+wgpu = { workspace = true, features = ["vulkan", "gles"] }
+
+[lints]
+workspace = true

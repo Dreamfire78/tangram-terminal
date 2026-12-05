@@ -1,0 +1,46 @@
+# Small block views: connections block, unavailable, network question, remote, host (app/src/view).
+conn-title = Connections
+conn-tooltip = Connections: overview and management
+
+# Chips of the waiting and unavailable blocks.
+chip-files = Files
+chip-system = System
+
+# Network question (netask.rs).
+target-server = the server “{server}”
+target-drive = the server of this network drive
+netask-question = Open network path?\n\n{path}\n\nWindows will connect to {target}. The path comes from the shell's report or from a widget.
+netask-open = Open
+netask-cancel = Cancel
+netask-keys = Enter: chosen button · Esc: Cancel
+
+# State of the helper of a remote machine (remote.rs).
+link-not-connected = Not connected to {host}.
+link-not-connected-why = Not connected to {host}: {why}
+link-connecting = Connecting to {host} …
+link-starting = Starting the helper on {host} …
+link-reconnecting = Connection lost – reconnecting …
+link-missing = The helper is not installed on {host}. Without it, Tangram Terminal shows no files and no system data there.
+link-missing-update = Another version of the helper is installed on {host}; it must be replaced first.
+link-installing = Copying the helper to {host} …
+unresolved-connection = The connection “{name}” cannot be resolved: {detail}.
+
+# Buttons of the waiting block (remote_ui.rs).
+offer-connect = Connect
+offer-install = Install …
+offer-retry = Try again
+offer-connect-hint = Connects; asks for the password if needed.
+offer-install-hint = Copies the helper to the machine; durable sessions are then turned on for this connection.
+offer-retry-hint = Tries once more.
+
+# Unavailable source and host menu.
+unavailable = The source of this block is not available in this version.
+menu-open-dir-here = Open directory here
+menu-system-of-machine = System of this machine
+menu-processes-of-machine = Processes of this machine
+not-all-saved = Not all files could be saved; nothing was closed.
+
+# Menu of an SSH or WSL block.
+menu-disconnect = Disconnect
+menu-reconnect = Reconnect
+disconnect-disabled = This block is already disconnected.

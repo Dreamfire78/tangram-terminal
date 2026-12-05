@@ -1,0 +1,46 @@
+# Small block views: connections block, unavailable, network question, remote, host (app/src/view).
+conn-title = Verbindungen
+conn-tooltip = Verbindungen: Übersicht und Verwaltung
+
+# Chips of the waiting and unavailable blocks.
+chip-files = Dateien
+chip-system = System
+
+# Network question (netask.rs).
+target-server = dem Server „{server}“
+target-drive = dem Server dieses Netzlaufwerks
+netask-question = Netzwerkpfad öffnen?\n\n{path}\n\nDabei verbindet sich Windows mit {target}. Der Pfad kommt aus der Meldung der Shell oder aus einem Widget.
+netask-open = Öffnen
+netask-cancel = Abbrechen
+netask-keys = Eingabe: gewählte Schaltfläche · Esc: Abbrechen
+
+# State of the helper of a remote machine (remote.rs).
+link-not-connected = Nicht verbunden mit {host}.
+link-not-connected-why = Nicht verbunden mit {host}: {why}
+link-connecting = Verbinde mit {host} …
+link-starting = Starte das Hilfsprogramm auf {host} …
+link-reconnecting = Verbindung getrennt – verbinde neu …
+link-missing = Das Hilfsprogramm ist auf {host} nicht installiert. Ohne es zeigt Tangram Terminal dort keine Dateien und keine Systemdaten.
+link-missing-update = Auf {host} ist eine andere Version des Hilfsprogramms installiert; sie muss erst ersetzt werden.
+link-installing = Kopiert das Hilfsprogramm auf {host} …
+unresolved-connection = Die Verbindung „{name}“ kann nicht aufgelöst werden: {detail}.
+
+# Buttons of the waiting block (remote_ui.rs).
+offer-connect = Verbinden
+offer-install = Installieren …
+offer-retry = Erneut versuchen
+offer-connect-hint = Verbindet; fragt nach dem Passwort, falls nötig.
+offer-install-hint = Kopiert den Helfer auf den Rechner; danach sind dauerhafte Sitzungen für diese Verbindung eingeschaltet.
+offer-retry-hint = Versucht es noch einmal.
+
+# Unavailable source and host menu.
+unavailable = Die Quelle dieses Blocks ist in dieser Version nicht verfügbar.
+menu-open-dir-here = Verzeichnis hier öffnen
+menu-system-of-machine = System dieses Rechners
+menu-processes-of-machine = Prozesse dieses Rechners
+not-all-saved = Nicht alle Dateien konnten gespeichert werden; es wurde nichts geschlossen.
+
+# Menu of an SSH or WSL block.
+menu-disconnect = Trennen
+menu-reconnect = Neu verbinden
+disconnect-disabled = Dieser Block ist schon getrennt.

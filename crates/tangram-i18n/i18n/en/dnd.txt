@@ -1,0 +1,4 @@
+# Dragging tabs, blocks and files (app/src/dnd.rs): label next to the pointer.
+copy-one = Copy “{name}”
+copy-many[one] = Copy {n} item
+copy-many[other] = Copy {n} items

@@ -1,0 +1,90 @@
+# Texts for the structured kinds of tangram-ssh and tangram-secrets (app/src/conntext.rs): why a connection ended,
+# connection states, warnings, errors of the secret store, known_hosts errors.
+
+# Connection states.
+state-connecting = Connecting …
+state-waiting = Waiting for input
+state-connected = Connected
+state-disconnected = Disconnected: {reason}
+state-needs-input = {what} – {enter}: connect
+
+# What is needed (no-prompts mode).
+needs-host-key = The host key must be confirmed
+needs-password = A password is needed
+needs-passphrase = The passphrase for the key {path} is needed
+needs-kbd = Input for the sign-in is needed
+
+# Why a connection ended.
+reason-by-user = Disconnected
+reason-cancelled = Connection attempt cancelled
+reason-resolve = Host “{host}” not found – check the name ({detail})
+reason-no-address = no address
+reason-unreachable = Host {host}:{port} not reachable – is an SSH server running there? ({detail})
+reason-unreachable-via = Host {host}:{port} not reachable – is an SSH server running there? (via jump host {via}: {detail})
+reason-timeout = Host {host} not reachable (timed out after {secs} s)
+reason-host-key-changed = WARNING: The host key of {host} has changed! Someone may be eavesdropping on the connection (man-in-the-middle), or the server was reinstalled. Connection refused. New key {key_type} {new}, stored key {old} in {file} line {line}.
+reason-host-key-revoked = The host key of {host} ({fingerprint}) is marked as revoked ({file} line {line}). Connection refused.
+reason-host-key-not-trusted = The host key of {host} ({fingerprint}) is unknown and StrictHostKeyChecking forbids asking. Connection refused.
+reason-auth-failed = Sign-in to {host} refused: {issues}
+reason-keepalive = Connection hangs: the server has not answered for {secs} s
+reason-server-closed = The server closed the connection
+reason-server-closed-message = The server closed the connection: {message}
+reason-lost = Connection lost ({cause})
+reason-jump = Jump host {hop}: {reason}
+reason-protocol = SSH protocol error: {issue}
+
+# Parts of a failed sign-in.
+auth-key-not-allowed = key sign-in not allowed by the server
+auth-no-key = no key available (agent empty or unavailable, no key file found)
+auth-no-key-agent = no key available (agent empty or unavailable, no key file found); {agent}
+auth-no-matching-key = no matching key ({tried} checked)
+auth-password-wrong = wrong password
+auth-kbd-failed = sign-in with a question failed
+auth-password-not-allowed = password sign-in not allowed by the server
+auth-no-method = no allowed sign-in method
+agent-unreachable = agent not reachable ({detail})
+agent-failed = agent error: {detail}
+agent-not-responding = agent does not answer
+
+# Why a connection was lost / protocol problems.
+lost-no-data = timed out, no data from the server
+lost-closed = connection closed by the server
+lost-closed-login = the server closed the connection during the sign-in
+lost-login = connection lost during the sign-in
+lost-ended = connection ended
+protocol-host-certificates = host certificates are not supported
+protocol-no-common-algorithm = no common method with the server ({detail})
+protocol-no-connection = no connection
+
+# Warnings during the sign-in.
+secret-kind-password = password
+secret-kind-passphrase = passphrase
+warn-known-hosts = The host key of {host} could not be saved in {file}: {error}
+warn-secret-missing = The secret “{name}” for the {what} does not exist (any more) – it is not used.
+warn-secret-unreadable = The secret “{name}” cannot be read: {error}
+warn-remembered-unreadable = The remembered {what} cannot be read: {error}
+warn-not-remembered = The {what} could not be remembered: {error}
+warn-not-removed = The remembered {what} could not be removed: {error}
+
+# Errors of the secret store.
+secret-invalid-name = Invalid name for the secret: {why}.
+secret-name-empty = the name is empty
+secret-name-too-long = at most {max} characters are allowed
+secret-name-control = control characters are not allowed
+secret-name-prefix = invalid prefix
+secret-too-large = The value is too long for the credential store (at most {max} characters).
+secret-key-too-long = The name of the entry is too long for the credential store.
+secret-not-found = The secret was not found.
+secret-exists = A secret with this name already exists. Choose another name.
+secret-os = The Windows credential store is not reachable (error 0x{code}).
+secret-unavailable = The secret store is not available on this system yet.
+
+# known_hosts.
+known-hosts-io = known_hosts: file error: {error}
+known-hosts-not-found = known_hosts: entry not found (the file was changed in the meantime); nothing removed
+known-hosts-encode = known_hosts: invalid key: {error}
+known-hosts-read-only = known_hosts: the entry is in a file that is only read, and there is no own file to record the replacement in; nothing changed
+
+# Lists.
+join-comma = {first}, {second}
+named-description = Tangram Terminal: named secret

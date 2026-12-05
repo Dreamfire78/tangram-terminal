@@ -1,0 +1,22 @@
+# Color schemes (crates/tangram-config: theme.rs); the messages about names and unknown keys are also used by the
+# app themes (app_theme.rs).
+
+invalid-file = Invalid color scheme: {detail}
+bad-color = "{value}" is not a valid color (expected: #rrggbb)
+ansi-count = `ansi` must contain exactly 16 colors (found: {found})
+unknown-key = Unknown key "{key}" (ignored)
+builtin-fixed = "{name}" is a built-in color scheme and cannot be changed; save a copy under a new name
+what = Color scheme
+cannot-delete = Color scheme cannot be deleted: {error}
+not-a-file = The color scheme "{name}" does not exist as a file of its own
+exists = A color scheme "{name}" exists already; please choose another name
+cannot-rename = Color scheme cannot be renamed: {error}
+
+# Names of color schemes and app themes (they become file names). {what} is "name-of" of the one or the other.
+name-of = of the color scheme
+name-empty = The name {what} must not be empty
+name-spaces = The name {what} must not start or end with spaces
+name-too-long = The name {what} must not be longer than 64 characters
+name-char = The name {what} must not contain the character "{char}" (not allowed: \\ / : * ? " < > |)
+name-dot = The name {what} must not end with a period
+name-reserved = "{name}" is a reserved file name and cannot be used as a name

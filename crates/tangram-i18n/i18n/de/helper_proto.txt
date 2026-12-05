@@ -1,0 +1,35 @@
+# Was das Helfer-Protokoll als Codes meldet (app/src/remote_text.rs): gescheiterter Handshake, wie ein
+# Kanal endete, gescheiterte Anfragen. Freitext des entfernten Rechners oder des Helfers ist nur Parameter.
+
+hs-transport = Die Verbindung zum Helfer ist fehlgeschlagen ({detail})
+hs-rejected = Der Helfer {version} passt nicht zu diesem Programm (Protokoll {min}–{max}, nötig {need_min}–{need_max})
+hs-protocol = Protokollfehler des Helfers ({detail})
+hs-timeout = Der Helfer antwortet nicht (keine Antwort innerhalb von {seconds} s)
+hs-not-installed = Der Helfer ist auf dem entfernten Rechner nicht installiert
+hs-not-installed-detail = Der Helfer ist auf dem entfernten Rechner nicht installiert ({detail})
+hs-unexpected = Unerwartete Antwort statt des Helfers: „{output}“
+hs-exited = Der Helfer hat sich ohne Antwort beendet
+hs-exited-code = Der Helfer hat sich ohne Antwort beendet (Code {code})
+hs-exited-stderr = Der Helfer hat sich ohne Antwort beendet: {stderr}
+hs-exited-code-stderr = Der Helfer hat sich ohne Antwort beendet (Code {code}): {stderr}
+handshake-on-host = {host}: {fault}.
+
+end-signal = durch Signal {name} beendet
+end-closed = ohne Exit-Status beendet
+end-disconnected = Verbindung beendet: {reason}
+
+err-unsupported = Der Helfer bietet das nicht an ({detail})
+err-cancelled = Abgebrochen
+err-bad-request = Der Helfer hat die Anfrage abgelehnt ({detail})
+err-too-large = Zu groß für den Helfer ({detail})
+err-busy = Der Helfer ist ausgelastet (zu viele Anfragen gleichzeitig)
+err-internal = Fehler im Helfer ({detail})
+err-disconnected = Die Verbindung zum Helfer wurde unterbrochen
+err-sys = Der Helfer konnte die Systemdaten nicht lesen ({detail})
+
+session-not-found = Die Sitzung gibt es auf dem entfernten Rechner nicht mehr
+session-exists = Die Sitzung gibt es auf dem entfernten Rechner schon
+session-no-prompt = Die Sitzung hat nicht auf ein Passwort gewartet; nichts wurde gesendet
+session-other = Der Sitzungsdienst auf dem entfernten Rechner meldet einen Fehler ({detail})
+
+run-as-crash-loop = Der Helfer als {user} auf {host} hat sich mehrmals hintereinander beendet.

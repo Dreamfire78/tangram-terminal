@@ -1,0 +1,13 @@
+# The question about the remote helper in SSH blocks (app/src/helperbar.rs).
+
+size-mb = {value} MB
+offer-update = The remote host {host} has a different version of the Tangram Terminal helper. Tangram Terminal can replace it with the matching one (about {size}) in {dir}/.
+offer-update-hint = Update: replaces it now (afterwards it only asks if so configured). Not now: asks again the next time you connect. Never: stops asking for this remote host (can be changed in the connection settings). Nothing happens without an answer.
+offer-install = For files, system and durable sessions, Tangram Terminal can copy a small helper (about {size}) to {dir}/ on {host}.
+offer-install-hint = Install: copies it now and starts it when needed; durable sessions are then turned on for this connection (turn them off in the block menu). Not now: asks again the next time you connect. Never: stops asking for this remote host (can be changed in the connection settings). Nothing happens without an answer.
+installing = Copying the helper to {dir}/ on {host} …
+button-update = Update
+button-install = Install
+button-not-now = Not now
+button-never = Never for this remote host
+not-saved = The helper setting for “{name}” was not saved: {error}

@@ -1,0 +1,116 @@
+# File views: editor, Markdown preview, table, picture, "cannot be shown" (app/src/view/files).
+# Header chip and tooltips.
+chip-editor = Editor
+chip-markdown = Markdown
+chip-table = Tabelle
+chip-image = Bild
+chip-log = Log
+chip-file = Datei
+tooltip-unsaved = {path}\nUngespeicherte Änderungen (Strg+S speichert)
+tip-back-to-preview = Zurück zur Vorschau (Strg+E)
+tip-edit = Bearbeiten (Strg+E)
+
+# Menu.
+menu-save = Speichern
+menu-back-to-preview = Zurück zur Vorschau
+menu-edit = Bearbeiten
+menu-find = Suchen
+menu-filter = Filtern
+menu-header = Erste Zeile ist Kopf
+menu-reload = Neu laden
+menu-open-default = Mit Standardprogramm öffnen
+menu-show-in-explorer = Im Explorer zeigen
+menu-back = Zurück
+key-ctrl-s = Strg+S
+key-ctrl-e = Strg+E
+key-ctrl-f = Strg+F
+menu-open-as-text = Öffnen als Text (Editor)
+menu-open-as-markdown = Öffnen als Markdown-Vorschau
+menu-open-as-table = Öffnen als Tabelle (CSV)
+menu-open-as-image = Öffnen als Bild
+menu-open-as-log = Öffnen als Log
+
+# Loading and failures.
+loading = Wird geladen …
+what-open-file = Die Datei kann nicht geöffnet werden
+what-open-image = Das Bild kann nicht geöffnet werden
+what-save = Die Datei konnte nicht gespeichert werden
+is-folder = Das ist ein Ordner.
+not-text = Die Datei enthält keinen Text (oder eine nicht unterstützte Kodierung).
+view-failed = Die Ansicht konnte nicht aufgebaut werden.
+read-only-save = Die Datei ist schreibgeschützt; Änderungen können nicht gespeichert werden.
+read-only-hint = Schreibgeschützt: Änderungen können nicht gespeichert werden.
+bar-hide = Ausblenden
+bar-keep = Behalten
+outside-changed = Datei wurde außerhalb geändert.
+outside-reload-discard = Neu laden (eigene verwerfen)
+outside-reload = Neu laden
+outside-deleted = Datei wurde gelöscht. Speichern legt sie neu an.
+
+# Questions over the view.
+ask-save = Speichern
+ask-discard = Verwerfen
+ask-cancel = Abbrechen
+ask-overwrite = Überschreiben
+ask-open-anyway = Trotzdem öffnen
+ask-open-as-log = Als Log öffnen
+ask-back = Zurück
+ask-unsaved = „{name}“ hat ungespeicherte Änderungen.
+ask-conflict = „{name}“ wurde seit dem Laden außerhalb geändert. Mit dem eigenen Stand überschreiben?
+ask-large = „{name}“ ist {size} groß. Große Dateien brauchen viel Arbeitsspeicher.
+
+# Search and filter bar.
+close-tip = Schließen (Esc)
+find-md-hint = In der Vorschau suchen
+find-none = keine Treffer
+find-pos = {pos} von {n}
+find-table-hint = Zeilen filtern (alle Spalten)
+
+# Markdown preview.
+img-alt = [Bild]
+img-alt-named = [Bild: {alt}]
+img-unreadable = [Bild nicht lesbar: {name}]
+img-loading = Bild wird geladen …
+ext-pics[one] = Diese Datei bindet {count} Bild außerhalb ihres Ordners ein (lokal oder Netzwerk).
+ext-pics[other] = Diese Datei bindet {count} Bilder außerhalb ihres Ordners ein (lokal oder Netzwerk).
+ext-pics-load = Externe Bilder laden
+ext-pics-loading = Externe Bilder werden geladen …
+ext-pics-failed[one] = {count} externes Bild konnte nicht geladen werden.
+ext-pics-failed[other] = {count} externe Bilder konnten nicht geladen werden.
+link-unsupported = {url} (wird nicht geöffnet)
+
+# Table.
+delim-semicolon = Trennzeichen Semikolon ( ; )
+delim-comma = Trennzeichen Komma ( , )
+delim-tab = Trennzeichen Tabulator
+delim-pipe = Trennzeichen senkrechter Strich ( | )
+delim-name-semicolon = Semikolon
+delim-name-comma = Komma
+delim-name-tab = Tabulator
+delim-name-pipe = senkrechter Strich
+thousands-join = {a}.{b}
+filtering = filtert …
+matches = {n} Treffer
+no-rows = Keine Zeilen.
+filtering-big = Filtert …
+no-row-matches = Keine Zeile passt zum Filter.
+column-n = Spalte {n}
+head-tip = Klicken sortiert (auf-, absteigend, aus); Rand ziehen ändert die Breite
+rows[one] = {count} Zeile
+rows[other] = {count} Zeilen
+columns[one] = {count} Spalte
+columns[other] = {count} Spalten
+delimiter = Trennzeichen {name}
+filtered = gefiltert: {n}
+sorting = wird sortiert …
+
+# Picture.
+pic-read-failed = Das Bild konnte nicht gelesen werden ({detail}).
+svg-read-failed = Die SVG-Datei konnte nicht gelesen werden ({detail}).
+svg-too-large = Die SVG-Datei ist zu groß.
+pic-fitted = eingepasst
+pic-reduced = verkleinert angezeigt (größer als die maximale Texturgröße)
+pic-help = Strg+Mausrad Zoom · 1 = 100 % · 0 = einpassen
+pic-percent = {pct} %
+
+key-alt-left = Alt+←

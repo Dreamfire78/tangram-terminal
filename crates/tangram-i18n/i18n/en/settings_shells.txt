@@ -1,0 +1,49 @@
+# Settings section Shells (app/src/settings/shells.rs).
+profiles = Profiles
+new-profile = New profile
+chip-builtin = built-in
+chip-customized = customized
+chip-own = custom profile
+chip-default = Default
+detail-id = ID: {id}
+detail-folder = Folder: {folder}
+detail-env[one] = {n} environment variable
+detail-env[other] = {n} environment variables
+confirm-delete-customization = Delete the customization? (the built-in profile stays)
+customize = Customize
+customize-tip = Create your own copy with the same ID; it replaces the built-in profile
+make-default = Make default
+
+# Form.
+form-customize = Customize built-in profile “{id}”
+form-edit = Edit profile “{id}”
+field-id = ID
+field-name = Name
+field-program = Program
+field-args = Arguments
+field-folder = Folder
+field-env = Environment
+hint-id = e.g. pwsh-admin
+hint-name = Display name (empty: the ID)
+hint-program = Name in PATH or full path
+hint-args = one argument per line
+hint-folder = Start folder (empty: user folder)
+hint-env = NAME=value, one variable per line
+
+# Input problems.
+id-missing = Please enter an ID (e.g. “pwsh-admin”).
+id-bad-chars = The ID must not contain spaces or quotation marks.
+id-taken = A profile with the ID “{id}” already exists.
+program-missing = Please enter the program (name in PATH or full path).
+env-line = Environment variables, line {n}: expected “NAME=value”.
+
+# Default shell row.
+unknown-id = {id} (unknown)
+option = {name} ({id})
+unknown-profile = There is no profile with the ID “{id}”; new terminals start with the first available profile.
+
+# Search entries.
+search-profile = Shell profile {name}
+search-program = Program: {program}
+search-new = New shell profile
+search-new-description = Create your own profile with program, arguments, folder and environment variables

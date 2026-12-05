@@ -1,0 +1,46 @@
+# „Benutzer wechseln“ in Blöcken auf entfernten Rechnern (app/src/run_as_ui.rs, view/run_as_app.rs).
+
+# Die Schaltflächen eines wartenden Blocks und was sie tun.
+act-enter-password = Passwort eingeben …
+act-cancel = Abbrechen
+act-retry = Erneut versuchen
+act-forget = Gemerktes Passwort vergessen
+act-try-su = Mit su versuchen
+act-enter-password-hint = Fragt das Passwort ab; es wird nur einmal gesendet.
+act-cancel-hint = Bricht den Wechsel ab.
+act-retry-hint = Versucht sudo noch einmal.
+act-forget-hint = Löscht das gemerkte Passwort.
+act-try-su-hint = su fragt das Passwort des Zielbenutzers.
+
+# Menü, Liste der Benutzer, Chip.
+menu-switch-user = Benutzer wechseln …
+choice-back = Zurück zu {login}
+chip-sudo = als {user}
+chip-su = als {user} (su)
+user-empty = Bitte einen Benutzernamen eingeben.
+user-invalid = „{name}“ ist kein zulässiger Benutzername (erlaubt: Buchstaben, Ziffern, _ . -, höchstens ein @ oder Backslash).
+user-form-title = Benutzer wechseln – {host}
+user-what-terminal = Dieses Terminal läuft auf {host} als {now}. Wähle einen Benutzer oder gib einen Namen ein: Ein neues Terminal daneben startet als dieser Benutzer, dieses bleibt, wie es ist.
+user-what-block = Dieser Block arbeitet auf {host} als {now}. Wähle einen Benutzer oder gib einen Namen ein.
+user-form-text = {what} Der Wechsel geht über sudo (mit dem Passwort von {login}, falls nötig); verweigert sudo ihn, kannst du su versuchen.
+trash-note = Dieser Block arbeitet als {user}: Die Einträge landen im Papierkorb von {user} auf {host}, nicht im Papierkorb des Benutzers, mit dem du angemeldet bist.
+
+# Die Frage nach dem Passwort.
+pw-title = Als {user} arbeiten – {host}
+pw-sudo-text = Dieser Block soll auf {host} als {user} arbeiten. sudo fragt dafür nach dem Passwort von {login} (dem Benutzer, mit dem du angemeldet bist).
+pw-su-text = Dieser Block soll auf {host} als {user} arbeiten. su fragt immer nach dem Passwort des Zielbenutzers {user} – nicht nach dem von {login}.
+pw-field = Passwort von {user}
+pw-wrong = Das Passwort wurde nicht akzeptiert.
+pw-stored-rejected = Das gemerkte Passwort wurde abgelehnt; es wird nicht noch einmal gesendet.
+pw-empty = Bitte ein Passwort eingeben.
+submit-busy = Für diesen Benutzer läuft gerade ein Versuch; bitte gleich noch einmal senden.
+submit-blocked = Zurzeit nicht möglich: {state}
+
+# Gründe, warum ein Wechsel nicht möglich ist.
+fail-not-run-as = Dieser Block läuft nicht als anderer Benutzer.
+fail-not-connected = Nicht verbunden.
+fail-gone = Diesen Block gibt es nicht mehr.
+fail-unsaved = Der Block hat ungespeicherte Änderungen; bitte erst speichern oder verwerfen.
+fail-only-ssh-terminals = Nur SSH-Terminals können als anderer Benutzer laufen.
+fail-terminals-later = Terminals als anderer Benutzer folgen später.
+fail-only-remote = Nur Blöcke auf einem anderen Rechner können als anderer Benutzer laufen.

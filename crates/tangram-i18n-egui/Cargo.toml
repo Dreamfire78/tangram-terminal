@@ -1,0 +1,16 @@
+[package]
+name = "tangram-i18n-egui"
+description = "The only place that calls egui's text entry points: wrappers taking tangram_i18n::Text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tangram-i18n = { workspace = true }
+# Same egui as eframe (already in the build through it); no features of its own.
+egui = { workspace = true }
+
+[lints]
+workspace = true

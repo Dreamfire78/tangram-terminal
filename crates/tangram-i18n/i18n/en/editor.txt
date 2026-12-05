@@ -1,0 +1,45 @@
+# File editor widget (crates/tangram-editor): find / replace bar, go-to-line bar, status bar.
+find-hint = Find
+find-case-label = Aa
+find-case-tip = Match case
+find-regex-tip = Regular expression
+find-prev-tip = Previous match (Shift+F3)
+find-next-tip = Next match (F3)
+count-capped = {n}+ matches
+count-none = No matches
+count[one] = {n} match
+count[other] = {n} matches
+close-tip = Close (Esc)
+replace-open = Replace ▴
+replace-closed = Replace ▾
+replace-hint = Replace with
+replace = Replace
+replace-all = Replace all
+goto-label = Go to line:
+goto-error = Enter a line from 1 to {n}
+goto-help = Line or line:column
+
+# Status bar.
+status-position = Ln {line}, Col {col}
+status-selected = ({n} selected)
+status-zoom = {percent}%
+status-mixed = {label} (mixed)
+status-plain = Plain text
+status-modified = modified
+status-read-only = Read only
+status-wrap = Wrap
+status-zoom-tip = Reset zoom
+status-wrap-tip = Word wrap (Alt+Z)
+status-omitted = Hidden (block too narrow): {parts}
+
+# Names of encodings and indentation.
+indent-tabs = Tabs
+indent-spaces = {n} spaces
+enc-utf8-bom = UTF-8 with BOM
+enc-utf16-le-nobom = UTF-16 LE without BOM
+enc-utf16-be-nobom = UTF-16 BE without BOM
+concat = {a}{b}
+
+enc-utf8 = UTF-8
+enc-utf16-le = UTF-16 LE
+enc-utf16-be = UTF-16 BE

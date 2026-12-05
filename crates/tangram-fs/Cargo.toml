@@ -1,0 +1,26 @@
+[package]
+name = "tangram-fs"
+description = "File access behind a trait (local implementation) for Tangram Terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# File watching. Default features off: only the native OS backends.
+notify = { version = "8", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# SHFileOperationW (recycle bin); feature set kept to this crate.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Registry"] }
+
+[target.'cfg(unix)'.dependencies]
+# fchown and extended attributes (same crate as tangram-sys / tangram-helper).
+libc = "0.2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tangram-testutil = { workspace = true }

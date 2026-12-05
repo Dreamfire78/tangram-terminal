@@ -1,0 +1,16 @@
+[package]
+name = "tangram-layout"
+description = "Window / tab / tiling-layout data model for Tangram Terminal (no UI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+# Keeps the stored value of a source this version cannot provide.
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

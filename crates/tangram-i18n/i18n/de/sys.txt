@@ -1,0 +1,155 @@
+# System- und Prozesse-Block (app/src/view/sys/**).
+
+# Block header: chip, title, tooltip.
+chip = System
+title-system = System
+tooltip-system = CPU, Speicher, Netz und Datenträger der letzten Minute
+title-processes = Prozesse
+tooltip-processes = Laufende Prozesse dieses Rechners
+tooltip-processes-remote = Laufende Prozesse auf {host}
+
+# Units and number formats (the decimal separator follows the language).
+unit-b = B
+unit-kb = kB
+unit-mb = MB
+unit-gb = GB
+unit-tb = TB
+size = {value} {unit}
+rate = {size}/s
+pair = {used} / {total} {unit}
+percent = {value} %
+ago-now = jetzt
+ago-seconds = vor {n} s
+ago-minutes = vor {n} min
+dash = –
+
+# Graph titles.
+panel-cpu = CPU
+panel-memory = Speicher
+panel-net = Netz
+panel-disks = Datenträger
+panel-disk-io = Datenträger-I/O
+
+# Curves (legend and tooltip).
+curve-cpu = CPU
+curve-cores = Kerne
+curve-memory = Speicher
+curve-swap = Auslagerung
+curve-rx = Empfangen
+curve-tx = Senden
+curve-disks = Datenträger
+curve-read = Lesen
+curve-write = Schreiben
+cores[one] = {n} Kern, max. {max}
+cores[other] = {n} Kerne, max. {max}
+hover-line = {label}: {value}
+memory-tip = {value} ({percent})
+
+# Messages in the graph area.
+no-curve = Keine Kurve gewählt. Mit der rechten Maustaste in den Block lassen sich Kurven einblenden.
+collecting = Messwerte werden gesammelt …
+no-disk-data = Keine Datenträgerdaten verfügbar.
+measure-failed = Die Messung konnte nicht starten ({reason}).
+
+# Disk selector of the I/O graph.
+io-total = Summe
+io-total-all = Summe aller Datenträger
+io-choose-tip = Datenträger für die Kurven wählen
+io-selector = {label} ▾
+disk-model = {name} – {model}
+
+# Disk list.
+sort-name = ↓ Name
+sort-used = ↓ Belegt
+stale = veraltet
+sort-tip = Klicken: Sortierung umschalten (Name / Belegt)
+sort-tip-stale = Klicken: Sortierung umschalten\nAktualisierung fehlgeschlagen: {error}
+reading = Wird gelesen …
+no-disks = Keine Datenträger.
+badge-windows = Windows
+not-reachable = nicht erreichbar
+not-readable = nicht lesbar
+tip-label = Bezeichnung: {label}
+tip-device = Gerät: {device}
+tip-fs = Dateisystem: {fs}
+tip-fs-network = Dateisystem: {fs} (Netzwerk)
+tip-fs-windows = Dateisystem: {fs} (Windows-Laufwerk)
+tip-used = Belegt: {used} von {total}, frei {free}
+tip-inodes = Inodes: {used} von {total} ({percent})
+tip-unreachable = Nicht erreichbar (Zeitüberschreitung)
+tip-unreadable = Nicht lesbar
+lines = {first}\n{second}
+
+# Process list: columns.
+col-name = Name
+col-command = Befehlszeile
+col-pid = PID
+col-cpu = CPU %
+col-memory = Speicher
+col-user = Benutzer
+col-started = Start
+col-threads = Threads
+col-parent = Eltern
+
+# Process list: toolbar, search, status line.
+mode-compact = Kompakt
+mode-detailed = Ausführlich
+tree-view = Baumansicht
+find-tip = Suchen (Strg+F)
+find-close-tip = Suche schließen (Esc)
+filter-hint = Name, PID oder Befehlszeile …
+banner-close = Schließen
+status-processes[one] = {n} Prozess
+status-processes[other] = {n} Prozesse
+status-filtered[one] = {shown} von {n} Prozess
+status-filtered[other] = {shown} von {n} Prozessen
+selected-process = {name} (PID {pid})
+loading = Prozesse werden geladen …
+no-match = Kein Prozess passt zur Suche.
+list-failed = Die Prozessliste ist nicht lesbar ({reason}).
+
+# Process list: menus.
+menu-copy-pid = PID kopieren
+menu-copy-command = Befehlszeile kopieren
+menu-end = Beenden
+menu-end-tree = Baum beenden
+menu-find = Suchen
+menu-compact = Kompakt
+menu-detailed = Ausführlich
+menu-tree-toggle = Baumansicht ein/aus
+shortcut-del = Entf
+shortcut-find = Strg+F
+menu-own-remote = Gehört zu Tangram Terminal: Helfer und Sitzungsdienst auf diesem Rechner lassen sich hier nicht beenden.
+menu-own-self = Das ist Tangram Terminal selbst; der Prozess lässt sich hier nicht beenden.
+menu-own-tree = Der Prozessbaum enthält Tangram Terminal selbst.
+
+# Process list: ending processes.
+who = „{name}“ (PID {pid})
+who-remote = „{name}“ (PID {pid}) auf {host}
+own-remote = Helfer und Sitzungsdienst von Tangram Terminal auf {host} lassen sich hier nicht beenden.
+own-self = Tangram Terminal kann sich nicht selbst beenden.
+end-title = Prozess beenden?
+end-tree-title = Prozessbaum beenden?
+end-one = {who} wird beendet.
+end-tree[one] = {who} und {n} untergeordneter Prozess werden beendet ({total} insgesamt).
+end-tree[other] = {who} und {n} untergeordnete Prozesse werden beendet ({total} insgesamt).
+end-warning = Nicht gespeicherte Daten dieser Prozesse gehen verloren.
+end-button = Beenden
+end-cancel = Abbrechen
+ended = {who} wurde beendet.
+end-failed = {who} konnte nicht beendet werden: {reason}.
+tree-ended = {who} und {n} weitere wurden beendet.
+tree-partial = {done} Prozesse beendet, {failed} nicht ({first}).
+pid-reason = PID {pid}: {reason}
+
+# Reasons why a process cannot be ended (by error kind).
+err-not-found = der Prozess läuft nicht mehr
+err-denied = Zugriff verweigert
+err-protected = dieser Prozess ist geschützt
+err-unsupported = auf diesem System nicht möglich
+err-disconnected = Verbindung getrennt
+err-os = Systemfehler {code}
+err-unknown = unbekannter Fehler
+
+# Entry of the block menu that opens the curve menu
+menu-show = Anzeigen …

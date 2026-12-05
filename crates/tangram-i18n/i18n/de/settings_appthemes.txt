@@ -1,0 +1,64 @@
+# Einstellungen, Abschnitt App-Design (app/src/settings/appthemes.rs).
+intro = Farben der Oberfläche: Fenster, Tabs, Seitenleiste, Blöcke, Menüs, Dialoge und Einstellungen. Die Farben der Terminals stellt das Farbschema ein.
+all = Alle App-Designs
+missing = Das App-Design „{name}“ gibt es nicht; die Oberfläche nimmt „{fallback}“.
+chip-builtin = eingebaut
+chip-own = eigen
+dark = dunkel
+light = hell
+file-and-base = Datei app-themes/{name}.toml · Basis {base}
+rename = Umbenennen
+copy-as = Kopieren als …
+view = Ansehen
+active = aktiv
+use-it = Verwenden
+copy-name = {name} Kopie
+
+# Fragen über der Liste.
+delete-question = App-Design „{name}“ wirklich löschen?
+delete-active = Es ist das aktive App-Design; danach gilt wieder „{fallback}“.
+deleted-active = „{name}“ war aktiv und ist gelöscht; es gilt wieder „{fallback}“.
+copy-question = Kopie von „{name}“ unter dem Namen:
+create-copy = Kopie anlegen
+create-copy-dots = Kopie anlegen …
+rename-question = „{name}“ umbenennen in:
+not-found = Das App-Design „{name}“ gibt es nicht
+name-taken = Ein App-Design „{name}“ gibt es schon; bitte einen anderen Namen wählen
+
+# Editor.
+editor-builtin = App-Design „{name}“ (eingebaut, nur ansehen)
+editor-own = App-Design „{name}“ bearbeiten
+done = Fertig
+done-tip = Editor schließen (Esc)
+base-note = Basis: {base} · nicht gesetzte Farben kommen aus dem Basis-Design
+builtin-readonly = Eingebaute App-Designs lassen sich nicht ändern. Zum Bearbeiten eine Kopie anlegen.
+accent-overridden = Die Einstellung Fenster › Akzentfarbe überschreibt diesen Akzent.
+remove-override = Überschreibung entfernen
+auto = auto
+derived-tip = {key}: ohne eigenen Wert automatisch ({from})
+bad-hex = „{text}“ ist keine Farbe; erwartet wird #rrggbb oder #rrggbbaa
+reset-tip = Auf den Wert des Basis-Designs zurücksetzen
+opacity-tip = Deckkraft (auch mit dem Mausrad)
+
+# Beispiel-Chips der Vorschau.
+chip-ok = Verbunden
+chip-warn = Verbindet …
+chip-err = Getrennt
+chip-neutral = Neutral
+chip-info = Info
+chip-local = lokal
+chip-ssh = SSH
+chip-wsl = WSL
+chip-files = Dateien
+chip-system = System
+chip-source = ssh/config
+hex-hint-alpha = #rrggbbaa
+
+# Einträge der Suche.
+search-theme = App-Design {name}
+search-builtin = eingebautes App-Design
+search-own = eigenes App-Design
+search-editor = App-Design-Editor
+search-editor-description = Farben der Oberfläche kopieren, mit Farbwähler bearbeiten, umbenennen und löschen; hell oder dunkel
+search-color = Farbe: {name}
+search-color-group = App-Design › {group}

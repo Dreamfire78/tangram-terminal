@@ -1,0 +1,46 @@
+# "Switch user" in blocks on remote hosts (app/src/run_as_ui.rs, view/run_as_app.rs).
+
+# The buttons of a waiting block and what they do.
+act-enter-password = Enter password …
+act-cancel = Cancel
+act-retry = Try again
+act-forget = Forget stored password
+act-try-su = Try with su
+act-enter-password-hint = Asks for the password; it is sent only once.
+act-cancel-hint = Cancels the switch.
+act-retry-hint = Tries sudo once more.
+act-forget-hint = Deletes the stored password.
+act-try-su-hint = su asks for the password of the target user.
+
+# Menu, list of users, chip.
+menu-switch-user = Switch user …
+choice-back = Back to {login}
+chip-sudo = as {user}
+chip-su = as {user} (su)
+user-empty = Please enter a user name.
+user-invalid = “{name}” is not a valid user name (allowed: letters, digits, _ . -, at most one @ or backslash).
+user-form-title = Switch user – {host}
+user-what-terminal = This terminal runs on {host} as {now}. Choose a user or enter a name: a new terminal next to it starts as that user; this one stays as it is.
+user-what-block = This block works on {host} as {now}. Choose a user or enter a name.
+user-form-text = {what} The switch goes through sudo (with the password of {login}, if needed); if sudo refuses it, you can try su.
+trash-note = This block works as {user}: the items go to the trash of {user} on {host}, not to the trash of the user you are signed in as.
+
+# The password question.
+pw-title = Working as {user} – {host}
+pw-sudo-text = This block is to work on {host} as {user}. For that, sudo asks for the password of {login} (the user you are signed in as).
+pw-su-text = This block is to work on {host} as {user}. su always asks for the password of the target user {user}, not for the one of {login}.
+pw-field = Password of {user}
+pw-wrong = The password was not accepted.
+pw-stored-rejected = The stored password was rejected; it will not be sent again.
+pw-empty = Please enter a password.
+submit-busy = An attempt for this user is running right now; please send again in a moment.
+submit-blocked = Not possible right now: {state}
+
+# Why a switch is not possible.
+fail-not-run-as = This block does not run as another user.
+fail-not-connected = Not connected.
+fail-gone = This block no longer exists.
+fail-unsaved = The block has unsaved changes; please save or discard them first.
+fail-only-ssh-terminals = Only SSH terminals can run as another user.
+fail-terminals-later = Terminals as another user will follow later.
+fail-only-remote = Only blocks on a remote host can run as another user.

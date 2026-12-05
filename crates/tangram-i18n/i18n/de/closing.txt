@@ -1,0 +1,94 @@
+# Fragen vor dem Schließen von Blöcken, Tabs, Fenstern und dem Programm (app/src/closing.rs).
+
+# Art eines Blocks, in der Liste der Fenster, die mitschließen.
+kind-terminal = Terminal
+kind-wsl = WSL
+kind-ssh = SSH
+kind-connections = Verbindungen
+kind-rdp = RDP
+kind-directory = Verzeichnis
+kind-system = System
+kind-processes = Prozesse
+kind-log = Log
+kind-editor = Editor
+kind-markdown = Markdown
+kind-table = Tabelle
+kind-image = Bild
+kind-file = Datei
+kind-block = Block
+
+# Teile von Listen und Absätzen (die Namen sind Daten).
+quoted = „{name}“
+list = {first}, {rest}
+list-more[one] = {list} und {n} weitere
+list-more[other] = {list} und {n} weitere
+lines = {first}\n{second}
+paragraphs = {first}\n\n{second}
+
+# Abgedockte Fenster, die mitschließen.
+detached-quit = Dies ist das letzte Hauptfenster. Diese abgedockten Fenster sind noch offen:
+detached-quit-hint = „{all}“ beendet {app}. „{keep}“ schließt nur das Hauptfenster; {app} läuft weiter, bis das letzte abgedockte Fenster geschlossen ist.
+detached[one] = Mit diesem Fenster wird auch dieses abgedockte Fenster geschlossen:
+detached[other] = Mit diesem Fenster werden auch diese abgedockten Fenster geschlossen:
+detached-entry = • {kind}
+detached-entry-named = • {kind} – {name}
+
+# Einen Terminal-Block schließen.
+block-command = In „{title}“ läuft noch ein Befehl. Trotzdem schließen?
+block-programs[one] = In „{title}“ läuft noch {programs}. Trotzdem schließen?
+block-programs[other] = In „{title}“ laufen noch {programs}. Trotzdem schließen?
+block-unknown = In „{title}“ läuft möglicherweise noch ein Programm. Trotzdem schließen?
+block-idle = Terminal „{title}“ schließen?
+
+# Tab, Fenster oder Programm mit Terminals, die fragen: „{place} {what}:“, eine Zeile je Terminal, dann die
+# Frage.
+head = {place} {what}:
+place-window = In diesem Fenster
+place-windows = In diesen Fenstern
+place-tab = Im Tab „{name}“
+place-app = In {app}
+what-terminal = ist noch ein Terminal geöffnet
+what-terminals = sind noch Terminals geöffnet
+what-program = läuft noch ein Programm
+what-programs = laufen noch Programme
+entry = • {title}
+entry-command = • {title} – läuft ein Befehl
+entry-programs = • {title} – {programs}
+entry-unknown = • {title} – möglicherweise läuft ein Programm
+quit = {app} beenden?
+quit-busy[one] = {app} beenden? Das Programm wird dabei beendet.
+quit-busy[other] = {app} beenden? Die Programme werden dabei beendet.
+close-tab = Tab schließen?
+close-tab-busy[one] = Tab schließen und das Programm beenden?
+close-tab-busy[other] = Tab schließen und die Programme beenden?
+close-window = Fenster schließen?
+close-window-busy[one] = Fenster schließen und das Programm beenden?
+close-window-busy[other] = Fenster schließen und die Programme beenden?
+
+# Ungespeicherte Dateien.
+unsaved[one] = Ungespeicherte Änderungen in {list}. {action}
+unsaved[other] = Ungespeicherte Änderungen in den Dateien {list}. {action}
+save-before-close = Vor dem Schließen speichern?
+save-before-quit = Vor dem Beenden speichern?
+
+# Laufende Dateiübertragungen.
+transfer-block = dem Block
+transfer-tab = dem Tab
+transfer-window = dem Fenster
+transfer-app = dem Programm
+transfer-running[one] = In {place} läuft eine Übertragung.
+transfer-running[other] = In {place} laufen {n} Übertragungen.
+transfer-quit = Das Programm endet dann
+transfer-close = Das Schließen beendet sie
+transfer = Übertragung läuft – abbrechen und schließen?\n{running} {end}; eine halb übertragene Datei bleibt nicht zurück. „{keep}“ lässt alles unverändert.
+
+# Dauerhafte Sitzungen.
+durable-one = „{title}“ ist eine dauerhafte Sitzung.
+durable-many = {n} Blöcke sind dauerhafte Sitzungen ({list}).
+durable-unsaved = {what} Sie laufen auf dem entfernten Rechner weiter.
+durable = {what}\n„{end}“ beendet die Shell auf dem entfernten Rechner. „{keep}“ lässt sie dort laufen; wieder öffnen über den Verbindungen-Block (unter der Verbindung).
+
+# Knopf, der bestätigt.
+close-all = Alle schließen
+quit-button = Beenden
+close = Schließen

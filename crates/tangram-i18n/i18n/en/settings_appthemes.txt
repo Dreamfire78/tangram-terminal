@@ -1,0 +1,64 @@
+# Settings section App theme (app/src/settings/appthemes.rs).
+intro = Colors of the user interface: window, tabs, sidebar, blocks, menus, dialogs and settings. The colors of the terminals are set by the color scheme.
+all = All app themes
+missing = The app theme “{name}” does not exist; the interface uses “{fallback}”.
+chip-builtin = built-in
+chip-own = custom
+dark = dark
+light = light
+file-and-base = File app-themes/{name}.toml · Base {base}
+rename = Rename
+copy-as = Copy as …
+view = View
+active = active
+use-it = Use
+copy-name = {name} copy
+
+# Questions above the list.
+delete-question = Really delete the app theme “{name}”?
+delete-active = It is the active app theme; afterwards “{fallback}” applies again.
+deleted-active = “{name}” was active and has been deleted; “{fallback}” applies again.
+copy-question = Copy of “{name}” under the name:
+create-copy = Create copy
+create-copy-dots = Create copy …
+rename-question = Rename “{name}” to:
+not-found = The app theme “{name}” does not exist
+name-taken = An app theme “{name}” already exists; please choose another name
+
+# Editor.
+editor-builtin = App theme “{name}” (built-in, view only)
+editor-own = Edit app theme “{name}”
+done = Done
+done-tip = Close the editor (Esc)
+base-note = Base: {base} · colors that are not set come from the base theme
+builtin-readonly = Built-in app themes cannot be changed. Create a copy to edit it.
+accent-overridden = The setting Window › Accent color overrides this accent.
+remove-override = Remove override
+auto = auto
+derived-tip = {key}: automatic without its own value ({from})
+bad-hex = “{text}” is not a color; expected #rrggbb or #rrggbbaa
+reset-tip = Reset to the value of the base theme
+opacity-tip = Opacity (also with the mouse wheel)
+
+# Sample chips of the preview.
+chip-ok = Connected
+chip-warn = Connecting …
+chip-err = Disconnected
+chip-neutral = Neutral
+chip-info = Info
+chip-local = local
+chip-ssh = SSH
+chip-wsl = WSL
+chip-files = Files
+chip-system = System
+chip-source = ssh/config
+hex-hint-alpha = #rrggbbaa
+
+# Search entries.
+search-theme = App theme {name}
+search-builtin = built-in app theme
+search-own = custom app theme
+search-editor = App theme editor
+search-editor-description = Copy, edit with the color picker, rename and delete interface colors; light or dark
+search-color = Color: {name}
+search-color-group = App theme › {group}

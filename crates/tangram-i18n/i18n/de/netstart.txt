@@ -1,0 +1,8 @@
+# Frage vor dem Start eines Terminals in einem Netzwerkordner (app/src/netstart.rs).
+
+question = Im Netzwerkordner {path} starten?\n\nDabei verbindet sich Windows mit {target}. Der Ordner kommt aus der Meldung der Shell oder aus dem gespeicherten Zustand.
+target-server = dem Server „{server}“
+target-drive = dem Server dieses Netzlaufwerks
+button-there = Dort starten
+button-home = Im Home-Ordner starten
+hint = {enter}: gewählte Schaltfläche · {esc}: Home-Ordner

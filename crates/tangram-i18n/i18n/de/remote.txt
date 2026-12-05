@@ -1,0 +1,93 @@
+# Was das Programm über den Helfer eines entfernten Rechners und den Start als anderer Benutzer meldet
+# (app/src/remote_text.rs, aus den strukturierten Arten von tangram-remote).
+
+# Zustand des Helfers.
+state-off = Der Helfer ist für diesen entfernten Rechner abgeschaltet (Verbindungseinstellungen).
+state-not-connected = Nicht verbunden.
+state-checking = Prüft den Helfer auf dem entfernten Rechner …
+state-missing = Der Helfer ist auf dem entfernten Rechner nicht installiert.
+state-missing-update = Auf dem entfernten Rechner ist eine andere Version des Helfers installiert.
+state-installing = Kopiert den Helfer auf den entfernten Rechner …
+state-idle = Helfer bereit (startet bei Bedarf).
+state-starting = Helfer startet …
+state-ready = Helfer läuft.
+
+# Warum ein entfernter Rechner keinen Helfer bekommt.
+os-unknown = unbekannt
+unsupported-not-linux = Den Helfer gibt es nur für Linux (entfernter Rechner: {os}).
+unsupported-unknown-arch = Für die Architektur „{arch}“ gibt es keinen Helfer.
+unsupported-not-built = Diese Tangram-Terminal-Version enthält keinen Helfer für {arch}.
+
+# Warum der Helfer ausgefallen ist.
+failure-no-answer = Der entfernte Rechner {host} antwortet nicht auf die Prüfung des Helfers.
+failure-probe = Der Helfer konnte auf {host} nicht geprüft werden ({why}).
+probe-output = Ausgabe: {output}
+failure-crash-loop = Der Helfer auf {host} hat sich mehrmals hintereinander beendet.
+failure-no-thread = Kein Arbeits-Thread für den Helfer ({detail}).
+failure-not-started = Der Helfer konnte nicht gestartet werden.
+
+# Wie ein Skript endete (Einzelheiten einer fehlgeschlagenen Installation oder Entfernung).
+script-no-confirmation = keine Bestätigung: {output}
+script-code = Code {code}
+script-code-stderr = Code {code}: {stderr}
+script-silent = ohne Rückmeldung beendet
+
+# Installation des Helfers.
+install-symlink = {dir} auf {host} ist ein symbolischer Link. Aus Sicherheitsgründen installiert Tangram Terminal dort nichts; bitte den Link entfernen.
+install-mkdir = Der Ordner {dir} kann auf {host} nicht angelegt werden (keine Rechte oder kein Platz).
+install-not-own = Der Ordner {dir} auf {host} gehört einem anderen Benutzer oder seine Rechte lassen sich nicht auf 0700 setzen.
+install-no-space = Auf {host} ist nicht genug Platz für den Helfer.
+install-write-no-space = Auf {host} ist nicht genug Platz (oder das Kontingent ist erschöpft).
+install-write = Der Helfer konnte auf {host} nicht geschrieben werden (meist kein Platz oder Kontingent erschöpft).
+install-create = In {dir} auf {host} kann keine Datei angelegt werden (keine Rechte oder schreibgeschützt).
+install-size = Die Übertragung auf {host} war unvollständig. Der Helfer wurde nicht installiert.
+install-checksum = Die Prüfsumme des übertragenen Helfers stimmt auf {host} nicht. Er wurde gelöscht und nicht ausgeführt.
+install-chmod = Die Rechte des Helfers lassen sich auf {host} nicht setzen.
+install-noexec = Auf {host} dürfen in {dir} keine Programme laufen (vermutlich ist das Home-Verzeichnis mit „noexec“ eingehängt). Der Helfer wurde nicht installiert.
+install-version = Der übertragene Helfer meldet auf {host} eine unerwartete Version. Er wurde nicht installiert.
+install-rename = Der Helfer konnte in {dir} auf {host} nicht ersetzt werden.
+install-code = Die Installation auf {host} ist fehlgeschlagen (Code {code}).
+install-other = Die Installation auf {host} ist fehlgeschlagen ({why}).
+install-timeout = Die Installation auf {host} hat zu lange gedauert und wurde abgebrochen.
+install-deferred = Neue Version des Helfers für {host} wartet: Laufende dauerhafte Sitzungen nutzen bis zu ihrem Ende die bisherige Version. Aktualisiert wird bei einem späteren Verbinden, wenn keine mehr laufen.
+
+# Kurze Hinweise.
+notice-installed = Helfer auf {host} installiert (in {dir}).
+notice-updated = Helfer auf {host} aktualisiert.
+notice-updated-auto = Helfer auf {host} automatisch aktualisiert (in {dir}).
+notice-password-not-stored = Das Passwort konnte nicht gemerkt werden: {detail}
+
+# Entfernen des Helfers.
+remove-timeout = Das Entfernen des Helfers auf {host} hat zu lange gedauert und wurde abgebrochen.
+remove-bad-dir = Der Ordner {dir} auf {host} hat keinen gültigen Pfad (ist $HOME gesetzt?). Es wurde nichts gelöscht.
+remove-symlink = {dir} auf {host} ist ein symbolischer Link. Aus Sicherheitsgründen löscht Tangram Terminal dort nichts; bitte den Link selbst entfernen.
+remove-not-own = {dir} auf {host} ist kein Ordner oder gehört einem anderen Benutzer. Es wurde nichts gelöscht.
+remove-left = {dir} auf {host} konnte nicht vollständig gelöscht werden (keine Rechte oder Datei in Benutzung).
+remove-other = Das Entfernen des Helfers auf {host} ist fehlgeschlagen ({why}).
+
+# Gemerktes Passwort vergessen.
+forget-no-run-as = Kein Benutzerwechsel.
+
+# Helfer für dauerhafte Sitzungen.
+session-link-no-sessions = Der Helfer auf dem entfernten Rechner bietet keine dauerhaften Sitzungen an.
+session-link-not-started = Der Helfer für Sitzungen konnte nicht gestartet werden.
+
+# Ein Block als anderer Benutzer: Zustände (user = Zielbenutzer, login = Anmeldebenutzer).
+run-as-idle = Wechselt bei Bedarf zu {user}.
+run-as-authenticating = Meldet sich auf {host} als {user} an …
+run-as-ready = Läuft als {user}.
+run-as-needs-sudo = Passwort nötig: sudo braucht das Passwort von {login}, um auf {host} als {user} zu arbeiten.
+run-as-needs-su = Passwort nötig: su braucht das Passwort von {user} auf {host}.
+run-as-wrong-password = Das Passwort wurde abgelehnt.
+run-as-stored-rejected = Das gemerkte Passwort wurde abgelehnt; es wird nicht noch einmal gesendet.
+run-as-refused-asked = sudo erlaubt {login} auf {host} nicht, als {user} zu arbeiten (keine sudo-Rechte oder nur für bestimmte Befehle). Mit su und dem Passwort von {user} versuchen?
+run-as-refused-silent = sudo lehnt auf {host} ohne Passwortabfrage ab. Mit su und dem Passwort von {user} versuchen?
+run-as-no-tool = sudo bzw. su ist auf {host} nicht installiert.
+run-as-no-such-user = Den Benutzer {user} gibt es auf {host} nicht.
+run-as-no-exec-dir = Auf {host} gibt es keinen Ordner, in dem {user} den Helfer starten darf.
+run-as-su-without-prompt = su ist auf {host} ohne Terminal nicht nutzbar.
+run-as-timeout = Unerwartete Abfrage beim Benutzerwechsel – nicht unterstützt.
+run-as-invalid-request = „{user}“ ist kein zulässiger Benutzername.
+run-as-channel-lost = Die Verbindung endete während des Benutzerwechsels.
+run-as-unexpected = Unerwarteter Ablauf beim Benutzerwechsel.
+run-as-failed = Der Wechsel zu {user} ist fehlgeschlagen.

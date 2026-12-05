@@ -1,0 +1,60 @@
+# Log view (app/src/view/log).
+level-error = Fehler
+level-warning = Warnung
+level-info = Info
+level-debug = Debug
+level-none = Ohne Stufe
+level-count = {label} {count}
+marker-truncated = Datei wurde gekürzt – es geht am Anfang der Datei weiter
+marker-rotated = Datei wurde rotiert (neue Datei) – es geht in der neuen Datei weiter
+what-read = Die Datei kann nicht gelesen werden
+missing = Die Datei ist nicht (mehr) vorhanden – die Ansicht wartet, bis sie zurückkommt.
+opening = Wird geöffnet …
+empty = Die Datei ist leer.
+no-match = Keine Zeile passt zum Filter.
+
+# Chip and menus.
+chip-following = Log ▸ folgt
+chip-paused = Log ‖ pausiert
+menu-copy-lines = Zeilen kopieren
+menu-select-all = Alles auswählen
+menu-pause = Mitlaufen anhalten
+menu-follow = Ans Ende und mitlaufen
+menu-filter-close = Filter schließen
+menu-filter = Filtern
+menu-wrap-off = Zeilenumbruch aus
+menu-wrap-on = Zeilenumbruch ein
+menu-copy-path = Pfad kopieren
+menu-rules = Regeln der Hervorhebung …
+key-ctrl-c = Strg+C
+key-ctrl-a = Strg+A
+key-ctrl-f = Strg+F
+key-ctrl-end = Strg+Ende
+
+# Tool line and filter bar.
+tip-pause = Mitlaufen anhalten
+tip-follow = Ans Ende springen und mitlaufen (Strg+Ende)
+tip-filter = Filtern (Strg+F)
+tip-wrap = Zeilenumbruch
+lines-loaded = {n} Zeilen geladen
+tip-case = Groß-/Kleinschreibung beachten
+tip-regex = Regulärer Ausdruck
+tip-bad-regex = Ungültiger regulärer Ausdruck: {detail}
+tip-filter-close = Filter schließen (Esc)
+count-of = {shown} von {total} Zeilen
+tip-level-shown = Angezeigt – klicken zum Ausblenden
+tip-level-hidden = Ausgeblendet – klicken zum Anzeigen
+label-show = Zeigen
+hint-show = nur Zeilen mit …
+label-hide = Ausblenden
+hint-hide = Zeilen mit … ausblenden
+label-search = Suchen
+hint-search = F3 / Umschalt+F3
+tip-prev-hit = Vorheriger Treffer (Umschalt+F3)
+tip-next-hit = Nächster Treffer (F3)
+no-hit = kein Treffer
+context = Kontext
+tip-ctx-less = Weniger Zeilen Kontext
+tip-ctx-more = Mehr Zeilen Kontext (davor und danach)
+new-lines = {n} neue Zeilen ↓
+to-end = Zum Ende ↓

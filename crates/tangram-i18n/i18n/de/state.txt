@@ -1,0 +1,19 @@
+# The saved state (crates/tangram-state kinds, worded in app/src/state_text.rs).
+
+# Failed file operations (StateError::Io).
+io-write = Schreiben von {path} fehlgeschlagen: {detail}
+io-rename = Umbenennen nach {path} fehlgeschlagen: {detail}
+io-create = Anlegen von {path} fehlgeschlagen: {detail}
+io-read = Lesen von {path} fehlgeschlagen: {detail}
+serialize = Die Sitzung konnte nicht serialisiert werden: {detail}
+in-use = Der Zustandsordner ist bereits in Benutzung (andere Instanz); es wird nichts gespeichert.
+
+# Hints when the session is loaded (StateNotice).
+backup-restored = Die gespeicherte Sitzung fehlte; die Sicherung wurde wiederhergestellt.
+backup-loaded-instead = Die Sicherung der Sitzung wurde stattdessen geladen; die letzten Änderungen können fehlen.
+nothing-restorable = Es konnte keine Sitzung wiederhergestellt werden; es wird mit einer leeren Sitzung gestartet.
+newer-version = Die Sitzung stammt von einer neueren Programmversion; beim Speichern können Angaben verloren gehen.
+repaired = Die gespeicherte Sitzung war inkonsistent; {n} Problem(e) wurden automatisch repariert.
+quarantined = Die Datei {file} war beschädigt ({why}) und wurde als {kept_as} aufgehoben.
+quarantine-failed = Die Datei {file} ist beschädigt ({why}) und konnte nicht beiseitegelegt werden: {error}
+in-use-notice = Der Zustand wird bereits von einer anderen Instanz verwendet (Prozess {pid}). Diese Instanz speichert ihren Zustand nicht.

@@ -1,0 +1,74 @@
+[package]
+name = "tangram"
+description = "Tangram Terminal: terminal program with tiled blocks (native UI, eframe/egui on wgpu)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tangram"
+path = "src/main.rs"
+
+[dependencies]
+tangram-term = { workspace = true }
+tangram-pty = { workspace = true }
+tangram-layout = { workspace = true }
+tangram-config = { workspace = true }
+tangram-state = { workspace = true }
+tangram-ssh = { workspace = true }
+# Remote helper per SSH connection: detect, install/update, start.
+tangram-remote = { workspace = true }
+# Durable sessions and `tt` commands from remote shells.
+tangram-proto = { workspace = true }
+tangram-secrets = { workspace = true }
+# RDP: blocks and "forget fingerprint" in the connection editor.
+tangram-rdp = { workspace = true }
+tangram-fs = { workspace = true }
+tangram-sys = { workspace = true }
+tangram-editor = { workspace = true }
+# Language catalogs and the egui text wrappers (docs/i18n.md).
+tangram-i18n = { workspace = true }
+tangram-i18n-egui = { workspace = true }
+pulldown-cmark = { workspace = true }
+image = { workspace = true }
+resvg = { workspace = true }
+zeroize = { workspace = true }
+eframe = { workspace = true }
+arboard = { workspace = true }
+# Log view rules and filter: the same regex engine as the editor search.
+regex = { workspace = true }
+# `tangram view` messages.
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tangram-testutil = { workspace = true }
+# Remote views against the helper's server loop in-process over pipes (POSIX fake).
+tangram-helper = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Keyboard layout queries (AltGr), the font registry (font family -> file) and the style of
+# the hidden root window (rootwin.rs); local time and monitor lookup for restoring (persist.rs);
+# rounded corners (DWM) and DPI-scaled resize borders of the frameless windows (winguard.rs);
+# drive type (recycle bin available?) and local change times in the directory block (view/dir);
+# the named pipe of `tangram view` with its own-user ACL and the console of the caller (ipc/);
+# return from sleep and network changes for durable sessions (sysevents.rs);
+# the keyboard hook of RDP blocks and the end of raw keyboard input (rdphook.rs).
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The system's file dialogs for downloads and uploads (IFileOpenDialog/IFileSaveDialog). Already in the
+# build through wgpu (gpu-allocator); only the COM/Shell features are added.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# winit's message hook (`EventLoopBuilderExtWindows::with_msg_hook`): the key messages of a focused RDP block with
+# their scancodes, before TranslateMessage (rdpkeys.rs). Already in the build through eframe (same
+# version); no features of its own.
+winit = { version = "0.30", default-features = false }
+# Only the DX12 backend (incl. WARP software fallback) is compiled in on Windows.
+wgpu = { workspace = true, features = ["dx12"] }
+
+[target.'cfg(unix)'.dependencies]
+wgpu = { workspace = true, features = ["vulkan", "gles"] }
+
+[lints]
+workspace = true

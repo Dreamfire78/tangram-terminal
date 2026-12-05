@@ -1,0 +1,48 @@
+# Einstellungen, Abschnitt Log-Ansicht (app/src/settings/logview.rs).
+open-as-log = Als Log öffnen
+open-intro = Dateien, deren Name passt, öffnen im Verzeichnis-Block als Log. Ein Muster je Zeile: * beliebiger Text, ? ein Zeichen, # eine oder mehr Ziffern; „ab 10 MB“ dahinter öffnet erst ab dieser Größe als Log. Andere Dateien über „Als Log öffnen“ im Kontextmenü.
+pattern-min-size = {pattern} ab {n} MB
+open-file-note = logview.toml → [[open]]
+restore-default = Standard wiederherstellen
+rules = Regeln der Hervorhebung
+rules-intro = Regeln färben Treffer (oder die ganze Zeile) und können die Stufe einer Zeile bestimmen (Filter nach Stufe). Bei Überschneidungen gewinnt die Regel weiter oben. Hat ein regulärer Ausdruck eine Gruppe, wird nur die erste Gruppe gefärbt.
+sample-label = Beispielzeile:
+sample-line = 2026-11-29T10:15:02.123Z ERROR [db] 10.0.0.7:5432 Verbindung verloren, "GET /api HTTP/1.1" 503
+rule-on-off = Regel ein/aus
+flag-regex = Regex
+flag-text = Text
+flag-case = Groß/klein
+flag-bold = fett
+flag-whole-line = ganze Zeile
+flag-level = Stufe {level}
+rule-detail = {pattern}   ({flags})
+rule-disabled = {problem} – die Regel ist deaktiviert.
+delete-rule = Regel löschen?
+no-rules = Keine Regeln – Logs werden ohne Hervorhebung gezeigt.
+
+# Regelformular.
+new-rule = Neue Regel
+new-rule-name = Neue Regel
+edit-rule = Regel „{name}“ bearbeiten
+field-name = Name
+field-pattern = Muster
+regex = Regulärer Ausdruck
+match-case = Groß-/Kleinschreibung beachten
+field-color = Farbe
+custom-color = Eigene Farbe …
+color-custom = Eigene ({color})
+bold = fett
+whole-line = ganze Zeile färben
+enabled = aktiv
+field-level = Stufe
+no-level = keine (nur Farbe)
+field-preview = Vorschau
+name-empty = Der Name darf nicht leer sein.
+apply = Übernehmen
+yes-reset = Ja, zurücksetzen
+rules-lost = Eigene Regeln gehen verloren.
+reset-factory = Auf Werksregeln zurücksetzen
+
+# Einträge der Suche.
+search-open = Dateimuster, die im Verzeichnis-Block als Log öffnen (*.log, *.out, …)
+search-rules = Farben, fett, ganze Zeile, Stufen (Fehler, Warnung, Info, Debug) für Logs

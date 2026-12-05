@@ -1,0 +1,1339 @@
+//! The log view: a file followed like `tail -F`, with highlighting rules, levels and
+//! a filter.
+//!
+//! - `model.rs`: the lines in memory (window of the file, levels, hits, shown lines).
+//! - `rules.rs` / `filter.rs`: compiled rules and filter.
+//! - this file: the view state, following and loading through the worker threads, keyboard,
+//!   menus, search, restoring.
+//! - `paint.rs`: drawing and mouse.
+//!
+//! Following runs on a thread of `tangram_fs::FileSystem::follow`; a small forwarding thread
+//! splits new data into lines with their levels (rules shared with the view) and wakes the UI.
+//! Loading above/below, counting the lines before the window (line numbers) and filtering big
+//! windows run on the file worker threads, so the UI never waits.
+
+pub(crate) mod filter;
+pub(crate) mod model;
+mod paint;
+pub(crate) mod rules;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use regex::Regex;
+use tangram_config::{LogRule, LogViewConfig, build_regex};
+use tangram_fs::{Appended, FileSystem, FollowEvent, FollowHandle, FollowOptions, Pending};
+use tangram_i18n::{Text, t};
+use tangram_layout::{BlockId, BlockSpec, LogFilter, LogPattern};
+
+use super::lineedit::{EditOutcome, LineEdit};
+use super::source::SourceHandle;
+use super::{BlockContent, Chip, Host, KeyPress, Painted};
+use crate::menu::{MenuCmd, MenuRow};
+use crate::style::Tone;
+use crate::tiles::BlockGeom;
+use filter::{Filter, FilterErrors};
+use model::{
+    INITIAL_BYTES, INITIAL_LINES, LogLines, Marker, NewLine, PAGE_BYTES, Recomputed,
+    read_lines_enc, recompute,
+};
+use rules::RuleSet;
+
+/// Most lines waiting in the queue from following to the view (a block that is not drawn,
+/// e.g. in another tab, takes nothing); more are counted and read anew on "to the end".
+const MAX_QUEUED_LINES: usize = model::MAX_LINES;
+/// Poll interval of following (`tangram_fs` polls; also works on network drives).
+const FOLLOW_INTERVAL: Duration = Duration::from_millis(250);
+/// Bytes per step when counting the lines before the window (line numbers).
+const COUNT_STEP: u64 = 4 << 20;
+/// Shown lines left above/below the visible part before more are loaded.
+pub(super) const PRELOAD_ROWS: usize = 300;
+/// Time per frame for searching (F3) in many lines; the rest continues next frame.
+const FIND_BUDGET: Duration = Duration::from_millis(6);
+
+/// Entries of the block menu.
+pub(crate) mod item {
+    pub const FOLLOW: u32 = 1;
+    pub const WRAP: u32 = 2;
+    pub const FILTER: u32 = 3;
+    pub const COPY_PATH: u32 = 4;
+    pub const COPY_LINES: u32 = 5;
+    pub const SELECT_ALL: u32 = 6;
+    pub const TO_END: u32 = 7;
+    pub const RULES: u32 = 8;
+    /// "Öffnen als Text (Editor)".
+    pub const AS_EDITOR: u32 = 9;
+}
+
+/// Whether a file opens as a log by default (file patterns of `logview.toml`). The choice of
+/// the view by file type can call this.
+pub(crate) fn is_log_file(name: &str, size: u64, cfg: &LogViewConfig) -> bool {
+    cfg.is_log_file(name, size)
+}
+
+/// Which loads the drawn state asks for: above when the user scrolls up near the first shown
+/// line, below when scrolling down near the last one; nothing while following (the window
+/// then stays at the end, also when a filter leaves only a few lines).
+pub(super) fn wanted_loads(
+    live: bool,
+    dir: i8,
+    first_drawn: usize,
+    shown: usize,
+    after_drawn: usize,
+) -> (bool, bool) {
+    if live {
+        return (false, false);
+    }
+    (
+        dir < 0 && first_drawn < PRELOAD_ROWS,
+        dir > 0 && shown.saturating_sub(after_drawn) < PRELOAD_ROWS,
+    )
+}
+
+/// Message of a read error.
+fn error_text(e: &tangram_fs::FsError) -> Text {
+    super::dir::format::error_text(t::log::what_read(), e)
+}
+
+/// What the forwarding thread hands to the view.
+enum Ev {
+    /// The end of the file when following starts.
+    Initial {
+        lines: Vec<NewLine>,
+        end: u64,
+    },
+    Data(Vec<NewLine>),
+    /// Lines not queued because the view did not take the earlier ones (not drawn): their
+    /// number and the end offset.
+    Skipped {
+        lines: usize,
+        end: u64,
+    },
+    Truncated,
+    Rotated,
+    Missing,
+    Error(Text),
+}
+
+/// Result of starting to follow: the handle and the events.
+type FollowStart = Result<(FollowHandle, Receiver<Ev>), Text>;
+/// Lines read above/below the window: generation, offset, lines.
+type Loaded = Option<(u32, u64, Vec<NewLine>)>;
+/// The end of the file read anew: lines and end offset.
+type Tail = Result<(Vec<NewLine>, u64), Text>;
+/// Lines before the window counted: generation, offset of the first line, count.
+type Counted = Option<(u32, u64, u64)>;
+
+/// Rules shared with the forwarding thread (it splits new data into lines with levels).
+type SharedRules = Arc<Mutex<Arc<RuleSet>>>;
+
+/// A text field of the filter bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    Show,
+    Hide,
+    Search,
+}
+
+/// A text field with its pattern options.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PatternField {
+    pub edit: LineEdit,
+    pub regex: bool,
+    pub case_sensitive: bool,
+    pub scroll: f32,
+}
+
+impl PatternField {
+    fn from(p: &LogPattern) -> Self {
+        Self {
+            // Cursor at the end, nothing selected (restored text is not "typed over").
+            edit: LineEdit::with_selection(p.text.clone(), p.text.len(), p.text.len()),
+            regex: p.regex,
+            case_sensitive: p.case_sensitive,
+            scroll: 0.0,
+        }
+    }
+
+    fn pattern(&self) -> LogPattern {
+        LogPattern {
+            text: self.edit.text().to_owned(),
+            regex: self.regex,
+            case_sensitive: self.case_sensitive,
+        }
+    }
+}
+
+/// A running search for the next/previous match (F3), continued over frames.
+struct Find {
+    /// Shown index to look at next.
+    at: usize,
+    forward: bool,
+    /// Lines left to look at (one full round).
+    left: usize,
+}
+
+pub(crate) struct LogView {
+    /// Where the file is.
+    src: Arc<SourceHandle>,
+    pub path: String,
+    pub name: String,
+    pub lines: LogLines,
+    rules: Arc<RuleSet>,
+    rule_defs: Vec<LogRule>,
+    shared_rules: SharedRules,
+    /// Rules changed while a recompute without them was running.
+    rules_dirty: bool,
+
+    // ----- following and loading
+    follow_job: Option<Pending<FollowStart>>,
+    follow: Option<FollowHandle>,
+    events: Option<Receiver<Ev>>,
+    /// Lines queued by the forwarding thread and not taken yet.
+    queued: Arc<AtomicUsize>,
+    initial_done: bool,
+    /// The file does not exist (any more).
+    pub missing: bool,
+    /// Last error of following (shown until data comes again).
+    pub error: Option<Text>,
+    above_job: Option<Pending<Loaded>>,
+    below_job: Option<Pending<Loaded>>,
+    tail_job: Option<Pending<Tail>>,
+    count_job: Option<(Pending<Counted>, Arc<AtomicBool>)>,
+    recompute_job: Option<Pending<Recomputed>>,
+    pub opened: Instant,
+
+    // ----- view state
+    /// Mitlaufen: the view sticks to the end.
+    pub live: bool,
+    /// New lines while not live.
+    pub unseen: usize,
+    pub wrap: bool,
+    /// Block zoom in percent.
+    pub zoom: u16,
+    /// First drawn line (seq) and how far it is scrolled out at the top (points).
+    pub top: i64,
+    pub top_off: f32,
+    pub hscroll: f32,
+    /// Selected lines (anchor, cursor) as seqs.
+    pub sel: Option<(i64, i64)>,
+    /// Rows per page (set while painting).
+    pub page_rows: usize,
+    /// Pending scroll in points (keys), applied while painting.
+    pub scroll_by: f32,
+    /// Direction of the last scrolling by the user (-1 up, 1 down, 0 none): loading above or
+    /// below only happens where the user scrolls to.
+    pub scroll_dir: i8,
+    /// Most digits of a line number drawn so far (width of the gutter).
+    pub num_digits: usize,
+
+    // ----- filter bar and search
+    pub filter_open: bool,
+    pub show: PatternField,
+    pub hide: PatternField,
+    pub search: PatternField,
+    pub hidden_levels: [bool; filter::SLOTS],
+    pub context: u8,
+    pub focus: Option<Field>,
+    pub errors: FilterErrors,
+    pub search_error: Option<String>,
+    search_re: Option<Regex>,
+    /// Line of the current search match.
+    pub found: Option<i64>,
+    find: Option<Find>,
+    pub not_found: bool,
+}
+
+impl LogView {
+    /// Opens `spec` (a `BlockSpec::Log`); starts following at once.
+    pub fn new(host: &mut Host, src: Arc<SourceHandle>, spec: &BlockSpec) -> Self {
+        let (path, follow, wrap, f, zoom) = match spec {
+            BlockSpec::Log {
+                path,
+                follow,
+                wrap,
+                filter,
+                zoom_percent,
+                ..
+            } => (path.clone(), *follow, *wrap, filter.clone(), *zoom_percent),
+            _ => (
+                String::new(),
+                true,
+                false,
+                LogFilter::default(),
+                tangram_layout::DEFAULT_ZOOM_PERCENT,
+            ),
+        };
+        let name = src.style().file_name(&path).unwrap_or_else(|| path.clone());
+        let rule_defs = host.app.config.log_view.rules.clone();
+        let rules = Arc::new(RuleSet::new(&rule_defs));
+        let mut hidden_levels = [false; filter::SLOTS];
+        for (i, h) in hidden_levels.iter_mut().enumerate() {
+            *h = f.hidden_levels.iter().any(|n| n == filter::slot_name(i));
+        }
+        let mut v = Self {
+            src,
+            name,
+            lines: LogLines::new(),
+            shared_rules: Arc::new(Mutex::new(rules.clone())),
+            rules,
+            rule_defs,
+            rules_dirty: false,
+            follow_job: None,
+            follow: None,
+            events: None,
+            queued: Arc::new(AtomicUsize::new(0)),
+            initial_done: false,
+            missing: false,
+            error: None,
+            above_job: None,
+            below_job: None,
+            tail_job: None,
+            count_job: None,
+            recompute_job: None,
+            opened: Instant::now(),
+            live: follow,
+            unseen: 0,
+            wrap,
+            zoom,
+            top: 0,
+            top_off: 0.0,
+            hscroll: 0.0,
+            sel: None,
+            page_rows: 20,
+            scroll_by: 0.0,
+            scroll_dir: 0,
+            num_digits: 0,
+            filter_open: f.open,
+            show: PatternField::from(&f.show),
+            hide: PatternField::from(&f.hide),
+            search: PatternField::default(),
+            hidden_levels,
+            context: f.context.min(filter::MAX_CONTEXT),
+            focus: None,
+            errors: FilterErrors::default(),
+            search_error: None,
+            search_re: None,
+            found: None,
+            find: None,
+            not_found: false,
+            path,
+        };
+        v.apply_filter();
+        v.start_follow(host);
+        v
+    }
+
+    /// The filter as stored in the session.
+    pub fn filter_spec(&self) -> LogFilter {
+        LogFilter {
+            open: self.filter_open,
+            hidden_levels: (0..filter::SLOTS)
+                .filter(|i| self.hidden_levels[*i])
+                .map(|i| filter::slot_name(i).to_owned())
+                .collect(),
+            show: self.show.pattern(),
+            hide: self.hide.pattern(),
+            context: self.context,
+        }
+    }
+
+    // ----- following -------------------------------------------------------------------------
+
+    fn start_follow(&mut self, host: &mut Host) {
+        self.follow = None;
+        self.events = None;
+        self.initial_done = false;
+        let path = self.path.clone();
+        let rules = self.shared_rules.clone();
+        let waker = host.app.waker.clone();
+        self.queued = Arc::new(AtomicUsize::new(0));
+        let queued = self.queued.clone();
+        self.follow_job = Some(self.src.fs().run(move |fs: &dyn FileSystem| {
+            let (ftx, frx) = std::sync::mpsc::channel::<FollowEvent>();
+            let (tx, rx) = std::sync::mpsc::channel::<Ev>();
+            // Forwarding: lines with levels, then wake the UI. Ends when following ends.
+            std::thread::Builder::new()
+                .name("tangram-log-follow".into())
+                .spawn(move || {
+                    let mut first = true;
+                    while let Ok(ev) = frx.recv() {
+                        let rules = rules.lock().map(|r| r.clone()).unwrap_or_default();
+                        let out = match ev {
+                            FollowEvent::Data(c) if first => {
+                                // Cut by the byte limit: the text starts inside a line.
+                                let partial = c.start > 0 && c.end - c.start + 4 >= INITIAL_BYTES;
+                                Ev::Initial {
+                                    lines: read_lines_enc(
+                                        &c.text, c.start, partial, false, c.wide, &rules,
+                                    ),
+                                    end: c.end,
+                                }
+                            }
+                            FollowEvent::Data(c) => {
+                                let lines =
+                                    read_lines_enc(&c.text, c.start, false, false, c.wide, &rules);
+                                let n = lines.len();
+                                if queued.load(Ordering::Relaxed) + n > MAX_QUEUED_LINES {
+                                    Ev::Skipped {
+                                        lines: lines.iter().filter(|l| l.complete).count(),
+                                        end: c.end,
+                                    }
+                                } else {
+                                    queued.fetch_add(n, Ordering::Relaxed);
+                                    Ev::Data(lines)
+                                }
+                            }
+                            FollowEvent::Truncated => Ev::Truncated,
+                            FollowEvent::Rotated => Ev::Rotated,
+                            FollowEvent::Missing => Ev::Missing,
+                            FollowEvent::Error(e) => Ev::Error(error_text(&e)),
+                        };
+                        first = false;
+                        if tx.send(out).is_err() {
+                            return;
+                        }
+                        waker();
+                    }
+                })
+                .map_err(|e| Text::data(e.to_string()))?;
+            let opts = FollowOptions {
+                initial_lines: INITIAL_LINES,
+                interval: FOLLOW_INTERVAL,
+                max_chunk: INITIAL_BYTES,
+            };
+            let handle = fs.follow(&path, opts, ftx).map_err(|e| error_text(&e))?;
+            Ok((handle, rx))
+        }));
+    }
+
+    /// Picks up finished jobs and new data; returns when to look again.
+    fn poll(&mut self) -> Option<Duration> {
+        let mut wait = None;
+        if let Some(job) = &self.follow_job {
+            match job.try_take() {
+                Some(Ok((h, rx))) => {
+                    self.follow = Some(h);
+                    self.events = Some(rx);
+                    self.follow_job = None;
+                }
+                Some(Err(e)) => {
+                    self.error = Some(e);
+                    self.follow_job = None;
+                }
+                None => wait = Some(Duration::from_millis(100)),
+            }
+        }
+        self.take_events();
+        if let Some(job) = &self.above_job
+            && let Some(r) = job.try_take()
+        {
+            self.above_job = None;
+            // Back at the end meanwhile: lines above would push the end out of memory.
+            if let Some((g, to, lines)) = r.filter(|_| !self.live) {
+                self.lines.prepend(g, to, lines);
+            }
+        }
+        if let Some(job) = &self.below_job
+            && let Some(r) = job.try_take()
+        {
+            self.below_job = None;
+            if let Some((g, from, lines)) = r {
+                self.lines.extend_below(g, from, lines);
+            }
+        }
+        if let Some(job) = &self.tail_job
+            && let Some(r) = job.try_take()
+        {
+            self.tail_job = None;
+            match r {
+                Ok((lines, end)) => {
+                    self.lines.reset(lines, end);
+                    self.start_count();
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if let Some((job, _)) = &self.count_job
+            && let Some(r) = job.try_take()
+        {
+            self.count_job = None;
+            if let Some((g, start, n)) = r {
+                self.lines.set_first_number(g, start, n);
+            }
+        }
+        if let Some(job) = &self.recompute_job
+            && let Some(r) = job.try_take()
+        {
+            self.recompute_job = None;
+            let rules = self.rules.clone();
+            self.lines.apply(r, &rules);
+            if self.rules_dirty {
+                self.rules_dirty = false;
+                self.refilter(true);
+            }
+        }
+        let busy = self.above_job.is_some()
+            || self.below_job.is_some()
+            || self.tail_job.is_some()
+            || self.recompute_job.is_some();
+        if busy {
+            wait = Some(wait.map_or(Duration::from_millis(100), |w: Duration| {
+                w.min(Duration::from_millis(100))
+            }));
+        }
+        wait
+    }
+
+    fn take_events(&mut self) {
+        let Some(rx) = &self.events else { return };
+        let mut evs = Vec::new();
+        loop {
+            match rx.try_recv() {
+                Ok(e) => evs.push(e),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        for ev in evs {
+            match ev {
+                Ev::Initial { lines, end } => {
+                    self.initial_done = true;
+                    self.missing = false;
+                    self.error = None;
+                    self.lines.reset(lines, end);
+                    // Paused (restored so): still start at the end.
+                    self.top = self.lines.end_seq();
+                    self.top_off = 0.0;
+                    self.start_count();
+                }
+                Ev::Skipped { lines, end } => {
+                    self.lines.skip(end);
+                    if self.live {
+                        self.go_to_end();
+                    } else {
+                        self.unseen += lines;
+                    }
+                }
+                Ev::Data(lines) => {
+                    let _ = self
+                        .queued
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |q| {
+                            Some(q.saturating_sub(lines.len()))
+                        });
+                    self.missing = false;
+                    self.error = None;
+                    if !self.initial_done {
+                        // The file appeared after "missing": it starts at 0.
+                        self.initial_done = true;
+                    }
+                    let keep = (!self.live).then_some(self.top);
+                    let rules = self.rules.clone();
+                    let n = self.lines.append(lines, &rules, keep);
+                    if !self.live {
+                        self.unseen += n;
+                    }
+                }
+                Ev::Truncated => self.lines.new_generation(Marker::Truncated),
+                Ev::Rotated => {
+                    self.missing = false;
+                    self.lines.new_generation(Marker::Rotated);
+                }
+                Ev::Missing => {
+                    self.missing = true;
+                    if !self.initial_done {
+                        self.initial_done = true;
+                        self.lines.reset(Vec::new(), 0);
+                    }
+                }
+                Ev::Error(e) => self.error = Some(e),
+            }
+        }
+    }
+
+    /// Counts the lines before the window (worker thread) for the line numbers.
+    fn start_count(&mut self) {
+        if let Some((_, cancel)) = self.count_job.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let Some(first) = self.lines.get(self.lines.first_seq()) else {
+            return;
+        };
+        if first.start == 0 || first.marker.is_some() {
+            return;
+        }
+        let (g, start) = (first.generation, first.start);
+        let path = self.path.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c = cancel.clone();
+        let job = self.src.fs().run(move |fs: &dyn FileSystem| {
+            let mut at = 0u64;
+            let mut n = 0u64;
+            while at < start {
+                if c.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let want = COUNT_STEP.min(start - at);
+                match fs.read_appended(&path, at, want) {
+                    Ok(Appended::Data(chunk)) if chunk.end > at => {
+                        n += chunk.text.bytes().filter(|b| *b == b'\n').count() as u64;
+                        at = chunk.end;
+                    }
+                    _ => return None,
+                }
+            }
+            Some((g, start, n))
+        });
+        self.count_job = Some((job, cancel));
+    }
+
+    /// Loads lines above the window if there are some and nothing is loading. Returns whether
+    /// a load started.
+    pub(super) fn load_above(&mut self) -> bool {
+        if self.above_job.is_some() {
+            return false;
+        }
+        let Some((g, from, to)) = self.lines.above_range() else {
+            return false;
+        };
+        let path = self.path.clone();
+        let rules = self.rules.clone();
+        self.above_job = Some(self.src.fs().run(move |fs: &dyn FileSystem| {
+            match fs.read_appended(&path, from, to - from).ok()? {
+                Appended::Data(c) if c.end == to => Some((
+                    g,
+                    to,
+                    read_lines_enc(&c.text, c.start, from > 0, false, c.wide, &rules),
+                )),
+                _ => None,
+            }
+        }));
+        true
+    }
+
+    /// Loads lines below the window if some were dropped. Returns whether a load started.
+    pub(super) fn load_below(&mut self) -> bool {
+        if self.below_job.is_some() || self.tail_job.is_some() {
+            return false;
+        }
+        let Some((g, from)) = self.lines.below_from() else {
+            return false;
+        };
+        let path = self.path.clone();
+        let rules = self.rules.clone();
+        let known_end = self.lines.follow_end;
+        self.below_job = Some(self.src.fs().run(move |fs: &dyn FileSystem| {
+            match fs.read_appended(&path, from, PAGE_BYTES).ok()? {
+                Appended::Data(c) => {
+                    let at_end = c.end >= known_end;
+                    Some((
+                        g,
+                        from,
+                        read_lines_enc(&c.text, c.start, false, !at_end, c.wide, &rules),
+                    ))
+                }
+                Appended::Truncated { .. } => None,
+            }
+        }));
+        true
+    }
+
+    /// "To the end": follow again; reads the end of the file anew if lines below were dropped.
+    pub fn go_to_end(&mut self) {
+        self.live = true;
+        self.scroll_dir = 0;
+        self.unseen = 0;
+        self.sel = None;
+        if self.lines.bottom_cut && self.tail_job.is_none() {
+            let path = self.path.clone();
+            let rules = self.rules.clone();
+            self.below_job = None;
+            self.tail_job = Some(self.src.fs().run(move |fs: &dyn FileSystem| {
+                let c = fs
+                    .read_tail(&path, INITIAL_LINES, INITIAL_BYTES)
+                    .map_err(|e| error_text(&e))?;
+                let partial = c.start > 0 && c.end - c.start + 4 >= INITIAL_BYTES;
+                Ok((
+                    read_lines_enc(&c.text, c.start, partial, false, c.wide, &rules),
+                    c.end,
+                ))
+            }));
+        }
+    }
+
+    // ----- rules and filter ------------------------------------------------------------------
+
+    /// Picks up changed rules from the configuration (live).
+    fn check_rules(&mut self, host: &mut Host) {
+        if host.app.config.log_view.rules == self.rule_defs {
+            return;
+        }
+        self.rule_defs = host.app.config.log_view.rules.clone();
+        self.rules = Arc::new(RuleSet::new(&self.rule_defs));
+        if let Ok(mut r) = self.shared_rules.lock() {
+            *r = self.rules.clone();
+        }
+        if self.recompute_job.is_some() {
+            self.rules_dirty = true;
+            return;
+        }
+        let rules = self.rules.clone();
+        if let Some(snap) = self.lines.set_rules(&rules) {
+            self.spawn_recompute(snap, true);
+        }
+    }
+
+    fn spawn_recompute(&mut self, snap: model::Snapshot, with_rules: bool) {
+        let rules = with_rules.then(|| self.rules.clone());
+        let filter = self.lines.filter().clone();
+        let generation = self.lines.filter_gen();
+        self.recompute_job = Some(self.src.fs().run(move |_fs: &dyn FileSystem| {
+            recompute(snap, rules.as_deref(), &filter, generation)
+        }));
+    }
+
+    /// The filter fields or switches changed: compile and apply (invalid regex: keep the old
+    /// filter, mark the field).
+    pub(super) fn apply_filter(&mut self) {
+        self.refilter(false);
+    }
+
+    fn refilter(&mut self, with_rules: bool) {
+        let spec = LogFilter {
+            open: true,
+            ..self.filter_spec()
+        };
+        let spec = if self.filter_open {
+            spec
+        } else {
+            // A closed bar filters nothing (the settings stay for the next time).
+            LogFilter::default()
+        };
+        match Filter::new(&spec) {
+            Ok(f) => {
+                self.errors = FilterErrors::default();
+                if let Some(snap) = self.lines.set_filter(f) {
+                    let rules = with_rules || self.rules_dirty;
+                    self.rules_dirty = false;
+                    self.spawn_recompute(snap, rules);
+                } else if with_rules {
+                    let r = self.rules.clone();
+                    if let Some(snap) = self.lines.set_rules(&r) {
+                        self.spawn_recompute(snap, true);
+                    }
+                }
+            }
+            Err(e) => self.errors = e,
+        }
+    }
+
+    fn update_search(&mut self) {
+        self.found = None;
+        self.find = None;
+        self.not_found = false;
+        let p = self.search.pattern();
+        if p.text.is_empty() {
+            self.search_re = None;
+            self.search_error = None;
+            return;
+        }
+        match build_regex(&p.text, p.regex, p.case_sensitive) {
+            Ok(r) => {
+                self.search_re = Some(r);
+                self.search_error = None;
+            }
+            Err(e) => {
+                self.search_re = None;
+                self.search_error = Some(e);
+            }
+        }
+    }
+
+    pub(super) fn search_regex(&self) -> Option<&Regex> {
+        self.search_re.as_ref()
+    }
+
+    /// Starts looking for the next (previous) shown line with a search match.
+    pub(super) fn find_next(&mut self, forward: bool) {
+        if self.search_re.is_none() || !self.filter_open {
+            self.open_filter(Field::Search);
+            if self.search_re.is_none() {
+                return;
+            }
+        }
+        let n = self.lines.shown_len();
+        if n == 0 {
+            return;
+        }
+        let from = match self.found.or(self.sel.map(|s| s.1)) {
+            Some(seq) => {
+                let i = self.lines.shown_index(seq);
+                let on = self.lines.shown(i) == Some(seq);
+                if forward {
+                    if on { i + 1 } else { i }
+                } else {
+                    i.checked_sub(1).unwrap_or(n - 1)
+                }
+            }
+            None => {
+                let i = self.lines.shown_index(self.top);
+                if forward { i } else { i.saturating_sub(1) }
+            }
+        };
+        self.find = Some(Find {
+            at: from % n,
+            forward,
+            left: n,
+        });
+        self.not_found = false;
+    }
+
+    /// Continues a running search within the time budget. Returns whether it is still running.
+    pub(super) fn step_find(&mut self) -> bool {
+        let Some(f) = &mut self.find else {
+            return false;
+        };
+        let Some(re) = &self.search_re else {
+            self.find = None;
+            return false;
+        };
+        let n = self.lines.shown_len();
+        if n == 0 {
+            self.find = None;
+            return false;
+        }
+        let deadline = Instant::now() + FIND_BUDGET;
+        let mut checked = 0usize;
+        while f.left > 0 {
+            let i = f.at % n;
+            if let Some(seq) = self.lines.shown(i)
+                && let Some(l) = self.lines.get(seq)
+                && l.marker.is_none()
+                && re.is_match(&l.text)
+            {
+                self.found = Some(seq);
+                self.sel = Some((seq, seq));
+                self.find = None;
+                self.reveal(seq);
+                return false;
+            }
+            f.left -= 1;
+            f.at = if f.forward {
+                (i + 1) % n
+            } else {
+                i.checked_sub(1).unwrap_or(n - 1)
+            };
+            checked += 1;
+            if checked.is_multiple_of(512) && Instant::now() > deadline {
+                return true;
+            }
+        }
+        self.find = None;
+        self.not_found = true;
+        false
+    }
+
+    /// Scrolls so that line `seq` is in view (paused).
+    pub(super) fn reveal(&mut self, seq: i64) {
+        let i = self.lines.shown_index(seq);
+        let top = self.lines.shown_index(self.top);
+        let rows = self.page_rows.max(1);
+        if i < top || i >= top + rows || self.live {
+            let at = i.saturating_sub(rows / 3);
+            if let Some(s) = self.lines.shown(at) {
+                self.top = s;
+                self.top_off = 0.0;
+            }
+            self.live = false;
+        }
+    }
+
+    // ----- selection and clipboard -----------------------------------------------------------
+
+    fn copy_text(host: &mut Host, text: String) {
+        if let Some(cb) = host.app.clipboard.as_mut() {
+            let _ = cb.set_text(text);
+        }
+    }
+
+    fn copy_lines(&self, host: &mut Host) {
+        if let Some((a, b)) = self.sel {
+            let t = self.lines.text_between(a, b);
+            if !t.is_empty() {
+                Self::copy_text(host, t);
+            }
+        }
+    }
+
+    fn select_all(&mut self) {
+        let n = self.lines.shown_len();
+        if let (Some(a), Some(b)) = (self.lines.shown(0), self.lines.shown(n.saturating_sub(1))) {
+            self.sel = Some((a, b));
+        }
+    }
+
+    /// Moves the selection cursor by `d` shown lines (Shift: extends).
+    fn move_cursor(&mut self, d: isize, extend: bool) {
+        let n = self.lines.shown_len();
+        if n == 0 {
+            return;
+        }
+        let cur = self.sel.map(|s| s.1).unwrap_or(self.top);
+        let i = self.lines.shown_index(cur) as isize;
+        let j = (i + d).clamp(0, n as isize - 1) as usize;
+        let Some(seq) = self.lines.shown(j) else {
+            return;
+        };
+        self.sel = Some(match (self.sel, extend) {
+            (Some((a, _)), true) => (a, seq),
+            _ => (seq, seq),
+        });
+        self.reveal(seq);
+    }
+
+    // ----- keyboard --------------------------------------------------------------------------
+
+    fn field_mut(&mut self, f: Field) -> &mut PatternField {
+        match f {
+            Field::Show => &mut self.show,
+            Field::Hide => &mut self.hide,
+            Field::Search => &mut self.search,
+        }
+    }
+
+    /// A field's text changed.
+    pub(super) fn field_changed(&mut self, f: Field) {
+        match f {
+            Field::Search => self.update_search(),
+            _ => self.apply_filter(),
+        }
+    }
+
+    fn insert_text(&mut self, text: &str) {
+        if let Some(f) = self.focus {
+            let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+            if self.field_mut(f).edit.insert(&clean) {
+                self.field_changed(f);
+            }
+        }
+    }
+
+    pub(super) fn open_filter(&mut self, focus: Field) {
+        let was = self.filter_open;
+        self.filter_open = true;
+        self.focus = Some(focus);
+        if !was {
+            self.apply_filter();
+        }
+    }
+
+    pub(super) fn close_filter(&mut self) {
+        self.filter_open = false;
+        self.focus = None;
+        self.apply_filter();
+    }
+
+    fn key_field(&mut self, host: &mut Host, f: Field, k: &KeyPress) -> bool {
+        use egui::Key;
+        let ctrl = k.mods.ctrl && !k.mods.alt;
+        match k.key {
+            Key::Tab => {
+                let order = [Field::Show, Field::Hide, Field::Search];
+                let i = order.iter().position(|x| *x == f).unwrap_or(0);
+                let j = if k.mods.shift { i + 2 } else { i + 1 } % 3;
+                self.focus = Some(order[j % 3]);
+                return true;
+            }
+            Key::C if ctrl => {
+                let s = self.field_mut(f).edit.selected_text().to_owned();
+                if !s.is_empty() {
+                    Self::copy_text(host, s);
+                }
+                return true;
+            }
+            Key::X if ctrl => {
+                if let Some(s) = self.field_mut(f).edit.cut() {
+                    Self::copy_text(host, s);
+                    self.field_changed(f);
+                }
+                return true;
+            }
+            Key::V if ctrl => {
+                let t = host
+                    .app
+                    .clipboard
+                    .as_mut()
+                    .and_then(|cb| cb.get_text().ok());
+                if let Some(t) = t {
+                    let one = t.lines().next().unwrap_or("").to_owned();
+                    self.insert_text(&one);
+                }
+                return true;
+            }
+            Key::F3 => {
+                self.find_next(!k.mods.shift);
+                return true;
+            }
+            _ => {}
+        }
+        match self.field_mut(f).edit.key(k.key, k.mods) {
+            EditOutcome::Ignored => false,
+            EditOutcome::Moved => true,
+            EditOutcome::Changed => {
+                self.field_changed(f);
+                true
+            }
+            EditOutcome::Submit => {
+                if f == Field::Search {
+                    self.find_next(!k.mods.shift);
+                } else {
+                    self.focus = None;
+                }
+                true
+            }
+            EditOutcome::Cancel => {
+                self.focus = None;
+                true
+            }
+        }
+    }
+
+    fn key_list(&mut self, host: &mut Host, k: &KeyPress) -> bool {
+        use egui::Key;
+        let ctrl = k.mods.ctrl && !k.mods.alt;
+        let plain = !k.mods.ctrl && !k.mods.alt;
+        let row = 20.0 * crate::zoom::factor(self.zoom);
+        match k.key {
+            // Back to the view below (the directory), like the other file views.
+            Key::ArrowLeft if k.mods.alt && !k.mods.ctrl => {
+                host.act(super::ViewAction::Close);
+            }
+            Key::F if ctrl => self.open_filter(Field::Show),
+            Key::F3 if !k.mods.ctrl && !k.mods.alt => self.find_next(!k.mods.shift),
+            Key::C if ctrl => self.copy_lines(host),
+            Key::A if ctrl => self.select_all(),
+            Key::End if plain || ctrl => self.go_to_end(),
+            Key::Home if plain || ctrl => {
+                self.live = false;
+                self.top = self.lines.first_seq();
+                self.top_off = 0.0;
+                self.scroll_dir = -1;
+            }
+            Key::ArrowUp if plain && self.sel.is_some() => self.move_cursor(-1, k.mods.shift),
+            Key::ArrowDown if plain && self.sel.is_some() => self.move_cursor(1, k.mods.shift),
+            Key::ArrowUp if plain => self.scroll_by -= row,
+            Key::ArrowDown if plain => self.scroll_by += row,
+            Key::PageUp if plain => self.scroll_by -= row * self.page_rows.max(2) as f32 - row,
+            Key::PageDown if plain => {
+                self.scroll_by += row * self.page_rows.max(2) as f32 - row;
+            }
+            Key::Escape if plain => {
+                if self.sel.is_some() {
+                    self.sel = None;
+                } else if self.filter_open {
+                    self.close_filter();
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn run_item(&mut self, host: &mut Host, it: u32) {
+        match it {
+            item::FOLLOW => {
+                if self.live {
+                    self.live = false;
+                } else {
+                    self.go_to_end();
+                }
+            }
+            item::WRAP => {
+                self.wrap = !self.wrap;
+                self.hscroll = 0.0;
+            }
+            item::FILTER => {
+                if self.filter_open {
+                    self.close_filter();
+                } else {
+                    self.open_filter(Field::Show);
+                }
+            }
+            item::COPY_PATH => Self::copy_text(host, self.path.clone()),
+            item::COPY_LINES => self.copy_lines(host),
+            item::SELECT_ALL => self.select_all(),
+            item::TO_END => self.go_to_end(),
+            item::RULES => host
+                .app
+                .open_settings(Some(crate::settings::SectionId::LogView)),
+            item::AS_EDITOR => {
+                // Replaces the log in this block.
+                let src = self.src.clone();
+                let editor = crate::view::files::open(
+                    host,
+                    src,
+                    &self.path,
+                    tangram_layout::FileView::Editor,
+                );
+                host.act(crate::view::ViewAction::Close);
+                host.act(crate::view::ViewAction::Open(editor));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn row(
+        label: Text,
+        icon: &'static str,
+        block: BlockId,
+        it: u32,
+        sc: Text,
+    ) -> MenuRow {
+        MenuRow {
+            label: Some(label),
+            icon,
+            shortcut: sc.resolve(),
+            cmd: Some(MenuCmd::View(block, it)),
+        }
+    }
+
+    /// Rows of the context menu of the lines.
+    pub(super) fn context_rows(&self, block: BlockId) -> Vec<MenuRow> {
+        let mut v = Vec::new();
+        if self.sel.is_some() {
+            v.push(Self::row(
+                t::log::menu_copy_lines(),
+                "copy",
+                block,
+                item::COPY_LINES,
+                t::log::key_ctrl_c(),
+            ));
+        }
+        v.push(Self::row(
+            t::log::menu_select_all(),
+            "check-double",
+            block,
+            item::SELECT_ALL,
+            t::log::key_ctrl_a(),
+        ));
+        v.push(MenuRow {
+            label: None,
+            icon: "",
+            shortcut: String::new(),
+            cmd: None,
+        });
+        v.extend(self.menu(block));
+        v
+    }
+}
+
+impl BlockContent for LogView {
+    fn chip(&self) -> Option<Chip> {
+        Some(if self.live {
+            Chip {
+                label: t::log::chip_following(),
+                tone: Tone::Ok,
+            }
+        } else {
+            Chip {
+                label: t::log::chip_paused(),
+                tone: Tone::Warn,
+            }
+        })
+    }
+
+    fn title(&self) -> String {
+        self.name.clone()
+    }
+
+    fn tooltip(&self) -> String {
+        self.path.clone()
+    }
+
+    fn menu(&self, block: BlockId) -> Vec<MenuRow> {
+        vec![
+            if self.live {
+                Self::row(
+                    t::log::menu_pause(),
+                    "pause",
+                    block,
+                    item::FOLLOW,
+                    Text::data(""),
+                )
+            } else {
+                Self::row(
+                    t::log::menu_follow(),
+                    "play",
+                    block,
+                    item::FOLLOW,
+                    t::log::key_ctrl_end(),
+                )
+            },
+            Self::row(
+                if self.filter_open {
+                    t::log::menu_filter_close()
+                } else {
+                    t::log::menu_filter()
+                },
+                "filter",
+                block,
+                item::FILTER,
+                t::log::key_ctrl_f(),
+            ),
+            Self::row(
+                if self.wrap {
+                    t::log::menu_wrap_off()
+                } else {
+                    t::log::menu_wrap_on()
+                },
+                "text-width",
+                block,
+                item::WRAP,
+                Text::data(""),
+            ),
+            Self::row(
+                t::log::menu_copy_path(),
+                "copy",
+                block,
+                item::COPY_PATH,
+                Text::data(""),
+            ),
+            Self::row(
+                t::log::menu_rules(),
+                "gear",
+                block,
+                item::RULES,
+                Text::data(""),
+            ),
+            Self::row(
+                t::files::menu_open_as_text(),
+                "pen",
+                block,
+                item::AS_EDITOR,
+                Text::data(""),
+            ),
+        ]
+    }
+
+    fn menu_item(&mut self, host: &mut Host, it: u32) {
+        self.run_item(host, it);
+    }
+
+    fn paint(
+        &mut self,
+        host: &mut Host,
+        ui: &egui::Ui,
+        g: &BlockGeom,
+        active: bool,
+        now: Instant,
+    ) -> Painted {
+        self.check_rules(host);
+        let wait = self.poll();
+        let finding = self.step_find();
+        let painted = {
+            let _z = super::zscale::Scope::new(self.zoom);
+            paint::paint(self, host, ui, g, active, now)
+        };
+        let mut wait = match (wait, painted.wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if finding {
+            wait = Some(Duration::ZERO);
+        }
+        Painted { wait }
+    }
+
+    fn key(&mut self, host: &mut Host, k: &KeyPress) -> bool {
+        // AltGr characters (Ctrl+Alt on Windows) are text in a field.
+        if self.focus.is_some()
+            && k.mods.ctrl
+            && k.mods.alt
+            && let Some(c) = crate::keys::ctrl_alt_char(k.physical, k.mods.shift)
+        {
+            self.insert_text(&c.to_string());
+            return true;
+        }
+        if let Some(f) = self.focus {
+            if k.key == egui::Key::F && k.mods.ctrl && !k.mods.alt {
+                self.focus = Some(Field::Show);
+                return true;
+            }
+            return self.key_field(host, f, k);
+        }
+        self.key_list(host, k)
+    }
+
+    fn text(&mut self, _host: &mut Host, text: &str) {
+        self.insert_text(text);
+    }
+
+    fn spec(&self) -> Option<BlockSpec> {
+        Some(BlockSpec::Log {
+            path: self.path.clone(),
+            follow: self.live,
+            wrap: self.wrap,
+            filter: self.filter_spec(),
+            source: self.src.source().clone(),
+            below: None,
+            zoom_percent: self.zoom,
+        })
+    }
+
+    fn zoom_percent(&self) -> Option<u16> {
+        Some(self.zoom)
+    }
+
+    fn set_zoom(&mut self, old: u16, new: u16) {
+        self.top_off *= f32::from(new) / f32::from(old.max(1));
+        self.hscroll *= f32::from(new) / f32::from(old.max(1));
+        self.zoom = new;
+    }
+
+    fn close(&mut self, _host: &mut Host) {
+        // Dropping the handle ends following (and with it the forwarding thread).
+        self.follow = None;
+        self.events = None;
+        self.follow_job = None;
+        if let Some((_, cancel)) = self.count_job.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.above_job = None;
+        self.below_job = None;
+        self.tail_job = None;
+        self.recompute_job = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_follow_the_scroll_direction() {
+        // Following with a filter that leaves 5 lines: nothing loads.
+        assert_eq!(wanted_loads(true, -1, 0, 5, 5), (false, false));
+        assert_eq!(wanted_loads(true, 1, 0, 5, 5), (false, false));
+        // Paused, no scrolling: nothing.
+        assert_eq!(wanted_loads(false, 0, 0, 5, 5), (false, false));
+        // Scrolling up near the top: above only; down near the end: below only.
+        assert_eq!(wanted_loads(false, -1, 10, 5000, 60), (true, false));
+        assert_eq!(wanted_loads(false, 1, 10, 5000, 60), (false, false));
+        assert_eq!(wanted_loads(false, 1, 4900, 5000, 4950), (false, true));
+        assert_eq!(wanted_loads(false, -1, 4900, 5000, 4950), (false, false));
+    }
+
+    #[test]
+    fn default_patterns_open_as_log() {
+        let cfg = LogViewConfig::default();
+        assert!(is_log_file("server.log", 1, &cfg));
+        assert!(is_log_file("server.log.3", 1, &cfg));
+        assert!(!is_log_file("readme.txt", 1024, &cfg));
+        assert!(is_log_file("dump.txt", 64 << 20, &cfg));
+    }
+}

@@ -1,0 +1,1033 @@
+//! The list of connections and the resolution of an SSH host to concrete parameters.
+//!
+//! [`Connections`] combines the hosts of `~/.ssh/config` and the own entries of
+//! `connections.toml`. [`Connections::resolve_ssh`] turns an alias or a typed
+//! `user@host[:port]` into a [`ResolvedHost`] the way OpenSSH would (first value wins), with own
+//! entries overriding the fields they set. Nothing here touches the network or runs programs.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use tangram_i18n::t::config_issue as m;
+use tangram_i18n::{Lang, Text};
+
+use crate::error::ConfigIssue;
+use crate::own::{OwnConnections, OwnRdp, OwnSsh};
+use crate::paths::{PathMode, Paths};
+use crate::shell::ShellProfile;
+use crate::ssh_config::{Lookup, SshConfig, SshLocations, expand_tilde};
+use crate::wsl::WslDistribution;
+
+/// Maximum number of chained `ProxyJump` hops (also protects against loops).
+const MAX_JUMP_DEPTH: usize = 8;
+const DEFAULT_PORT: u16 = 22;
+const DEFAULT_ALIVE_COUNT: u32 = 3;
+const DEFAULT_AUTH: &[&str] = &["publickey", "keyboard-interactive", "password"];
+
+/// Where a connection comes from (shown as a chip in the connection manager).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionSource {
+    /// Host of `~/.ssh/config`, unchanged.
+    SshConfig,
+    /// Only in `connections.toml`.
+    Own,
+    /// Host of `~/.ssh/config` with fields overridden in `connections.toml`.
+    SshConfigWithOverrides,
+    /// Installed WSL distribution.
+    Wsl,
+    /// Local shell profile.
+    Local,
+}
+
+/// What kind of session a list entry opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionKind {
+    Local,
+    Wsl,
+    Ssh,
+    /// Stored only; not usable before M7.
+    Rdp,
+}
+
+/// One line of the connection list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionEntry {
+    /// Identifier to pass on: shell profile id, distribution name, SSH alias or RDP name.
+    pub id: String,
+    /// Name to show.
+    pub name: String,
+    pub source: ConnectionSource,
+    pub kind: ConnectionKind,
+}
+
+/// Why an input could not be resolved. The UI shows [`ResolveError::text`]; `Display` is English (logs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolveError {
+    Empty,
+    InvalidPort(String),
+    ProxyChainTooDeep,
+}
+
+impl ResolveError {
+    /// The explanation for the user.
+    pub fn text(&self) -> Text {
+        match self {
+            Self::Empty => m::resolve_empty(),
+            Self::InvalidPort(p) => m::resolve_invalid_port(p),
+            Self::ProxyChainTooDeep => m::resolve_proxy_loop(),
+        }
+    }
+}
+
+/// English, for log files; the UI uses [`ResolveError::text`].
+impl fmt::Display for ResolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text().resolve_in(Lang::En))
+    }
+}
+
+impl std::error::Error for ResolveError {}
+
+/// A hand-typed target `[ssh://][user@]host[:port]` (`[v6]:port` for IPv6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub user: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+/// Parses `user@host`, `host:port`, `user@host:port`, `user@[::1]:22`, `ssh://user@host`.
+pub fn parse_target(input: &str) -> Result<Target, ResolveError> {
+    let s = input.trim();
+    let s = s.strip_prefix("ssh://").unwrap_or(s);
+    let (user, rest) = match s.rfind('@') {
+        Some(i) => (
+            Some(s[..i].to_string()).filter(|u| !u.is_empty()),
+            &s[i + 1..],
+        ),
+        None => (None, s),
+    };
+    let port = |p: &str| -> Result<u16, ResolveError> {
+        p.parse::<u16>()
+            .ok()
+            .filter(|n| *n != 0)
+            .ok_or_else(|| ResolveError::InvalidPort(p.to_string()))
+    };
+    let (host, port) = if let Some(inner) = rest.strip_prefix('[') {
+        let (h, after) = inner.split_once(']').ok_or(ResolveError::Empty)?;
+        match after.strip_prefix(':') {
+            Some(p) => (h, Some(port(p)?)),
+            None if after.is_empty() => (h, None),
+            None => return Err(ResolveError::Empty),
+        }
+    } else if rest.matches(':').count() == 1 {
+        let (h, p) = rest.split_once(':').unwrap_or((rest, ""));
+        (h, Some(port(p)?))
+    } else {
+        (rest, None)
+    };
+    if host.is_empty() {
+        return Err(ResolveError::Empty);
+    }
+    Ok(Target {
+        user,
+        host: host.to_string(),
+        port,
+    })
+}
+
+/// A hand-typed RDP target `rdp://[[DOMAIN\]user@]host[:port]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RdpTarget {
+    pub domain: Option<String>,
+    pub user: Option<String>,
+    pub host: String,
+    /// `None`: the default port (3389).
+    pub port: Option<u16>,
+}
+
+/// Parses `rdp://host`, `rdp://user@host:port`, `rdp://DOMAIN\user@[::1]:3390` (the scheme in any case). Anything
+/// else (no scheme, empty host or user, bad port, blanks, a second scheme or a path) is an error.
+pub fn parse_rdp_target(input: &str) -> Result<RdpTarget, ResolveError> {
+    let s = input.trim();
+    let rest = match s.get(..6) {
+        Some(p) if p.eq_ignore_ascii_case("rdp://") => &s[6..],
+        _ => return Err(ResolveError::Empty),
+    };
+    if rest.contains(char::is_whitespace) || rest.contains('/') {
+        return Err(ResolveError::Empty);
+    }
+    // The login is everything before the last '@' (a user may be `name@corp.example`).
+    let (login, host_part) = match rest.rfind('@') {
+        Some(i) => (Some(&rest[..i]), &rest[i + 1..]),
+        None => (None, rest),
+    };
+    if host_part.contains('\\') || login.is_some_and(str::is_empty) {
+        return Err(ResolveError::Empty);
+    }
+    let (domain, user) = match login {
+        None => (None, None),
+        Some(l) => match l.split_once('\\') {
+            Some((d, u)) if !d.is_empty() && !u.is_empty() && !u.contains('\\') => {
+                (Some(d.to_owned()), Some(u.to_owned()))
+            }
+            Some(_) => return Err(ResolveError::Empty),
+            None => (None, Some(l.to_owned())),
+        },
+    };
+    let t = parse_target(host_part)?;
+    Ok(RdpTarget {
+        domain,
+        user,
+        host: t.host,
+        port: t.port,
+    })
+}
+
+/// `StrictHostKeyChecking`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StrictHostKeyChecking {
+    /// Ask for unknown hosts (default).
+    #[default]
+    Ask,
+    /// Refuse unknown hosts.
+    Yes,
+    /// Accept unknown hosts without asking (`no` / `off`).
+    No,
+    /// Accept new hosts, refuse changed keys.
+    AcceptNew,
+}
+
+/// Per-connection settings only the app cares about (from `connections.toml`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HostAppSettings {
+    pub shell: Option<String>,
+    pub init_script: Option<String>,
+    pub font_family: Option<String>,
+    pub font_size: Option<f64>,
+    pub theme: Option<String>,
+    pub durable: Option<bool>,
+    pub durable_orphan: Option<crate::own::DurableOrphan>,
+    pub helper: Option<bool>,
+    pub helper_update: Option<crate::own::HelperUpdate>,
+    /// Name of the stored secret with the login password.
+    pub password_secret: Option<String>,
+    /// Name of the stored secret with the key passphrase.
+    pub passphrase_secret: Option<String>,
+}
+
+/// All parameters for connecting to one host. The field names match `HostParams` of `tangram-ssh`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedHost {
+    /// What the user selected or typed (alias or `user@host:port`).
+    pub alias: String,
+    /// Host name or address to connect to.
+    pub hostname: String,
+    pub port: u16,
+    pub user: String,
+    /// `IdentityFile`s in order, `~` and `%`-tokens expanded. Empty = OpenSSH defaults
+    /// (`~/.ssh/id_ed25519`, ...) are up to the connecting side.
+    pub identity_files: Vec<PathBuf>,
+    pub identities_only: bool,
+    pub identity_agent: Option<String>,
+    /// Jump hosts in connection order (first = first hop), each fully resolved.
+    pub proxy_jump: Vec<ResolvedHost>,
+    /// Authentication methods in order of preference.
+    pub preferred_auth: Vec<String>,
+    pub pubkey_auth: bool,
+    pub password_auth: bool,
+    pub kbd_interactive_auth: bool,
+    /// `ServerAliveInterval`; `None` = not set (caller applies its default), `Some(0)` = off
+    /// (like OpenSSH).
+    pub keepalive_interval: Option<Duration>,
+    pub keepalive_count_max: u32,
+    /// `ConnectTimeout`; `None` = not set.
+    pub connect_timeout: Option<Duration>,
+    /// `UserKnownHostsFile`: read, and new keys are appended to the first one. In portable mode
+    /// (nothing configured) only the program's own file in the data folder.
+    pub user_known_hosts_files: Vec<PathBuf>,
+    /// Known host files that are only read, never changed: in portable mode (nothing
+    /// configured) the shared `~/.ssh/known_hosts` and `known_hosts2`, so hosts known there are
+    /// not asked for again. Empty otherwise.
+    pub read_only_known_hosts_files: Vec<PathBuf>,
+    pub strict_host_key_checking: StrictHostKeyChecking,
+    /// `AddKeysToAgent` (only remembered).
+    pub add_keys_to_agent: Option<String>,
+    pub source: ConnectionSource,
+    pub app: HostAppSettings,
+}
+
+/// The connection data of both sources.
+#[derive(Debug, Clone, Default)]
+pub struct Connections {
+    pub ssh_config: SshConfig,
+    pub own: OwnConnections,
+    pub locations: Option<SshLocations>,
+    /// The program's own known_hosts file (portable mode): new host keys go there instead of
+    /// `~/.ssh/known_hosts`, which is then only read. `None`: the OpenSSH default.
+    pub own_known_hosts: Option<PathBuf>,
+    /// Problems to show to the user: skipped `Match` blocks, invalid `connections.toml`.
+    pub warnings: Vec<ConfigIssue>,
+}
+
+impl Connections {
+    /// Reads `connections.toml` and the `ssh_config` files. An invalid `connections.toml` gives
+    /// a warning and no own entries (the rest keeps working).
+    pub fn load(paths: &Paths, loc: &SshLocations) -> Self {
+        let mut warnings = Vec::new();
+        let ssh_config = SshConfig::load(loc);
+        warnings.extend(ssh_config.warnings.iter().cloned());
+        let own = OwnConnections::load(&paths.connections_file()).unwrap_or_else(|e| {
+            warnings.push(e);
+            OwnConnections::default()
+        });
+        Self {
+            ssh_config,
+            own,
+            locations: Some(loc.clone()),
+            own_known_hosts: Self::own_known_hosts_for(paths),
+            warnings,
+        }
+    }
+
+    /// Nothing loaded (no files).
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Nothing loaded, but with the known_hosts file that belongs to `paths` (portable mode).
+    pub fn empty_for(paths: &Paths) -> Self {
+        Self {
+            own_known_hosts: Self::own_known_hosts_for(paths),
+            ..Self::default()
+        }
+    }
+
+    /// The program's own known_hosts file: only in portable mode, where nothing may be left in
+    /// the user's profile on a foreign computer.
+    fn own_known_hosts_for(paths: &Paths) -> Option<PathBuf> {
+        (paths.mode == PathMode::Portable).then(|| paths.ssh_known_hosts_file())
+    }
+
+    /// Files and folders to watch for changes (`connections.toml` itself is added by the caller).
+    pub fn watch_paths(&self) -> Vec<PathBuf> {
+        let mut v = self.ssh_config.files.clone();
+        v.extend(self.ssh_config.dirs.iter().cloned());
+        v
+    }
+
+    /// SSH and RDP entries: `ssh_config` hosts first (file order), then own entries.
+    pub fn entries(&self) -> Vec<ConnectionEntry> {
+        let mut out = Vec::new();
+        let aliases = self.ssh_config.host_aliases();
+        for a in &aliases {
+            let overridden = self.own.find_ssh(a).is_some();
+            out.push(ConnectionEntry {
+                id: a.clone(),
+                name: a.clone(),
+                source: if overridden {
+                    ConnectionSource::SshConfigWithOverrides
+                } else {
+                    ConnectionSource::SshConfig
+                },
+                kind: ConnectionKind::Ssh,
+            });
+        }
+        for e in &self.own.ssh {
+            if aliases.iter().any(|a| a.eq_ignore_ascii_case(&e.name)) {
+                continue;
+            }
+            out.push(ConnectionEntry {
+                id: e.name.clone(),
+                name: e.name.clone(),
+                source: ConnectionSource::Own,
+                kind: ConnectionKind::Ssh,
+            });
+        }
+        for r in &self.own.rdp {
+            out.push(ConnectionEntry {
+                id: r.name.clone(),
+                name: r.name.clone(),
+                source: ConnectionSource::Own,
+                kind: ConnectionKind::Rdp,
+            });
+        }
+        out
+    }
+
+    /// The RDP entries (stored for M7).
+    pub fn rdp(&self) -> &[OwnRdp] {
+        &self.own.rdp
+    }
+
+    /// Resolves an alias (from `~/.ssh/config` or `connections.toml`) or a typed
+    /// `user@host[:port]`.
+    pub fn resolve_ssh(&self, input: &str) -> Result<ResolvedHost, ResolveError> {
+        self.resolve_depth(input, 0)
+    }
+
+    fn resolve_depth(&self, input: &str, depth: usize) -> Result<ResolvedHost, ResolveError> {
+        if depth > MAX_JUMP_DEPTH {
+            return Err(ResolveError::ProxyChainTooDeep);
+        }
+        let input = input.trim();
+        if input.is_empty() {
+            return Err(ResolveError::Empty);
+        }
+        let loc = self.locations.clone().unwrap_or_else(SshLocations::none);
+        let own = self.own.find_ssh(input);
+        let in_ssh_config = self.ssh_config.has_alias(input);
+
+        let (typed_user, typed_port, host_key) = if own.is_some() || in_ssh_config {
+            // An own entry written like `user@host:port` (remembered) matches on its host.
+            let key = match own {
+                Some(o) if input.contains(['@', ':']) => {
+                    o.host.clone().unwrap_or_else(|| input.to_string())
+                }
+                _ => input.to_string(),
+            };
+            (None, None, key)
+        } else {
+            let t = parse_target(input)?;
+            (t.user, t.port, t.host)
+        };
+
+        let empty = OwnSsh::default();
+        let o = own.unwrap_or(&empty);
+        let lookup = if o.ignore_ssh_config {
+            Lookup::default()
+        } else {
+            self.ssh_config.lookup(&host_key)
+        };
+
+        let local_user = loc.local_user.clone();
+        let home = &loc.home;
+        let tokens = |hostname: &str, port: u16, user: &str| Tokens {
+            h: hostname.to_string(),
+            p: port.to_string(),
+            r: user.to_string(),
+            u: local_user.clone(),
+            d: home.to_string_lossy().into_owned(),
+            n: host_key.clone(),
+        };
+
+        let first_port = lookup
+            .first_value("port")
+            .and_then(|p| p.parse::<u16>().ok())
+            .filter(|p| *p != 0);
+        let port = typed_port.or(o.port).or(first_port).unwrap_or(DEFAULT_PORT);
+        let user = typed_user
+            .or_else(|| o.user.clone())
+            .or_else(|| lookup.first_value("user").map(str::to_string))
+            .unwrap_or_else(|| local_user.clone());
+        let hostname = o
+            .host
+            .clone()
+            .or_else(|| {
+                lookup
+                    .first_value("hostname")
+                    .map(|h| tokens(&host_key, port, &user).expand(h))
+            })
+            .unwrap_or_else(|| host_key.clone());
+        let tk = tokens(&hostname, port, &user);
+
+        let mut identity_files: Vec<PathBuf> = Vec::new();
+        let own_ident = o.identity_file.iter().map(String::as_str);
+        let cfg_ident = lookup
+            .all("identityfile")
+            .filter_map(|v| v.first().map(String::as_str));
+        for raw in own_ident.chain(cfg_ident) {
+            if raw.eq_ignore_ascii_case("none") {
+                continue;
+            }
+            let p = expand_tilde(&tk.expand(raw), home);
+            if !identity_files.contains(&p) {
+                identity_files.push(p);
+            }
+        }
+
+        let jump_spec = o
+            .proxy_jump
+            .clone()
+            .or_else(|| lookup.first_value("proxyjump").map(str::to_string));
+        let mut proxy_jump = Vec::new();
+        if let Some(spec) = jump_spec {
+            let spec = tk.expand(&spec);
+            if !spec.eq_ignore_ascii_case("none") {
+                for hop in spec.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+                    proxy_jump.push(self.resolve_depth(hop, depth + 1)?);
+                }
+            }
+        }
+
+        let flag = |key: &str, default: bool| -> bool {
+            match lookup
+                .first_value(key)
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("yes" | "true") => true,
+                Some("no" | "false") => false,
+                _ => default,
+            }
+        };
+        let secs = |key: &str| -> Option<Duration> {
+            lookup
+                .first_value(key)
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|s| *s > 0)
+                .map(Duration::from_secs)
+        };
+        let preferred_auth: Vec<String> = lookup
+            .first_value("preferredauthentications")
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .filter(|v: &Vec<String>| !v.is_empty())
+            .unwrap_or_else(|| DEFAULT_AUTH.iter().map(|s| s.to_string()).collect());
+        let mut known_hosts: Vec<PathBuf> = lookup
+            .first("userknownhostsfile")
+            .map(|v| {
+                v.iter()
+                    .filter(|f| !f.eq_ignore_ascii_case("none"))
+                    .map(|f| expand_tilde(&tk.expand(f), home))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut read_only_known_hosts = Vec::new();
+        // An explicitly configured `UserKnownHostsFile` (also `none`) is used as it is.
+        if lookup.first("userknownhostsfile").is_none() {
+            let shared = vec![
+                home.join(".ssh").join("known_hosts"),
+                home.join(".ssh").join("known_hosts2"),
+            ];
+            match &self.own_known_hosts {
+                Some(own) => {
+                    known_hosts = vec![own.clone()];
+                    read_only_known_hosts = shared;
+                }
+                None => known_hosts = shared,
+            }
+        }
+        let strict = match lookup
+            .first_value("stricthostkeychecking")
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("yes" | "true") => StrictHostKeyChecking::Yes,
+            Some("no" | "false" | "off") => StrictHostKeyChecking::No,
+            Some("accept-new") => StrictHostKeyChecking::AcceptNew,
+            _ => StrictHostKeyChecking::Ask,
+        };
+
+        let source = match (own.is_some(), in_ssh_config) {
+            (true, true) => ConnectionSource::SshConfigWithOverrides,
+            (false, true) => ConnectionSource::SshConfig,
+            _ => ConnectionSource::Own,
+        };
+
+        Ok(ResolvedHost {
+            alias: input.to_string(),
+            hostname,
+            port,
+            user,
+            identity_files,
+            identities_only: flag("identitiesonly", false),
+            identity_agent: lookup.first_value("identityagent").map(str::to_string),
+            proxy_jump,
+            preferred_auth,
+            pubkey_auth: flag("pubkeyauthentication", true),
+            password_auth: flag("passwordauthentication", true),
+            kbd_interactive_auth: flag("kbdinteractiveauthentication", true),
+            keepalive_interval: lookup
+                .first_value("serveraliveinterval")
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(Duration::from_secs),
+            keepalive_count_max: lookup
+                .first_value("serveralivecountmax")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(DEFAULT_ALIVE_COUNT),
+            connect_timeout: secs("connecttimeout"),
+            user_known_hosts_files: known_hosts,
+            read_only_known_hosts_files: read_only_known_hosts,
+            strict_host_key_checking: strict,
+            add_keys_to_agent: lookup.first_value("addkeystoagent").map(str::to_string),
+            source,
+            app: HostAppSettings {
+                shell: o.shell.clone(),
+                init_script: o.init_script.clone(),
+                font_family: o.font_family.clone(),
+                font_size: o.font_size,
+                theme: o.theme.clone(),
+                durable: o.durable,
+                durable_orphan: o.durable_orphan,
+                helper: o.helper,
+                helper_update: o.helper_update,
+                password_secret: o.password_secret.clone(),
+                passphrase_secret: o.passphrase_secret.clone(),
+            },
+        })
+    }
+}
+
+/// Values for the `%` substitutions of `ssh_config`.
+struct Tokens {
+    h: String,
+    p: String,
+    r: String,
+    u: String,
+    d: String,
+    n: String,
+}
+
+impl Tokens {
+    /// Replaces `%h %p %r %u %d %n %%`; unknown tokens stay as they are.
+    fn expand(&self, s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c != '%' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('h') => out.push_str(&self.h),
+                Some('p') => out.push_str(&self.p),
+                Some('r') => out.push_str(&self.r),
+                Some('u') => out.push_str(&self.u),
+                Some('d') => out.push_str(&self.d),
+                Some('n') => out.push_str(&self.n),
+                Some('%') => out.push('%'),
+                Some(other) => {
+                    out.push('%');
+                    out.push(other);
+                }
+                None => out.push('%'),
+            }
+        }
+        out
+    }
+}
+
+/// The complete connection list: local shells, WSL distributions (pass an empty slice if not
+/// asked for), SSH hosts and RDP entries.
+pub fn all_connections(
+    shells: &[ShellProfile],
+    wsl: &[WslDistribution],
+    connections: &Connections,
+) -> Vec<ConnectionEntry> {
+    let mut out: Vec<ConnectionEntry> = shells
+        .iter()
+        .map(|s| ConnectionEntry {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            source: ConnectionSource::Local,
+            kind: ConnectionKind::Local,
+        })
+        .collect();
+    out.extend(wsl.iter().map(|d| ConnectionEntry {
+        id: d.name.clone(),
+        name: d.name.clone(),
+        source: ConnectionSource::Wsl,
+        kind: ConnectionKind::Wsl,
+    }));
+    out.extend(connections.entries());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::testutil::TempDir;
+
+    struct Env {
+        _dir: TempDir,
+        paths: Paths,
+        loc: SshLocations,
+    }
+
+    fn env(tag: &str, ssh: &str, own: &str) -> Env {
+        let dir = TempDir::new(tag);
+        let home = dir.0.join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh").join("config"), ssh).unwrap();
+        let paths = Paths::in_home(dir.0.join("app"));
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        std::fs::write(paths.connections_file(), own).unwrap();
+        let loc = SshLocations::with_home(&home);
+        Env {
+            _dir: dir,
+            paths,
+            loc,
+        }
+    }
+
+    impl Env {
+        fn conns(&self) -> Connections {
+            Connections::load(&self.paths, &self.loc)
+        }
+    }
+
+    #[test]
+    fn rdp_target_syntax() {
+        let p = |s: &str| parse_rdp_target(s).map(|t| (t.domain, t.user, t.host, t.port));
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(p("rdp://pc"), Ok((None, None, "pc".into(), None)));
+        assert_eq!(
+            p("RDP://Admin@pc.example:3390"),
+            Ok((None, some("Admin"), "pc.example".into(), Some(3390)))
+        );
+        assert_eq!(
+            p(r"  rdp://CORP\bob@10.0.0.5  "),
+            Ok((some("CORP"), some("bob"), "10.0.0.5".into(), None))
+        );
+        assert_eq!(
+            p("rdp://bob@corp.example@pc:1"),
+            Ok((None, some("bob@corp.example"), "pc".into(), Some(1)))
+        );
+        assert_eq!(
+            p("rdp://u@[::1]:3391"),
+            Ok((None, some("u"), "::1".into(), Some(3391)))
+        );
+        assert_eq!(
+            p("rdp://[fe80::1]"),
+            Ok((None, None, "fe80::1".into(), None))
+        );
+        for bad in [
+            "",
+            "pc",
+            "user@pc",
+            "ssh://u@pc",
+            "rdp://",
+            "rdp://u@",
+            "rdp://@pc",
+            "rdp://pc:0",
+            "rdp://pc:70000",
+            "rdp://pc:x",
+            "rdp://a b",
+            "rdp://u@pc/path",
+            "rdp://rdp://pc",
+            r"rdp://\u@pc",
+            r"rdp://D\@pc",
+            r"rdp://u@D\pc",
+            "rdp://[::1",
+        ] {
+            assert!(p(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn target_syntax() {
+        let t = parse_target("alice@host.example:2200").unwrap();
+        assert_eq!(
+            (t.user.as_deref(), t.host.as_str(), t.port),
+            (Some("alice"), "host.example", Some(2200))
+        );
+        let t = parse_target("host").unwrap();
+        assert_eq!((t.user, t.host, t.port), (None, "host".into(), None));
+        let t = parse_target("ssh://u@[::1]:22").unwrap();
+        assert_eq!((t.host.as_str(), t.port), ("::1", Some(22)));
+        assert_eq!(parse_target("fe80::1").unwrap().host, "fe80::1");
+        assert!(matches!(
+            parse_target("h:abc"),
+            Err(ResolveError::InvalidPort(_))
+        ));
+        assert!(matches!(
+            parse_target("h:0"),
+            Err(ResolveError::InvalidPort(_))
+        ));
+        assert_eq!(parse_target("  "), Err(ResolveError::Empty));
+        assert_eq!(parse_target("u@"), Err(ResolveError::Empty));
+    }
+
+    #[test]
+    fn resolves_alias_with_tokens_and_defaults() {
+        let e = env(
+            "res-alias",
+            "Host web\n HostName %h.example.org\n User deploy\n Port 2222\n IdentityFile ~/.ssh/%r_%h\n IdentityFile none\n IdentitiesOnly yes\n ServerAliveInterval 30\n ConnectTimeout 5\n StrictHostKeyChecking accept-new\n PasswordAuthentication no\nHost *\n User ignored\n ServerAliveCountMax 5\n",
+            "",
+        );
+        let c = e.conns();
+        assert_eq!(c.entries().len(), 1);
+        let h = c.resolve_ssh("web").unwrap();
+        assert_eq!(h.alias, "web");
+        assert_eq!(h.hostname, "web.example.org");
+        assert_eq!((h.port, h.user.as_str()), (2222, "deploy"));
+        assert_eq!(
+            h.identity_files,
+            [e.loc.home.join(".ssh").join("deploy_web.example.org")]
+        );
+        assert!(h.identities_only);
+        assert_eq!(h.keepalive_interval, Some(Duration::from_secs(30)));
+        assert_eq!(h.keepalive_count_max, 5);
+        assert_eq!(h.connect_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(h.strict_host_key_checking, StrictHostKeyChecking::AcceptNew);
+        assert!(!h.password_auth && h.pubkey_auth && h.kbd_interactive_auth);
+        assert_eq!(h.source, ConnectionSource::SshConfig);
+        assert_eq!(
+            h.preferred_auth,
+            ["publickey", "keyboard-interactive", "password"]
+        );
+        assert_eq!(h.user_known_hosts_files.len(), 2);
+        assert!(h.read_only_known_hosts_files.is_empty());
+    }
+
+    #[test]
+    fn known_hosts_files_in_normal_and_portable_mode() {
+        let e = env(
+            "res-known-hosts",
+            "Host plain
+ HostName a.example.org
+
+Host own
+ HostName b.example.org
+ UserKnownHostsFile ~/kh/one /abs/two
+
+Host off
+ HostName c.example.org
+ UserKnownHostsFile none
+
+Host viajump
+ HostName d.example.org
+ ProxyJump plain
+",
+            "",
+        );
+        let ssh = e.loc.home.join(".ssh");
+        let shared = vec![ssh.join("known_hosts"), ssh.join("known_hosts2")];
+
+        // Normal mode (also with TANGRAM_HOME): ~/.ssh/known_hosts is read and written.
+        let c = e.conns();
+        assert_eq!(c.own_known_hosts, None);
+        let h = c.resolve_ssh("plain").unwrap();
+        assert_eq!(h.user_known_hosts_files, shared);
+        assert!(h.read_only_known_hosts_files.is_empty());
+
+        // Portable mode: the own file in the data folder is written, the shared ones only read.
+        let paths = Paths {
+            mode: PathMode::Portable,
+            ..e.paths.clone()
+        };
+        let c = Connections::load(&paths, &e.loc);
+        let own = paths.config_dir.join("known_hosts");
+        assert_eq!(c.own_known_hosts.as_ref(), Some(&own));
+        assert_eq!(
+            Connections::empty_for(&paths).own_known_hosts,
+            Some(own.clone())
+        );
+        assert_eq!(Connections::empty_for(&e.paths).own_known_hosts, None);
+        for name in ["plain", "user@typed.example.org:2200"] {
+            let h = c.resolve_ssh(name).unwrap();
+            assert_eq!(
+                h.user_known_hosts_files,
+                std::slice::from_ref(&own),
+                "{name}"
+            );
+            assert_eq!(h.read_only_known_hosts_files, shared, "{name}");
+        }
+        // Jump hosts get the same files.
+        let h = c.resolve_ssh("viajump").unwrap();
+        assert_eq!(
+            h.proxy_jump[0].user_known_hosts_files,
+            std::slice::from_ref(&own)
+        );
+        assert_eq!(h.proxy_jump[0].read_only_known_hosts_files, shared);
+        // An explicit UserKnownHostsFile is used as configured, in both modes.
+        for c in [e.conns(), Connections::load(&paths, &e.loc)] {
+            let h = c.resolve_ssh("own").unwrap();
+            assert_eq!(
+                h.user_known_hosts_files,
+                [e.loc.home.join("kh").join("one"), PathBuf::from("/abs/two")]
+            );
+            assert!(h.read_only_known_hosts_files.is_empty());
+            let h = c.resolve_ssh("off").unwrap();
+            assert!(h.user_known_hosts_files.is_empty());
+            assert!(h.read_only_known_hosts_files.is_empty());
+        }
+    }
+
+    #[test]
+    fn server_alive_interval_zero_means_off_not_unset() {
+        let e = env(
+            "res-keepalive",
+            "Host off
+ HostName a.example.org
+ ServerAliveInterval 0
+Host unset
+ HostName b.example.org
+",
+            "",
+        );
+        let c = e.conns();
+        assert_eq!(
+            c.resolve_ssh("off").unwrap().keepalive_interval,
+            Some(Duration::ZERO)
+        );
+        assert_eq!(c.resolve_ssh("unset").unwrap().keepalive_interval, None);
+    }
+
+    #[test]
+    fn jump_hosts_keep_their_own_server_alive_settings() {
+        let e = env(
+            "res-keepalive-jump",
+            "Host target
+ ProxyJump bastion
+ ServerAliveInterval 0
+Host bastion
+ HostName b.example.org
+ ServerAliveInterval 15
+ ServerAliveCountMax 2
+",
+            "",
+        );
+        let h = e.conns().resolve_ssh("target").unwrap();
+        assert_eq!(h.keepalive_interval, Some(Duration::ZERO));
+        assert_eq!(h.keepalive_count_max, 3);
+        let j = &h.proxy_jump[0];
+        assert_eq!(j.keepalive_interval, Some(Duration::from_secs(15)));
+        assert_eq!(j.keepalive_count_max, 2);
+    }
+
+    #[test]
+    fn typed_target_uses_matching_patterns_and_typed_values_win() {
+        let e = env(
+            "res-typed",
+            "Host *.example.org\n User fromcfg\n Port 2200\n",
+            "",
+        );
+        let c = e.conns();
+        let h = c.resolve_ssh("bob@x.example.org:2300").unwrap();
+        assert_eq!((h.user.as_str(), h.port), ("bob", 2300));
+        assert_eq!(h.hostname, "x.example.org");
+        assert_eq!(h.source, ConnectionSource::Own);
+        let h = c.resolve_ssh("x.example.org").unwrap();
+        assert_eq!((h.user.as_str(), h.port), ("fromcfg", 2200));
+        let h = c.resolve_ssh("other").unwrap();
+        assert_eq!((h.user.as_str(), h.port), ("localuser", 22));
+        assert!(c.resolve_ssh("h:99999").is_err());
+    }
+
+    #[test]
+    fn own_entry_overrides_only_set_fields() {
+        let e = env(
+            "res-override",
+            "Host web\n HostName web.example.org\n User deploy\n Port 2222\n",
+            "[[ssh]]\nname = \"web\"\nport = 22\ntheme = \"Dark\"\nidentity_file = \"~/k\"\n\n[[ssh]]\nname = \"mine\"\nhost = \"m.example.org\"\n",
+        );
+        let c = e.conns();
+        let h = c.resolve_ssh("web").unwrap();
+        assert_eq!(h.hostname, "web.example.org");
+        assert_eq!((h.user.as_str(), h.port), ("deploy", 22));
+        assert_eq!(h.source, ConnectionSource::SshConfigWithOverrides);
+        assert_eq!(h.app.theme.as_deref(), Some("Dark"));
+        assert_eq!(h.identity_files, [e.loc.home.join("k")]);
+
+        let m = c.resolve_ssh("mine").unwrap();
+        assert_eq!(m.hostname, "m.example.org");
+        assert_eq!(m.source, ConnectionSource::Own);
+
+        let sources: Vec<_> = c
+            .entries()
+            .iter()
+            .map(|x| (x.id.clone(), x.source))
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                ("web".to_string(), ConnectionSource::SshConfigWithOverrides),
+                ("mine".to_string(), ConnectionSource::Own)
+            ]
+        );
+    }
+
+    #[test]
+    fn ignore_ssh_config_skips_patterns() {
+        let e = env(
+            "res-ignore",
+            "Host *\n User cfg\n Port 99\n",
+            "[[ssh]]\nname = \"x\"\nhost = \"h\"\nignore_ssh_config = true\n",
+        );
+        let h = e.conns().resolve_ssh("x").unwrap();
+        assert_eq!((h.user.as_str(), h.port), ("localuser", 22));
+    }
+
+    #[test]
+    fn remembered_target_entry_resolves_like_typed_input() {
+        let e = env(
+            "res-remembered",
+            "Host *.example.org\n IdentityFile ~/k\n",
+            "[[ssh]]\nname = \"bob@x.example.org:2300\"\nhost = \"x.example.org\"\nuser = \"bob\"\nport = 2300\n",
+        );
+        let h = e.conns().resolve_ssh("bob@x.example.org:2300").unwrap();
+        assert_eq!(
+            (h.hostname.as_str(), h.user.as_str(), h.port),
+            ("x.example.org", "bob", 2300)
+        );
+        assert_eq!(h.identity_files.len(), 1);
+    }
+
+    #[test]
+    fn proxy_jump_chain_is_resolved_and_loops_fail() {
+        let e = env(
+            "res-jump",
+            "Host target\n ProxyJump bastion,ops@jump2:2022\nHost bastion\n HostName b.example.org\n User bu\nHost loop1\n ProxyJump loop2\nHost loop2\n ProxyJump loop1\nHost direct\n ProxyJump none\nHost d*\n ProxyJump bastion\n",
+            "",
+        );
+        let c = e.conns();
+        let h = c.resolve_ssh("target").unwrap();
+        assert_eq!(h.proxy_jump.len(), 2);
+        assert_eq!(h.proxy_jump[0].hostname, "b.example.org");
+        assert_eq!(h.proxy_jump[0].user, "bu");
+        assert_eq!(h.proxy_jump[1].user, "ops");
+        assert_eq!(h.proxy_jump[1].port, 2022);
+        assert_eq!(c.resolve_ssh("loop1"), Err(ResolveError::ProxyChainTooDeep));
+        assert!(c.resolve_ssh("direct").unwrap().proxy_jump.is_empty());
+    }
+
+    #[test]
+    fn match_warns_and_invalid_connections_toml_is_a_warning() {
+        let e = env(
+            "res-warn",
+            "Match exec \"x\"\n User evil\nHost a\n",
+            "[[ssh]\n",
+        );
+        let c = e.conns();
+        assert_eq!(c.warnings.len(), 2);
+        assert!(c.own.ssh.is_empty());
+        assert_eq!(c.resolve_ssh("a").unwrap().user, "localuser");
+    }
+
+    #[test]
+    fn rdp_entries_are_listed_and_all_connections_merge() {
+        let e = env(
+            "res-all",
+            "Host a\n",
+            "[[rdp]]\nname = \"pc\"\nhost = \"h\"\n",
+        );
+        let shells = vec![ShellProfile {
+            id: "pwsh".into(),
+            name: "PowerShell".into(),
+            program: "pwsh.exe".into(),
+            args: vec![],
+            cwd: None,
+            env: Default::default(),
+            builtin: true,
+        }];
+        let wsl = vec![WslDistribution::new("Debian", false)];
+        let all = all_connections(&shells, &wsl, &e.conns());
+        let kinds: Vec<_> = all.iter().map(|c| (c.kind, c.source)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (ConnectionKind::Local, ConnectionSource::Local),
+                (ConnectionKind::Wsl, ConnectionSource::Wsl),
+                (ConnectionKind::Ssh, ConnectionSource::SshConfig),
+                (ConnectionKind::Rdp, ConnectionSource::Own),
+            ]
+        );
+    }
+}

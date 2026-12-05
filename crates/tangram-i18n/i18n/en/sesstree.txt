@@ -1,0 +1,12 @@
+# Durable sessions in the connections block and removing the helper (app/src/sesstree.rs).
+
+end-failed = The session could not be ended ({detail}).
+end-failed-link = The session could not be ended: {why}
+removing = Helper on {name} is being removed …
+remove-no-thread = The helper could not be removed (no worker thread).
+removed = Helper on {name} removed. It will ask again at the next connect.
+no-connection = No connection.
+no-connection-to = No connection to {name}.
+no-connection-unchanged = No connection to {name}: the helper stays unchanged.
+not-installed = No helper is installed on {name}.
+not-answering = The helper on {name} does not answer.

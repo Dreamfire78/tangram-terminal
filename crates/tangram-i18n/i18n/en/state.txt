@@ -1,0 +1,19 @@
+# The saved state (crates/tangram-state kinds, worded in app/src/state_text.rs).
+
+# Failed file operations (StateError::Io).
+io-write = Writing {path} failed: {detail}
+io-rename = Renaming to {path} failed: {detail}
+io-create = Creating {path} failed: {detail}
+io-read = Reading {path} failed: {detail}
+serialize = The session could not be serialized: {detail}
+in-use = The state folder is already in use (another instance); nothing is saved.
+
+# Hints when the session is loaded (StateNotice).
+backup-restored = The saved session was missing; the backup was restored.
+backup-loaded-instead = The backup of the session was loaded instead; the latest changes may be missing.
+nothing-restorable = No session could be restored; starting with an empty session.
+newer-version = The session comes from a newer program version; some data may be lost when saving.
+repaired = The saved session was inconsistent; {n} problem(s) were repaired automatically.
+quarantined = The file {file} was damaged ({why}) and was kept as {kept_as}.
+quarantine-failed = The file {file} is damaged ({why}) and could not be set aside: {error}
+in-use-notice = The state is already used by another instance (process {pid}). This instance does not save its state.

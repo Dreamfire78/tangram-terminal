@@ -1,0 +1,4 @@
+# Passwords of RDP connections (app/src/rdpcred.rs).
+
+secret-missing = The secret “{name}” does not exist.
+no-store = This system has no store for passwords.

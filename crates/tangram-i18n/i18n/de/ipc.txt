@@ -1,0 +1,54 @@
+# Die Kommandozeile `tt view|edit|help` / `tangram view|edit` und die Nachrichten zwischen diesem Client und der
+# laufenden Instanz (app/src/ipc/*). Aufgelöst in der Sprache des Prozesses, der sie ausgibt: der Client
+# löst seine eigenen Meldungen auf; eine Antwort der Instanz trägt den Text in der Sprache der Instanz.
+
+help-intro = tt – Ordner und Dateien aus der Shell in Tangram Terminal öffnen
+help-commands = Befehle:\n  tt view <pfad>    Ordner oder Datei in einem neuen Block öffnen\n                    (Ordner im Verzeichnis-Block, Dateien je nach Dateityp)\n  tt edit <datei>   Datei im Editor öffnen\n  tt help           diese Hilfe (auch: tt, tt -h, tt --help)
+help-examples = Beispiele:\n  tt view .\n  tt view C:\\Logs\\dienst.log\n  tt edit notizen.txt\n  tt view \\\\server\\freigabe\\ordner
+help-notes = Der Block öffnet sich im zuletzt benutzten Fenster. Läuft Tangram Terminal\nnicht, startet es und öffnet den Block.\n\nIn SSH-Blöcken gibt es `tt` ebenfalls, wenn auf dem Rechner der Helfer\ninstalliert ist; er öffnet dann Ordner und Dateien dieses Rechners.\nOhne Helfer gibt es dort kein `tt`.
+help-exit = Exit-Codes:\n  0  geöffnet (bzw. Hilfe gezeigt)\n  1  Fehler (Pfad fehlt, nicht erreichbar, Tangram Terminal antwortet nicht)\n  2  falscher Aufruf
+version = Tangram Terminal {version}
+help = {intro}\n\n{commands}\n\n{examples}\n\n{notes}\n\n{exit}
+usage = Aufruf:\n  tt view <pfad>    Ordner oder Datei in Tangram Terminal öffnen\n  tt edit <datei>   Datei im Editor öffnen\nMehr: tt help
+unknown-command = tt: unbekannter Befehl „{other}“.\n\n{help}
+missing-path = tt {op}: Pfad fehlt.\n{usage}
+one-path-only = tt {op}: genau ein Pfad erwartet (Pfade mit Leerzeichen in Anführungszeichen).\n{usage}
+
+# Errors of a request (shown by the client, or sent back by the instance).
+request-too-large = Anfrage zu groß
+reply-too-large = Antwort zu groß
+invalid-request = Ungültige Anfrage: {detail}
+invalid-reply = Ungültige Antwort: {detail}
+other-version = Andere Version der Anfrage ({got}, erwartet {expected}); bitte dieselbe Tangram-Terminal-Version verwenden
+invalid-path-arg = Ungültiger Pfad: „{path}“
+invalid-path = Ungültiger Pfad
+device-path = „{path}“ ist ein Gerätepfad und wird nicht geöffnet
+not-absolute = „{path}“ ist kein absoluter Pfad
+incomplete-unc = „{path}“ ist kein vollständiger Netzwerkpfad (\\\\server\\freigabe\\…)
+probes-busy = Frühere Zugriffe warten noch auf eine Antwort; bitte später noch einmal versuchen
+missing = „{path}“ existiert nicht
+unreadable = „{path}“ kann nicht gelesen werden: {detail}
+unreachable = „{path}“ ist nicht erreichbar (keine Antwort innerhalb von {secs} s)
+is-folder = „{path}“ ist ein Ordner; bearbeiten lassen sich nur Dateien (tt view öffnet Ordner)
+no-path-expected = „{op}“ erwartet keinen Pfad
+shutting-down = Tangram Terminal wird gerade beendet
+no-description = Fehler ohne Beschreibung
+cwd-unknown = Arbeitsordner unbekannt: {detail}
+cannot-start = Tangram Terminal konnte nicht gestartet werden: {detail}
+no-path = kein Pfad
+
+# The transport (named pipe / Unix socket).
+api-failed = {call}: Fehler {code}
+pipe-taken = Eine andere Tangram-Terminal-Instanz nimmt bereits „tt“ entgegen.
+pipe-create-failed = Die Pipe für „tt“ konnte nicht angelegt werden (Fehler {code}).
+thread-failed = Thread für „tt“: {detail}
+path-detail = {path}: {detail}
+busy = Tangram Terminal ist beschäftigt; bitte noch einmal versuchen.
+access-denied = Zugriff auf die laufende Tangram-Terminal-Instanz verweigert.
+connect-failed = Verbindung zu Tangram Terminal fehlgeschlagen (Fehler {code}).
+connect-failed-detail = Verbindung zu Tangram Terminal fehlgeschlagen: {detail}
+no-answer-send = Tangram Terminal antwortet nicht (Senden).
+no-answer-reply = Tangram Terminal antwortet nicht (Antwort).
+no-answer-detail = Tangram Terminal antwortet nicht: {detail}
+not-verifiable = Die laufende Tangram-Terminal-Instanz ist nicht prüfbar (Fehler {code}).
+other-user = Die Pipe gehört einem anderen Benutzer; es wurde nichts gesendet.

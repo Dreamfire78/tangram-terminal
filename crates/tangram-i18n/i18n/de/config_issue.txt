@@ -1,0 +1,71 @@
+# Meldungen beim Laden und Ändern der Konfiguration (crates/tangram-config: error.rs, edit.rs, settings.rs,
+# settings_edit.rs, config.rs, own.rs, resolve.rs, ssh_config.rs, paths.rs).
+
+# Ort einer Meldung (ConfigIssue::text).
+at-line-column = {file}, Zeile {line}, Spalte {column}: {message}
+at-line = {file}, Zeile {line}: {message}
+in-file = {file}: {message}
+
+# Dateien lesen, schreiben, ändern.
+cannot-read = Datei kann nicht gelesen werden: {error}
+cannot-save = {what} kann nicht gespeichert werden: {error}
+what-settings = Einstellungen
+what-connections = Verbindungen
+syntax-error = Syntaxfehler: {detail}
+invalid-value = Ungültiger Wert: {detail}
+not-a-table = `{table}` ist in der Datei keine Tabelle
+not-own-line = `{key}` ist in der Datei nicht als eigene Zeile geschrieben und kann nicht automatisch zurückgesetzt werden; bitte die Datei von Hand ändern
+unusual-form = `{key}` hat in der Datei eine ungewöhnliche Form; bitte von Hand ändern
+
+# Prüfung der Werte in settings.toml: „`terminal.font_size` muss eine Zahl von 6 bis 72 sein (gefunden: 99)“.
+must-be = `{key}` muss {expected} sein (gefunden: {found})
+expect-bool = true oder false
+expect-text = ein Text in Anführungszeichen
+expect-int = eine ganze Zahl von {min} bis {max}
+expect-float = eine Zahl von {min} bis {max}
+expect-choice = einer von {list}
+expect-color = eine Farbe als "#rrggbb"
+# Art eines gefundenen Werts, der keine Zahl, kein Text und kein Wahrheitswert ist.
+type-text = Text
+type-number = Zahl
+type-bool = Wahrheitswert (true/false)
+type-date = Datum
+type-list = Liste
+type-table = Tabelle
+bad-rdp-route = `{key}` muss "session" (an die RDP-Sitzung) oder "local" (bleibt bei Tangram Terminal) sein (gefunden: {found})
+profile-incomplete = Ein Shell-Profil braucht eine nicht leere `id` und ein `program`
+profile-twice = Shell-Profil `{id}` ist mehrfach definiert
+unknown-section = Unbekannter Abschnitt `[{section}]` (wird ignoriert)
+unknown-action-in = Unbekannte Aktion „{action}“ in [{section}] (wird ignoriert)
+unknown-setting = Unbekannte Einstellung `{key}` (wird ignoriert)
+
+# Einstellungen aus dem Programm ändern.
+cannot-change-setting = Unbekannte Einstellung `{key}`; sie lässt sich nicht ändern
+unknown-action-shortcut = Unbekannte Aktion „{action}“; Tastenkürzel lassen sich nur für bekannte Aktionen setzen
+bad-shortcut = „{shortcut}“ ist kein gültiges Tastenkürzel: {error}
+default-shell-needs-id = Die Standard-Shell braucht eine Profil-ID
+
+# Verweise in settings.toml, die nicht aufgelöst werden können.
+theme-not-found = Farbschema „{name}“ nicht gefunden, „{fallback}“ wird verwendet (vorhanden: {available})
+app-theme-not-found = App-Design „{name}“ nicht gefunden, „{fallback}“ wird verwendet (vorhanden: {available})
+shell-not-found = Shell-Profil „{name}“ nicht gefunden, das erste Profil wird verwendet (vorhanden: {available})
+
+# connections.toml
+ssh-entry-no-name = Der {index}. [[ssh]]-Eintrag hat keinen Namen
+rdp-entry-no-name = Der {index}. [[rdp]]-Eintrag hat keinen Namen
+rdp-keyboard-layout = [[rdp]] „{name}“: keyboard_layout: {error}
+unknown-keyboard-layout = Unbekanntes Tastaturlayout „{layout}“ (erlaubt: auto, server, eine Sprache wie de-DE oder eine hexadezimale Layout-Kennung wie 0x0407)
+
+# Eingegebene Ziele (benutzer@host:port).
+resolve-empty = Kein Ziel angegeben (erwartet: Name oder benutzer@host[:port])
+resolve-invalid-port = Ungültiger Port „{port}“ (erlaubt: 1 bis 65535)
+resolve-proxy-loop = ProxyJump ist zu tief verschachtelt oder enthält eine Schleife
+
+# ~/.ssh/config
+ssh-config-unreadable = SSH-Konfiguration kann nicht gelesen werden: {error}
+ssh-match-skipped = Match-Block wird übersprungen (Match-Bedingungen werden aus Sicherheitsgründen nicht ausgewertet)
+ssh-include-too-deep = Include zu tief verschachtelt
+ssh-unknown-keyword = Unbekanntes Schlüsselwort „{keyword}“ ignoriert
+
+# Ordner des Programms.
+env-not-set = Umgebungsvariable {name} ist nicht gesetzt

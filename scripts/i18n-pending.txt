@@ -1,0 +1,4 @@
+# Files not converted to tangram-i18n yet (docs/i18n.md): the ratchet.
+#
+# Empty: every product file uses the catalogs. It stays empty: new files never go on this list
+# (crates/tangram-i18n/tests/ratchet.rs fails on any entry; part of `cargo test` and scripts/i18n-check.ps1).

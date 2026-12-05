@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160">
+  <title>Tangram Terminal</title>
+  <rect width="160" height="160" rx="32" fill="#12161c"/>
+  <g transform="translate(15.2,32) scale(24)" stroke-linejoin="round">
+    <polygon points="0,0 2,2 0,4" fill="#2ec4b6"/>
+    <polygon points="3.4,3 5.4,3 4.4,4 2.4,4" fill="#f4b942"/>
+  </g>
+</svg>

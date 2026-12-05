@@ -1,0 +1,8 @@
+# Windows-first: pinned to the MSVC host toolchain (see docs/setup.md).
+# For Linux builds (M9) this becomes host-neutral ("1.100.0") or is overridden locally.
+[toolchain]
+channel = "1.100.0-x86_64-pc-windows-msvc"
+components = ["clippy", "rustfmt"]
+# Remote helper (M5) is cross-compiled for Linux (user approval 2026-11-30).
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+profile = "minimal"

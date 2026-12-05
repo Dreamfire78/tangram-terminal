@@ -1,0 +1,9 @@
+# Die Spracheinstellung `window.language` (Einstellungen, Abschnitt „Fenster“).
+
+label = Sprache
+description = Sprache der Oberfläche, der Fehlermeldungen und der Ausgaben der Kommandozeile. Automatisch folgt der Windows-Anzeigesprache (Deutsch → Deutsch, jede andere → Englisch). Wirkt sofort in allen Fenstern.
+
+# Auswahl. Sprachnamen stehen immer in ihrer eigenen Sprache.
+auto = Automatisch (Windows)
+de = Deutsch
+en = English

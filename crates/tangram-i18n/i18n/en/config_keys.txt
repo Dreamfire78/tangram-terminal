@@ -1,0 +1,42 @@
+# Keyboard shortcuts: display names of keys (shown to the user; stored shortcuts stay canonical English,
+# e.g. "Ctrl+Shift+D") and the errors of the shortcut parser (crates/tangram-config: keys.rs).
+
+# Modifier keys (glossary: Ctrl / Shift / Alt).
+mod-ctrl = Ctrl
+mod-alt = Alt
+mod-shift = Shift
+mod-meta = Win
+
+# Named keys.
+key-enter = Enter
+key-escape = Esc
+key-tab = Tab
+key-space = Space
+key-backspace = Backspace
+key-delete = Del
+key-insert = Ins
+key-home = Home
+key-end = End
+key-page-up = PgUp
+key-page-down = PgDn
+key-arrow-up = Up
+key-arrow-down = Down
+key-arrow-left = Left
+key-arrow-right = Right
+key-plus = Plus
+key-minus = Minus
+
+# Joins the parts of a shortcut: "Ctrl+Shift", then "+D"; the steps of a chord are separated by a space.
+join-plus = {first}+{second}
+join-chord = {first} {second}
+
+# Errors of the shortcut parser.
+err-empty = Empty keyboard shortcut
+err-bad-key = Invalid key
+err-unknown-function-key = Unknown function key "{token}"
+err-unknown-key = Unknown key "{token}"
+err-cmd = "Cmd" is not supported, please use "Alt" (Windows/Linux)
+err-unknown-modifier = Unknown modifier key "{token}"
+err-duplicate-modifier = Modifier "{token}" given twice
+err-missing-key = The key after the "+" is missing
+err-chord-too-long = A chord can have two steps at most

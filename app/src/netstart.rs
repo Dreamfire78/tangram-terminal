@@ -1,0 +1,185 @@
+//! The question before a new terminal starts in a network folder: a split, a new
+//! terminal next to a shell that reported `\\server\share\…` (OSC 7), or a restored block.
+//! Windows connects to the server as soon as a process starts there, so nothing starts and
+//! nothing touches the path before the answer. Same rule and wording as the question before a
+//! directory block opens such a path (`view/netask.rs`); the default is the safe one.
+
+use eframe::egui::{self, Align2, Id, Painter, Rect, Ui, pos2, vec2};
+use tangram_config::Key;
+use tangram_i18n::{Text, t};
+use tangram_i18n_egui::PainterText;
+use tangram_layout::BlockId;
+
+use crate::block::StartChoice;
+use crate::view::ui;
+
+/// State of the question in a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetStartAsk {
+    pub path: String,
+    /// Keyboard position: `true` = "Dort starten", `false` = "Im Home-Ordner starten" (default).
+    on_there: bool,
+    /// Answered by a click, not yet applied by the app.
+    answer: Option<StartChoice>,
+}
+
+impl NetStartAsk {
+    pub fn new(path: String) -> Self {
+        Self {
+            path,
+            on_there: false,
+            answer: None,
+        }
+    }
+
+    /// The text of the question.
+    pub fn text(&self) -> Text {
+        let target = match crate::ipc::server_of(&self.path) {
+            Some(s) => t::netstart::target_server(s),
+            None => t::netstart::target_drive(),
+        };
+        // The path is data.
+        t::netstart::question(Text::data(self.path.clone()), target)
+    }
+
+    /// A key while the question has the keyboard; `Some` once it is answered. Enter takes the
+    /// selected button (default "Im Home-Ordner starten"), Esc the safe one.
+    pub fn key(&mut self, key: egui::Key) -> Option<StartChoice> {
+        use egui::Key;
+        match key {
+            Key::Tab | Key::ArrowLeft | Key::ArrowRight => {
+                self.on_there = !self.on_there;
+                None
+            }
+            Key::Enter => Some(self.selected()),
+            Key::Escape => Some(StartChoice::Home),
+            _ => None,
+        }
+    }
+
+    fn selected(&self) -> StartChoice {
+        if self.on_there {
+            StartChoice::There
+        } else {
+            StartChoice::Home
+        }
+    }
+
+    /// The answer given with the mouse, if any (taken once).
+    pub fn take_answer(&mut self) -> Option<StartChoice> {
+        self.answer.take()
+    }
+
+    /// Draws the question and the two buttons into `body`; a click is kept for
+    /// [`Self::take_answer`].
+    pub fn paint(&mut self, ui: &Ui, p: &Painter, body: Rect, block: BlockId, active: bool) {
+        let inner = body.shrink2(vec2(16.0, 12.0));
+        let galley = p.layout_t(
+            self.text(),
+            ui::font(13.0),
+            ui::TEXT.c(),
+            inner.width().max(40.0),
+        );
+        let text_h = galley.size().y;
+        let labels = [t::netstart::button_there(), t::netstart::button_home()];
+        let widths = labels.each_ref().map(|l| ui::button_width(p, l));
+        let row = widths[0] + 8.0 + widths[1] <= inner.width();
+        let buttons_h = if row { 26.0 } else { 26.0 * 2.0 + 6.0 };
+        let y0 = (inner.min.y + text_h + 14.0)
+            .min(inner.max.y - buttons_h)
+            .max(inner.min.y);
+        // The buttons stay visible; the text above them is cut off if the block is too low.
+        let text_clip = Rect::from_min_max(inner.min, pos2(inner.max.x, y0 - 6.0));
+        p.with_clip_rect(text_clip.intersect(body))
+            .galley(inner.min, galley, ui::TEXT.c());
+        let (mut x, mut y) = (inner.min.x, y0);
+        for (i, label) in labels.iter().enumerate() {
+            let w = widths[i];
+            if i > 0 && !row {
+                x = inner.min.x;
+                y += 32.0;
+            }
+            let r = Rect::from_min_size(pos2(x, y), vec2(w, 26.0));
+            let there = i == 0;
+            let focus = active && there == self.on_there;
+            if ui::button(
+                ui,
+                p,
+                r,
+                Id::unique(("netstart", block, i)),
+                label,
+                false,
+                focus,
+                true,
+            ) {
+                self.answer = Some(if there {
+                    StartChoice::There
+                } else {
+                    StartChoice::Home
+                });
+            }
+            x += w + 8.0;
+        }
+        if active && row && x + 260.0 <= inner.max.x {
+            p.text_t(
+                pos2(x + 4.0, y + 13.0),
+                Align2::LEFT_CENTER,
+                t::netstart::hint(Key::Enter.label(), Key::Escape.label()),
+                ui::font(11.0),
+                ui::MUTED.c(),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::Key;
+    use tangram_i18n::Lang;
+
+    #[test]
+    fn default_is_the_home_folder() {
+        let mut a = NetStartAsk::new(r"\\srv\share\x".into());
+        assert_eq!(a.key(Key::Enter), Some(StartChoice::Home));
+        assert_eq!(a.key(Key::Escape), Some(StartChoice::Home));
+        assert_eq!(a.key(Key::A), None);
+    }
+
+    #[test]
+    fn tab_and_arrows_move_between_the_buttons() {
+        let mut a = NetStartAsk::new(r"\\srv\share\x".into());
+        assert_eq!(a.key(Key::Tab), None);
+        assert_eq!(a.key(Key::Enter), Some(StartChoice::There));
+        assert_eq!(a.key(Key::ArrowLeft), None);
+        assert_eq!(a.key(Key::Enter), Some(StartChoice::Home));
+        a.key(Key::ArrowRight);
+        assert_eq!(a.key(Key::Escape), Some(StartChoice::Home));
+    }
+
+    #[test]
+    fn text_names_the_path_and_the_server() {
+        let t = NetStartAsk::new(r"\\srv\share\x".into())
+            .text()
+            .resolve_in(Lang::De);
+        assert!(t.contains(r"\\srv\share\x"));
+        assert!(t.contains("dem Server „srv“"), "{t}");
+        let t = NetStartAsk::new(r"Z:\work".into())
+            .text()
+            .resolve_in(Lang::De);
+        assert!(t.contains("Netzlaufwerks"), "{t}");
+        let t = NetStartAsk::new(r"\\srv\share\x".into())
+            .text()
+            .resolve_in(Lang::En);
+        assert!(t.contains("the server “srv”"), "{t}");
+    }
+
+    #[test]
+    fn mouse_answer_is_taken_once() {
+        let mut a = NetStartAsk::new("x".into());
+        assert_eq!(a.take_answer(), None);
+        a.answer = Some(StartChoice::There);
+        assert_eq!(a.take_answer(), Some(StartChoice::There));
+        assert_eq!(a.take_answer(), None);
+    }
+}

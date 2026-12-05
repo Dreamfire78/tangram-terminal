@@ -1,0 +1,39 @@
+# The application: notices and questions of the whole program (app/src/app.rs, persist.rs).
+
+# Notices at the bottom of the windows.
+config-not-watched = Changes to the configuration are not being watched: {e}
+config-reload-failed = {issue} – the last valid configuration stays active.
+view-failed = tangram view: {e}
+rdp-invalid-target = “{input}” is not a valid RDP target (rdp://[user@]host[:port])
+connection-warning = {connection}: {text}
+remember-failed = “{typed}” could not be remembered: {e}
+not-removed = Not removed: {e}
+
+# Saving the state across restarts (persist.rs).
+state-unusable = The state can be neither loaded nor saved: {e}
+session-not-loaded = The last session could not be loaded: {e}
+state-not-saved = The state is not saved: the lock file in the state folder could not be created.
+state-save-failed = The state could not be saved: {e}
+# Separator under restored terminal text (day, month, hour, minute: two digits).
+restored = ── restored {month}/{day} {hour}:{minute} ──
+
+# Default names.
+shell = Shell
+terminal = Terminal
+
+# Question before disconnecting a connection that several blocks use.
+terminals[one] = {n} terminal
+terminals[other] = {n} terminals
+views[one] = {n} view
+views[other] = {n} views
+users-both = {terminals} and {views}
+no-block = No block
+connect = Connect
+disconnect-one[one] = Disconnect {key}?\n{users} uses this connection; the sessions end. The content stays, Enter in the terminal and “{connect}” in the view connect again.\n“{cancel}” leaves everything as it is.
+disconnect-one[other] = Disconnect {key}?\n{users} use this connection; the sessions end. The content stays, Enter in the terminal and “{connect}” in the view connect again.\n“{cancel}” leaves everything as it is.
+disconnect-all = Disconnect all {n} connections?\n{blocks} blocks use them; their sessions end. The content stays, Enter in the block connects again.\n“{cancel}” leaves everything as it is.
+
+# Opening blocks (opening.rs) and commands from a remote shell (`tt`, shellcmd.rs).
+block-open-failed = The block could not be opened ({e}).
+shell-bad-path = Invalid path from {connection}: “{path}”
+shell-folder-not-editable = “{path}” is a folder and cannot be edited

@@ -1,0 +1,159 @@
+//! What can go wrong between `tt`, the transport and the checks of a path: structured
+//! kinds, worded by the catalog `ipc` ([`IpcError::text`]) when they are shown, in the language of the process that
+//! shows them. An answer of the instance carries its text as a string (resolved in the instance's language).
+
+use tangram_i18n::{Text, t};
+
+/// A failed request, check or transport call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IpcError {
+    RequestTooLarge,
+    ReplyTooLarge,
+    /// A request that is not valid JSON of the protocol (the parser's description).
+    InvalidRequest(String),
+    InvalidReply(String),
+    OtherVersion {
+        got: u32,
+        expected: u32,
+    },
+    /// The path typed on the command line cannot be made absolute.
+    InvalidPathArg(String),
+    /// Empty path or a NUL in it.
+    InvalidPath,
+    DevicePath(String),
+    NotAbsolute(String),
+    IncompleteUnc(String),
+    /// `activate`/`new-window` with a path.
+    NoPathExpected(&'static str),
+    Missing(String),
+    Unreadable {
+        path: String,
+        detail: String,
+    },
+    Unreachable {
+        path: String,
+        secs: u64,
+    },
+    IsFolder(String),
+    /// Too many checks wait for the file system.
+    ProbesBusy,
+    ShuttingDown,
+    /// The answer of the instance had no description.
+    NoDescription,
+    CwdUnknown(String),
+    CannotStart(Box<IpcError>),
+    NoPath,
+    /// A message of the operating system, shown as it is.
+    Os(String),
+    /// Another instance has the pipe or socket.
+    PipeTaken,
+    Thread(String),
+    /// A path and the operating system's message about it.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    PathDetail {
+        path: String,
+        detail: String,
+    },
+    /// The instance does not answer in time / the answer is cut off.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    NoAnswerDetail(String),
+    #[cfg_attr(not(unix), allow(dead_code))]
+    ConnectFailedDetail(String),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    ApiFailed {
+        call: &'static str,
+        code: u32,
+    },
+    #[cfg_attr(not(windows), allow(dead_code))]
+    PipeCreateFailed(u32),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Busy,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    AccessDenied,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    ConnectFailed(u32),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    NoAnswerSend,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    NoAnswerReply,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    NotVerifiable(u32),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    OtherUser,
+}
+
+impl IpcError {
+    /// The message, resolved when it is shown.
+    pub(crate) fn text(&self) -> Text {
+        match self {
+            Self::RequestTooLarge => t::ipc::request_too_large(),
+            Self::ReplyTooLarge => t::ipc::reply_too_large(),
+            Self::InvalidRequest(d) => t::ipc::invalid_request(d),
+            Self::InvalidReply(d) => t::ipc::invalid_reply(d),
+            Self::OtherVersion { got, expected } => t::ipc::other_version(expected, got),
+            Self::InvalidPathArg(p) => t::ipc::invalid_path_arg(p),
+            Self::InvalidPath => t::ipc::invalid_path(),
+            Self::DevicePath(p) => t::ipc::device_path(p),
+            Self::NotAbsolute(p) => t::ipc::not_absolute(p),
+            Self::IncompleteUnc(p) => t::ipc::incomplete_unc(p),
+            Self::NoPathExpected(op) => t::ipc::no_path_expected(op),
+            Self::Missing(p) => t::ipc::missing(p),
+            Self::Unreadable { path, detail } => t::ipc::unreadable(detail, path),
+            Self::Unreachable { path, secs } => t::ipc::unreachable(path, secs),
+            Self::IsFolder(p) => t::ipc::is_folder(p),
+            Self::ProbesBusy => t::ipc::probes_busy(),
+            Self::ShuttingDown => t::ipc::shutting_down(),
+            Self::NoDescription => t::ipc::no_description(),
+            Self::CwdUnknown(d) => t::ipc::cwd_unknown(d),
+            Self::CannotStart(e) => t::ipc::cannot_start(e.text()),
+            Self::NoPath => t::ipc::no_path(),
+            Self::Os(s) => Text::data(s.clone()),
+            Self::PipeTaken => t::ipc::pipe_taken(),
+            Self::Thread(d) => t::ipc::thread_failed(d),
+            Self::PathDetail { path, detail } => t::ipc::path_detail(detail, path),
+            Self::NoAnswerDetail(d) => t::ipc::no_answer_detail(d),
+            Self::ConnectFailedDetail(d) => t::ipc::connect_failed_detail(d),
+            Self::ApiFailed { call, code } => t::ipc::api_failed(call, code),
+            Self::PipeCreateFailed(c) => t::ipc::pipe_create_failed(c),
+            Self::Busy => t::ipc::busy(),
+            Self::AccessDenied => t::ipc::access_denied(),
+            Self::ConnectFailed(c) => t::ipc::connect_failed(c),
+            Self::NoAnswerSend => t::ipc::no_answer_send(),
+            Self::NoAnswerReply => t::ipc::no_answer_reply(),
+            Self::NotVerifiable(c) => t::ipc::not_verifiable(c),
+            Self::OtherUser => t::ipc::other_user(),
+        }
+    }
+}
+
+/// Wrong use of the command line (exit code 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Usage {
+    /// `tt view --help`, or the short hint.
+    Short,
+    UnknownCommand(String),
+    MissingPath(&'static str),
+    OnePathOnly(&'static str),
+}
+
+impl Usage {
+    pub(crate) fn text(&self) -> Text {
+        match self {
+            Self::Short => t::ipc::usage(),
+            Self::UnknownCommand(other) => t::ipc::unknown_command(help(), other),
+            Self::MissingPath(op) => t::ipc::missing_path(op, t::ipc::usage()),
+            Self::OnePathOnly(op) => t::ipc::one_path_only(op, t::ipc::usage()),
+        }
+    }
+}
+
+/// The help of `tt`.
+pub(crate) fn help() -> Text {
+    t::ipc::help(
+        t::ipc::help_commands(),
+        t::ipc::help_examples(),
+        t::ipc::help_exit(),
+        t::ipc::help_intro(),
+        t::ipc::help_notes(),
+    )
+}

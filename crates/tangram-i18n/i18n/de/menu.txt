@@ -1,0 +1,45 @@
+# Das App-Menü (☰ in der Tableiste) und der Über-Dialog (app/src/menu.rs).
+
+new-window = Neues Fenster
+new-tab = Neuer Tab
+close-window = Fenster schließen
+copy = Kopieren
+paste = Einfügen
+find = Suchen
+zoom-in = Vergrößern
+zoom-out = Verkleinern
+zoom-reset = Zoom zurücksetzen
+fullscreen = Vollbild
+toggle-sidebar = Seitenleiste ein-/ausblenden
+# Schalter mit Häkchen: Multiexec im aktiven Tab.
+multiexec = Multiexec ein/aus
+# Blöcke des aktiven Tabs automatisch anordnen.
+arrange = Blöcke automatisch anordnen
+# Abschnittsüberschrift: Blöcke zum Öffnen.
+open = Öffnen
+directory = Verzeichnis
+system = System
+processes = Prozesse
+connections = Verbindungen
+settings = Einstellungen
+open-settings-file = Einstellungsdatei öffnen
+open-config-dir = Konfigurationsordner öffnen
+about = Über Tangram Terminal
+quit = Beenden
+
+# Verbindungsmenü eines SSH-Blocks.
+end-session = Diese Sitzung beenden
+disconnect = Verbindung trennen
+
+# Dateien und Ordner mit dem Programm des Systems öffnen.
+open-failed = „{path}“ konnte nicht geöffnet werden
+open-failed-because = „{path}“ konnte nicht geöffnet werden: {e}
+editor-failed = Der Editor konnte nicht gestartet werden: {e}
+
+# Über-Dialog.
+about-version = Version {version}
+about-license = Lizenz: {license}
+about-config = Konfiguration: {path}
+about-data = Daten: {path}
+about-portable = Portabler Modus – Daten in {path}
+about-no-telemetry = Keine Telemetrie, keine Netzwerkzugriffe.

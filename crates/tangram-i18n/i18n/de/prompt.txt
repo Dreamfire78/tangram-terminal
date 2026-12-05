@@ -1,0 +1,81 @@
+# Fragen einer Verbindung als Dialoge über einem Block (app/src/prompt.rs): Host-Schlüssel, Passwort, Passphrase,
+# Rückfragen des Servers, geänderter Host-Schlüssel, RDP-Zertifikat und Anmeldung.
+
+concat = {first}{second}
+remember-label = Im Windows-Anmeldeinformationsspeicher merken
+remember-label-run-as = Passwort merken (im Windows-Anmeldeinformationsspeicher)
+
+# Schaltflächen.
+btn-trust-save = Vertrauen und speichern
+btn-trust-once = Nur diesmal
+btn-cancel = Abbrechen
+btn-connect = Verbinden
+btn-continue = Weiter
+btn-close = Schließen
+btn-back = Zurück
+btn-send = Senden
+btn-forget = Gemerktes Passwort vergessen
+btn-switch = Wechseln
+btn-remove-old = Alten Schlüssel entfernen …
+btn-replace-old = Alten Schlüssel ersetzen …
+btn-remove-reconnect = Entfernen und neu verbinden
+btn-replace-reconnect = Ersetzen und neu verbinden
+btn-trust-new-cert = Neuem Zertifikat vertrauen
+btn-trust-new-key = Neuem Schlüssel vertrauen
+
+# Unbekannter Host-Schlüssel.
+hostkey-title = Unbekannter Host-Schlüssel – {host}
+hostkey-intro = Die Echtheit von {host} kann nicht bestätigt werden – der Host ist noch nicht in known_hosts eingetragen.\nSchlüssel: {key_type}\nFingerabdruck: {fingerprint}\n
+hostkey-other = Hinweis: Für diesen Host sind bereits Schlüssel anderen Typs gespeichert ({types}).\n
+hostkey-outro = Vergleiche den Fingerabdruck mit dem des Servers. „Vertrauen und speichern“ merkt den Schlüssel dauerhaft, „Nur diesmal“ verbindet ohne Speichern, „Abbrechen“ bricht den Verbindungsaufbau ab.
+hostkey-saved-in = \nGespeichert wird in {file}.
+
+# Passwort, Passphrase, Rückfragen des Servers.
+password-title = Passwort – {host}
+password-text = Passwort für {host}:\n(Abbrechen beendet den Verbindungsaufbau.)
+password-text-retry = Passwort falsch. Passwort für {host}:\n(Abbrechen beendet den Verbindungsaufbau.)
+passphrase-title = Passphrase – {host}
+passphrase-text = Passphrase für Schlüssel {key}:\n(Abbrechen beendet den Verbindungsaufbau.)
+passphrase-text-retry = Passphrase falsch. Passphrase für Schlüssel {key}:\n(Abbrechen beendet den Verbindungsaufbau.)
+field-password = Passwort
+field-passphrase = Passphrase
+field-answer = Antwort
+field-user = Benutzername
+field-user-rdp = Benutzername (auch DOMÄNE\\name oder name@domäne)
+kbd-title = Anmeldung – {host}
+kbd-text = Der Server {host} fragt nach Anmeldedaten.
+kbd-line = \n{line}
+kbd-cancel = \n(Abbrechen beendet den Verbindungsaufbau.)
+
+# Merken.
+what-passwords = Passwörter
+what-passphrases = Passphrasen
+not-storable = \n(Hinweis: {what} können auf diesem System noch nicht gespeichert werden.)
+rejected-password = Gespeichertes Passwort wurde abgelehnt
+rejected-passphrase = Gespeicherte Passphrase wurde abgelehnt
+rejected = {what}.
+rejected-named = {what} (Geheimnis „{name}“).
+
+# Geänderter Host-Schlüssel.
+changed-title = WARNUNG: Host-Schlüssel geändert
+changed-text = Der Host-Schlüssel von {host} hat sich geändert! Möglicherweise hört jemand die Verbindung ab (Man-in-the-Middle), oder der Server wurde neu installiert.\nDie Verbindung wurde abgelehnt; es wurden keine Anmeldedaten gesendet.\n\nNeuer Schlüssel ({key_type}): {new}\nGespeicherter Schlüssel: {old}\nEintrag: {file}, Zeile {line}\n\nEntferne den alten Schlüssel nur, wenn du sicher bist, dass der Server neu aufgesetzt wurde (im Zweifel beim Administrator nachfragen). „Schließen“ lässt alles unverändert.
+confirm-title = Alten Host-Schlüssel wirklich entfernen?
+confirm-text = Der Eintrag für {lookup} in {file}, Zeile {line} wird gelöscht. Danach wird neu verbunden; der neue Schlüssel ({fingerprint}) muss dann noch einmal bestätigt werden.\n„Zurück“ lässt alles unverändert.
+# Der alte Eintrag steht in einer Datei, die nur gelesen wird (gemeinsame known_hosts im portablen Modus).
+confirm-title-read-only = Alten Host-Schlüssel wirklich ersetzen?
+confirm-text-read-only = Der Eintrag für {lookup} in {file}, Zeile {line} bleibt unverändert, denn diese Datei wird im portablen Modus nur gelesen. Stattdessen wird in {own} vermerkt, dass dieser Schlüssel für {lookup} ersetzt ist; er gilt dann nicht mehr. Danach wird neu verbunden; der neue Schlüssel ({fingerprint}) muss dann noch einmal bestätigt werden.\n„Zurück“ lässt alles unverändert.
+
+# RDP-Zertifikat und Anmeldung.
+rdpcert-unknown-title = Unbekanntes Serverzertifikat – {name}
+rdpcert-unknown-text = Der RDP-Server {target} zeigt ein Zertifikat, das noch nicht bekannt ist. Vergleiche den Fingerabdruck (z. B. mit dem Administrator), bevor du ihm vertraust. Es wurden noch keine Anmeldedaten gesendet.\n\nFingerabdruck (SHA-256):\n{fingerprint}\n\nGespeichert wird in {file}. „Abbrechen“ beendet den Verbindungsversuch.
+rdpcert-changed-title = WARNUNG: Serverzertifikat geändert – {name}
+rdpcert-changed-text = Das Zertifikat von {target} hat sich geändert! Möglicherweise hört jemand die Verbindung ab (Man-in-the-Middle), oder der Server hat ein neues Zertifikat bekommen. Es wurden keine Anmeldedaten gesendet.\n\nNeuer Fingerabdruck (SHA-256):\n{new}\n\nGespeicherter Fingerabdruck:\n{old}\n\nVertraue dem neuen Zertifikat nur, wenn du sicher bist, dass es echt ist (im Zweifel beim Administrator nachfragen); es ersetzt dann den gespeicherten Fingerabdruck in {file}. „Abbrechen“ beendet den Verbindungsversuch und lässt alles unverändert.
+rdplegacy-unknown-title = WARNUNG: Unsichere Verschlüsselung – {name}
+rdplegacy-unknown-text = Der RDP-Server {target} kann nur die alte „Standard RDP Security“: RC4 mit {bits} bit, ohne TLS. Diese Verschlüsselung gilt als unsicher, und der Server weist sich nur mit seinem Schlüssel aus. Verbinde nur, wenn es keinen anderen Weg gibt. Es wurden noch keine Anmeldedaten gesendet.\n\nFingerabdruck des Server-Schlüssels (SHA-256, RSA mit {key_bits} bit):\n{fingerprint}\n\n„Vertrauen und speichern“ merkt den Schlüssel in {file}; meldet sich der Server später mit einem anderen Schlüssel, kommt wieder eine Warnung. „Abbrechen“ beendet den Verbindungsversuch.
+rdplegacy-changed-title = WARNUNG: Server-Schlüssel geändert – {name}
+rdplegacy-changed-text = Der Schlüssel von {target} hat sich geändert! Möglicherweise hört jemand die Verbindung ab (Man-in-the-Middle), oder der Server hat einen neuen Schlüssel bekommen. Die Verbindung wäre außerdem nur unsicher verschlüsselt (alte „Standard RDP Security“, RC4 mit {bits} bit, ohne TLS). Es wurden keine Anmeldedaten gesendet.\n\nNeuer Fingerabdruck (SHA-256, RSA mit {key_bits} bit):\n{new}\n\nGespeicherter Fingerabdruck:\n{old}\n\nVertraue dem neuen Schlüssel nur, wenn du sicher bist, dass er echt ist (im Zweifel beim Administrator nachfragen); er ersetzt dann den gespeicherten Fingerabdruck in {file}. „Abbrechen“ beendet den Verbindungsversuch und lässt alles unverändert.
+rdplegacy-downgrade-title = WARNUNG: Server bietet kein TLS mehr – {name}
+rdplegacy-downgrade-text = {target} hat bisher TLS mit einem gespeicherten Zertifikat verwendet und bietet jetzt nur noch die alte, unsichere „Standard RDP Security“ an (RC4 mit {bits} bit). Das kann ein Angriff sein, der die Verbindung auf die schwache Verschlüsselung herabstuft (Man-in-the-Middle). Es wurden keine Anmeldedaten gesendet.\n\nFingerabdruck des Server-Schlüssels (SHA-256, RSA mit {key_bits} bit):\n{new}\n\nGespeichertes Zertifikat:\n{old}\n\nFahre nur fort, wenn du sicher bist, dass der Server so umgestellt wurde (im Zweifel beim Administrator nachfragen); der Schlüssel ersetzt dann das gespeicherte Zertifikat in {file}. „Abbrechen“ beendet den Verbindungsversuch und lässt alles unverändert.
+rdplogin-title = Anmeldung – {name}
+rdplogin-text = Anmeldedaten für den RDP-Server {target}.
+rdplogin-text-not-stored = Anmeldedaten für den RDP-Server {target}. Das Passwort wird nur für diese Verbindung verwendet und nicht gespeichert.

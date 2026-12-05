@@ -1,0 +1,36 @@
+# `tt` in einer Shell auf dem entfernten Rechner (crates/tangram-helper/src/tt): Hilfe, falscher Aufruf, Fehler.
+# Ausgegeben in der Sprache dieser Shell (LC_ALL / LC_MESSAGES / LANG auf dem entfernten Rechner).
+
+help = tt – Ordner und Dateien dieses Rechners ({host}) in Tangram Terminal öffnen\n\nBefehle:\n  tt view <pfad>    Ordner oder Datei in einem neuen Block öffnen\n                    (Ordner im Dateien-Block, Dateien je nach Dateityp)\n  tt edit <datei>   Datei im Editor öffnen\n  tt help           diese Hilfe (auch: tt, tt -h, tt --help)\n\nBeispiele:\n  tt view .\n  tt view /var/log/syslog\n  tt edit notizen.txt\n\nDer Block öffnet sich in Tangram Terminal neben dem aktiven Block und zeigt die Dateien\nvon {host} (nicht die des lokalen Rechners). Es wird nichts ausgeführt.\nDas geht nur in Shells, die Tangram Terminal selbst gestartet hat, solange der\nHelfer läuft.\n\nExit-Codes:\n  0  geöffnet (bzw. Hilfe gezeigt)\n  1  Fehler (Pfad fehlt, Tangram Terminal nicht erreichbar)\n  2  falscher Aufruf
+this-host = diesem Rechner
+
+usage = Aufruf:\n  tt view <pfad>    Ordner oder Datei in Tangram Terminal öffnen\n  tt edit <datei>   Datei im Editor öffnen\nMehr: tt help
+usage-unknown-command = tt: unbekannter Befehl „{command}“.
+usage-missing-path = tt {mode}: Pfad fehlt.
+usage-one-path = tt {mode}: genau ein Pfad erwartet (Pfade mit Leerzeichen in Anführungszeichen).
+
+invalid-path-arg = Ungültiger Pfad: „{path}“
+path-too-long = Der Pfad ist zu lang.
+no-cwd = Das aktuelle Verzeichnis ist nicht lesbar: {detail}
+no-home = Diese Shell hat keine Verbindung zu Tangram Terminal (kein Home-Verzeichnis).
+not-connected = Tangram Terminal ist nicht mit dem Helfer dieser Verbindung verbunden (Verbindung getrennt, Helfer nicht gestartet oder Shell nicht von Tangram Terminal).
+no-socket = Keine Verbindung zu Tangram Terminal: {detail}
+foreign-socket = Der Socket gehört nicht dem eigenen Benutzer ({detail}).
+send-failed = Senden fehlgeschlagen: {detail}
+no-answer = Tangram Terminal antwortet nicht.
+no-reply = Keine Antwort von Tangram Terminal: {detail}
+bad-reply = Ungültige Antwort des Helfers: {detail}
+other-version = Antwort einer anderen Version des Helfers.
+bad-request = Ungültige Anfrage: {detail}
+invalid-path = Ungültiger Pfad
+not-absolute = „{path}“ ist kein absoluter Pfad
+too-many = Zu viele Anfragen in kurzer Zeit; bitte kurz warten.
+not-found = „{path}“ existiert nicht
+denied = „{path}“ kann nicht gelesen werden: Zugriff verweigert
+unreadable = „{path}“ kann nicht gelesen werden: {detail}
+is-dir = „{path}“ ist ein Ordner; bearbeiten lassen sich nur Dateien (tt view öffnet Ordner)
+gone = Tangram Terminal ist nicht mehr mit dem Helfer verbunden.
+request-unreadable = Anfrage nicht lesbar: {detail}
+unknown = Der Helfer hat die Anfrage abgelehnt ({detail}).
+
+shell-not-started = tangram-helper: {shell} lässt sich nicht starten: {detail}

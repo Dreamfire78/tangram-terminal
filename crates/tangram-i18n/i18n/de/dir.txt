@@ -1,0 +1,188 @@
+# Folder blocks, file dialogs, transfers and file errors (app/src/view/dir, transfers.rs, filedlg.rs, view/fileinfo.rs).
+chip = Dateien
+
+# Context menu and block menu.
+menu-open = Öffnen
+menu-edit = Bearbeiten
+menu-open-as-log = Als Log öffnen
+menu-open-default = Mit Standardprogramm öffnen
+menu-rename = Umbenennen
+menu-trash = In den Papierkorb
+menu-delete = Endgültig löschen…
+menu-download = Herunterladen…
+menu-upload = Hochladen…
+menu-upload-folder = Ordner hochladen…
+menu-copy-path = Pfad kopieren
+menu-copy-name = Name kopieren
+menu-terminal-here = Terminal hier öffnen
+menu-show-in-explorer = Im Explorer zeigen
+menu-new-folder = Neuer Ordner
+menu-new-file = Neue Datei
+menu-reload = Neu laden
+menu-hide-hidden = Versteckte Dateien ausblenden
+menu-show-hidden = Versteckte Dateien zeigen
+menu-filter = Filtern
+menu-enter-path = Pfad eingeben
+menu-back-to-folder = Zurück zum Ordner
+
+# Shortcut names shown in menus and tooltips.
+key-del = Entf
+key-shift-del = Umschalt+Entf
+key-ctrl-f = Strg+F
+key-ctrl-l = Strg+L
+
+# Toolbar tooltips, filter bar, column headers.
+tip-back = Zurück (Alt+←)
+tip-forward = Vor (Alt+→)
+tip-up = Übergeordneter Ordner (Alt+↑)
+tip-filter = Filtern (Strg+F)
+tip-reload = Neu laden (F5)
+tip-filter-close = Filter schließen (Esc)
+filter-hint = Namen filtern …
+filter-count = {shown} von {total}
+col-name = Name
+col-size = Größe
+col-modified = Geändert
+col-type = Typ
+col-permissions = Rechte
+label-path = Pfad
+banner-close = Schließen
+
+# Status line.
+items[one] = {n} Element
+items[other] = {n} Elemente
+items-filtered = {shown} von {total} Elementen
+hidden = {n} versteckt
+selected = {n} ausgewählt
+
+# List states.
+loading = Wird geladen …
+loading-slow = Wird geladen … (das Laufwerk antwortet nicht)
+empty-no-match = Kein Name passt zum Filter.
+empty-only-hidden = Nur versteckte Einträge (über das Auge einblenden).
+empty = Dieser Ordner ist leer.
+
+# Types of entries (type column).
+kind-folder = Dateiordner
+kind-link-folder = Verknüpfung (Ordner)
+kind-link = Verknüpfung
+kind-other = Sonstiges
+kind-file = Datei
+kind-file-ext = {ext}-Datei
+
+# Sizes and dates (the decimal separator and the order of the date follow the language).
+size-bytes = {n} B
+size-unit = {value} {unit}
+date = {day}.{month}.{year} {hour}:{minute}
+
+# Default names of new entries.
+new-folder-name = Neuer Ordner
+new-file-name = Neue Datei.txt
+
+# Name prompt and questions.
+prompt-new-folder = Neuer Ordner
+prompt-new-file = Neue Datei
+prompt-rename = Umbenennen
+prompt-create = Anlegen
+prompt-rename-ok = Umbenennen
+cancel = Abbrechen
+confirm-trash-title = In den Papierkorb verschieben?
+confirm-trash-ok = In den Papierkorb
+confirm-delete-title = Endgültig löschen?
+confirm-delete-ok = Endgültig löschen
+confirm-delete-warning = Die Einträge werden endgültig gelöscht und lassen sich nicht wiederherstellen.
+reason-no-trash = Das Löschen geht nicht in den Papierkorb.
+reason-no-trash-folders = Das Löschen geht nicht in den Papierkorb. Ordner werden samt Inhalt gelöscht.
+reason-no-bin-drive = Auf Netzlaufwerken und Wechseldatenträgern gibt es keinen Papierkorb.
+names-many = {n} Elemente: {names}
+names-many-more = {n} Elemente: {names} und {more} weitere
+quoted = „{name}“
+
+# Problems with a new name.
+name-empty = Der Name darf nicht leer sein.
+name-not-allowed = Dieser Name ist nicht erlaubt.
+name-slash = Der Name darf keinen Schrägstrich (/) enthalten.
+name-chars = Der Name darf keines dieser Zeichen enthalten: \\ / : * ? " < > |
+name-dot-space = Der Name darf nicht mit einem Punkt oder Leerzeichen enden.
+name-reserved = Dieser Name ist unter Windows reserviert.
+
+# Banners: what failed, why.
+not-local = Das geht nur auf diesem Rechner.
+what-list = Der Ordner kann nicht angezeigt werden
+what-path = Dieser Pfad geht nicht
+what-mkdir = Der Ordner konnte nicht angelegt werden
+what-mkfile = Die Datei konnte nicht angelegt werden
+what-rename = Umbenennen hat nicht geklappt
+what-delete = „{name}“ konnte nicht gelöscht werden
+what-move = „{name}“ konnte nicht verschoben werden
+what-trash = Der Papierkorb hat das nicht genommen
+open-failed = Das Öffnen konnte nicht gestartet werden: {detail}
+explorer-failed = Der Explorer konnte nicht gestartet werden: {detail}
+filemanager-failed = Der Dateimanager konnte nicht gestartet werden: {detail}
+err = {what}: {why}
+why-not-found = Der Pfad existiert nicht (mehr).
+why-denied = Kein Zugriff (fehlende Berechtigung).
+why-exists = Ein Eintrag mit diesem Namen existiert schon.
+why-not-dir = Das ist kein Ordner.
+why-is-dir = Das ist ein Ordner.
+why-read-only = Der Eintrag ist schreibgeschützt.
+why-invalid-path = Der Pfad ist ungültig.
+why-unsupported = Das geht an diesem Ort nicht.
+why-not-empty = Der Ordner ist nicht leer.
+why-disconnected = Die Verbindung ist getrennt.
+why-unknown = Unbekannter Fehler.
+join-lines = {a}\n{b}
+why-detail = Fehler: {detail}
+
+# File dialogs.
+dlg-download-to = Herunterladen nach
+dlg-download-folder = Zielordner für den Download wählen
+dlg-download-here = Hierhin herunterladen
+dlg-upload-folder = Ordner zum Hochladen wählen
+dlg-upload-ok = Hochladen
+dlg-upload-files = Dateien zum Hochladen wählen
+dlg-failed = Die Dateiauswahl konnte nicht geöffnet werden: {detail}
+dlg-unavailable = Dateiauswahl gibt es auf diesem System noch nicht.
+
+# Transfers: strip, question, results.
+answer-replace = Ersetzen
+answer-skip = Überspringen
+answer-keep-both = Beide behalten
+verb-upload = Hochladen
+verb-download = Herunterladen
+verb-copy = Kopieren
+strip-title = {verb}: {name}
+strip-cancelling = {verb}: wird abgebrochen …
+strip-more = {title} (+{n} weitere)
+q-title = „{name}“ gibt es im Ziel schon
+q-existing = Vorhanden: {what}
+q-new = Neu: {what}
+q-folder = Ordner, geändert {date}
+q-file = {size}, geändert {date}
+q-merge-note = „Ersetzen“ kopiert in den vorhandenen Ordner und ersetzt gleichnamige Dateien; andere Dateien darin bleiben.
+q-all = Für alle weiteren Konflikte
+files[one] = {n} Datei
+files[other] = {n} Dateien
+done-upload = {files} hochgeladen.
+done-download = {files} heruntergeladen.
+done-copy = {files} kopiert.
+cancelled = {verb} abgebrochen.
+cancelled-done[one] = {verb} abgebrochen. {n} Datei war vorher fertig.
+cancelled-done[other] = {verb} abgebrochen. {n} Dateien waren vorher fertig.
+cancelled-why = {verb} abgebrochen: {why}
+skipped = {n} übersprungen.
+error-one = Fehler: {why}
+error-many = {n} Fehler, z. B. {why}
+join-words = {a} {b}
+start-failed = Die Übertragung konnte nicht starten: {detail}
+err-helper-old = Das Hilfsprogramm auf dem Zielrechner ist zu alt für Übertragungen. Bitte aktualisieren: beim nächsten Verbinden die Aktualisierung annehmen (Verbindungseinstellungen).
+err-into-itself = {name}: Ein Ordner kann nicht in sich selbst kopiert werden.
+err-disk-full = Auf dem Ziel ist kein Platz mehr frei.
+err-folder-in-way = {name}: Im Ziel gibt es einen Ordner mit diesem Namen.
+err-file-in-way = {name}: Im Ziel gibt es eine Datei mit diesem Namen.
+progress-scanning = Zählt … {files}
+progress = {done} von {files} · {pct} %
+progress-rate = {done} von {files} · {pct} % · {rate}/s
+
+# Info view for files that cannot be shown (view/fileinfo.rs).
+fi-cannot-show = Diese Datei kann hier nicht angezeigt werden.

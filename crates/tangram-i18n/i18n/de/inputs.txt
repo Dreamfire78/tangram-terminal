@@ -1,0 +1,7 @@
+# Eingabefelder der ganzen App (app/src/inputs.rs): Rechtsklick-Menü eines Textfelds.
+undo = Rückgängig
+cut = Ausschneiden
+copy = Kopieren
+paste = Einfügen
+delete = Löschen
+select-all = Alles markieren

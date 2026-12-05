@@ -1,0 +1,10 @@
+# Build output
+/target/
+**/target/
+**/dist/
+*.pdb
+*.log
+
+# Editor and OS files
+.DS_Store
+Thumbs.db

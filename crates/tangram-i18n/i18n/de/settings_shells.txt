@@ -1,0 +1,49 @@
+# Einstellungen, Abschnitt Shells (app/src/settings/shells.rs).
+profiles = Profile
+new-profile = Neues Profil
+chip-builtin = eingebaut
+chip-customized = angepasst
+chip-own = eigenes Profil
+chip-default = Standard
+detail-id = Kennung: {id}
+detail-folder = Verzeichnis: {folder}
+detail-env[one] = {n} Umgebungsvariable
+detail-env[other] = {n} Umgebungsvariablen
+confirm-delete-customization = Anpassung löschen? (das eingebaute Profil bleibt)
+customize = Anpassen
+customize-tip = Eigene Kopie mit derselben Kennung anlegen; sie ersetzt das eingebaute Profil
+make-default = Als Standard
+
+# Formular.
+form-customize = Eingebautes Profil „{id}“ anpassen
+form-edit = Profil „{id}“ bearbeiten
+field-id = Kennung
+field-name = Name
+field-program = Programm
+field-args = Argumente
+field-folder = Verzeichnis
+field-env = Umgebung
+hint-id = z. B. pwsh-admin
+hint-name = Anzeigename (leer: die Kennung)
+hint-program = Name im PATH oder voller Pfad
+hint-args = ein Argument je Zeile
+hint-folder = Startverzeichnis (leer: Benutzerordner)
+hint-env = NAME=Wert, eine Variable je Zeile
+
+# Eingabeprobleme.
+id-missing = Bitte eine Kennung angeben (z. B. „pwsh-admin“).
+id-bad-chars = Die Kennung darf keine Leerzeichen oder Anführungszeichen enthalten.
+id-taken = Ein Profil mit der Kennung „{id}“ gibt es schon.
+program-missing = Bitte das Programm angeben (Name im PATH oder voller Pfad).
+env-line = Umgebungsvariablen, Zeile {n}: „NAME=Wert“ erwartet.
+
+# Zeile der Standard-Shell.
+unknown-id = {id} (unbekannt)
+option = {name} ({id})
+unknown-profile = Es gibt kein Profil mit der Kennung „{id}“; neue Terminals starten mit dem ersten vorhandenen Profil.
+
+# Einträge der Suche.
+search-profile = Shell-Profil {name}
+search-program = Programm: {program}
+search-new = Neues Shell-Profil
+search-new-description = Eigenes Profil mit Programm, Argumenten, Verzeichnis und Umgebungsvariablen anlegen

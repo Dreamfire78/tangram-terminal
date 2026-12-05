@@ -1,0 +1,32 @@
+# Sidebar widgets (crates/tangram-config: widgets.rs): names of the kinds, messages, header comment of widgets.toml.
+
+# Default names of the kinds (shown when a widget has no label of its own).
+kind-terminal = Terminal
+kind-command = Befehl
+kind-directory = Verzeichnis
+kind-system = System
+kind-processes = Prozesse
+kind-connections = Verbindungen
+kind-rdp = RDP
+kind-multiexec = Multiexec
+kind-settings = Einstellungen
+
+# Messages.
+what = Widgets
+unknown-entry = Unbekannter Eintrag `{key}` (wird ignoriert)
+list-expected = `widget` muss eine Liste von [[widget]]-Blöcken sein (wird ignoriert)
+not-a-block = Das {n}. Widget ist kein [[widget]]-Block (übersprungen)
+unknown-field = Widget {n}: unbekanntes Feld `{key}` (wird ignoriert)
+must-be-text = Widget {n}: `{key}` muss ein Text sein
+kind-missing = Widget {n}: `kind` fehlt
+unknown-kind = Widget {n}: unbekannte Art „{kind}“ (erlaubt: {list})
+unknown-target = Widget {n}: unbekanntes Ziel „{target}“ (erlaubt: {list})
+target-needs-connection = Widget {n}: `target = "connection"` braucht `connection`
+must-be-bool = Widget {n}: `pick_connection` muss true oder false sein
+command-needed = Widget {n}: eine Befehls-Schaltfläche braucht `command`
+skipped = {message} (Widget übersprungen)
+save-no-icon = Widget {n}: das Symbol darf nicht leer sein
+save-no-command = Widget {n}: ein Befehl-Widget braucht einen Befehl
+
+# Header comment of widgets.toml (every line becomes a comment line).
+file-header = Widgets der Seitenleiste von Tangram Terminal, in der Reihenfolge der Anzeige.\n\n[[widget]]\nkind = "terminal"      # terminal, command, directory, system, processes, connections, rdp, multiexec oder settings\nlabel = "Terminal"     # Beschriftung (leer oder weggelassen: Standardname der Art)\nicon = "terminal"      # Font-Awesome-Name, z. B. house, server, brands@github (fontawesome.com/search)\nprofile = "pwsh"       # optional: lokales Shell-Profil\nconnection = "build"   # optional: Verbindungsname (leer = lokal)\ntarget = "local"        # directory, system, processes: local, active (Rechner des aktiven Blocks) oder connection\ncommand = "htop"       # nur bei kind = "command"\ncwd = "C:\\\\work"       # optional: Startordner (bei directory: fester Ordner)\npick_connection = false  # nur terminal: false = feste Verbindung öffnen (Standard true: Liste wie Alt+G)

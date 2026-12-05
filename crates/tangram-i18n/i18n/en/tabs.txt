@@ -1,0 +1,32 @@
+# Tabs: tab bar, colour and symbol of a tab, choice of a tab (app/src/tabbar.rs, tabstyle.rs, tabchoice.rs).
+
+# Tooltips in the tab bar.
+close-tab = Close tab
+new-tab = New tab
+menu = Menu
+
+# Context menu of a tab: colour and symbol.
+color = Color
+red = Red
+orange = Orange
+yellow = Yellow
+green = Green
+turquoise = Turquoise
+blue = Blue
+violet = Violet
+pink = Pink
+own-color = Custom color …
+no-color = None
+icon = Icon …
+
+# Icon picker.
+icon-title = Icon for the tab
+icon-search = Search icons (English names)
+no-icon = No icon
+icon-keys = Arrows choose, Enter takes, Esc cancels
+
+# A window named like its title bar, by its active tab (choice of a tab for a new block).
+window = Window
+window-numbered = Window {n}
+window-named = Window “{tab}”
+window-numbered-named = Window {n} “{tab}”
