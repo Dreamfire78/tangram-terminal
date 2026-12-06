@@ -5,13 +5,45 @@
 <h1 align="center">Tangram Terminal</h1>
 
 <p align="center">
-A fast, small terminal program for Windows and Linux, written in Rust. Terminals, remote hosts, files, system information
-and remote desktops live side by side as tiled blocks in one window.
+<strong>A terminal by admins, for admins.</strong><br>
+Local shells (also as administrator), SSH, RDP, remote files and monitoring as tiled blocks in one window.<br>
+Windows and Linux, one portable binary, written in Rust.
 </p>
 
-![A tab with terminals, system information, a directory and the process list](docs/images/overview.png)
+<p align="center">
+<a href="../../releases/latest">Download the latest release</a>
+</p>
 
-## Features
+![One tab with an SSH terminal, remote files, system charts, processes and a remote desktop](docs/images/overview.png)
+
+## Why Tangram Terminal
+
+- **Everything an admin needs in one window.** Local shells, SSH terminals, RDP desktops, remote files and remote
+  monitoring (system charts and processes) sit side by side as tiles in one tab. No juggling of five tools.
+- **Switch user in the file browser and in terminals.** "Run as" (sudo / su) works for the directory block and for
+  terminals on remote hosts, so you browse and edit `/etc` as root next to your own session.
+- **Shells as administrator** (Windows). Start any local shell elevated after a UAC prompt. Only that shell is
+  elevated, marked by a red chip; Tangram Terminal itself keeps running without admin rights.
+- **Edit remote files in place.** Open a file on an SSH host in the built-in editor (syntax highlighting, search and
+  replace) and save it back to the server. Nothing to copy by hand.
+- **Log views that follow a file.** Like `tail -F`, on this machine or on a remote host: filter by level, show or hide
+  lines by text or regular expression with lines of context, and keywords in color. The highlighting rules are yours
+  to change in `logview.toml`.
+- **One binary, on purpose.** A single program file, no installer and nothing else to install: easy to drop onto a
+  jump server, an admin PC or a USB stick. The remote helper is inside it and is copied to a server only when you
+  agree to it.
+- **Portable mode.** Put an empty `portable.txt` next to the program and all data stays in the folder beside it.
+- **Windows and Linux.** The same operation on both; on Linux with Wayland and X11.
+- **Private by design.** No telemetry, no update check, only connections you open yourself. It works in isolated
+  networks without waiting for the internet.
+
+## Why "Tangram"?
+
+A tangram is the old Chinese puzzle in which seven pieces are arranged into ever new figures. Tangram Terminal does
+the same with your tools: terminals, files, monitoring and remote desktops are blocks that the built-in tiling layout
+fits together into one workplace. You split, move, resize and undock them as the job requires.
+
+## Features in detail
 
 - **Tiled blocks and tabs.** Split, resize, move by drag and drop, magnify, undock into their own window, and arrange
   automatically. The layout survives a restart. Several windows and tabs with colors and icons.
@@ -31,12 +63,31 @@ and remote desktops live side by side as tiled blocks in one window.
 - **RDP** blocks with a native client: NLA/TLS sign-in, keyboard, mouse, text clipboard, scaling, certificate pinning.
 - **Directory block** with sorting, history, create, rename and delete, folder upload and download with progress and
   conflict handling.
-- **Editor and viewers**: syntax highlighting, search and replace, Markdown preview, image view, CSV table view and a
-  log view that follows a file.
+- **Editor and viewers**: syntax highlighting, search and replace, Markdown preview, image view, CSV table view and
+  a **log view** that follows a file, with a level filter, show/hide patterns and color rules. All of them also work
+  on files of SSH hosts (with the helper); the editor saves back to the server.
 - **System block** with CPU, memory, network and disk charts and a process list, locally and on remote hosts.
 - **Settings dialog**, German and English interface, themes and fonts.
 
 ## Screenshots
+
+![One tab with an SSH terminal, remote files, system charts, processes and a remote desktop](docs/images/overview.png)
+
+*Everything in one tab: SSH shell, remote files, system charts and processes of the server, and a remote desktop.*
+
+![A terminal as a normal user and as root, and a file browser as root](docs/images/run-as.png)
+
+*Switch user: the same server as a normal user (top left, permission denied), as root (below) and a directory block as
+root (right). The "as root" chips show who is who.*
+
+![An editor with a shell script and a log view with a level filter](docs/images/editor-log.png)
+
+*A script on the server in the editor and a log view that follows a file, filtered to errors and warnings, with colored
+keywords.*
+
+![Two local PowerShell blocks, one marked as administrator](docs/images/admin.png)
+
+*Shells as administrator on Windows: the red "Administrator" chip marks the elevated shell, the rest stays normal.*
 
 | SSH with remote blocks | RDP |
 |---|---|
@@ -78,11 +129,11 @@ You need the Rust toolchain named in `rust-toolchain.toml` (installed by `rustup
 **Windows**: also the Visual Studio Build Tools with the C++ workload.
 
 ```
-powershell -ExecutionPolicy Bypass -File scriptsuild-helper.ps1
+powershell -ExecutionPolicy Bypass -File scripts\build-helper.ps1
 cargo build --release -p tangram
 ```
 
-The program is `targetelease	angram.exe`.
+The program is `target\release\tangram.exe`.
 
 **Linux**: `scripts/linux-setup.sh` installs the build tools, the libraries the program loads at start and the
 pinned Rust toolchain on Debian and Ubuntu (it uses `sudo` and downloads only from the distribution mirrors and the
