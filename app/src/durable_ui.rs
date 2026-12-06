@@ -132,6 +132,7 @@ pub(crate) fn attach_spec(
         durable: Some(DurableRef { id }),
         durable_mode: None,
         run_as,
+        admin: false,
     }
 }
 

@@ -6,6 +6,7 @@
 
 mod error;
 mod local;
+pub mod localtime;
 #[cfg(unix)]
 mod owner;
 mod path;
@@ -33,6 +34,8 @@ pub use style::{PathCrumb, PathStyle};
 pub use sys::FileId;
 pub use tail::{Appended, Chunk, FollowEvent, FollowHandle, FollowOptions};
 pub use text::{Decoded, decode, encode};
+#[cfg(unix)]
+pub use trash_unix::trash_available;
 pub use types::{
     ChangeKind, Encoding, Entry, EntryKind, FileContent, FileInfo, FsEvent, LineEnding, TextFormat,
     UnixPermissions,

@@ -33,6 +33,8 @@ disconnected = disconnected
 waits-for-input = waiting for input
 connecting = connecting …
 connected = connected
+# Chip "+N": N chips do not fit into the header (tooltip: the chips; click: list).
+more-chips = +{n}
 ended = ended
 
 # Errors when a block cannot start.

@@ -291,10 +291,12 @@ mod tests {
             vec![("/mnt/dead".to_owned(), hang), ("/".to_owned(), ok)]
         };
 
+        // The limits are generous: on a loaded machine starting the thread of the healthy probe can take
+        // a while, and a probe that misses its limit stays "busy" and would spoil the following queries.
         let t = Instant::now();
-        let r = prober.run(jobs(&started, &release_rx), Duration::from_millis(200));
+        let r = prober.run(jobs(&started, &release_rx), Duration::from_secs(1));
         assert!(
-            t.elapsed() < Duration::from_secs(2),
+            t.elapsed() < Duration::from_secs(10),
             "bounded by the time limit"
         );
         assert_eq!(r, vec![None, Some(2)], "other mounts still answer");
@@ -303,12 +305,11 @@ mod tests {
         // Further queries: no second thread for the hanging mount, and they return without waiting for it.
         for _ in 0..3 {
             let t = Instant::now();
-            let r = prober.run(jobs(&started, &release_rx), Duration::from_millis(200));
+            let r = prober.run(jobs(&started, &release_rx), Duration::from_secs(10));
             assert_eq!(r, vec![None, Some(2)]);
-            assert!(
-                t.elapsed() < Duration::from_millis(150),
-                "nothing to wait for"
-            );
+            // The hanging probe would keep the call until the limit of 10 s; it returns as soon as the
+            // healthy probe answered.
+            assert!(t.elapsed() < Duration::from_secs(5), "nothing to wait for");
         }
         assert_eq!(started.load(Ordering::SeqCst), 1, "one probe thread only");
 

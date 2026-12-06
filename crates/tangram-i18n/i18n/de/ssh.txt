@@ -77,7 +77,13 @@ secret-key-too-long = Der Name des Eintrags ist zu lang für den Anmeldeinformat
 secret-not-found = Das Geheimnis wurde nicht gefunden.
 secret-exists = Es gibt bereits ein Geheimnis mit diesem Namen. Wähle einen anderen Namen.
 secret-os = Der Windows-Anmeldeinformationsspeicher ist nicht erreichbar (Fehler 0x{code}).
-secret-unavailable = Der Geheimnisspeicher ist auf diesem System noch nicht verfügbar.
+secret-unavailable = Der Geheimnisspeicher ist auf diesem System nicht verfügbar.
+secret-no-service = Kein Geheimnisspeicher erreichbar: In dieser Sitzung läuft kein Schlüsselbund mit Secret Service (etwa GNOME-Schlüsselbund oder KWallet).
+secret-locked = Der Schlüsselbund ist gesperrt. Entsperre ihn, wenn der Desktop fragt, und versuche es dann erneut.
+secret-timeout = Der Schlüsselbund antwortet nicht (Zeitüberschreitung nach {secs} s).
+secret-no-collection = Der Schlüsselbund hat keine Standard-Sammlung. Lege eine in der Schlüsselbundverwaltung des Desktops an.
+secret-service = Der Schlüsselbund meldet einen Fehler: {detail}
+secret-internal = Der Schlüsselbund ist wegen eines internen Fehlers des Programms nicht erreichbar.
 
 # known_hosts.
 known-hosts-io = known_hosts: Datei-Fehler: {error}

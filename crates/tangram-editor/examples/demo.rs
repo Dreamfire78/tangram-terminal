@@ -457,6 +457,7 @@ fn fonts() -> FontDefinitions {
     let mut defs = FontDefinitions::empty();
     defs.font_data
         .insert("hack".into(), Arc::new(FontData::from_static(HACK)));
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut ui_chain = Vec::new();
     // System fonts for the interface and as fallbacks (symbols, CJK), when present.
     #[cfg(windows)]

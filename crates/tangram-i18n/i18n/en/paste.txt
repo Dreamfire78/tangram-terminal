@@ -2,8 +2,8 @@
 # into terminals. Block titles are data.
 title = Confirm paste
 target-one = Paste into “{name}”
-target-many[one] = Paste into {n} terminal: {list}
-target-many[other] = Paste into {n} terminals: {list}
+target-many[one] = Paste into {n} block: {list}
+target-many[other] = Paste into {n} blocks: {list}
 lines[one] = {n} line
 lines[other] = {n} lines
 chars[one] = {n} character

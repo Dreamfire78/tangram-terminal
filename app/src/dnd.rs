@@ -52,6 +52,17 @@ pub(crate) fn moved_beyond(start: Pos2, now: Pos2, slop: f32) -> bool {
 
 /// How long a block is held over a tab before that tab becomes active.
 const HOVER_ACTIVATE: Duration = Duration::from_millis(350);
+/// Wayland: how long a block released outside its window waits for another of our windows to
+/// report the pointer (the desktop tells that window only after the release).
+pub(crate) const ENTER_WAIT: Duration = Duration::from_millis(150);
+
+/// Wayland: how much longer a drop outside the source window, released `since`, waits for a
+/// pointer enter into another of our windows; `None`: no longer (it opens a new window).
+pub(crate) fn enter_wait_left(since: Instant, now: Instant) -> Option<Duration> {
+    ENTER_WAIT
+        .checked_sub(now.saturating_duration_since(since))
+        .filter(|d| !d.is_zero())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DragKind {
@@ -101,6 +112,14 @@ pub(crate) struct Drag {
     pub start: Pos2,
     /// The pointer moved farther than [`DRAG_SLOP`]; before that a release drops nothing.
     pub moved: bool,
+    /// Wayland: a block or tab released outside its window, at this time; the drop waits a moment
+    /// for another of our windows to report the pointer ([`ENTER_WAIT`]).
+    pub outside_since: Option<Instant>,
+    /// Wayland: another of our windows that reported the pointer during the drag, and where
+    /// (its coordinates, points). While the button is held only the source window gets the
+    /// pointer, so this happens only after the release, often in the same frame: a block or
+    /// tab released outside its window drops there.
+    pub entered: Option<(WindowId, Pos2)>,
 }
 
 /// A detached window following the pointer (physical screen pixels).
@@ -400,6 +419,8 @@ impl TangramApp {
             window_move,
             start: pos,
             moved: false,
+            outside_since: None,
+            entered: None,
         });
     }
 
@@ -408,6 +429,9 @@ impl TangramApp {
     pub(crate) fn drag_pointer(&mut self, pos: Pos2, released: bool) {
         let screen = self.win.local_to_screen(pos);
         if let Some(d) = self.drag.as_mut().filter(|d| d.source == self.win.id) {
+            if d.outside_since.is_some() {
+                return; // Wayland: released outside, the drop is judged where it was released
+            }
             d.local = pos;
             if d.window_move.is_none() {
                 // A moving window reads the pointer from the system (undock.rs).
@@ -415,6 +439,96 @@ impl TangramApp {
                 d.moved |= moved_beyond(d.start, pos, DRAG_SLOP);
             }
             d.released |= released;
+        }
+    }
+
+    /// The pointer left the source window during a drag (`PointerGone`). Only where window
+    /// positions are unknown (Wayland), where the window keeps the pointer while the button is
+    /// held and is told of leaving only after the release: if a release went missing (the
+    /// desktop took the pointer), a drag outside ends there, any other is cancelled.
+    pub(crate) fn drag_pointer_gone(&mut self) {
+        if crate::winsys::has_positions() {
+            return;
+        }
+        let content = self.win.content;
+        if let Some(d) = self.drag.as_mut().filter(|d| d.source == self.win.id)
+            && !d.released
+        {
+            if crate::undock::outside_window(content, d.local) {
+                d.released = true;
+            } else {
+                d.cancelled = true;
+            }
+        }
+    }
+
+    /// Wayland: the pointer is in the current window, which is not the source of the drag
+    /// ([`Drag::entered`], [`TangramApp::wait_for_enter`]).
+    pub(crate) fn drag_pointer_entered(&mut self, pos: Pos2) {
+        let id = self.win.id;
+        if crate::winsys::has_positions() {
+            return;
+        }
+        if let Some(d) = self.drag.as_mut().filter(|d| d.source != id) {
+            d.entered = Some((id, pos));
+        }
+    }
+
+    /// Wayland: the window the pointer entered after a release outside the source window, if
+    /// the pointer is over its tab bar or blocks (like [`TangramApp::window_under`]; elsewhere,
+    /// e.g. over its sidebar, the drop counts as outside all windows).
+    fn entered_window(&self, d: &Drag) -> Option<(WindowId, Pos2)> {
+        let (wid, pos) = d.entered?;
+        let w = self.windows.get(&wid)?;
+        (!w.minimized && w.hit.area.union(w.hit.bar).contains(pos)).then_some((wid, pos))
+    }
+
+    /// Wayland: the pointer left the current window, which is not the source of the drag.
+    pub(crate) fn drag_pointer_left(&mut self) {
+        let id = self.win.id;
+        if let Some(d) = self
+            .drag
+            .as_mut()
+            .filter(|d| d.entered.is_some_and(|(w, _)| w == id))
+        {
+            d.entered = None;
+        }
+    }
+
+    /// Wayland: a block or tab released outside its window may lie over another of our windows, which
+    /// is told of the pointer only after the release (pointer enter; positions of windows are
+    /// not known there). Waits up to [`ENTER_WAIT`] for that; `true` while waiting.
+    fn wait_for_enter(&mut self, ctx: &egui::Context, now: Instant) -> bool {
+        if crate::winsys::has_positions() {
+            return false;
+        }
+        let windows = &self.windows;
+        let Some(d) = self.drag.as_mut() else {
+            return false;
+        };
+        // Blocks and tabs drop into other windows; entries of a directory block do not.
+        let droppable = matches!(d.kind, DragKind::Block(_) | DragKind::Tab(_));
+        if !droppable
+            || d.window_move.is_some()
+            || !d.moved
+            || d.screen.is_some()
+            || d.entered.is_some()
+        {
+            return false;
+        }
+        let outside = windows
+            .get(&d.source)
+            .is_some_and(|w| crate::undock::outside_window(w.content, d.local));
+        if !outside {
+            return false;
+        }
+        let since = *d.outside_since.get_or_insert(now);
+        match enter_wait_left(since, now) {
+            Some(left) => {
+                ctx.request_repaint_after_for(left, ViewportId::ROOT);
+                true
+            }
+            None => false,
         }
     }
 
@@ -691,8 +805,19 @@ impl TangramApp {
     /// wins where windows overlap (the press brought it to the front), then the most recently
     /// focused one; the real stacking order is not known to egui. A window moved by the drag
     /// is under the pointer itself and does not count.
+    ///
+    /// Without window positions (Wayland) only the source window is known: the pointer is over
+    /// it or outside it.
     pub(crate) fn window_under(&self, d: &Drag) -> Option<(WindowId, Pos2)> {
         let Some(screen) = d.screen else {
+            if !crate::winsys::has_positions()
+                && self
+                    .windows
+                    .get(&d.source)
+                    .is_some_and(|w| crate::undock::outside_window(w.content, d.local))
+            {
+                return None;
+            }
             return Some((d.source, d.local));
         };
         let source = self
@@ -739,6 +864,9 @@ impl TangramApp {
         if !d.released {
             return;
         }
+        if self.wait_for_enter(ctx, Instant::now()) {
+            return;
+        }
         let Some(d) = self.drag.take() else {
             return;
         };
@@ -757,7 +885,7 @@ impl TangramApp {
             self.end_window_move(ctx, &d, true);
             return;
         }
-        let Some((wid, pos)) = self.window_under(&d) else {
+        let Some((wid, pos)) = self.window_under(&d).or_else(|| self.entered_window(&d)) else {
             self.drop_outside(ctx, &d);
             return;
         };
@@ -1223,6 +1351,18 @@ mod tests {
             true,
             20
         ));
+    }
+
+    #[test]
+    fn a_drop_outside_waits_a_moment_for_another_window() {
+        let t0 = Instant::now();
+        assert_eq!(enter_wait_left(t0, t0), Some(ENTER_WAIT));
+        let later = t0 + Duration::from_millis(100);
+        assert_eq!(enter_wait_left(t0, later), Some(Duration::from_millis(50)));
+        assert_eq!(enter_wait_left(t0, t0 + ENTER_WAIT), None);
+        assert_eq!(enter_wait_left(t0, t0 + Duration::from_secs(2)), None);
+        // A clock that went back (should not happen with Instant): wait the full time.
+        assert_eq!(enter_wait_left(later, t0), Some(ENTER_WAIT));
     }
 
     #[test]

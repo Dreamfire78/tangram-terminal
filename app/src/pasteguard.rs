@@ -250,7 +250,7 @@ impl PasteAsk {
         }
     }
 
-    /// "Paste into “pwsh”" / "Paste into 3 terminals: …".
+    /// "Paste into “pwsh”" / "Paste into 3 blocks: …".
     fn target_text(&self) -> Text {
         match self.names.as_slice() {
             [one] => t::paste::target_one(Text::data(one.clone())),
@@ -354,9 +354,9 @@ impl TangramApp {
         self.paste_ask.is_some()
     }
 
-    /// Pastes `text` into the terminals `targets`: at once, or after the question if
-    /// `terminal.paste_protection` is on and the text has line breaks or control characters
-    /// ([`needs_confirm`]). Blocks without a terminal are skipped. While a question is open, a
+    /// Pastes `text` into the terminals and RDP blocks `targets` (RDP: "Paste to all" of Multiexec):
+    /// at once, or after the question if `terminal.paste_protection` is on and the text has line
+    /// breaks or control characters ([`needs_confirm`]). Other blocks are skipped. While a question is open, a
     /// further request is dropped (the input that could make one is blocked anyway).
     pub(crate) fn request_paste(&mut self, targets: &[BlockId], text: String) {
         if self.paste_ask.is_some() || text.is_empty() {
@@ -365,7 +365,7 @@ impl TangramApp {
         let targets: Vec<BlockId> = targets
             .iter()
             .copied()
-            .filter(|id| self.paste_target(*id).is_some())
+            .filter(|id| self.paste_target(*id).is_some() || self.rdp.blocks.contains_key(id))
             .collect();
         if targets.is_empty() {
             return;
@@ -386,11 +386,14 @@ impl TangramApp {
         self.blocks.get(&id).and_then(|b| b.term.as_ref())
     }
 
-    /// Pastes into the targets that still exist (`Terminal::paste` removes the markers).
+    /// Pastes into the targets that still exist (`Terminal::paste` removes the markers; a connected
+    /// RDP session gets the text as typed keys, `mxkeys::paste_events`).
     fn paste_now(&self, targets: &[BlockId], text: &str) {
         for id in targets {
             if let Some(term) = self.paste_target(*id) {
                 term.paste(text);
+            } else if self.rdp.blocks.contains_key(id) {
+                self.send_rdp(*id, &crate::mxkeys::paste_events(text));
             }
         }
     }
@@ -654,7 +657,7 @@ mod tests {
                 "a\nb".into(),
             );
             let s = many.target_text().resolve();
-            assert!(s.starts_with("In 2 Terminals einfügen: "), "{s}");
+            assert!(s.starts_with("In 2 Blöcke einfügen: "), "{s}");
             assert!(s.contains("pwsh") && s.contains("bash"), "{s}");
         });
         let s = t::paste::summary(t::paste::chars(1), t::paste::lines(2))

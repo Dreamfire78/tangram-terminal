@@ -45,7 +45,12 @@
 //!   typed by programs) and `VK_PROCESSKEY` (IME): their text reaches the block as egui text and goes as
 //!   Unicode events (`view/rdp.rs`).
 //!
-//! On other systems nothing is captured; the block keeps the egui path (`view/rdp.rs`).
+//! On Linux the key events come from egui-winit's window event hook instead, with the same router
+//! (`rdpkeys_unix.rs`; system keys: `syskeys.rs`). On other systems nothing is captured; the block keeps the egui
+//! path (`view/rdp.rs`).
+
+// The router and its tables serve the Windows and Linux captures; elsewhere only the tests use them.
+#![cfg_attr(not(any(windows, unix)), allow(dead_code))]
 
 use std::collections::BTreeMap;
 
@@ -116,6 +121,7 @@ pub(crate) struct RawKey {
 
 impl RawKey {
     /// From the `wParam`/`lParam`/time of a key message.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn from_msg(wparam: usize, lparam: isize, pressed: bool, time: u32) -> Self {
         let l = lparam as usize;
         Self {
@@ -263,6 +269,30 @@ impl LocalKeys {
         Self { combos }
     }
 
+    /// The first strokes of every binding of the key map, whatever its route (Multiexec: such a key typed in
+    /// an RDP block is a shortcut, never input for the terminals of the tab; a terminal itself never gets it).
+    pub fn bound(keymap: &cfg::Keymap) -> Self {
+        let mut combos = Vec::new();
+        for (_, chords) in keymap.iter() {
+            for chord in chords {
+                if let Some(first) = chord.steps().first() {
+                    let entry = (*first, chord.steps().len() > 1);
+                    if !combos.contains(&entry) {
+                        combos.push(entry);
+                    }
+                }
+            }
+        }
+        Self { combos }
+    }
+
+    /// Whether key `vk` with the shortcut modifiers `mods` (`None`: AltGr) starts one of these shortcuts.
+    pub fn hit(&self, vk_code: u16, mods: Option<cfg::Modifiers>, env: &dyn KeyEnv) -> bool {
+        mods.and_then(|m| combo_of(vk_code, m, env))
+            .and_then(|c| self.find(c))
+            .is_some()
+    }
+
     /// `Some(prefix)` if the combo starts a local shortcut (also without Shift for punctuation, like the
     /// app's lookup).
     fn find(&self, c: cfg::KeyCombo) -> Option<bool> {
@@ -348,6 +378,8 @@ pub(crate) struct Router {
     pass_next: bool,
     /// A key pressed as another one (End with Ctrl+Alt went as Delete) until it is released.
     remap: Option<(SessionKey, SessionKey)>,
+    /// The right Alt is AltGr in the local layout (Linux: no fake Ctrl marks it, the layout says so).
+    ralt_altgr: bool,
 }
 
 impl Router {
@@ -391,9 +423,27 @@ impl Router {
         }
     }
 
-    fn shortcut_mods(&self) -> Option<cfg::Modifiers> {
-        // AltGr (fake Ctrl + right Alt) types characters; it is never a Ctrl+Alt shortcut.
-        if self.fake_ctrl && self.mods.ralt {
+    /// Whether the right Alt is AltGr in the local layout (set on its press where no fake Ctrl tells it).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn set_ralt_altgr(&mut self, altgr: bool) {
+        self.ralt_altgr = altgr;
+    }
+
+    /// The modifiers held now (AltGr counts as Ctrl and Alt here).
+    pub(crate) fn held(&self) -> cfg::Modifiers {
+        cfg::Modifiers {
+            ctrl: self.mods.lctrl || self.mods.rctrl,
+            alt: self.mods.lalt || self.mods.ralt,
+            shift: self.mods.lshift || self.mods.rshift,
+            meta: false,
+        }
+    }
+
+    /// The modifiers held now as a shortcut sees them (`None`: AltGr is held, it types characters).
+    pub(crate) fn shortcut_mods(&self) -> Option<cfg::Modifiers> {
+        // AltGr (fake Ctrl + right Alt, or a right Alt the layout makes AltGr) types characters; it is never a
+        // Ctrl+Alt or Alt shortcut.
+        if (self.fake_ctrl || self.ralt_altgr) && self.mods.ralt {
             return None;
         }
         Some(cfg::Modifiers {
@@ -631,6 +681,10 @@ pub(crate) struct Target {
     pub block: tangram_layout::BlockId,
     pub session: std::sync::Weak<tangram_rdp::RdpSession>,
     pub local: LocalKeys,
+    /// Multiexec: where the keys go besides the session (`mxkeys.rs`).
+    pub spread: crate::mxkeys::Spread,
+    /// Wakes the UI thread (keys queued for the terminals of the tab).
+    pub waker: tangram_term::Waker,
 }
 
 impl crate::app::TangramApp {
@@ -667,12 +721,62 @@ impl crate::app::TangramApp {
                 &self.config.settings.rdp_shortcuts,
                 send_navigation,
             ),
+            spread: self.multiexec_spread(id),
+            waker: std::sync::Arc::clone(&self.waker),
         })
+    }
+
+    /// Multiexec: where the keys of the captured RDP block `id` go besides its session.
+    fn multiexec_spread(&self, id: tangram_layout::BlockId) -> crate::mxkeys::Spread {
+        let mut spread = crate::mxkeys::Spread::default();
+        for b in self.multiexec_targets(id).into_iter().filter(|b| *b != id) {
+            match self.rdp.blocks.get(&b).and_then(|r| r.live()) {
+                Some(l) => spread
+                    .peers
+                    .push((b, std::sync::Arc::downgrade(&l.session))),
+                None => spread.terminals |= self.blocks.get(&b).is_some_and(|x| x.term.is_some()),
+            }
+        }
+        if spread.terminals {
+            spread.shortcuts = LocalKeys::bound(&self.config.keymap);
+        }
+        spread
     }
 
     /// Arms, updates or ends the key capture for this window (every window frame).
     pub(crate) fn update_rdp_capture(&self) {
-        update(self.win.id, self.rdp_capture_target());
+        let target = self.rdp_capture_target();
+        if crate::rdptrace::on() && target.is_none() {
+            self.trace_no_capture();
+        }
+        update(self.win.id, target);
+    }
+
+    /// Trace: why a focused RDP block is not captured (written when the reason changes).
+    fn trace_no_capture(&self) {
+        let Some(id) = self.focused().filter(|id| self.rdp.blocks.contains_key(id)) else {
+            return;
+        };
+        let w = &self.win;
+        let connected = self
+            .rdp
+            .blocks
+            .get(&id)
+            .and_then(|b| b.live())
+            .is_some_and(|l| matches!(l.state, tangram_rdp::SessionState::Connected(_)));
+        crate::rdptrace::changed(format!(
+            "frame: focused RDP block not captured: window_focused={} minimized={} picker={} popup={} \
+             field={} drag={} settings={} views_keyboard={} dialog={} connected={connected}",
+            w.focused,
+            w.minimized,
+            w.picker.is_some(),
+            w.status_popup,
+            w.field_focus,
+            self.drag.is_some(),
+            self.settings_tab_active(),
+            self.views_have_keyboard(),
+            self.dialog_of(id).is_some(),
+        ));
     }
 
     /// A key of a captured RDP block that the message hook let through (a shortcut that stays with Tangram):
@@ -726,8 +830,9 @@ mod imp {
     use tangram_layout::{BlockId, WindowId};
     use tangram_rdp::{InputEvent, LockKeys, RdpSession};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetFocus, GetKeyState, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_CAPITAL,
-        VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SCROLL,
+        GetFocus, GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_CHAR,
+        MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ToUnicodeEx, VK_CAPITAL, VK_LCONTROL, VK_LMENU,
+        VK_LSHIFT, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SCROLL, VK_SPACE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GA_ROOT, GetAncestor, GetForegroundWindow, KillTimer, MSG, PM_NOREMOVE, PeekMessageW,
@@ -736,7 +841,9 @@ mod imp {
     };
 
     use super::{KeyEnv, LocalKeys, Mods, RawKey, Router, Target, vk};
+    use crate::mxkeys::{self, Mirror};
     use crate::rdphook::{self, HookCmd};
+    use crate::rdptrace::rdp_trace;
 
     struct Capture {
         window: WindowId,
@@ -751,12 +858,47 @@ mod imp {
         hook: Option<u32>,
         /// Key messages handled since the hook was switched on (orders the hook's keys after them).
         seen: u64,
+        /// Multiexec: the other RDP sessions and the terminals of the tab.
+        mirror: Mirror,
+        waker: tangram_term::Waker,
+        /// A dead key of the local layout waits for its next key ([`to_unicode`]).
+        dead: bool,
     }
 
     impl Capture {
         fn send(&self, events: &[InputEvent]) {
             if let Some(s) = self.session.upgrade() {
                 s.send_input(events);
+            }
+        }
+
+        /// Multiexec: key `raw` went to the session as `events`; the other sessions get them too (no system
+        /// key), the terminals of the tab the key as they encode it.
+        fn spread(&mut self, raw: &RawKey, events: &[InputEvent], hooked: bool) {
+            let spread = self.mirror.key(raw, self.router.held(), events, hooked);
+            if !spread || !raw.pressed || events.is_empty() || !self.mirror.terminals() {
+                return;
+            }
+            let held = self.router.held();
+            let mut mods = self.router.shortcut_mods();
+            // Ctrl+Alt is AltGr on Windows: a key that makes a character with it is text, as in a
+            // terminal itself (`keys::ctrl_alt_char`).
+            let altgr = mods.is_none() || (held.ctrl && held.alt);
+            let (text, dead) = to_unicode(raw, altgr);
+            self.dead = dead;
+            if altgr
+                && text
+                    .as_deref()
+                    .is_some_and(|t| t.chars().any(|c| !c.is_control()))
+            {
+                mods = None;
+            }
+            if self.mirror.is_shortcut(raw.vk, mods, &Win32) {
+                return;
+            }
+            if let Some(k) = mxkeys::term_key(raw.vk, mods, held.shift, text.as_deref()) {
+                mxkeys::queue_term_key(self.block, k);
+                (self.waker)();
             }
         }
 
@@ -785,6 +927,7 @@ mod imp {
             for k in rdphook::take_keys(generation, &mut self.seen, keys_waiting) {
                 let events = self.router.hook_key(k, &Win32, &self.local);
                 self.send(&events);
+                self.spread(&k, &events, true);
             }
         }
     }
@@ -839,6 +982,67 @@ mod imp {
             num_lock: toggled(VK_NUMLOCK),
             scroll_lock: toggled(VK_SCROLL),
             kana_lock: false,
+        }
+    }
+
+    /// The text the local layout makes of key press `raw` with the keys held now (Multiexec: for the
+    /// terminals), and whether it was a dead key (its character comes with the next key). Like
+    /// `TranslateMessage` (which never sees a captured key), this keeps the layout's dead key state. Alt
+    /// without AltGr does not change the text (it goes as an Alt chord).
+    fn to_unicode(raw: &RawKey, altgr: bool) -> (Option<String>, bool) {
+        let mut state = [0u8; 256];
+        // SAFETY: `state` has the 256 bytes the call writes.
+        if unsafe { GetKeyboardState(state.as_mut_ptr()) } == 0 {
+            return (None, false);
+        }
+        if !altgr {
+            for v in [VK_MENU, VK_LMENU, VK_RMENU] {
+                state[usize::from(v)] = 0;
+            }
+        }
+        let mut buf = [0u16; 8];
+        // SAFETY: valid buffers of the given sizes; the layout of this (the UI) thread.
+        let n = unsafe {
+            ToUnicodeEx(
+                u32::from(raw.vk),
+                u32::from(raw.scan),
+                state.as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+                0,
+                GetKeyboardLayout(0),
+            )
+        };
+        match usize::try_from(n) {
+            Ok(n) if n > 0 => (
+                Some(String::from_utf16_lossy(&buf[..n.min(buf.len())])),
+                false,
+            ),
+            Ok(_) => (None, false),
+            Err(_) => (None, true),
+        }
+    }
+
+    /// Forgets a dead key that waits in the layout's state (the capture ends before its next key).
+    fn clear_dead_key() {
+        let state = [0u8; 256];
+        let mut buf = [0u16; 8];
+        for _ in 0..2 {
+            // SAFETY: valid buffers of the given sizes; the layout of this (the UI) thread.
+            let n = unsafe {
+                ToUnicodeEx(
+                    u32::from(VK_SPACE),
+                    0x39,
+                    state.as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len() as i32,
+                    0,
+                    GetKeyboardLayout(0),
+                )
+            };
+            if n >= 0 {
+                break;
+            }
         }
     }
 
@@ -913,6 +1117,7 @@ mod imp {
                 {
                     let events = c.router.flush_pending(&Win32, &c.local);
                     c.send(&events);
+                    c.mirror.plain(&events);
                 }
             });
             return true;
@@ -933,6 +1138,15 @@ mod imp {
         }
         let armed = HWND.load(Ordering::Relaxed);
         if armed == 0 || msg.hwnd as isize != armed {
+            rdp_trace!(
+                "key {} hwnd={:#x} not captured (armed={armed:#x})",
+                if is_press(msg.message) {
+                    "press"
+                } else {
+                    "release"
+                },
+                msg.hwnd as isize
+            );
             return false;
         }
         let raw = RawKey::from_msg(msg.wParam, msg.lParam, is_press(msg.message), msg.time);
@@ -940,6 +1154,7 @@ mod imp {
         let fake = raw.vk == vk::CONTROL && !raw.ext && is_fake_ctrl(msg);
         let (swallow, hooked) = STATE.with(|s| {
             let Ok(mut s) = s.try_borrow_mut() else {
+                rdp_trace!("key message passed: capture state busy");
                 return (false, false);
             };
             let Some(c) = s.as_mut() else {
@@ -949,6 +1164,7 @@ mod imp {
             c.drain_hook(true);
             let out = c.router.key(raw, fake, &Win32, &c.local);
             c.send(&out.events);
+            c.spread(&raw, &out.events, false);
             if out.wait {
                 // SAFETY: a timer on our own window; WM_TIMER comes back through this hook.
                 unsafe { SetTimer(msg.hwnd, CTRL_TIMER, CTRL_WAIT_MS, None) };
@@ -956,6 +1172,13 @@ mod imp {
             if c.hook.is_some() {
                 c.seen += 1;
             }
+            rdp_trace!(
+                "key {} captured: events={} pass={} wait={}",
+                if raw.pressed { "press" } else { "release" },
+                out.events.len(),
+                out.pass,
+                out.wait
+            );
             (!out.pass, c.hook.is_some())
         });
         if hooked {
@@ -973,6 +1196,10 @@ mod imp {
             }
             let events = c.router.release_all();
             c.send(&events);
+            c.mirror.end();
+            if c.dead {
+                clear_dead_key();
+            }
         }
     }
 
@@ -992,6 +1219,9 @@ mod imp {
                         if c.local != t.local {
                             c.local = t.local;
                         }
+                        c.mirror
+                            .update(t.spread, || Some(InputEvent::Sync(lock_keys())));
+                        c.waker = t.waker;
                         c.switch_hook();
                         return;
                     }
@@ -1000,8 +1230,10 @@ mod imp {
                     // SAFETY: no preconditions; the focus window of this (the UI) thread.
                     let hwnd = unsafe { GetFocus() } as isize;
                     if hwnd == 0 {
+                        rdp_trace!("capture not armed: no focus window");
                         return;
                     }
+                    rdp_trace!("capture armed hwnd={hwnd:#x}");
                     let mut c = Capture {
                         window,
                         block: t.block,
@@ -1013,14 +1245,20 @@ mod imp {
                         root: unsafe { GetAncestor(hwnd as _, GA_ROOT) } as isize,
                         hook: None,
                         seen: 0,
+                        mirror: Mirror::default(),
+                        waker: t.waker,
+                        dead: false,
                     };
                     c.send(&[InputEvent::Sync(lock_keys())]);
+                    c.mirror
+                        .update(t.spread, || Some(InputEvent::Sync(lock_keys())));
                     HWND.store(hwnd, Ordering::Relaxed);
                     c.switch_hook();
                     *s = Some(c);
                 }
                 None => {
                     if s.as_ref().is_some_and(|c| c.window == window) {
+                        rdp_trace!("capture ended by the window frame");
                         HWND.store(0, Ordering::Relaxed);
                         end(s.take());
                     }
@@ -1033,6 +1271,7 @@ mod imp {
         if hwnd == 0 || HWND.load(Ordering::Relaxed) != hwnd {
             return;
         }
+        rdp_trace!("capture ended: window lost the keyboard focus");
         HWND.store(0, Ordering::Relaxed);
         STATE.with(|s| {
             if let Ok(mut s) = s.try_borrow_mut() {
@@ -1050,7 +1289,11 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+#[path = "rdpkeys_unix.rs"]
+mod imp;
+
+#[cfg(not(any(windows, unix)))]
 mod imp {
     use tangram_layout::{BlockId, WindowId};
 
@@ -1060,6 +1303,21 @@ mod imp {
     pub fn capturing(_block: BlockId) -> bool {
         false
     }
+}
+
+/// egui-winit's window event hook (Linux): takes the key events of a captured RDP block.
+#[cfg(unix)]
+pub(crate) fn window_event_hook(
+    window: &winit::window::Window,
+    event: &winit::event::WindowEvent,
+) -> bool {
+    imp::window_event_hook(window, event)
+}
+
+/// Whether the program's windows are X11 windows (Linux; else Wayland).
+#[cfg(unix)]
+pub(crate) fn uses_x11() -> bool {
+    imp::uses_x11()
 }
 
 /// winit's message hook (Windows): takes the key messages of a captured RDP block.

@@ -16,8 +16,8 @@ use windows_sys::Win32::Security::Credentials::{
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::error::{NameProblem, Result, SecretError};
-use crate::key::{SecretKey, default_prefix, validate_name};
+use crate::error::{Result, SecretError};
+use crate::key::{SecretKey, check_test_prefix, default_prefix, validate_name};
 use crate::store::{SecretEntry, SecretStore};
 
 /// Serializes writes and deletes within the process. The Credential Manager loses updates when
@@ -94,13 +94,7 @@ impl WindowsStore {
     /// Store with an explicit prefix, for tests. The production prefix `tangram:` is refused
     /// so that tests can never touch the user's entries.
     pub fn with_prefix(prefix: &str) -> Result<Self> {
-        let bad = prefix.is_empty()
-            || prefix == "tangram:"
-            || prefix.contains('*')
-            || prefix.chars().any(char::is_control);
-        if bad {
-            return Err(SecretError::InvalidName(NameProblem::BadPrefix));
-        }
+        check_test_prefix(prefix)?;
         Ok(Self {
             prefix: prefix.to_owned(),
         })

@@ -8,6 +8,51 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+### Added
+
+- Linux (x64): Tangram Terminal now runs on Linux as a single program file (`tangram`, in a `tar.gz`), under
+  Wayland and X11. It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or newer) and the usual desktop
+  libraries; nothing else has to be installed.
+- Linux: the default shell is your login shell, and the shells listed in `/etc/shells` (bash, zsh, fish, ...) are
+  offered as profiles. bash and zsh get the shell integration (current folder, restart in the same place,
+  `tt view` / `tt edit`).
+- Linux: passwords you let the program remember are kept in the Secret Service of your desktop (GNOME Keyring,
+  KWallet and others). Without such a service nothing is stored.
+- Linux: the file dialog for upload, download and save is the dialog of your desktop (XDG desktop portal).
+- Linux: RDP blocks send the keyboard as scancodes and, while an RDP block has the focus, system keys such as the
+  Super key and Alt+Tab go to the remote session where the desktop allows it (X11 keyboard grab, Wayland keyboard
+  shortcuts inhibitor). The keyboard layout is taken from your desktop settings.
+- Linux: files are deleted to the trash, files open with the default program, the clipboard works with other
+  programs under Wayland and X11, and times are shown in local time.
+- Linux: the window position is saved on X11; on Wayland the size is saved. Undock a block by dragging it out of
+  the window, move undocked windows by their block header, and drop blocks or tabs onto other windows. A tab dropped
+  outside all windows opens a new window.
+- Linux: the window icon is shown under Wayland also without a menu entry (on desktops that support it), and the
+  program ends cleanly on log-out or when it receives SIGTERM.
+- Linux: **Create menu entry** in the settings (section System) adds Tangram Terminal to the application menu of
+  your desktop and removes it again.
+- Linux: durable SSH sessions reconnect at once after the computer wakes up from sleep or the network changes.
+- Windows: shells as administrator. "… as administrator" in the new block menu, an "always as administrator"
+  option per shell profile and "New terminal here as administrator" start the shell through a small elevated
+  helper after a UAC prompt; Tangram itself keeps running without admin rights. Such blocks carry a red
+  "Administrator" chip and ask again only when used after a restart.
+- Multiexec includes RDP blocks: keys typed in a terminal or an RDP block reach all participating terminals and
+  RDP sessions of the tab; system keys stay with the focused session.
+- When not all chips fit into a block title, a **+N** chip shows how many are hidden; hovering lists them, a click
+  opens them as a menu.
+- The mouse back/forward buttons go back and forward in the directory block.
+- Ctrl+C in a terminal copies the selection when there is one (setting `terminal.ctrl_c_copies`, on by default);
+  without a selection it still interrupts the program.
+
+### Changed
+
+- The global zoom (Ctrl+Plus/Minus/0) scales the content of all blocks, not only terminals and editors; tab bar,
+  block titles and menus keep their size.
+- A new tab (`Alt+T`, the **+** button, the app menu) starts empty, without a block, and shows the hint to open a
+  new block. New windows still start with a terminal.
+
 ## [0.1.0] - 2026-12-05
 
 First public version.

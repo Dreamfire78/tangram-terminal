@@ -279,7 +279,7 @@ pub(super) struct ListSpec<'a> {
     /// The last query failed; the list is the last good one.
     pub stale: Option<&'a Text>,
     pub id: Id,
-    /// Block zoom as a factor.
+    /// Zoom as a factor (global zoom times block zoom).
     pub z: f32,
 }
 

@@ -51,8 +51,8 @@ pub(crate) const BLINK_INTERVAL: Duration = Duration::from_millis(530);
 pub(crate) const BLINK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Zoom steps and limits (`app:zoom-*`, factor on the terminal font size).
 pub(crate) const ZOOM_STEP: f32 = 1.1;
-pub(crate) const ZOOM_MIN: f32 = 0.5;
-pub(crate) const ZOOM_MAX: f32 = 3.0;
+pub(crate) const ZOOM_MIN: f32 = crate::view::zscale::GLOBAL_MIN;
+pub(crate) const ZOOM_MAX: f32 = crate::view::zscale::GLOBAL_MAX;
 /// Offset of a new window from the window it was opened from.
 const CASCADE: f32 = 32.0;
 
@@ -103,7 +103,7 @@ pub struct TangramApp {
     pub(crate) session: Session,
     /// Terminals of all blocks of all windows.
     pub(crate) blocks: BTreeMap<BlockId, BlockView>,
-    pub(crate) clipboard: Option<arboard::Clipboard>,
+    pub(crate) clipboard: Option<tangram_clipboard::Clipboard>,
     pub(crate) zoom: f32,
     /// Terminal font family the fonts were built for.
     pub(crate) font_family: String,
@@ -199,6 +199,11 @@ impl TangramApp {
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
         crate::rootwin::hide_from_switcher(cc);
+        // Linux: the scale for judging restored window positions (onscreen.rs), until the
+        // windows report their own.
+        crate::onscreen::note_scale(ctx.input(|i| i.viewport().native_pixels_per_point));
+        // Wayland: the clipboard goes over the window's own connection (no Xwayland needed).
+        tangram_clipboard::init(cc);
         crate::palette::install(&config.app_palette());
         crate::style::apply(&ctx);
         // egui defaults that collide with terminal input: Ctrl+Q quits the app (also with
@@ -216,6 +221,8 @@ impl TangramApp {
             wake_ctx.request_repaint_of(ViewportId::ROOT);
             crate::uiwait::wake();
         });
+        // SIGTERM/SIGHUP (logout, `kill`): saved and ended like closing the last window (`ui`).
+        crate::termsig::install(Arc::clone(&waker));
         // Frames that need not be drawn keep the refresh pace with this wait.
         eframe::egui_wgpu::set_pace_wait(crate::uiwait::wait);
         let watch_ctx = ctx.clone();
@@ -241,7 +248,7 @@ impl TangramApp {
             watcher,
             session: Session::new(),
             blocks: BTreeMap::new(),
-            clipboard: arboard::Clipboard::new().ok(),
+            clipboard: tangram_clipboard::Clipboard::new().ok(),
             notices: Vec::new(),
             next_notice: 1,
             win: WinState::default(),
@@ -281,6 +288,7 @@ impl TangramApp {
             paste_ask: None,
             multiexec: Default::default(),
         };
+        crate::view::zscale::set_global(app.zoom);
         for n in notices {
             app.notify(NoticeSource::Config, true, n);
         }
@@ -420,6 +428,11 @@ impl TangramApp {
     /// (Re)builds the fonts if the configured family or the own fonts of the connections
     /// changed.
     pub(crate) fn load_fonts(&mut self, ctx: &egui::Context) {
+        // Opening programs that failed after they were started (opener.rs).
+        #[cfg(unix)]
+        for failure in crate::opener::take_failures(ctx) {
+            self.notify(NoticeSource::Config, true, failure);
+        }
         let family = self.config.settings.terminal.font_family.clone();
         let extra = extra_font_families(&self.config, &family);
         let current = self.pending_fonts.as_ref().unwrap_or(&self.extra_fonts);
@@ -481,7 +494,7 @@ impl TangramApp {
         let old_zoom = self.config.settings.window.zoom;
         self.config = config;
         if (self.config.settings.window.zoom - old_zoom).abs() > f32::EPSILON {
-            self.zoom = self.config.settings.window.zoom;
+            self.set_global_zoom(self.config.settings.window.zoom);
         }
         self.config_warnings();
         self.sync_helper_policies();
@@ -611,6 +624,22 @@ impl TangramApp {
         )
     }
 
+    /// Sets the global zoom (`app:zoom-*`, `window.zoom`): terminals and editors take it from
+    /// [`Self::metrics_with`], the drawn views from [`zscale`](crate::view::zscale). Views that
+    /// scroll in points keep the same rows in view.
+    pub(crate) fn set_global_zoom(&mut self, zoom: f32) {
+        use crate::view::zscale;
+        let old = zscale::clamp_global(self.zoom);
+        self.zoom = zoom;
+        zscale::set_global(zoom);
+        let ratio = zscale::clamp_global(zoom) / old;
+        if (ratio - 1.0).abs() > f32::EPSILON {
+            for st in self.views.values_mut() {
+                st.rescale(ratio);
+            }
+        }
+    }
+
     /// Factor on the terminal font size of a block: its zoom times the own font size of its
     /// connection (relative to `terminal.font_size`).
     pub(crate) fn block_factor(&self, id: BlockId) -> f32 {
@@ -679,6 +708,7 @@ impl TangramApp {
                     run_as: run_as
                         .clone()
                         .filter(|_| matches!(connection, Connection::Ssh { .. })),
+                    admin: false,
                 };
             }
             // A remote view as another user: a terminal on its connection as that user. (As the login
@@ -700,6 +730,7 @@ impl TangramApp {
                     durable: None,
                     durable_mode: None,
                     run_as: Some(run_as.clone()),
+                    admin: false,
                 };
             }
             Some(BlockSpec::Terminal {
@@ -717,6 +748,7 @@ impl TangramApp {
                     durable: None,
                     durable_mode: None,
                     run_as: None,
+                    admin: false,
                 };
             }
             _ => {}
@@ -763,7 +795,8 @@ impl TangramApp {
         }
         // A terminal (again): views of an earlier kind go.
         self.drop_view(id);
-        let (profile_id, connection, cwd, run, durable, run_as) = match self.session.spec(id) {
+        let (profile_id, connection, cwd, run, durable, run_as, admin) = match self.session.spec(id)
+        {
             Some(BlockSpec::Terminal {
                 profile,
                 connection,
@@ -772,6 +805,7 @@ impl TangramApp {
                 durable,
                 durable_mode,
                 run_as,
+                admin,
                 ..
             }) => (
                 profile.clone(),
@@ -780,6 +814,16 @@ impl TangramApp {
                 run.clone(),
                 (durable.as_ref().map(|d| d.id.clone()), *durable_mode),
                 run_as.clone(),
+                // A profile "immer als Administrator" makes every block of it one (only where admin shells
+                // exist: elsewhere the profile starts as it is).
+                *admin
+                    || (matches!(connection, Connection::Local)
+                        && crate::admin::supported()
+                        && self
+                            .config
+                            .shell(profile)
+                            .or_else(|| self.config.default_shell())
+                            .is_some_and(|p| p.admin)),
             ),
             _ => (
                 String::new(),
@@ -788,6 +832,7 @@ impl TangramApp {
                 None,
                 (None, None),
                 None,
+                false,
             ),
         };
         let history = history.unwrap_or(&History::default()).clone();
@@ -795,6 +840,16 @@ impl TangramApp {
             // A restored command block does not run before the user presses Enter.
             (Some(r), PromptPolicy::NoPrompts) => crate::sidebar::waiting_view(r),
             _ => match connection {
+                // An admin block never asks Windows by itself after a restart of the program: it waits for a
+                // click or Enter. Without admin shells on this system it only says so.
+                Connection::Local
+                    if admin
+                        && (!crate::admin::supported()
+                            || (policy == PromptPolicy::NoPrompts
+                                && crate::admin::needs_uac())) =>
+                {
+                    self.admin_waiting_view(&profile_id)
+                }
                 Connection::Local => {
                     let choice = self.net_start.remove(&id);
                     self.local_view(
@@ -804,6 +859,7 @@ impl TangramApp {
                         size,
                         &history,
                         choice,
+                        admin,
                     )
                 }
                 Connection::Wsl { distro } => self.wsl_view(&distro, size, &history),
@@ -825,7 +881,19 @@ impl TangramApp {
         self.reanchor_dialogs();
     }
 
-    /// A local shell profile.
+    /// An admin block that waits for the user before its UAC prompt.
+    fn admin_waiting_view(&self, profile_id: &str) -> BlockView {
+        let profile = self
+            .config
+            .shell(profile_id)
+            .or_else(|| self.config.default_shell());
+        let name = profile.map_or_else(default_shell_name, |p| p.name.clone());
+        let command = block::command_for(profile, None, &crate::ipc::is_remote_drive);
+        BlockView::admin_waiting(name, command)
+    }
+
+    /// A local shell profile; `admin`: as administrator.
+    #[allow(clippy::too_many_arguments)]
     fn local_view(
         &self,
         profile_id: &str,
@@ -834,6 +902,7 @@ impl TangramApp {
         size: TermSize,
         history: &History,
         choice: Option<block::StartChoice>,
+        admin: bool,
     ) -> BlockView {
         // A network folder asks first: no process starts and nothing touches the
         // path before the answer.
@@ -845,15 +914,21 @@ impl TangramApp {
                     .shell(profile_id)
                     .or_else(|| self.config.default_shell())
                     .map_or_else(default_shell_name, |p| p.name.clone());
-                return BlockView::asking(name, path);
+                let mut view = BlockView::asking(name, path);
+                if admin {
+                    view.admin = Some(crate::admin::AdminState::new(
+                        crate::admin::Phase::NeedsRights,
+                    ));
+                }
+                return view;
             }
         };
         let tried = dir.is_some();
-        let view = self.local_view_in(profile_id, dir, run, size, history);
+        let view = self.local_view_in(profile_id, dir, run, size, history, admin);
         // The reported folder is not checked beforehand (no disk access in the UI thread);
         // if the start fails because of it, start again in the profile's own folder.
         if view.term.is_none() && tried {
-            return self.local_view_in(profile_id, None, run, size, history);
+            return self.local_view_in(profile_id, None, run, size, history, admin);
         }
         view
     }
@@ -865,6 +940,7 @@ impl TangramApp {
         run: Option<&tangram_layout::RunSpec>,
         size: TermSize,
         history: &History,
+        admin: bool,
     ) -> BlockView {
         let profile = self
             .config
@@ -882,12 +958,16 @@ impl TangramApp {
             }
         } else if self.config.settings.terminal.shell_integration {
             let marks = self.config.settings.terminal.prompt_marks;
-            shellinit::apply(&mut command, &|k| std::env::var_os(k), marks);
+            let files = shellinit::init_dir(&self.config.paths.state_dir);
+            shellinit::apply(&mut command, &|k| std::env::var_os(k), marks, files);
         }
         // `tt` from this shell: only in the block's own environment.
         if let Ok(exe) = std::env::current_exe() {
             let tt = shellinit::tt_dir(&self.config.paths.state_dir);
             shellinit::add_cli(&mut command, &exe, tt, &|k| std::env::var_os(k));
+        }
+        if admin {
+            return self.admin_view(profile, command, name, size, history);
         }
         BlockView::spawn(
             command,
@@ -897,6 +977,55 @@ impl TangramApp {
             Arc::clone(&self.waker),
             history,
         )
+    }
+
+    /// The shell `command` as administrator: behind the elevated helper after a UAC prompt, or directly when
+    /// Tangram itself runs elevated.
+    fn admin_view(
+        &self,
+        profile: Option<&tangram_config::ShellProfile>,
+        command: tangram_term::CommandSpec,
+        name: String,
+        size: TermSize,
+        history: &History,
+    ) -> BlockView {
+        use crate::admin::{AdminState, Phase};
+        if !crate::admin::supported() {
+            return BlockView::admin_waiting(name, command);
+        }
+        #[cfg(windows)]
+        if crate::admin::needs_uac() {
+            // The folder for an elevated session that does not see the wanted one (e.g. a network drive).
+            let alt = profile.and_then(|p| p.cwd.clone()).or_else(block::home_dir);
+            let state = AdminState::new(Phase::Asking);
+            let starter = crate::admin::AdminStarter::new(
+                command,
+                alt,
+                Arc::clone(&state),
+                Arc::clone(&self.waker),
+            );
+            return BlockView::admin(
+                starter,
+                state,
+                name,
+                size,
+                block::term_options(&self.config),
+                Arc::clone(&self.waker),
+                history,
+            );
+        }
+        let _ = profile;
+        // Tangram already runs as administrator: the shell is started like any other.
+        let mut view = BlockView::spawn(
+            command,
+            name,
+            size,
+            block::term_options(&self.config),
+            Arc::clone(&self.waker),
+            history,
+        );
+        view.admin = Some(AdminState::new(Phase::Running));
+        view
     }
 
     /// A WSL distribution: `wsl.exe -d <name> --cd ~` in a local pseudo-terminal.
@@ -1235,12 +1364,21 @@ impl TangramApp {
 
     fn picker_items(&self) -> Vec<pick::Item> {
         // The WSL list is read now (registry, fast), never at program start.
-        pick::items(
+        let mut items = pick::items(
             &self.config.shells,
             &tangram_config::list_wsl_distributions(),
             &self.config.connections.entries(),
             self.config.connections.rdp(),
-        )
+        );
+        // "… als Administrator" after the local shells (Windows only).
+        if crate::admin::supported() {
+            let at = items
+                .iter()
+                .rposition(|i| i.group == pick::Group::Local)
+                .map_or(0, |i| i + 1);
+            items.splice(at..at, pick::admin_items(&self.config.shells));
+        }
+        items
     }
 
     /// Applies the choice of the picker: a new terminal block.
@@ -1315,6 +1453,21 @@ impl TangramApp {
             .collect();
         for (id, choice) in answered {
             self.answer_net_start(id, choice, m, ppp, area);
+        }
+        // A click into an admin block that waits for its UAC prompt: starts it, like Enter.
+        let clicked: Vec<BlockId> = self
+            .blocks
+            .iter_mut()
+            .filter_map(|(id, b)| std::mem::take(&mut b.admin_start).then_some(*id))
+            .collect();
+        for id in clicked {
+            if self
+                .blocks
+                .get(&id)
+                .is_some_and(BlockView::admin_needs_rights)
+            {
+                self.restart_block(id, m, ppp, area);
+            }
         }
     }
 
@@ -1692,17 +1845,18 @@ impl TangramApp {
 
     // ----- tabs and windows -----------------------------------------------------------------
 
-    /// New tab with a terminal in this window, activated.
-    pub(crate) fn new_tab(&mut self, area: Rect, m: &Metrics, ppp: f32) {
+    /// New empty tab (no block, no process) in this window, activated.
+    pub(crate) fn new_tab(&mut self) {
         let wid = self.win.id;
         let name = self.session.window(wid).map(|w| {
             let names: Vec<&str> = w.tabs.iter().map(|t| t.name.as_str()).collect();
             tabbar::next_tab_name(&names)
         });
-        let spec = self.new_spec();
-        if let Ok((_, block)) = self.session.add_tab(wid, name.as_deref(), spec, true) {
-            let size = self.size_of_block(block, area, m, ppp);
-            self.spawn_block(block, size);
+        if self
+            .session
+            .add_empty_tab(wid, name.as_deref(), true)
+            .is_ok()
+        {
             self.win.scroll_to_active = true;
         }
     }
@@ -1729,8 +1883,8 @@ impl TangramApp {
             if let Some(r) = w.screen.filter(|_| !self.window_is_detached(w.id)) {
                 size = r.size();
             }
-            // The position of a viewport is that of its outer frame.
-            pos = w.outer.map(|r| r.min + vec2(CASCADE, CASCADE));
+            // The position of a viewport is that of its outer frame (inner on X11).
+            pos = w.placed().map(|r| r.min + vec2(CASCADE, CASCADE));
         }
         let term = self.estimated_size(size.x, size.y);
         self.spawn_block(nw.block, term);
@@ -1991,8 +2145,16 @@ impl TangramApp {
                 self.open_processes_block(from, area, m, ppp);
                 return;
             }
+            MenuCmd::ChipClick(b, click) => {
+                self.click_chip(b, click);
+                return;
+            }
             MenuCmd::DurableToggle(b) => {
                 self.request_durable_toggle(b);
+                return;
+            }
+            MenuCmd::AdminTerminalHere(b) => {
+                self.open_admin_terminal_here(b, area, m, ppp);
                 return;
             }
             MenuCmd::BlockDisconnect(b) => {
@@ -2102,10 +2264,10 @@ impl TangramApp {
                     t.scroll_pages(-1);
                 }
             }
-            Action::ZoomIn => self.zoom = (self.zoom * ZOOM_STEP).min(ZOOM_MAX),
-            Action::ZoomOut => self.zoom = (self.zoom / ZOOM_STEP).max(ZOOM_MIN),
-            Action::ZoomReset => self.zoom = self.config.settings.window.zoom,
-            Action::NewTab => self.new_tab(area, m, ppp),
+            Action::ZoomIn => self.set_global_zoom((self.zoom * ZOOM_STEP).min(ZOOM_MAX)),
+            Action::ZoomOut => self.set_global_zoom((self.zoom / ZOOM_STEP).max(ZOOM_MIN)),
+            Action::ZoomReset => self.set_global_zoom(self.config.settings.window.zoom),
+            Action::NewTab => self.new_tab(),
             Action::CloseTab => {
                 if let Some(tab) = self.tab_id() {
                     self.request_close(CloseTarget::Tab(tab));
@@ -2288,6 +2450,11 @@ impl eframe::App for TangramApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::uiwait::begin_frame();
+        // The system asked the program to end (SIGTERM/SIGHUP): no questions, the state is saved
+        // as when the last window closes.
+        if crate::termsig::requested() {
+            self.quitting = true;
+        }
         if self.quitting {
             // Save while the shells still run, then end (no window is shown any more).
             self.save_for_exit();
@@ -2404,12 +2571,14 @@ pub(crate) fn extra_font_families(config: &Config, primary: &str) -> Vec<String>
     out
 }
 
-/// The running terminals of all blocks.
+/// The terminals whose text is saved for the next start. Not the shells as administrator: their output would be
+/// readable on disk by any process of the user without admin rights.
 fn terms(
     blocks: &BTreeMap<BlockId, BlockView>,
 ) -> impl Iterator<Item = (BlockId, &tangram_term::Terminal)> + Clone {
     blocks
         .iter()
+        .filter(|(_, b)| b.admin.is_none())
         .filter_map(|(id, b)| b.term.as_ref().map(|t| (*id, t)))
 }
 
@@ -2474,6 +2643,39 @@ mod tests {
     use super::*;
     use tangram_config::OwnSsh;
     use tangram_i18n::Lang;
+
+    #[test]
+    fn the_text_of_shells_as_administrator_is_never_saved() {
+        let waker: tangram_term::Waker = Arc::new(|| {});
+        let view = || {
+            let mut c = if cfg!(windows) {
+                tangram_term::CommandSpec::new("cmd.exe")
+            } else {
+                tangram_term::CommandSpec::new("sh")
+            };
+            c.args = if cfg!(windows) {
+                vec!["/d".into(), "/c".into(), "exit".into()]
+            } else {
+                vec!["-c".into(), "true".into()]
+            };
+            BlockView::spawn(
+                c,
+                "X".into(),
+                tangram_term::TermSize::default(),
+                tangram_term::TermOptions::default(),
+                Arc::clone(&waker),
+                &tangram_term::History::default(),
+            )
+        };
+        let mut admin = view();
+        admin.admin = Some(crate::admin::AdminState::new(crate::admin::Phase::Running));
+        let blocks: BTreeMap<BlockId, BlockView> = [(BlockId(1), view()), (BlockId(2), admin)]
+            .into_iter()
+            .collect();
+        assert!(blocks.values().all(|b| b.term.is_some()));
+        let saved: Vec<BlockId> = terms(&blocks).map(|(id, _)| id).collect();
+        assert_eq!(saved, [BlockId(1)]);
+    }
 
     #[test]
     fn disconnect_question_counts_terminals_and_views() {

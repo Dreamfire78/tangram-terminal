@@ -10,7 +10,9 @@ use eframe::egui::{self, Align, Layout};
 use tangram_config::{Config, OwnRdp, OwnSsh, upsert_rdp, upsert_ssh};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{UiText, hint_text};
-use tangram_secrets::{SecretEntry, SecretKey, SecretKind, SecretStore, Zeroizing, validate_name};
+use tangram_secrets::{
+    SecretEntry, SecretError, SecretKey, SecretKind, SecretStore, Zeroizing, validate_name,
+};
 
 use super::{Cx, SearchItem, SectionId, widgets};
 use crate::style::{self, Tone};
@@ -67,7 +69,40 @@ struct Listing {
     at: Instant,
     /// `AppSecrets::generation` when it was read.
     generation: u64,
-    entries: Result<Vec<SecretEntry>, Text>,
+    entries: Result<Vec<SecretEntry>, Unreadable>,
+}
+
+/// Why the entries cannot be listed.
+#[derive(Clone)]
+enum Unreadable {
+    /// No keyring answers (Linux without a Secret Service).
+    NoService,
+    Other(Text),
+}
+
+/// Where the secrets live, in the words of the platform.
+fn intro() -> Text {
+    if cfg!(windows) {
+        t::settings_secrets::intro()
+    } else {
+        t::settings_secrets::intro_keyring()
+    }
+}
+
+fn portable_note() -> Text {
+    if cfg!(windows) {
+        t::settings_secrets::portable_note()
+    } else {
+        t::settings_secrets::portable_note_keyring()
+    }
+}
+
+fn unreadable_desc() -> Text {
+    if cfg!(windows) {
+        t::settings_secrets::unreadable_desc()
+    } else {
+        t::settings_secrets::unreadable_desc_keyring()
+    }
 }
 
 #[derive(Default)]
@@ -110,14 +145,15 @@ fn entries(
     state: &mut State,
     store: &Arc<dyn SecretStore>,
     generation: u64,
-) -> Result<Vec<SecretEntry>, Text> {
+) -> Result<Vec<SecretEntry>, Unreadable> {
     let fresh = state.listing.as_ref().is_some_and(|l| {
         !state.stale && l.generation == generation && l.at.elapsed() < LISTING_TTL
     });
     if !fresh {
-        let entries = store
-            .list()
-            .map_err(|e| crate::conntext::secret_error_text(&e));
+        let entries = store.list().map_err(|e| match e {
+            SecretError::NoService => Unreadable::NoService,
+            e => Unreadable::Other(crate::conntext::secret_error_text(&e)),
+        });
         state.listing = Some(Listing {
             at: Instant::now(),
             generation,
@@ -249,19 +285,27 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
     let ctx = ui.ctx().clone();
     let all = match entries(state, &store, cx.secrets.generation()) {
         Ok(l) => l,
-        Err(msg) => {
+        // No keyring answers in this session (Linux): the same as no store at all.
+        Err(Unreadable::NoService) => {
+            widgets::row_frame(ui, |ui| {
+                ui.label_rich(widgets::item_title(&t::settings_secrets::no_store_title()));
+                widgets::description(ui, &t::settings_secrets::no_store_desc());
+            });
+            return;
+        }
+        Err(Unreadable::Other(msg)) => {
             widgets::row_frame(ui, |ui| {
                 widgets::error_line(ui, &msg);
-                widgets::description(ui, &t::settings_secrets::unreadable_desc());
+                widgets::description(ui, &unreadable_desc());
             });
             return;
         }
     };
 
     widgets::row_frame(ui, |ui| {
-        widgets::description(ui, &t::settings_secrets::intro());
+        widgets::description(ui, &intro());
         if cx.config.paths.portable_dir().is_some() {
-            widgets::description(ui, &t::settings_secrets::portable_note());
+            widgets::description(ui, &portable_note());
         }
     });
     if let Some(msg) = cx.error(ROW).cloned() {

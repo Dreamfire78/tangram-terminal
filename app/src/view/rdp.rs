@@ -466,6 +466,7 @@ impl BlockContent for RdpView {
             Phase::Live(l) if matches!(l.state, SessionState::Connected(_)) => {
                 match key_tap(k.key, k.mods.shift) {
                     Some(events) => {
+                        crate::rdptrace::rdp_trace!("egui key sent as scancodes (not captured)");
                         l.session.send_input(&events);
                         true
                     }
@@ -485,6 +486,10 @@ impl BlockContent for RdpView {
             .and_then(RdpBlock::live)
             && matches!(l.state, SessionState::Connected(_))
         {
+            crate::rdptrace::rdp_trace!(
+                "egui text sent as unicode: {} chars",
+                text.chars().count()
+            );
             l.session.send_input(&text_events(text));
         }
     }
@@ -708,6 +713,10 @@ fn paint_desktop(
                         continue;
                     }
                     r.last_pos = Some(d);
+                    crate::rdptrace::rdp_trace!(
+                        "mouse {} sent",
+                        if pressed { "press" } else { "release" }
+                    );
                     events.push(InputEvent::MouseButton {
                         button,
                         pressed,

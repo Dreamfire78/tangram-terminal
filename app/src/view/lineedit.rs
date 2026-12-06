@@ -442,7 +442,7 @@ impl LineEdit {
     fn run(&mut self, action: crate::inputs::EditAction) -> bool {
         use crate::inputs::EditAction;
         let clip = |s: String| {
-            if let Ok(mut cb) = arboard::Clipboard::new() {
+            if let Ok(mut cb) = tangram_clipboard::Clipboard::new() {
                 let _ = cb.set_text(s);
             }
         };
@@ -457,7 +457,7 @@ impl LineEdit {
                 false
             }
             EditAction::Paste => {
-                let text = arboard::Clipboard::new()
+                let text = tangram_clipboard::Clipboard::new()
                     .ok()
                     .and_then(|mut cb| cb.get_text().ok());
                 text.is_some_and(|t| self.insert(&t))

@@ -1016,6 +1016,7 @@ Host bastion
             cwd: None,
             env: Default::default(),
             builtin: true,
+            admin: false,
         }];
         let wsl = vec![WslDistribution::new("Debian", false)];
         let all = all_connections(&shells, &wsl, &e.conns());

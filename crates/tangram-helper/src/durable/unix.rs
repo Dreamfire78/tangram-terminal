@@ -1347,6 +1347,9 @@ mod tests {
     impl TempRun {
         fn new(tag: &str) -> Self {
             let p = tangram_testutil::TestDir::new(&format!("helper-run-{tag}"));
+            // The test folder is created with the umask's mode (often 0755); the check never repairs it.
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
             ensure_private_dir(&p).unwrap();
             Self(p)
         }

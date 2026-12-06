@@ -113,6 +113,9 @@ pub(crate) struct Confirm {
 }
 
 /// What has the keyboard inside the view.
+// On Linux the other variants are smaller (type sizes differ per target), so `Prompt` stands out more than the
+// lint allows; there is one mode per view, boxing would buy nothing.
+#[cfg_attr(not(windows), allow(clippy::large_enum_variant))]
 #[derive(Debug, Clone)]
 pub(crate) enum Mode {
     /// The list (or the filter field, see `DirView::filter_focus`).
@@ -266,6 +269,27 @@ impl DirView {
     fn go_forward(&mut self) {
         if self.model.forward().is_some() {
             self.entered();
+        }
+    }
+
+    /// The side buttons of the mouse (back / forward) over this block step through the folder
+    /// history, like the back / forward buttons.
+    fn mouse_history(&mut self, ui: &egui::Ui, g: &BlockGeom) {
+        let step = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: true,
+                    ..
+                } if g.rect.contains(*pos) => history_step(*button),
+                _ => None,
+            })
+        });
+        match step {
+            Some(HistoryStep::Back) => self.go_back(),
+            Some(HistoryStep::Forward) => self.go_forward(),
+            None => {}
         }
     }
 
@@ -1284,6 +1308,7 @@ impl BlockContent for DirView {
         let wait = self.poll(now);
         self.poll_dialog(host);
         self.take_transfer_results(host);
+        self.mouse_history(ui, g);
         let painted = {
             let _z = super::zscale::Scope::new(self.model.zoom);
             paint::paint(self, host, ui, g, active, now)
@@ -1332,9 +1357,13 @@ impl BlockContent for DirView {
     }
 
     fn set_zoom(&mut self, old: u16, new: u16) {
-        // The scroll position is in points: keep the same rows in view.
-        self.scroll *= f32::from(new) / f32::from(old.max(1));
+        self.rescale(f32::from(new) / f32::from(old.max(1)));
         self.model.zoom = new;
+    }
+
+    fn rescale(&mut self, ratio: f32) {
+        // The scroll position is in points: keep the same rows in view.
+        self.scroll *= ratio;
     }
 
     fn can_back(&self) -> bool {
@@ -1358,6 +1387,22 @@ impl BlockContent for DirView {
     }
 }
 
+/// Step in the folder history asked for by a mouse button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HistoryStep {
+    Back,
+    Forward,
+}
+
+/// The side buttons of the mouse: "back" (`Extra1`) and "forward" (`Extra2`).
+fn history_step(button: egui::PointerButton) -> Option<HistoryStep> {
+    match button {
+        egui::PointerButton::Extra1 => Some(HistoryStep::Back),
+        egui::PointerButton::Extra2 => Some(HistoryStep::Forward),
+        _ => None,
+    }
+}
+
 /// Sort column of a header click (paint.rs).
 pub(super) fn sort_column(model: &mut DirModel, key: DirSort) {
     model.sort_by(key);
@@ -1371,6 +1416,16 @@ fn cursor_arrow(m: egui::Modifiers) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn side_buttons_step_through_the_history() {
+        use super::{HistoryStep, history_step};
+        use eframe::egui::PointerButton as B;
+        assert_eq!(history_step(B::Extra1), Some(HistoryStep::Back));
+        assert_eq!(history_step(B::Extra2), Some(HistoryStep::Forward));
+        assert_eq!(history_step(B::Primary), None);
+        assert_eq!(history_step(B::Middle), None);
+    }
+
     use super::*;
     use crate::view::source::tests::FakeFs;
     use tangram_layout::Source;

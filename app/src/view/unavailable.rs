@@ -71,6 +71,8 @@ impl BlockContent for Unavailable {
         _active: bool,
         _now: Instant,
     ) -> Painted {
+        // No own block zoom: the global zoom only.
+        let _z = super::zscale::Scope::global();
         let body = g.body;
         let p = ui.painter_at(body);
         p.rect_filled(
@@ -78,7 +80,7 @@ impl BlockContent for Unavailable {
             style::round_bottom(style::RADIUS),
             crate::glass::bg(ui::BG.c()),
         );
-        let inner = body.shrink2(vec2(16.0, 12.0));
+        let inner = body.shrink2(vec2(16.0, 12.0) * super::zscale::get());
         let mut text = text();
         if let Some(path) = self.path().filter(|p| !p.is_empty()) {
             text = t::dir::join_lines(t::dir::join_lines(text, ""), path);

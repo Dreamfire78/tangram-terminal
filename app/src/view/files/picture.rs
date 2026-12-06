@@ -216,6 +216,17 @@ pub(crate) fn fit_scale(view: Vec2, pic: Vec2, full: f32) -> f32 {
         .max(MIN_ZOOM * full)
 }
 
+/// Points per picture pixel as shown: the own `scale` (at global zoom 1) times the global zoom,
+/// or fitted into `view` (never larger than 100 % times the global zoom, so small pictures grow
+/// with it and large ones keep filling the block).
+pub(crate) fn shown_scale(scale: Option<f32>, global: f32, view: Vec2, pic: Vec2, ppp: f32) -> f32 {
+    let full = 1.0 / ppp.max(0.1);
+    match scale {
+        Some(s) => s * global,
+        None => fit_scale(view, pic, full * global),
+    }
+}
+
 /// New offset of the picture centre (from the view centre) after zooming from `old` to `new`
 /// around `at` (also from the view centre): the picture point under `at` stays there.
 pub(crate) fn zoom_about(offset: Vec2, at: Vec2, old: f32, new: f32) -> Vec2 {
@@ -250,8 +261,10 @@ pub(crate) struct Picture {
     natural: [u32; 2],
     reduced: bool,
     file_size: u64,
-    /// Points per picture pixel; `None`: fitted.
+    /// Points per picture pixel at global zoom 1 (shown: times [`Self::global`]); `None`: fitted.
     scale: Option<f32>,
+    /// The global zoom at the last paint: it enlarges the picture like all block content.
+    global: f32,
     offset: Vec2,
     /// Last pointer position over the picture (zoom with keys / block zoom).
     pointer: Option<Pos2>,
@@ -270,6 +283,7 @@ impl Picture {
             reduced: d.reduced,
             file_size,
             scale: None,
+            global: 1.0,
             offset: Vec2::ZERO,
             pointer: None,
             view: Rect::NOTHING,
@@ -282,13 +296,18 @@ impl Picture {
         vec2(self.natural[0].max(1) as f32, self.natural[1].max(1) as f32)
     }
 
-    /// Points per picture pixel now.
+    /// Points per picture pixel now (as shown).
     fn current(&self) -> f32 {
-        let full = 1.0 / self.ppp.max(0.1);
-        self.scale
-            .unwrap_or_else(|| fit_scale(self.view.size(), self.natural_vec(), full))
+        shown_scale(
+            self.scale,
+            self.global,
+            self.view.size(),
+            self.natural_vec(),
+            self.ppp,
+        )
     }
 
+    /// `new`: points per picture pixel as shown.
     fn set_scale(&mut self, new: f32, at: Option<Pos2>) {
         let full = 1.0 / self.ppp.max(0.1);
         let old = self.current();
@@ -297,7 +316,7 @@ impl Picture {
             .filter(|p| self.view.contains(*p))
             .map_or(Vec2::ZERO, |p| p - self.view.center());
         self.offset = zoom_about(self.offset, at, old, new);
-        self.scale = Some(new);
+        self.scale = Some(new / self.global);
         self.offset = clamp_offset(self.offset, self.natural_vec() * new, self.view.size());
     }
 
@@ -397,6 +416,7 @@ impl Picture {
     /// Draws into `rect` (status line at the bottom) and handles the mouse.
     pub fn paint(&mut self, ui: &egui::Ui, rect: Rect, id: egui::Id, _now: Instant) {
         self.ppp = ui.ctx().pixels_per_point();
+        self.global = crate::view::zscale::global();
         let view = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - STATUS_H));
         self.view = view;
         let p = ui.painter_at(rect);
@@ -410,7 +430,7 @@ impl Picture {
         if resp.dragged() {
             let pic = self.natural_vec() * self.current();
             if self.scale.is_none() {
-                self.scale = Some(self.current());
+                self.scale = Some(self.current() / self.global);
             }
             self.offset = clamp_offset(self.offset + resp.drag_delta(), pic, view.size());
         }
@@ -423,6 +443,8 @@ impl Picture {
         }
         let s = self.current();
         let size = self.natural_vec() * s;
+        // The global zoom may have changed the size: stay within the view.
+        self.offset = clamp_offset(self.offset, size, view.size());
         let pic = Rect::from_center_size(view.center() + self.offset, size);
         if resp.hovered() && (pic.width() > view.width() || pic.height() > view.height()) {
             ui.ctx().set_cursor_icon(if resp.dragged() {
@@ -488,6 +510,27 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_zoom_scales_the_shown_size() {
+        let view = vec2(100.0, 100.0);
+        // Own scale: times the global zoom.
+        assert_eq!(
+            shown_scale(Some(2.0), 1.5, view, vec2(10.0, 10.0), 1.0),
+            3.0
+        );
+        assert_eq!(
+            shown_scale(Some(2.0), 1.0, view, vec2(10.0, 10.0), 1.0),
+            2.0
+        );
+        // Fitted, small picture: grows up to 100 % times the global zoom.
+        assert_eq!(shown_scale(None, 1.5, view, vec2(50.0, 20.0), 1.0), 1.5);
+        assert_eq!(shown_scale(None, 3.0, view, vec2(50.0, 20.0), 1.0), 2.0);
+        // Fitted, large picture: keeps filling the view.
+        assert_eq!(shown_scale(None, 1.5, view, vec2(400.0, 200.0), 1.0), 0.25);
+        // Physical pixels: 100 % is one picture pixel per screen pixel.
+        assert_eq!(shown_scale(None, 1.0, view, vec2(50.0, 20.0), 2.0), 0.5);
+    }
 
     #[test]
     fn fitting_never_enlarges() {

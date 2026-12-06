@@ -895,26 +895,32 @@ mod tests {
         tangram_i18n::with_language(tangram_i18n::Lang::De, || {
             assert!(is_relative("img/a.png"));
             assert!(is_relative("../a.png"));
+            // `\` and `C:` are special in Windows paths only (on Unix they belong to a file name).
+            #[cfg(windows)]
             assert!(!is_relative("\\\\server\\share\\a.png"));
             assert!(!is_relative("//server/share/a.png"));
             assert!(!is_relative("/abs/a.png"));
+            #[cfg(windows)]
             assert!(!is_relative("C:\\a.png"));
             assert!(!is_relative("file:///C:/a.png"));
             assert!(!is_relative("https://x/a.png"));
             assert!(!is_relative("data:image/png;base64,AAAA"));
-            let d = parse(
-                "![a](%5C%5Cserver%5Cshare%5Ca.png)
+            #[cfg(windows)]
+            {
+                let d = parse(
+                    "![a](%5C%5Cserver%5Cshare%5Ca.png)
 
 ![b](%2F%2Fserver/share/b.png)
 
 ![c](C%3A%5Cx.png)
 ",
-                base(),
-            );
-            assert!(
-                d.images().is_empty(),
-                "encoded UNC/absolute paths never load by themselves"
-            );
+                    base(),
+                );
+                assert!(
+                    d.images().is_empty(),
+                    "encoded UNC/absolute paths never load by themselves"
+                );
+            }
             let d = parse(
                 "![unc](//server/share/a.png)\n\n![abs](/abs/a.png)\n\n![rel](a.png)\n",
                 base(),

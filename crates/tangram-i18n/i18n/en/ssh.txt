@@ -77,7 +77,13 @@ secret-key-too-long = The name of the entry is too long for the credential store
 secret-not-found = The secret was not found.
 secret-exists = A secret with this name already exists. Choose another name.
 secret-os = The Windows credential store is not reachable (error 0x{code}).
-secret-unavailable = The secret store is not available on this system yet.
+secret-unavailable = The secret store is not available on this system.
+secret-no-service = No secret store answers: no keyring with Secret Service (such as GNOME Keyring or KWallet) runs in this session.
+secret-locked = The keyring is locked. Unlock it when the desktop asks, then try again.
+secret-timeout = The keyring does not answer (timed out after {secs} s).
+secret-no-collection = The keyring has no default collection. Create one in the keyring manager of the desktop.
+secret-service = The keyring reported an error: {detail}
+secret-internal = The keyring cannot be reached because of an internal error of the program.
 
 # known_hosts.
 known-hosts-io = known_hosts: file error: {error}

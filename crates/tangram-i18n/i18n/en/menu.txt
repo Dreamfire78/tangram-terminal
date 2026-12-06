@@ -34,6 +34,9 @@ disconnect = Disconnect
 # Opening files and folders with the system's program.
 open-failed = “{path}” could not be opened
 open-failed-because = “{path}” could not be opened: {e}
+open-exit-failed = “{path}” could not be opened (the opening program ended with code {code})
+open-killed = “{path}” could not be opened (the opening program was stopped)
+open-no-program = “{path}” could not be opened: neither “xdg-open” nor “gio” is installed
 editor-failed = The editor could not be started: {e}
 
 # About dialog.

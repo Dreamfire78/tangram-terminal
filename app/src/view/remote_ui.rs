@@ -164,6 +164,9 @@ impl BlockContent for RemoteWait {
         active: bool,
         _now: Instant,
     ) -> Painted {
+        // No own block zoom: the global zoom only.
+        let _z = super::zscale::Scope::global();
+        let sc = super::zscale::sc;
         let body = g.body;
         let p = ui.painter_at(body);
         p.rect_filled(
@@ -171,7 +174,7 @@ impl BlockContent for RemoteWait {
             style::round_bottom(style::RADIUS),
             crate::glass::bg(ui::BG.c()),
         );
-        let inner = body.shrink2(vec2(16.0, 12.0));
+        let inner = body.shrink2(vec2(sc(16.0), sc(12.0)));
         let (text, offers) = describe(&self.src);
         let mut shown = text;
         if let Some(path) = self.path().filter(|p| !p.is_empty()) {
@@ -184,19 +187,23 @@ impl BlockContent for RemoteWait {
             inner.width().max(40.0),
         );
         let text_h = galley.size().y;
-        let buttons_h = if offers.is_empty() { 0.0 } else { 26.0 + 14.0 };
+        let buttons_h = if offers.is_empty() {
+            0.0
+        } else {
+            sc(26.0 + 14.0)
+        };
         let top = (inner.center().y - (text_h + buttons_h) / 2.0).max(inner.min.y);
-        let y_btn = (top + text_h + 14.0)
-            .min(inner.max.y - 26.0)
+        let y_btn = (top + text_h + sc(14.0))
+            .min(inner.max.y - sc(26.0))
             .max(inner.min.y);
-        let clip = Rect::from_min_max(inner.min, pos2(inner.max.x, y_btn - 6.0));
+        let clip = Rect::from_min_max(inner.min, pos2(inner.max.x, y_btn - sc(6.0)));
         p.with_clip_rect(clip.intersect(body))
             .galley(pos2(inner.min.x, top), galley, ui::TEXT.c());
         let mut x = inner.min.x;
         let mut clicked = None;
         for (i, o) in offers.iter().enumerate() {
             let w = ui::button_width(&p, &o.label());
-            let r = Rect::from_min_size(pos2(x, y_btn), vec2(w, 26.0));
+            let r = Rect::from_min_size(pos2(x, y_btn), vec2(w, sc(26.0)));
             if ui::button(
                 ui,
                 &p,
@@ -209,13 +216,13 @@ impl BlockContent for RemoteWait {
             ) {
                 clicked = Some(*o);
             }
-            x = r.max.x + 8.0;
+            x = r.max.x + sc(8.0);
         }
         if let Some(o) = offers.first()
-            && x + 4.0 + 200.0 <= inner.max.x
+            && x + sc(4.0 + 200.0) <= inner.max.x
         {
             p.text_t(
-                pos2(x + 4.0, y_btn + 13.0),
+                pos2(x + sc(4.0), y_btn + sc(13.0)),
                 Align2::LEFT_CENTER,
                 o.hint(),
                 ui::font(11.0),

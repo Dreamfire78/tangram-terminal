@@ -52,3 +52,12 @@ no-answer-reply = Tangram Terminal does not answer (reply).
 no-answer-detail = Tangram Terminal does not answer: {detail}
 not-verifiable = The running Tangram Terminal instance cannot be checked (error {code}).
 other-user = The pipe belongs to another user; nothing was sent.
+
+# Unix: the private folder of the socket and the check of the other end.
+folder-link = The socket folder “{path}” is a link; “tt” is turned off for safety.
+folder-not-folder = “{path}” is not a folder; “tt” is turned off for safety.
+folder-owner = The socket folder “{path}” belongs to another user (UID {uid}); “tt” is turned off for safety.
+folder-mode = The socket folder “{path}” is accessible to other users (mode {mode}, expected 700); “tt” is turned off for safety.
+not-our-socket = “{path}” is not a socket of this user; the file is left unchanged, “tt” is turned off.
+socket-other-user = The socket does not belong to your own user ({detail}); nothing was sent.
+own-path-unknown = The path of this program is unknown, so a new instance cannot be started

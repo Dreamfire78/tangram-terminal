@@ -10,7 +10,9 @@
 //! Fallbacks for symbols, emoji and CJK are appended to every family. Missing files are
 //! skipped; with no font at all egui draws placeholder boxes instead of crashing.
 
-use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{FontData, FontDefinitions, FontFamily};
@@ -187,17 +189,12 @@ pub fn find_family(entries: &[(String, PathBuf)], family: &str) -> FamilyFiles {
     found
 }
 
-/// Directory of the system fonts.
+/// Directory of the system fonts (Windows; elsewhere the fonts come from the font database, see
+/// [`installed_fonts`]).
+#[cfg(windows)]
 fn system_font_dir() -> PathBuf {
-    #[cfg(windows)]
-    {
-        let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-        PathBuf::from(windir).join("Fonts")
-    }
-    #[cfg(not(windows))]
-    {
-        PathBuf::from("/usr/share/fonts")
-    }
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    PathBuf::from(windir).join("Fonts")
 }
 
 /// All installed fonts as `(registry value name, absolute file path)`.
@@ -218,27 +215,127 @@ pub(crate) fn installed_fonts() -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Linux support comes later (fontconfig); for now a few well-known monospace files.
+/// All installed fonts as `(value name, absolute file path)` in the form of the Windows registry (see
+/// [`registry_faces`]), from the same places fontconfig looks at: the folders of `/etc/fonts/fonts.conf` and
+/// its includes, the user's `~/.local/share/fonts` and `~/.fonts`, read by `fontdb` (pure Rust, no libfontconfig).
+/// Found once per run, on first use.
 #[cfg(not(windows))]
 pub(crate) fn installed_fonts() -> Vec<(String, PathBuf)> {
-    let candidates = [
-        ("DejaVu Sans Mono", "truetype/dejavu/DejaVuSansMono.ttf"),
-        (
-            "DejaVu Sans Mono Bold",
-            "truetype/dejavu/DejaVuSansMono-Bold.ttf",
-        ),
-        (
-            "Liberation Mono",
-            "truetype/liberation/LiberationMono-Regular.ttf",
-        ),
-        ("Noto Sans Mono", "truetype/noto/NotoSansMono-Regular.ttf"),
-    ];
-    let dir = system_font_dir();
-    candidates
-        .iter()
-        .map(|(n, f)| ((*n).to_owned(), dir.join(f)))
-        .filter(|(_, p)| p.is_file())
+    static INSTALLED: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            let faces = db.faces().filter_map(|f| {
+                let path = match &f.source {
+                    fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => p.clone(),
+                    fontdb::Source::Binary(_) => return None,
+                };
+                Some(FaceDesc {
+                    path,
+                    index: f.index,
+                    family: f.families.first()?.0.clone(),
+                    weight: f.weight.0,
+                    italic: f.style == fontdb::Style::Italic,
+                    oblique: f.style == fontdb::Style::Oblique,
+                })
+            });
+            entries_from_faces(faces)
+        })
+        .clone()
+}
+
+/// A face as the font database describes it.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Debug, Clone)]
+pub(crate) struct FaceDesc {
+    pub path: PathBuf,
+    /// Index inside a collection (0 for a single font).
+    pub index: u32,
+    pub family: String,
+    /// 400 regular, 700 bold, ...
+    pub weight: u16,
+    pub italic: bool,
+    pub oblique: bool,
+}
+
+/// The name of a face as the Windows registry would list it: family plus the style words
+/// ([`face_style`] and `family_of_face` take them apart again). Weights other than regular and bold keep their
+/// own word, so a Light face never counts as the regular face of its family.
+#[cfg_attr(windows, allow(dead_code))]
+fn face_name(f: &FaceDesc) -> String {
+    let weight = match f.weight {
+        0..=149 => " Thin",
+        150..=249 => " ExtraLight",
+        250..=349 => " Light",
+        350..=449 => "",
+        450..=549 => " Medium",
+        550..=649 => " SemiBold",
+        650..=749 => " Bold",
+        750..=849 => " ExtraBold",
+        _ => " Black",
+    };
+    let slant = if f.italic {
+        " Italic"
+    } else if f.oblique {
+        " Oblique"
+    } else {
+        ""
+    };
+    // The registry separates the faces of a collection with " & ".
+    format!("{}{weight}{slant}", f.family.replace(" & ", " and "))
+}
+
+/// One entry per font file: the names of its faces by index, joined with " & " (a gap keeps the index of the
+/// faces behind it).
+#[cfg_attr(windows, allow(dead_code))]
+fn entries_from_faces(faces: impl IntoIterator<Item = FaceDesc>) -> Vec<(String, PathBuf)> {
+    let mut by_file: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    for f in faces {
+        let at = match by_file.iter().position(|(p, _)| *p == f.path) {
+            Some(i) => i,
+            None => {
+                by_file.push((f.path.clone(), Vec::new()));
+                by_file.len() - 1
+            }
+        };
+        let names = &mut by_file[at].1;
+        let index = f.index as usize;
+        // A corrupt file must not make a huge list.
+        if index > 1024 {
+            continue;
+        }
+        if names.len() <= index {
+            names.resize(index + 1, String::new());
+        }
+        names[index] = face_name(&f);
+    }
+    by_file
+        .into_iter()
+        .map(|(path, names)| (names.join(" & "), path))
         .collect()
+}
+
+/// The regular face of each wanted family that is installed, in the order of `wanted`; with `all == false` only
+/// the first one found.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn find_families(
+    installed: &[(String, PathBuf)],
+    wanted: &[&str],
+    all: bool,
+) -> Vec<FontFile> {
+    let mut out = Vec::new();
+    for name in wanted {
+        if let Some(file) = find_family(installed, name).regular
+            && !out.contains(&file)
+        {
+            out.push(file);
+            if !all {
+                break;
+            }
+        }
+    }
+    out
 }
 
 #[cfg(windows)]
@@ -318,6 +415,7 @@ fn read(file: &FontFile) -> Option<FontData> {
 
 /// Reads the first existing file of `names` in the system font folder (`name` or
 /// `name#index` for collections).
+#[cfg(windows)]
 fn load_named(dir: &Path, names: &[&str]) -> Option<(String, FontData)> {
     for name in names {
         let (file, index) = match name.split_once('#') {
@@ -333,6 +431,61 @@ fn load_named(dir: &Path, names: &[&str]) -> Option<(String, FontData)> {
         }
     }
     None
+}
+
+/// Windows: the UI font of the system (Segoe UI), regular and bold, added to `defs`.
+#[cfg(windows)]
+fn system_ui_fonts(defs: &mut FontDefinitions) -> (Option<String>, Option<String>) {
+    let dir = system_font_dir();
+    (
+        add_named(defs, &dir, &["segoeui.ttf"]),
+        add_named(defs, &dir, &["segoeuib.ttf"]),
+    )
+}
+
+/// Elsewhere the interface uses the terminal font (no UI font of its own yet).
+#[cfg(not(windows))]
+fn system_ui_fonts(_defs: &mut FontDefinitions) -> (Option<String>, Option<String>) {
+    (None, None)
+}
+
+/// Windows: the first existing file of `names` in `dir`, added to `defs` under its file name.
+#[cfg(windows)]
+fn add_named(defs: &mut FontDefinitions, dir: &Path, names: &[&str]) -> Option<String> {
+    let (name, data) = load_named(dir, names)?;
+    defs.font_data.insert(name.clone(), Arc::new(data));
+    Some(name)
+}
+
+/// The fonts of a substitute group that are installed, added to `defs`: Windows by file name, elsewhere by
+/// the family names of `Group::families` (whatever is installed, no fixed folder).
+#[cfg(windows)]
+fn group_fonts(
+    defs: &mut FontDefinitions,
+    group: fontfallback::Group,
+    _installed: &[(String, PathBuf)],
+) -> Vec<String> {
+    add_named(defs, &system_font_dir(), group.files())
+        .into_iter()
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn group_fonts(
+    defs: &mut FontDefinitions,
+    group: fontfallback::Group,
+    installed: &[(String, PathBuf)],
+) -> Vec<String> {
+    let mut keys = Vec::new();
+    for file in find_families(installed, group.families(), group.takes_all_families()) {
+        let Some(data) = read(&file) else {
+            continue;
+        };
+        let key = format!("{}#{}", file.path.display(), file.index);
+        defs.font_data.insert(key.clone(), Arc::new(data));
+        keys.push(key);
+    }
+    keys
 }
 
 /// Result of [`definitions`].
@@ -355,8 +508,8 @@ pub(crate) fn missing_font_warning(family: &str, used: Option<&str>) -> Text {
 /// fonts of connections (extra font `i` = `extra[i]`; a family that is not installed uses the
 /// terminal font, with a warning).
 pub fn definitions(family: &str, extra: &[String]) -> Loaded {
-    let installed = installed_fonts();
-    let dir = system_font_dir();
+    // Reading the list of installed fonts is only worth it once a font from it is needed.
+    let installed = std::cell::LazyCell::new(installed_fonts);
     let mut defs = FontDefinitions::empty();
 
     // Terminal faces: the configured family, else the fallbacks.
@@ -389,18 +542,12 @@ pub fn definitions(family: &str, extra: &[String]) -> Loaded {
         None => (None, None, None, None),
     };
 
-    let add_named = |defs: &mut FontDefinitions, names: &[&str]| -> Option<String> {
-        let (name, data) = load_named(&dir, names)?;
-        defs.font_data.insert(name.clone(), Arc::new(data));
-        Some(name)
-    };
-    let ui = add_named(&mut defs, &["segoeui.ttf"]);
-    let ui_bold = add_named(&mut defs, &["segoeuib.ttf"]);
+    let (ui, ui_bold) = system_ui_fonts(&mut defs);
     // Substitute fonts for characters the text font lacks: only the groups that were needed
     // so far (loaded lazily, `fontfallback.rs`), in the order of `Group`.
     let fallbacks: Vec<String> = fontfallback::loaded()
         .into_iter()
-        .filter_map(|g| add_named(&mut defs, g.files()))
+        .flat_map(|g| group_fonts(&mut defs, g, &installed))
         .collect();
 
     let chain = |first: &[Option<String>]| -> Vec<String> {
@@ -591,5 +738,55 @@ mod tests {
             })
         );
         assert_eq!(find_family(&entries, "Nope"), FamilyFiles::default());
+    }
+
+    fn face(path: &str, index: u32, family: &str, weight: u16, italic: bool) -> FaceDesc {
+        FaceDesc {
+            path: PathBuf::from(path),
+            index,
+            family: family.to_owned(),
+            weight,
+            italic,
+            oblique: false,
+        }
+    }
+
+    #[test]
+    fn font_database_faces_become_registry_style_entries() {
+        let entries = entries_from_faces([
+            face("/f/Mono.ttf", 0, "DejaVu Sans Mono", 400, false),
+            face("/f/Mono-Bold.ttf", 0, "DejaVu Sans Mono", 700, false),
+            face("/f/Mono-BoldOblique.ttf", 0, "DejaVu Sans Mono", 700, true),
+            face("/f/Mono-Light.ttf", 0, "DejaVu Sans Mono", 300, false),
+            // A collection with a face that failed to load (index 1 missing).
+            face("/f/Gothic.ttc", 0, "Some Gothic", 400, false),
+            face("/f/Gothic.ttc", 2, "Some UI Gothic", 400, false),
+        ]);
+        let f = find_family(&entries, "DejaVu Sans Mono");
+        assert_eq!(
+            f.regular.map(|x| x.path),
+            Some(PathBuf::from("/f/Mono.ttf"))
+        );
+        assert_eq!(
+            f.bold.map(|x| x.path),
+            Some(PathBuf::from("/f/Mono-Bold.ttf"))
+        );
+        assert_eq!(
+            f.bold_italic.map(|x| x.path),
+            Some(PathBuf::from("/f/Mono-BoldOblique.ttf"))
+        );
+        // The light face is a family of its own, not the regular one.
+        assert_eq!(
+            find_family(&entries, "DejaVu Sans Mono Light")
+                .regular
+                .map(|x| x.path),
+            Some(PathBuf::from("/f/Mono-Light.ttf"))
+        );
+        let ui = find_family(&entries, "Some UI Gothic").regular.unwrap();
+        assert_eq!((ui.path, ui.index), (PathBuf::from("/f/Gothic.ttc"), 2));
+        assert_eq!(
+            find_family(&entries, "Some Gothic").regular.unwrap().index,
+            0
+        );
     }
 }

@@ -47,6 +47,11 @@ pub enum BlockSpec {
             deserialize_with = "lenient_run_as"
         )]
         run_as: Option<RunAs>,
+        /// A local shell as administrator (Windows): started through the elevated helper after a UAC
+        /// prompt; after a restart of the program only when the user clicks into the block or presses Enter.
+        /// Missing in older files: a normal shell.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        admin: bool,
     },
     /// Overview and management of the connections; no terminal. `{"type":"connections"}`
     /// of older files loads with the default zoom.
@@ -797,6 +802,7 @@ impl BlockSpec {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         }
     }
 }
@@ -816,6 +822,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         let j = serde_json::to_string(&s).unwrap();
         assert_eq!(j, r#"{"type":"terminal","profile":"pwsh","cwd":"C:\\x"}"#);
@@ -830,6 +837,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         let j = serde_json::to_string(&z).unwrap();
         assert_eq!(
@@ -850,6 +858,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         let j = serde_json::to_string(&ssh).unwrap();
         assert_eq!(
@@ -869,6 +878,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         let j = serde_json::to_string(&wsl).unwrap();
         assert_eq!(
@@ -909,6 +919,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         let j = serde_json::to_string(&s).unwrap();
         assert_eq!(
@@ -931,6 +942,7 @@ mod tests {
             }),
             durable_mode: Some(false),
             run_as: None,
+            admin: false,
         };
         let j = serde_json::to_string(&s).unwrap();
         assert_eq!(
@@ -1318,6 +1330,26 @@ mod tests {
     }
 
     #[test]
+    fn admin_is_written_only_when_set_and_old_files_load_as_normal_shells() {
+        // An older file (no `admin`): a normal shell, written back byte for byte.
+        let old = r#"{"type":"terminal","profile":"pwsh","cwd":"C:\\x"}"#;
+        let s: BlockSpec = serde_json::from_str(old).unwrap();
+        assert!(matches!(s, BlockSpec::Terminal { admin: false, .. }));
+        assert_eq!(serde_json::to_string(&s).unwrap(), old);
+        // As administrator: the flag is stored and read back.
+        let mut a = s;
+        if let BlockSpec::Terminal { admin, .. } = &mut a {
+            *admin = true;
+        }
+        let j = serde_json::to_string(&a).unwrap();
+        assert_eq!(
+            j,
+            r#"{"type":"terminal","profile":"pwsh","cwd":"C:\\x","admin":true}"#
+        );
+        assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), a);
+    }
+
+    #[test]
     fn run_as_is_written_only_when_set_and_old_files_load_unchanged() {
         // A file of an older version (no `run_as`): the login user, written back byte for byte.
         let old =
@@ -1386,6 +1418,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: Some(RunAs::new("root", Via::Su)),
+            admin: false,
         };
         let j = serde_json::to_string(&t).unwrap();
         assert!(

@@ -6,6 +6,7 @@
 
 mod about_doc;
 mod actions;
+mod admin;
 mod app;
 mod autodisc;
 mod backdrop;
@@ -34,19 +35,31 @@ mod icons_data;
 mod input;
 mod inputs;
 mod ipc;
+mod kbdlayout;
 mod keys;
 mod lang;
+#[cfg(all(test, target_os = "linux"))]
+mod linux_dbus_tests;
+#[cfg(target_os = "linux")]
+mod linuxbus;
 mod logo;
 mod menu;
+#[cfg(target_os = "linux")]
+mod menuentry;
 mod multiexec;
+mod mxkeys;
 mod netstart;
 mod onscreen;
+#[cfg(unix)]
+mod opener;
 mod opening;
 mod overlay;
 mod palette;
 mod pasteguard;
 mod persist;
 mod picker;
+#[cfg(target_os = "linux")]
+mod portal;
 mod prompt;
 mod rdp;
 mod rdpclip;
@@ -54,6 +67,7 @@ mod rdpcred;
 mod rdpcursor;
 mod rdphook;
 mod rdpkeys;
+mod rdptrace;
 mod remote;
 mod remote_text;
 mod render;
@@ -67,14 +81,18 @@ mod sessusers;
 mod settings;
 mod shellcmd;
 mod shellinit;
+#[cfg(unix)]
+mod shellrc;
 mod sidebar;
 mod state_text;
 mod statusbar;
 mod style;
 mod sysevents;
+mod syskeys;
 mod tabbar;
 mod tabchoice;
 mod tabstyle;
+mod termsig;
 mod tiles;
 mod timing;
 mod transfers;
@@ -84,6 +102,12 @@ mod version;
 mod view;
 mod window;
 mod winguard;
+mod winsys;
+#[cfg(target_os = "linux")]
+mod wlicon;
+#[cfg(target_os = "linux")]
+mod x11;
+mod xtscan;
 mod zoom;
 
 use tangram_config::{APP_NAME, Config, Paths, ensure_connections_file, ensure_settings_file};
@@ -136,7 +160,41 @@ fn event_loop_hook() -> Option<eframe::EventLoopBuilderHook> {
     None
 }
 
+/// Linux: egui-winit's window event hook gives each Wayland window its icon (wlicon.rs) and takes the key events
+/// of a focused RDP block (rdpkeys.rs).
+#[cfg(unix)]
+fn install_window_event_hook() {
+    egui_winit::set_window_event_hook(window_event_hook);
+}
+
+#[cfg(unix)]
+fn window_event_hook(window: &winit::window::Window, event: &winit::event::WindowEvent) -> bool {
+    #[cfg(target_os = "linux")]
+    wlicon::window_event(window, event);
+    rdpkeys::window_event_hook(window, event)
+}
+
+#[cfg(not(unix))]
+fn install_window_event_hook() {}
+
 fn main() {
+    // The admin helper: before anything else – no settings, no language, no window, no GPU, no files.
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args
+            .next()
+            .is_some_and(|a| a == tangram_admin::proto::HOST_ARG)
+        {
+            // Only its own arguments; anything that is not plain text is refused like any other wrong argument.
+            let rest: Option<Vec<String>> = args.map(|a| a.into_string().ok()).collect();
+            let code = match rest {
+                Some(rest) => tangram_admin::win::host::run(&rest),
+                None => tangram_admin::proto::exit::USAGE,
+            };
+            std::process::exit(code);
+        }
+    }
     // Language of the command line output and the start messages: the setting, else the system.
     lang::init_command_line();
     // `tt view|edit|help`: handled before anything else; no files, no window.
@@ -176,6 +234,8 @@ fn main() {
         None => None,
     };
     timing::init();
+    rdptrace::init();
+    install_window_event_hook();
     let (config, notices) = load_config();
     lang::apply(&config);
     // Release builds have no console: panics go to `<state>\crash.log` (errlog.rs).
@@ -207,6 +267,8 @@ fn main() {
         APP_NAME,
         options,
         Box::new(move |cc| {
+            // Linux: X11 or Wayland, from the root window (what the windows can do depends on it).
+            winsys::init(cc);
             winguard::attach(cc);
             gpu::write_info(cc, &gpu_info, transparent);
             errlog::install_gpu_error_handler(cc, gpu_log);

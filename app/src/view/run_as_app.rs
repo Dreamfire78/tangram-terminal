@@ -243,6 +243,7 @@ impl TangramApp {
                 // block's own choice.
                 durable_mode: None,
                 run_as,
+                admin: false,
             },
             _ => return Err(t::run_as_ui::fail_only_ssh_terminals()),
         };
@@ -286,6 +287,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as,
+            admin: false,
         }
     }
 

@@ -15,7 +15,6 @@ use tangram_layout::TabId;
 
 use crate::app::{ACCENT, BUTTON_HOVER, DIM_TEXT, HEADER_TEXT, STRONG_TEXT, TangramApp};
 use crate::palette::{AppColor, Tok};
-use crate::render::Metrics;
 use crate::tiles::{Icon, paint_icon};
 
 pub(crate) const TABBAR_H: f32 = 30.0;
@@ -651,7 +650,7 @@ impl TangramApp {
         }
     }
 
-    pub(crate) fn apply_tab_cmds(&mut self, cmds: Vec<TabCmd>, area: Rect, m: &Metrics, ppp: f32) {
+    pub(crate) fn apply_tab_cmds(&mut self, cmds: Vec<TabCmd>, area: Rect) {
         let wid = self.win.id;
         for cmd in cmds {
             match cmd {
@@ -662,7 +661,7 @@ impl TangramApp {
                     self.win.scroll_to_active = true;
                 }
                 TabCmd::Close(t) => self.request_close(crate::closing::CloseTarget::Tab(t)),
-                TabCmd::New => self.new_tab(area, m, ppp),
+                TabCmd::New => self.new_tab(),
                 TabCmd::StartRename(t) => self.start_rename(t),
                 TabCmd::Rename(t, name) => {
                     if let Some(w) = self.session.window_mut(wid) {

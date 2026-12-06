@@ -164,6 +164,19 @@ pub fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks a prefix given by a test: the production prefix `tangram:` is refused so that tests can never
+/// touch the user's entries; also empty ones, wildcards and control characters.
+pub(crate) fn check_test_prefix(prefix: &str) -> Result<()> {
+    let bad = prefix.is_empty()
+        || prefix == "tangram:"
+        || prefix.contains('*')
+        || prefix.chars().any(char::is_control);
+    if bad {
+        return Err(SecretError::InvalidName(NameProblem::BadPrefix));
+    }
+    Ok(())
+}
+
 /// Default target prefix: `tangram:`, or `tangram-dev-<8 hex>:` when `TANGRAM_HOME` is set.
 pub fn default_prefix() -> String {
     prefix_for_home(std::env::var_os("TANGRAM_HOME").as_deref())

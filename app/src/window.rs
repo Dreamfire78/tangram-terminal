@@ -17,7 +17,7 @@ use tangram_term::CellPos;
 use crate::actions::ChordState;
 use crate::app::{ACCENT, GAP, GAP_COLOR, TangramApp};
 use crate::closing::{CloseTarget, Confirm};
-use crate::dnd::{DragKind, HitInfo};
+use crate::dnd::HitInfo;
 use crate::glass;
 use crate::input::Capture;
 use crate::menu::Menu;
@@ -111,6 +111,8 @@ pub(crate) struct WinState {
     /// The open menu belongs to this block (connection menu, block menu, context menu of a
     /// view), below this rectangle; its rows are `menu_rows`.
     pub menu_block: Option<(BlockId, Rect)>,
+    /// The chip "+N" whose list of hidden header chips was opened last (a chosen chip opens its menu there).
+    pub overflow_anchor: Option<Rect>,
     pub menu_rows: Vec<crate::menu::MenuRow>,
     /// Open menu of the status bar (connections) in this window, and the bar button it hangs
     /// from (last frame).
@@ -134,6 +136,12 @@ pub(crate) struct WinState {
     pub screen: Option<Rect>,
     /// Outer rectangle (with the frame) on the screen, points; new windows cascade from it.
     pub outer: Option<Rect>,
+    /// The window's own area (points, from its top-left), last frame. Also known where the
+    /// position on the screen is not (Wayland): a drag released outside it leaves the window.
+    pub content: Rect,
+    /// Press (egui press start time) whose header drag handed the move of this window to the
+    /// desktop (Wayland, [`crate::undock::header_drag`]); its drag must not do it again.
+    pub desktop_move_press: Option<f64>,
     /// When the window last had the keyboard focus (overlapping windows: the most recent
     /// one is assumed to be on top).
     pub focus_time: Option<Instant>,
@@ -188,6 +196,7 @@ impl WinState {
             search: None,
             menu: None,
             menu_block: None,
+            overflow_anchor: None,
             menu_rows: Vec::new(),
             status_popup: false,
             status_button: None,
@@ -200,6 +209,8 @@ impl WinState {
             scroll_to_active: true,
             screen: None,
             outer: None,
+            content: Rect::NOTHING,
+            desktop_move_press: None,
             focus_time: None,
             ppp: 1.0,
             hit: HitInfo::default(),
@@ -218,20 +229,34 @@ impl WinState {
             .with_app_id(APP_NAME)
             .with_decorations(false)
             .with_inner_size(self.initial_size)
-            .with_min_inner_size([300.0, 200.0])
+            .with_min_inner_size(MIN_INNER_SIZE)
             // A translucent background needs a transparent window (glass.rs); only when
             // transparency was on at start.
             .with_transparent(crate::glass::enabled());
         if let Some(icon) = crate::logo::window_icon() {
             b = b.with_icon(icon);
         }
-        if let Some(p) = self.initial_pos {
+        // Wayland: the desktop places every window (no position is set there).
+        if let Some(p) = self.initial_pos.filter(|_| crate::winsys::has_positions()) {
             b = b.with_position(p);
         }
         if self.initial_maximized {
             b = b.with_maximized(true);
         }
+        // Never larger than the GPU can draw (on Windows the window guard does this).
+        #[cfg(not(windows))]
+        {
+            let max = crate::winguard::max_inner_size(self.ppp);
+            b = b
+                .with_min_inner_size(min_for_max(MIN_INNER_SIZE, max))
+                .with_max_inner_size(max);
+        }
         b
+    }
+
+    /// The rectangle whose corner a position given to the system places ([`placed_rect`]).
+    pub fn placed(&self) -> Option<Rect> {
+        placed_rect(self.outer, self.screen)
     }
 
     /// Window coordinates (points) → screen pixels.
@@ -247,6 +272,20 @@ impl WinState {
             return None;
         }
         Some((screen.to_vec2() / self.ppp - r.min.to_vec2()).to_pos2())
+    }
+}
+
+/// The rectangle of a window whose top-left corner is its position for the system: the outer
+/// one, but the inner one on X11. There winit creates and moves the X window itself to the given
+/// position (only a few window managers get the frame added), yet reports the outer position
+/// with the window manager's frame. Our windows have no frame of their own, so on most window
+/// managers both are the same; where one is added anyway (WSLg) the outer position made every
+/// restart and every move shift the window by the frame.
+pub(crate) fn placed_rect(outer: Option<Rect>, inner: Option<Rect>) -> Option<Rect> {
+    if crate::winsys::is_x11() {
+        inner
+    } else {
+        outer
     }
 }
 
@@ -319,17 +358,21 @@ impl TangramApp {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
         let ppp = ctx.pixels_per_point();
-        let (close_requested, focused, minimized, maximized, inner, outer) = ctx.input(|i| {
-            let v = i.viewport();
-            (
-                v.close_requested(),
-                i.focused,
-                v.minimized.unwrap_or(false),
-                v.maximized.unwrap_or(false),
-                v.inner_rect,
-                v.outer_rect,
-            )
-        });
+        let (close_requested, focused, minimized, maximized, inner, outer, native_ppp) =
+            ctx.input(|i| {
+                let v = i.viewport();
+                (
+                    v.close_requested(),
+                    i.focused,
+                    v.minimized.unwrap_or(false),
+                    v.maximized.unwrap_or(false),
+                    v.inner_rect,
+                    v.outer_rect,
+                    v.native_pixels_per_point,
+                )
+            });
+        // Linux: the scale for judging positions of new windows (onscreen.rs).
+        crate::onscreen::note_scale(native_ppp);
         // A detached window moved by its header follows the pointer only once egui rules out a
         // click of the press (moved too far or held too long; it stays ruled out).
         if let Some(mv) = self
@@ -341,8 +384,22 @@ impl TangramApp {
             mv.click_possible &= ctx.input(|i| i.pointer.could_any_button_be_click());
         }
         // Remember where the window is (saved with the session, persist.rs).
+        // Wayland tells no positions: size and maximized state only.
+        let content = (!crate::winsys::has_positions()).then(|| ctx.content_rect().size());
+        let saved_pos = placed_rect(outer, inner);
         if let Some(w) = self.session.window_mut(self.win.id) {
-            let b = crate::persist::bounds_from(w.bounds, outer, inner, ppp, maximized, minimized);
+            let b = match content {
+                None => crate::persist::bounds_from(
+                    w.bounds, saved_pos, inner, ppp, maximized, minimized,
+                ),
+                Some(size) => crate::persist::bounds_without_position(
+                    w.bounds,
+                    Some(size),
+                    ppp,
+                    maximized,
+                    minimized,
+                ),
+            };
             if b != w.bounds {
                 w.bounds = b;
             }
@@ -355,6 +412,7 @@ impl TangramApp {
         self.win.maximized = maximized;
         self.win.screen = inner;
         self.win.outer = outer;
+        self.win.content = ctx.content_rect();
         self.win.ppp = ppp;
         if self.win.chord.expire(now) {
             ctx.request_repaint_of(ViewportId::ROOT);
@@ -588,7 +646,7 @@ impl TangramApp {
                     }
                 }
                 HeaderCmd::Restart(id) => self.restart_block(id, &m, ppp, area),
-                HeaderCmd::StartDrag(id, pos) => self.start_drag(DragKind::Block(id), pos),
+                HeaderCmd::StartDrag(id, pos) => self.header_drag(&ctx, id, pos),
                 HeaderCmd::ConnMenu(id, button) => {
                     if let Some(t) = self.tab_mut() {
                         let _ = t.focus(id);
@@ -607,18 +665,20 @@ impl TangramApp {
                     self.win.menu_block = Some((id, button));
                     self.win.menu_rows = rows;
                 }
-                HeaderCmd::ChipMenu(id, button, kind) => {
+                HeaderCmd::ChipMenu(id, button, kind) => self.open_chip_menu(id, button, kind),
+                HeaderCmd::OverflowMenu(id, button) => {
                     if let Some(t) = self.tab_mut() {
                         let _ = t.focus(id);
                     }
-                    let rows = match kind {
-                        crate::tiles::ChipMenu::Link => self.link_chip_rows(id),
-                        crate::tiles::ChipMenu::Durable => self.durable_chip_rows(id),
-                    };
+                    let hidden: Vec<crate::tiles::HiddenChip> = ctx
+                        .data(|d| d.get_temp(crate::tiles::hidden_key(id)))
+                        .unwrap_or_default();
+                    let rows = crate::tiles::overflow_rows(id, &hidden);
                     if !rows.is_empty() {
                         self.win.menu = Some(Menu::new(&rows));
                         self.win.menu_block = Some((id, button));
                         self.win.menu_rows = rows;
+                        self.win.overflow_anchor = Some(button);
                     }
                 }
                 HeaderCmd::Back(id) => self.view_back(id),
@@ -637,7 +697,7 @@ impl TangramApp {
             ctx.request_repaint_of(ViewportId::ROOT);
         }
         if !tab_cmds.is_empty() {
-            self.apply_tab_cmds(tab_cmds, area, &m, ppp);
+            self.apply_tab_cmds(tab_cmds, area);
             ctx.request_repaint_of(ViewportId::ROOT);
         }
         // The drag ends when the button is up (also if the release was not seen).
@@ -1163,6 +1223,16 @@ impl TangramApp {
             ctx.request_repaint_of(ViewportId::ROOT);
         }
     }
+}
+
+/// The smallest session window (points).
+pub(crate) const MIN_INNER_SIZE: [f32; 2] = [300.0, 200.0];
+
+/// The minimum size capped by the maximum: a minimum above the maximum is a protocol error
+/// under Wayland (KWin ends the connection). winit never goes below 2x1 there.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn min_for_max(min: [f32; 2], max: Vec2) -> Vec2 {
+    vec2(min[0].min(max.x), min[1].min(max.y))
 }
 
 #[cfg(test)]

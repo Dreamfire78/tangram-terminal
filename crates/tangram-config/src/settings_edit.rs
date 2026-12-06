@@ -372,6 +372,7 @@ fn fill_profile(t: &mut Table, p: &ShellProfileDef) {
         Value::InlineTable(it)
     });
     set_field(t, "env", env);
+    set_field(t, "admin", p.admin.then(|| Value::from(true)));
 }
 
 /// Adds the shell profile or replaces the one with the same `id` (in place, keeping the comments

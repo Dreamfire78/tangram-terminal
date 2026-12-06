@@ -33,6 +33,8 @@ disconnected = getrennt
 waits-for-input = wartet auf Eingabe
 connecting = verbindet …
 connected = verbunden
+# Chip "+N": N Chips passen nicht in die Kopfzeile (Tooltip: die Chips; Klick: Liste).
+more-chips = +{n}
 ended = beendet
 
 # Fehler, wenn ein Block nicht starten kann.

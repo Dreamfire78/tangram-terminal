@@ -3,10 +3,12 @@
 
 use std::path::Path;
 
-use tangram_i18n::{Text, t};
+use tangram_i18n::Text;
+#[cfg(windows)]
+use tangram_i18n::t;
 
 /// Opens the file manager with `path` selected. Windows: `explorer /select`; Unix: the
-/// containing folder with `xdg-open` (not tested before the Linux port, M9).
+/// containing folder with the opener of the desktop (`opener.rs`).
 pub(crate) fn show_in_file_manager(path: &str) -> Result<(), Text> {
     #[cfg(windows)]
     {
@@ -22,11 +24,7 @@ pub(crate) fn show_in_file_manager(path: &str) -> Result<(), Text> {
     {
         // Launches a local program: the host's path rules apply.
         let dir = tangram_fs::parent(path).unwrap_or_else(|| path.to_owned());
-        std::process::Command::new("xdg-open")
-            .arg(&dir)
-            .spawn()
-            .map(|_| ())
-            .map_err(t::dir::filemanager_failed)
+        crate::opener::open(Path::new(&dir))
     }
 }
 
@@ -37,9 +35,9 @@ pub(crate) fn open_with_default(path: &str) -> Result<(), Text> {
 
 /// Whether moving `path` to the recycle bin keeps it recoverable. Windows: only on local fixed
 /// drives; on network drives, UNC paths and removable drives the shell would delete the entry
-/// for good without asking, so the block asks separately before deleting there. Elsewhere the
-/// trash itself reports when it cannot take an entry. May touch the drive: call it from a
-/// worker thread.
+/// for good without asking, so the block asks separately before deleting there. Unix: whether the
+/// freedesktop trash (home trash or the trash of the entry's volume) can take the entry. May touch
+/// the drive: call it from a worker thread.
 pub(crate) fn trash_available(path: &str) -> bool {
     #[cfg(windows)]
     {
@@ -58,10 +56,22 @@ pub(crate) fn trash_available(path: &str) -> bool {
         let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
         kind == DRIVE_FIXED
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        // The trash looks at the real folder of the entry (the same path the move uses).
+        let p = Path::new(path);
+        let Some(name) = p.file_name() else {
+            return false;
+        };
+        let Ok(parent) = std::fs::canonicalize(p.parent().unwrap_or(Path::new("."))) else {
+            return false;
+        };
+        tangram_fs::trash_available(&parent.join(name))
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = path;
-        true
+        false
     }
 }
 

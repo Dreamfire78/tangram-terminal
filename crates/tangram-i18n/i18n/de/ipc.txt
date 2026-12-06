@@ -52,3 +52,12 @@ no-answer-reply = Tangram Terminal antwortet nicht (Antwort).
 no-answer-detail = Tangram Terminal antwortet nicht: {detail}
 not-verifiable = Die laufende Tangram-Terminal-Instanz ist nicht prüfbar (Fehler {code}).
 other-user = Die Pipe gehört einem anderen Benutzer; es wurde nichts gesendet.
+
+# Unix: der private Ordner des Sockets und die Prüfung der Gegenstelle.
+folder-link = Der Socket-Ordner „{path}“ ist eine Verknüpfung; „tt“ ist aus Sicherheitsgründen abgeschaltet.
+folder-not-folder = „{path}“ ist kein Ordner; „tt“ ist aus Sicherheitsgründen abgeschaltet.
+folder-owner = Der Socket-Ordner „{path}“ gehört einem anderen Benutzer (UID {uid}); „tt“ ist aus Sicherheitsgründen abgeschaltet.
+folder-mode = Der Socket-Ordner „{path}“ ist für andere Benutzer zugänglich (Rechte {mode}, erwartet 700); „tt“ ist aus Sicherheitsgründen abgeschaltet.
+not-our-socket = „{path}“ ist kein Socket dieses Benutzers; die Datei bleibt unverändert, „tt“ ist abgeschaltet.
+socket-other-user = Der Socket gehört nicht dem eigenen Benutzer ({detail}); es wurde nichts gesendet.
+own-path-unknown = Der Pfad dieses Programms ist unbekannt, daher lässt sich keine neue Instanz starten

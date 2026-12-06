@@ -136,6 +136,7 @@ impl NetStartAsk {
 mod tests {
     use super::*;
     use egui::Key;
+    #[cfg(windows)]
     use tangram_i18n::Lang;
 
     #[test]
@@ -157,6 +158,8 @@ mod tests {
         assert_eq!(a.key(Key::Escape), Some(StartChoice::Home));
     }
 
+    // UNC paths and drive letters are Windows network paths; elsewhere they are plain names.
+    #[cfg(windows)]
     #[test]
     fn text_names_the_path_and_the_server() {
         let t = NetStartAsk::new(r"\\srv\share\x".into())

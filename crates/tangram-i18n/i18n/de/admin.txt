@@ -1,0 +1,35 @@
+# Shells als Administrator (Windows; app/src/admin.rs, tiles.rs, picker.rs, view/host.rs).
+
+# Roter Chip in der Kopfzeile eines Admin-Blocks.
+chip = Administrator
+# Zustands-Chip: Der Block startet erst nach einem Klick oder Enter (nach einem Neustart, nach abgelehnter UAC-Abfrage).
+needs-rights = Adminrechte nötig
+# Zustands-Chip, solange die UAC-Abfrage offen ist.
+asking = wartet auf UAC
+# Text im Block, bevor die UAC-Abfrage gestartet wird.
+waiting = Diese Shell läuft als Administrator.\nKlicke hier oder drücke Enter, um sie zu starten; Windows fragt dann nach einer Bestätigung (UAC).
+
+# Zeilen im Terminal, wenn keine Admin-Shell zustande kam (einmal geschrieben, in der Sprache des Moments).
+declined = [UAC-Abfrage abgelehnt] – Enter fragt erneut
+launch-failed = [Admin-Helfer konnte nicht gestartet werden: {reason}] – Enter versucht es erneut
+shell-failed = [„{program}“ konnte als Administrator nicht gestartet werden: {e}] – Enter versucht es erneut
+lost = [Verbindung zum Admin-Helfer abgebrochen] – Enter startet neu
+# Gründe in launch-failed.
+reason-code = Fehler {code}
+reason-ended = der Helfer wurde beendet
+reason-ended-code = der Helfer wurde beendet (Code {code})
+reason-timeout = keine Antwort in der vorgesehenen Zeit
+reason-refused = unerwartete Antwort des Helfers
+reason-pipe = Fehler {code} beim Anlegen der Verbindung
+reason-random = keine Zufallszahlen verfügbar
+
+# Linux und andere Systeme.
+unsupported = Shells als Administrator gibt es auf diesem System nicht.
+
+# Auswahlliste „Neuer Block“: zu jeder lokalen Shell ein Eintrag „… als Administrator“.
+picker-entry = {name} als Administrator
+# Blockmenü eines lokalen Terminals.
+menu-terminal-here = Neues Terminal hier als Administrator
+# Shell-Profil in den Einstellungen.
+field-admin = Immer als Administrator
+hint-admin = Windows fragt bei jedem Start nach einer Bestätigung (UAC).

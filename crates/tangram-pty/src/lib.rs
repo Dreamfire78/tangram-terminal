@@ -56,8 +56,12 @@ use std::time::{Duration, Instant};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, native_pty_system};
 
 mod cmdline;
+#[cfg(unix)]
+mod login;
 mod procs;
 pub use cmdline::{RunningProgram, on_process_exit, running_program};
+#[cfg(unix)]
+pub use login::{login_shell, passwd_shell};
 pub use procs::child_programs;
 
 /// Terminal size in character cells (pixel size is optional and only a hint).
@@ -126,7 +130,8 @@ impl CommandSpec {
     }
 
     /// The user's interactive shell: `powershell.exe -NoLogo` on Windows,
-    /// `$SHELL` (fallback `/bin/sh`) as login shell (`-l`) on Unix.
+    /// the login shell ([`login_shell`]: `$SHELL`, the user database, `/bin/sh`) with `-l` on
+    /// Unix.
     ///
     /// `TERM=xterm-256color` and `COLORTERM=truecolor` are set.
     pub fn default_shell() -> Self {
@@ -138,10 +143,7 @@ impl CommandSpec {
         }
         #[cfg(not(windows))]
         {
-            let shell = std::env::var_os("SHELL")
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "/bin/sh".into());
-            spec = Self::new(shell);
+            spec = Self::new(login::login_shell());
             spec.args.push("-l".into());
         }
         spec.env.push(("TERM".into(), "xterm-256color".into()));

@@ -211,6 +211,9 @@ pub(crate) trait BlockContent {
     }
     /// Block zoom from `old` to `new` percent (Ctrl+wheel, `block:zoom-*`).
     fn set_zoom(&mut self, _old: u16, _new: u16) {}
+    /// The global zoom changed by `ratio` (new / old): views that scroll in points keep the
+    /// same rows in view.
+    fn rescale(&mut self, _ratio: f32) {}
     /// Where entries dragged from a directory block go when dropped at `pos` (window points, last frame's layout).
     /// `None`: they cannot be dropped here.
     fn file_drop(&self, _pos: egui::Pos2) -> Option<crate::dnd::FileDrop> {
@@ -344,6 +347,13 @@ impl ViewStack {
     /// All views, bottom first (mutable).
     pub fn views_mut(&mut self) -> impl Iterator<Item = &mut Box<dyn BlockContent>> {
         std::iter::once(&mut self.root).chain(self.above.iter_mut())
+    }
+
+    /// The global zoom changed by `ratio` (see [`BlockContent::rescale`]).
+    pub fn rescale(&mut self, ratio: f32) {
+        for v in self.views_mut() {
+            v.rescale(ratio);
+        }
     }
 
     /// All views, top first (for closing).

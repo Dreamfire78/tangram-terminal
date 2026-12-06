@@ -97,7 +97,7 @@ pub struct Editor {
     pub(crate) view: ViewState,
     pub(crate) find: FindState,
     pub(crate) goto: Option<GotoState>,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Option<tangram_clipboard::Clipboard>,
     clipboard_failed: bool,
     /// IME composition text (shown at the cursor, not yet in the text).
     pub(crate) preedit: String,
@@ -670,9 +670,9 @@ impl Editor {
 
     // ----- Clipboard -----------------------------------------------------------------------
 
-    fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
+    fn clipboard(&mut self) -> Option<&mut tangram_clipboard::Clipboard> {
         if self.clipboard.is_none() && !self.clipboard_failed {
-            self.clipboard = arboard::Clipboard::new().ok();
+            self.clipboard = tangram_clipboard::Clipboard::new().ok();
             self.clipboard_failed = self.clipboard.is_none();
         }
         self.clipboard.as_mut()

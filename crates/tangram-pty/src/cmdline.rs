@@ -65,8 +65,55 @@ pub fn on_process_exit(pid: u32, callback: impl FnOnce() + Send + 'static) -> bo
     true
 }
 
-/// See the Windows version; not available on this platform yet.
-#[cfg(not(windows))]
+/// Linux: a pidfd (`pidfd_open`, Linux 5.3+) becomes readable when the process ends; a helper
+/// thread sleeps in `poll` until then. The process is a child of the shell, not of this program,
+/// so `waitid` cannot wait for it; without pidfd support this returns `false`.
+#[cfg(target_os = "linux")]
+pub fn on_process_exit(pid: u32, callback: impl FnOnce() + Send + 'static) -> bool {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: plain system call without pointers; a non-negative result is a new descriptor
+    // that this function owns.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let Ok(raw) = i32::try_from(raw) else {
+        return false;
+    };
+    if raw < 0 {
+        return false;
+    }
+    // SAFETY: `raw` is the open descriptor from above, owned by nobody else.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    std::thread::Builder::new()
+        .name("tangram-pty-exit-watch".into())
+        .spawn(move || {
+            let mut p = libc::pollfd {
+                fd: fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            loop {
+                // SAFETY: one valid pollfd for the duration of the call.
+                let n = unsafe { libc::poll(&mut p, 1, -1) };
+                if n > 0 {
+                    break;
+                }
+                if n < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    return; // cannot wait: the end is not reported
+                }
+            }
+            drop(fd);
+            callback();
+        })
+        .is_ok()
+}
+
+/// See the Windows version; not available on this platform.
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn on_process_exit(_pid: u32, _callback: impl FnOnce() + Send + 'static) -> bool {
     false
 }
@@ -203,11 +250,17 @@ mod tests {
         assert_eq!(f(r#""C:\a\b.exe"#), "b");
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn exit_watch_fires_when_the_process_ends() {
+        #[cfg(windows)]
         let mut child = std::process::Command::new("cmd.exe")
             .args(["/c", "ping -n 2 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let mut child = std::process::Command::new("sleep")
+            .arg("1")
             .spawn()
             .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();

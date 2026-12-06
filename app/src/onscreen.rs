@@ -83,9 +83,25 @@ fn system_scale() -> f32 {
     if dpi >= 48 { dpi as f32 / 96.0 } else { 1.0 }
 }
 
+/// winit's scale factor (points to pixels) as last seen by a window; 0 = not known yet.
+#[cfg(not(windows))]
+static NATIVE_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Notes winit's scale factor of a window (Linux: there is no system-wide value to ask; X11
+/// windows of one desktop normally share one scale, `Xft.dpi`). Windows: nothing to do.
+pub(crate) fn note_scale(native_ppp: Option<f32>) {
+    #[cfg(not(windows))]
+    if let Some(s) = native_ppp.filter(|s| s.is_finite() && *s > 0.0) {
+        NATIVE_SCALE.store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(windows)]
+    let _ = native_ppp;
+}
+
 #[cfg(not(windows))]
 fn system_scale() -> f32 {
-    1.0
+    let s = f32::from_bits(NATIVE_SCALE.load(std::sync::atomic::Ordering::Relaxed));
+    if s > 0.0 { s } else { 1.0 }
 }
 
 /// Work areas of all monitors in physical pixels (the taskbar is excluded).
@@ -136,8 +152,18 @@ fn work_areas() -> Vec<Rect> {
     out
 }
 
-/// Without a monitor query (Linux port, M9) every position is accepted.
-#[cfg(not(windows))]
+/// X11: the monitors without the panels (x11.rs). Wayland and other systems: none, every position
+/// is accepted (on Wayland no position is set anyway).
+#[cfg(target_os = "linux")]
+fn work_areas() -> Vec<Rect> {
+    if crate::winsys::is_x11() {
+        crate::x11::work_areas()
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn work_areas() -> Vec<Rect> {
     Vec::new()
 }

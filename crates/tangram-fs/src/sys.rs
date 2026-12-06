@@ -100,7 +100,7 @@ pub fn move_to_trash(path: &Path) -> Result<(), TrashError> {
     }
 }
 
-/// Freedesktop trash (`$XDG_DATA_HOME/Trash`, same filesystem only; otherwise `Unsupported`).
+/// Freedesktop trash of the entry's volume (home trash or `.Trash-<uid>`; otherwise `Unsupported`).
 #[cfg(unix)]
 pub fn move_to_trash(path: &Path) -> Result<(), TrashError> {
     crate::trash_unix::move_to_trash(path)

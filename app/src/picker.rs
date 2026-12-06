@@ -31,6 +31,8 @@ pub(crate) const HEADER_ROW_H: f32 = 20.0;
 pub enum Choice {
     /// A local shell profile (ID).
     Local(String),
+    /// A local shell profile (ID) as administrator (Windows).
+    LocalAdmin(String),
     /// A WSL distribution (name).
     Wsl(String),
     /// An SSH host: alias, or a typed `user@host[:port]` (`typed`: remember it once connected).
@@ -50,8 +52,10 @@ impl Choice {
             BlockSpec::Terminal {
                 profile,
                 connection,
+                admin,
                 ..
             } => Some(match connection {
+                Connection::Local if *admin => Choice::LocalAdmin(profile.clone()),
                 Connection::Local => Choice::Local(profile.clone()),
                 Connection::Wsl { distro } => Choice::Wsl(distro.clone()),
                 Connection::Ssh { name } => Choice::Ssh {
@@ -73,6 +77,7 @@ impl Choice {
     fn same_entry(&self, other: &Choice) -> bool {
         match (self, other) {
             (Choice::Local(a), Choice::Local(b)) => a == b,
+            (Choice::LocalAdmin(a), Choice::LocalAdmin(b)) => a == b,
             (Choice::Wsl(a), Choice::Wsl(b)) => a.eq_ignore_ascii_case(b),
             (Choice::Ssh { name: a, .. }, Choice::Ssh { name: b, .. }) => a.eq_ignore_ascii_case(b),
             (Choice::Rdp(a), Choice::Rdp(b)) => a.eq_ignore_ascii_case(b),
@@ -98,6 +103,7 @@ pub fn new_block_spec(cwd: Option<&str>, choice: &Choice) -> BlockSpec {
         durable: None,
         durable_mode: None,
         run_as: None,
+        admin: false,
     };
     spec_for(Some(&template), choice)
 }
@@ -121,7 +127,7 @@ pub fn spec_for(current: Option<&BlockSpec>, choice: &Choice) -> BlockSpec {
         _ => (String::new(), None, tangram_layout::DEFAULT_ZOOM_PERCENT),
     };
     match choice {
-        Choice::Local(id) => BlockSpec::Terminal {
+        Choice::Local(id) | Choice::LocalAdmin(id) => BlockSpec::Terminal {
             profile: id.clone(),
             connection: Connection::Local,
             cwd,
@@ -130,6 +136,7 @@ pub fn spec_for(current: Option<&BlockSpec>, choice: &Choice) -> BlockSpec {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: matches!(choice, Choice::LocalAdmin(_)),
         },
         Choice::Wsl(distro) => BlockSpec::Terminal {
             profile,
@@ -142,6 +149,7 @@ pub fn spec_for(current: Option<&BlockSpec>, choice: &Choice) -> BlockSpec {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         },
         Choice::Ssh { name, .. } => BlockSpec::Terminal {
             profile,
@@ -154,6 +162,7 @@ pub fn spec_for(current: Option<&BlockSpec>, choice: &Choice) -> BlockSpec {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         },
         // Handled above (a typed one is resolved to an entry by the app before a block opens).
         Choice::Rdp(_) | Choice::RdpNew(_) => BlockSpec::Unknown,
@@ -203,6 +212,9 @@ impl Group {
 pub struct Item {
     pub group: Group,
     pub choice: Choice,
+    /// The shell runs as administrator (an entry "… als Administrator" or a profile with `admin`): the red chip
+    /// of the block header instead of the detail.
+    pub admin: bool,
     /// Name of the profile, distribution or host (data), or a label of a typed entry.
     pub name: Text,
     /// Small text on the right (profile ID, source of an SSH host, ...).
@@ -221,6 +233,7 @@ pub fn items(
         .map(|p| Item {
             group: Group::Local,
             choice: Choice::Local(p.id.clone()),
+            admin: p.admin && crate::admin::supported(),
             name: Text::data(p.name.clone()),
             detail: Text::data(p.id.clone()),
         })
@@ -228,6 +241,7 @@ pub fn items(
     out.extend(wsl.iter().map(|d| Item {
         group: Group::Wsl,
         choice: Choice::Wsl(d.name.clone()),
+        admin: false,
         name: Text::data(d.name.clone()),
         detail: if d.is_default {
             t::picker::detail_default()
@@ -245,6 +259,7 @@ pub fn items(
                     name: e.id.clone(),
                     typed: false,
                 },
+                admin: false,
                 name: Text::data(e.name.clone()),
                 detail: match e.source {
                     ConnectionSource::SshConfig => t::picker::detail_ssh_config(),
@@ -257,12 +272,30 @@ pub fn items(
     out
 }
 
+/// For each local shell an entry "… als Administrator" (only where admin shells exist). A profile that
+/// always runs as administrator has none: its own entry is that already.
+pub fn admin_items(shells: &[ShellProfile]) -> Vec<Item> {
+    shells
+        .iter()
+        .filter(|p| !p.admin)
+        .map(|p| Item {
+            group: Group::Local,
+            choice: Choice::LocalAdmin(p.id.clone()),
+            admin: true,
+            name: t::admin::picker_entry(Text::data(p.name.clone())),
+            // The red chip stands where the ID would (the ID still filters).
+            detail: Text::data(String::new()),
+        })
+        .collect()
+}
+
 /// The RDP targets only (the widget "RDP"): name and `host:port`.
 pub fn rdp_items(rdp: &[OwnRdp]) -> Vec<Item> {
     rdp.iter()
         .map(|r| Item {
             group: Group::Rdp,
             choice: Choice::Rdp(r.name.clone()),
+            admin: false,
             name: Text::data(r.name.clone()),
             detail: match r.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
                 Some(h) => Text::data(crate::prompt::rdp_target(h, r.port_or_default())),
@@ -282,6 +315,7 @@ pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
         .filter(|(_, it)| {
             let id = match &it.choice {
                 Choice::Local(s)
+                | Choice::LocalAdmin(s)
                 | Choice::Wsl(s)
                 | Choice::Rdp(s)
                 | Choice::RdpNew(s)
@@ -320,6 +354,7 @@ pub fn typed_item(items: &[Item], filter: &str) -> Option<Item> {
             name: t.to_owned(),
             typed: true,
         },
+        admin: false,
         name: Text::data(t.to_owned()),
         detail: t::picker::detail_connect(),
     })
@@ -352,6 +387,7 @@ pub fn typed_rdp_item(filter: &str) -> Option<Item> {
     Some(Item {
         group: Group::TypedRdp,
         choice: Choice::RdpNew(t.to_owned()),
+        admin: false,
         name: t::picker::connect_rdp(),
         detail: Text::data(detail),
     })
@@ -689,6 +725,12 @@ impl ConnPicker {
                     style::paint_chip_right(p, right, r.center().y, &t::rdp::chip(), Tone::Info);
                 right = chip.min.x - 8.0;
             }
+            // A shell as administrator: the red chip of the block header.
+            if item.admin {
+                let (text, tone) = crate::admin::chip();
+                let chip = style::paint_chip_right(p, right, r.center().y, &text, tone);
+                right = chip.min.x - 8.0;
+            }
             p.with_clip_rect(Rect::from_min_max(
                 pos2(r.min.x + 52.0, r.min.y),
                 pos2(right, r.max.y),
@@ -761,6 +803,7 @@ mod tests {
             cwd: None,
             env: BTreeMap::new(),
             builtin: true,
+            admin: false,
         })
         .collect()
     }
@@ -973,6 +1016,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         let ssh = spec_for(
             Some(&local),
@@ -992,6 +1036,7 @@ mod tests {
                 durable: None,
                 durable_mode: None,
                 run_as: None,
+                admin: false,
             }
         );
         let wsl = spec_for(Some(&ssh), &Choice::Wsl("kali-linux".into()));
@@ -1019,6 +1064,60 @@ mod tests {
             spec_for(None, &Choice::Local("cmd".into())),
             BlockSpec::terminal("cmd")
         );
+    }
+
+    #[test]
+    fn every_local_shell_has_an_admin_entry_unless_it_is_one_already() {
+        let mut shells = profiles();
+        shells[1].admin = true;
+        let items = admin_items(&shells);
+        let ids: Vec<&Choice> = items.iter().map(|i| &i.choice).collect();
+        assert_eq!(
+            ids,
+            [
+                &Choice::LocalAdmin("powershell".into()),
+                &Choice::LocalAdmin("cmd".into())
+            ]
+        );
+        assert!(items.iter().all(|i| i.group == Group::Local));
+        assert_eq!(
+            items[0].name.resolve_in(tangram_i18n::Lang::De),
+            "Windows PowerShell als Administrator"
+        );
+        // Found by the word "Administrator" as well.
+        assert_eq!(
+            filter_items(&items, "administrator").len(),
+            items.len(),
+            "{:?}",
+            items.iter().map(|i| i.name.resolve()).collect::<Vec<_>>()
+        );
+        // All of them, and the profile that always runs as administrator, carry the red chip.
+        assert!(items.iter().all(|i| i.admin));
+        let all = super::items(&shells, &[], &[], &[]);
+        let marked: Vec<bool> = all.iter().map(|i| i.admin).collect();
+        let want: Vec<bool> = shells
+            .iter()
+            .map(|p| p.admin && crate::admin::supported())
+            .collect();
+        assert_eq!(marked[..shells.len()], want[..]);
+    }
+
+    #[test]
+    fn an_admin_entry_gives_an_admin_block_in_the_same_folder() {
+        let spec = new_block_spec(Some("C:\\work"), &Choice::LocalAdmin("cmd".into()));
+        assert!(matches!(
+            &spec,
+            BlockSpec::Terminal { connection: Connection::Local, profile, cwd: Some(d), admin: true, .. }
+                if profile == "cmd" && d == "C:\\work"
+        ));
+        assert_eq!(
+            Choice::of_spec(Some(&spec)),
+            Some(Choice::LocalAdmin("cmd".into()))
+        );
+        // The normal entry stays a normal shell; the two are different entries.
+        let normal = new_block_spec(None, &Choice::Local("cmd".into()));
+        assert!(matches!(normal, BlockSpec::Terminal { admin: false, .. }));
+        assert!(!Choice::Local("cmd".into()).same_entry(&Choice::LocalAdmin("cmd".into())));
     }
 
     #[test]

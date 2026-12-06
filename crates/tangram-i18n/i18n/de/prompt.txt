@@ -3,6 +3,8 @@
 
 concat = {first}{second}
 remember-label = Im Windows-Anmeldeinformationsspeicher merken
+remember-label-keyring = Im Schlüsselbund merken
+remember-label-run-as-keyring = Passwort merken (im Schlüsselbund)
 remember-label-run-as = Passwort merken (im Windows-Anmeldeinformationsspeicher)
 
 # Schaltflächen.

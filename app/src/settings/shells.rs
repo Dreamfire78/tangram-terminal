@@ -41,6 +41,8 @@ pub(crate) struct ProfileForm {
     pub cwd: String,
     /// `NAME=value`, one per line.
     pub env: String,
+    /// Always as administrator (Windows).
+    pub admin: bool,
     pub error: Option<Text>,
     /// Give the first field the keyboard focus.
     focus: bool,
@@ -81,6 +83,7 @@ impl ProfileForm {
                 .map(|(k, v)| format!("{k}={v}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            admin: p.admin,
             error: None,
             focus: true,
         }
@@ -137,6 +140,7 @@ impl ProfileForm {
             args,
             cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
             env,
+            admin: self.admin,
         })
     }
 }
@@ -215,6 +219,11 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                         if default_id.as_deref() == Some(p.id.as_str()) {
                             style::chip(ui, &t::settings_shells::chip_default(), Tone::Ok);
                         }
+                        // The same red chip as on the block header.
+                        if p.admin && crate::admin::supported() {
+                            let (text, tone) = crate::admin::chip();
+                            style::chip(ui, &text, tone);
+                        }
                     });
                 },
                 |ui| profile_buttons(ui, cx, state, p, is_own, default_id.as_deref()),
@@ -246,7 +255,24 @@ const BUILTIN_IDS: &[&str] = &["powershell", "pwsh", "cmd", "git-bash", "login"]
 
 /// The ID is one of a built-in profile (an own profile with it replaces that one).
 fn is_builtin_id(id: &str) -> bool {
-    BUILTIN_IDS.contains(&id)
+    BUILTIN_IDS.contains(&id) || installed_ids().iter().any(|i| i == id)
+}
+
+/// IDs of the installed shells (Linux: `/etc/shells`), detected once per process.
+#[cfg(unix)]
+fn installed_ids() -> &'static [String] {
+    static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        tangram_config::detect_builtin_profiles()
+            .into_iter()
+            .map(|p| p.id)
+            .collect()
+    })
+}
+
+#[cfg(not(unix))]
+fn installed_ids() -> &'static [String] {
+    &[]
 }
 
 fn profile_buttons(
@@ -385,6 +411,12 @@ fn form_ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, own: &[String]
                     t::settings_shells::hint_env(),
                 )));
                 ui.end_row();
+                // Only where admin shells exist (Windows); elsewhere the value in the file stays as it is.
+                if crate::admin::supported() {
+                    ui.label_t(t::admin::field_admin());
+                    ui.checkbox_t(&mut form.admin, t::admin::hint_admin());
+                    ui.end_row();
+                }
             });
         if let Some(e) = &form.error {
             widgets::error_line(ui, e);
@@ -537,6 +569,7 @@ mod tests {
             cwd: Some("C:/w".into()),
             env: [("K".to_owned(), "v".to_owned())].into_iter().collect(),
             builtin: false,
+            admin: false,
         };
         let f = ProfileForm::of(&p, true);
         assert!(!f.new && f.id_fixed);

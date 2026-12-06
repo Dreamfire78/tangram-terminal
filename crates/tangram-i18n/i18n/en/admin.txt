@@ -1,0 +1,35 @@
+# Shells as administrator (Windows; app/src/admin.rs, tiles.rs, picker.rs, view/host.rs).
+
+# Red chip in the header of an admin block.
+chip = Administrator
+# Status chip: the block starts only after a click or Enter (after a restart, after a declined UAC prompt).
+needs-rights = Admin rights needed
+# Status chip while the UAC prompt is open.
+asking = waiting for UAC
+# Text in the block before the UAC prompt is started.
+waiting = This shell runs as administrator.\nClick here or press Enter to start it; Windows then asks for confirmation (UAC).
+
+# Lines in the terminal when no admin shell came about (written once, in the language of that moment).
+declined = [UAC prompt declined] – Enter asks again
+launch-failed = [The admin helper could not be started: {reason}] – Enter tries again
+shell-failed = [“{program}” could not be started as administrator: {e}] – Enter tries again
+lost = [Connection to the admin helper lost] – Enter starts again
+# Reasons in launch-failed.
+reason-code = error {code}
+reason-ended = the helper ended
+reason-ended-code = the helper ended (code {code})
+reason-timeout = no answer in time
+reason-refused = unexpected answer from the helper
+reason-pipe = error {code} while setting up the connection
+reason-random = no random numbers available
+
+# Linux and other systems.
+unsupported = Shells as administrator are not available on this system.
+
+# List "New block": for each local shell an entry "… as administrator".
+picker-entry = {name} as administrator
+# Block menu of a local terminal.
+menu-terminal-here = New terminal here as administrator
+# Shell profile in the settings.
+field-admin = Always as administrator
+hint-admin = Windows asks for confirmation (UAC) at every start.

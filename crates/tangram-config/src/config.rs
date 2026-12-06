@@ -263,9 +263,15 @@ mod tests {
     use crate::widgets::WidgetKind;
     use std::collections::BTreeMap;
 
+    /// The Windows profiles; elsewhere also the default profile of that system (last, so the first-profile
+    /// fallback stays the same everywhere).
     fn shells() -> Vec<ShellProfile> {
-        ["powershell", "cmd"]
-            .iter()
+        let ids: &[&str] = if cfg!(windows) {
+            &["powershell", "cmd"]
+        } else {
+            &["powershell", "cmd", crate::schema::DEFAULT_SHELL]
+        };
+        ids.iter()
             .map(|id| ShellProfile {
                 id: id.to_string(),
                 name: id.to_string(),
@@ -274,6 +280,7 @@ mod tests {
                 cwd: None,
                 env: BTreeMap::new(),
                 builtin: true,
+                admin: false,
             })
             .collect()
     }

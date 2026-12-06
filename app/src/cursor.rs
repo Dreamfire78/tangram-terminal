@@ -5,6 +5,11 @@
 //! the window may be hidden while it is over another window. Where the system can be asked,
 //! the drag reads pointer and button from it; elsewhere these return `None` and the drag works
 //! from the window's events (the window then moves when the button is released).
+//!
+//! - Windows: `GetCursorPos`, `GetAsyncKeyState`.
+//! - Linux with X11 windows: `XQueryPointer` (x11.rs).
+//! - Wayland: a client is not told where the pointer is outside its windows, so there is no answer;
+//!   the desktop moves a detached window there (`undock::header_drag_mode`).
 
 use eframe::egui::Pos2;
 
@@ -19,7 +24,15 @@ pub(crate) fn screen_pos() -> Option<Pos2> {
     ok.then(|| Pos2::new(p.x as f32, p.y as f32))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(crate) fn screen_pos() -> Option<Pos2> {
+    crate::winsys::is_x11()
+        .then(crate::x11::pointer)
+        .flatten()
+        .map(|(p, _)| p)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn screen_pos() -> Option<Pos2> {
     None
 }
@@ -39,7 +52,15 @@ pub(crate) fn primary_down() -> Option<bool> {
     Some((state as u16) & 0x8000 != 0)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(crate) fn primary_down() -> Option<bool> {
+    crate::winsys::is_x11()
+        .then(crate::x11::pointer)
+        .flatten()
+        .map(|(_, down)| down)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn primary_down() -> Option<bool> {
     None
 }

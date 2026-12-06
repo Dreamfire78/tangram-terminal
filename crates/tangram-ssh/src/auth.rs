@@ -113,15 +113,25 @@ impl AuthCtx<'_> {
     }
 
     /// The stored passwords of this host (named secret, remembered entry).
-    fn password_slot(&self) -> Slot<'_> {
+    async fn password_slot(&self) -> Slot {
         Slot::load(
-            self.prompter.secrets.as_deref(),
+            self.prompter.secrets.clone(),
             What::Password,
             self.params.password_secret.as_deref(),
             password_key(self.params),
             password_description(self.params),
             &|t| self.prompter.warn(t),
         )
+        .await
+    }
+
+    /// The password slot of this login, read on first use.
+    async fn password_slot_in<'s>(&self, cell: &'s mut Option<Slot>) -> &'s mut Slot {
+        let slot = match cell.take() {
+            Some(slot) => slot,
+            None => self.password_slot().await,
+        };
+        cell.insert(slot)
     }
 }
 
@@ -143,17 +153,18 @@ impl Given {
 
     /// The value was accepted: remember a typed one (checkbox), keep a stored one for a later
     /// round of the same step.
-    fn accepted(self, slot: &mut Slot<'_>, ctx: &AuthCtx<'_>) {
+    async fn accepted(self, slot: &mut Slot, ctx: &AuthCtx<'_>) {
         match self {
             Given::Stored(c) => slot.put_back(c),
             Given::Typed { value, remember } => {
-                slot.typed_accepted(&value, remember, &|t| ctx.prompter.warn(t));
+                slot.typed_accepted(&value, remember, &|t| ctx.prompter.warn(t))
+                    .await;
             }
         }
     }
 
     /// The value was refused: a stored one is not tried again (and the dialog says so).
-    fn refused(self, slot: &mut Slot<'_>) {
+    fn refused(self, slot: &mut Slot) {
         if let Given::Stored(c) = self {
             slot.refused(c.source);
         }
@@ -184,7 +195,7 @@ pub(crate) async fn authenticate(
         }
     }
     // Read only when a password method is tried (key logins never touch the store).
-    let mut pw_slot: Option<Slot<'_>> = None;
+    let mut pw_slot: Option<Slot> = None;
     for method in order {
         if !ctx.params.method_enabled(method) {
             continue;
@@ -196,11 +207,11 @@ pub(crate) async fn authenticate(
         let result = match method {
             AuthMethod::PublicKey => publickey(handle, ctx, &mut notes).await?,
             AuthMethod::KeyboardInteractive => {
-                let slot = pw_slot.get_or_insert_with(|| ctx.password_slot());
+                let slot = ctx.password_slot_in(&mut pw_slot).await;
                 keyboard_interactive(handle, ctx, &mut notes, slot).await?
             }
             AuthMethod::Password => {
-                let slot = pw_slot.get_or_insert_with(|| ctx.password_slot());
+                let slot = ctx.password_slot_in(&mut pw_slot).await;
                 password(handle, ctx, &mut notes, slot).await?
             }
         };
@@ -499,13 +510,14 @@ async fn decrypt_with_prompt(
 ) -> Result<Option<PrivateKey>, DisconnectReason> {
     let warn = |t: SshWarning| ctx.prompter.warn(t);
     let mut slot = Slot::load(
-        ctx.prompter.secrets.as_deref(),
+        ctx.prompter.secrets.clone(),
         What::Passphrase,
         ctx.params.passphrase_secret.as_deref(),
         passphrase_key(path),
         passphrase_description(path),
         &warn,
-    );
+    )
+    .await;
     let attempts = ctx.params.number_of_password_prompts.max(1);
     let mut asked = 0;
     loop {
@@ -537,7 +549,7 @@ async fn decrypt_with_prompt(
             return Err(DisconnectReason::Cancelled);
         };
         if let Some(k) = decrypt(material, secret.expose()) {
-            slot.typed_accepted(&secret, remember, &warn);
+            slot.typed_accepted(&secret, remember, &warn).await;
             return Ok(Some(k));
         }
     }
@@ -547,7 +559,7 @@ async fn password(
     handle: &mut H,
     ctx: &AuthCtx<'_>,
     notes: &mut Notes,
-    slot: &mut Slot<'_>,
+    slot: &mut Slot,
 ) -> Result<Outcome, DisconnectReason> {
     let attempts = ctx.params.number_of_password_prompts.max(1);
     let mut asked = 0;
@@ -594,7 +606,7 @@ async fn password(
             .map_err(|e| ctx.err(e))?;
         match r {
             AuthResult::Success => {
-                given.accepted(slot, ctx);
+                given.accepted(slot, ctx).await;
                 return Ok(Outcome::Success);
             }
             AuthResult::Failure {
@@ -605,7 +617,7 @@ async fn password(
                 let again = !partial_success && remaining.contains(&MethodKind::Password);
                 if partial_success {
                     // The password was right; the server wants another method as well.
-                    given.accepted(slot, ctx);
+                    given.accepted(slot, ctx).await;
                 } else {
                     notes.password_wrong = true;
                     given.refused(slot);
@@ -624,7 +636,7 @@ async fn keyboard_interactive(
     handle: &mut H,
     ctx: &AuthCtx<'_>,
     notes: &mut Notes,
-    slot: &mut Slot<'_>,
+    slot: &mut Slot,
 ) -> Result<Outcome, DisconnectReason> {
     // Rounds answered with a stored password do not count as asking.
     let attempts = ctx.params.number_of_password_prompts.max(1) + slot.pending_len() as u32;
@@ -644,7 +656,7 @@ async fn keyboard_interactive(
             match resp {
                 KeyboardInteractiveAuthResponse::Success => {
                     if let Some(g) = pw_given.take() {
-                        g.accepted(slot, ctx);
+                        g.accepted(slot, ctx).await;
                     }
                     return Ok(Outcome::Success);
                 }
@@ -655,7 +667,7 @@ async fn keyboard_interactive(
                     let remaining = remaining_methods.to_vec();
                     if partial_success {
                         if let Some(g) = pw_given.take() {
-                            g.accepted(slot, ctx);
+                            g.accepted(slot, ctx).await;
                         }
                         return Ok(Outcome::Failed { remaining });
                     }
@@ -690,7 +702,7 @@ async fn keyboard_interactive(
                         if password_round {
                             g.refused(slot);
                         } else {
-                            g.accepted(slot, ctx);
+                            g.accepted(slot, ctx).await;
                         }
                     }
                     let stored = if password_round { slot.next() } else { None };

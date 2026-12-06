@@ -39,6 +39,18 @@ pub enum SecretError {
     Os { code: u32 },
     /// No store on this platform yet.
     Unavailable,
+    /// No Secret Service (keyring) answers on the session bus (Linux).
+    NoService,
+    /// The keyring is locked: unlocking was declined, or the desktop is still asking (Linux).
+    Locked,
+    /// The keyring did not answer within `secs` seconds (Linux).
+    Timeout { secs: u64 },
+    /// The keyring has no default collection to store into (Linux).
+    NoDefaultCollection,
+    /// The keyring reported an error (Linux; the D-Bus error, never a value).
+    Service { detail: String },
+    /// The access to the keyring failed inside this program (Linux; `what` is for logs only).
+    Internal { what: &'static str },
 }
 
 impl fmt::Display for NameProblem {
@@ -71,6 +83,12 @@ impl fmt::Display for SecretError {
                 "Windows credential store not reachable (error 0x{code:08X})."
             ),
             Self::Unavailable => f.write_str("The secret store is not available on this system."),
+            Self::NoService => f.write_str("No Secret Service answers on the session bus."),
+            Self::Locked => f.write_str("The keyring is locked."),
+            Self::Timeout { secs } => write!(f, "The keyring did not answer within {secs} s."),
+            Self::NoDefaultCollection => f.write_str("The keyring has no default collection."),
+            Self::Service { detail } => write!(f, "Secret Service error: {detail}"),
+            Self::Internal { what } => write!(f, "Secret store: {what}."),
         }
     }
 }

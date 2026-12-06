@@ -370,3 +370,112 @@ fn keyboard_interactive_other_questions_get_no_stored_password() {
     pr.answer_responses(vec!["999".into()]);
     assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
 }
+
+/// A store whose `get` of the remembered password of some ports waits until released, like a
+/// locked keyring whose unlock dialog nobody answers.
+struct HangingStore {
+    inner: MemoryStore,
+    hold_ports: Vec<u16>,
+    state: std::sync::Mutex<(usize, bool)>,
+    changed: std::sync::Condvar,
+}
+
+impl HangingStore {
+    fn new(hold_ports: Vec<u16>) -> HangingStore {
+        HangingStore {
+            inner: MemoryStore::new(),
+            hold_ports,
+            state: std::sync::Mutex::new((0, false)),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+
+    fn waiting(&self) -> usize {
+        self.state.lock().unwrap().0
+    }
+
+    fn release(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+}
+
+impl SecretStore for HangingStore {
+    fn get(
+        &self,
+        key: &SecretKey,
+    ) -> tangram_ssh::tangram_secrets::Result<Option<tangram_ssh::tangram_secrets::Zeroizing<String>>>
+    {
+        if let SecretKey::SshPassword { port, .. } = key
+            && self.hold_ports.contains(port)
+        {
+            let mut s = self.state.lock().unwrap();
+            s.0 += 1;
+            self.changed.notify_all();
+            while !s.1 {
+                s = self.changed.wait(s).unwrap();
+            }
+        }
+        self.inner.get(key)
+    }
+    fn set(
+        &self,
+        key: &SecretKey,
+        value: &str,
+        description: &str,
+    ) -> tangram_ssh::tangram_secrets::Result<()> {
+        self.inner.set(key, value, description)
+    }
+    fn delete(&self, key: &SecretKey) -> tangram_ssh::tangram_secrets::Result<()> {
+        self.inner.delete(key)
+    }
+    fn rename(&self, from: &str, to: &str) -> tangram_ssh::tangram_secrets::Result<()> {
+        self.inner.rename(from, to)
+    }
+    fn list(
+        &self,
+    ) -> tangram_ssh::tangram_secrets::Result<Vec<tangram_ssh::tangram_secrets::SecretEntry>> {
+        self.inner.list()
+    }
+}
+
+/// Releases the store when the test ends, also on a failed assertion (the manager's runtime
+/// would otherwise wait for the held calls forever).
+struct ReleaseOnDrop(Arc<HangingStore>);
+
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+#[test]
+fn hanging_store_does_not_stop_other_connections() {
+    // More held store calls than the manager has worker threads.
+    let servers: Vec<TestServer> = (0..3).map(|_| password_server(|_| {})).collect();
+    let dir = temp_dir("st-hang");
+    for s in &servers {
+        trust(&dir, s.port, &s.host_key);
+    }
+    let ps: Vec<HostParams> = servers.iter().map(|s| params(s.port, &dir)).collect();
+    let st = Arc::new(HangingStore::new(vec![ps[0].port, ps[1].port]));
+    let _release = ReleaseOnDrop(Arc::clone(&st));
+    let m = manager();
+    let s: Arc<dyn SecretStore> = st.clone();
+    m.set_secret_store(Some(s));
+    m.connect(&ps[0], PromptPolicy::Interactive);
+    m.connect(&ps[1], PromptPolicy::Interactive);
+    let start = std::time::Instant::now();
+    while st.waiting() < 2 {
+        assert!(start.elapsed() < WAIT, "the store was not asked twice");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // Both logins now wait for the store; a third connection still gets its dialog and connects.
+    let key = m.connect(&ps[2], PromptPolicy::Interactive);
+    let pr = wait_prompt(&m, &mut Vec::new());
+    assert_eq!(pr.connection, key);
+    assert!(matches!(pr.kind, PromptKind::Password { retry: false, .. }));
+    pr.answer_secret(PASSWORD);
+    assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
+    assert_eq!(st.waiting(), 2);
+}

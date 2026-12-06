@@ -3,6 +3,8 @@
 
 concat = {first}{second}
 remember-label = Remember in the Windows Credential Manager
+remember-label-keyring = Remember in the keyring
+remember-label-run-as-keyring = Remember password (in the keyring)
 remember-label-run-as = Remember password (in the Windows Credential Manager)
 
 # Buttons.

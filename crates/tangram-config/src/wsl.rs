@@ -36,12 +36,14 @@ impl WslDistribution {
 }
 
 /// Distributions used internally by Docker Desktop are not interactive shells.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_internal(name: &str) -> bool {
     name.starts_with("docker-desktop")
 }
 
 /// Builds the list from registry data: `(subkey GUID, DistributionName)` pairs and the GUID of
 /// `DefaultDistribution`. Sorted by name; internal distributions are left out.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn distributions_from(
     items: Vec<(String, String)>,
     default_guid: Option<&str>,

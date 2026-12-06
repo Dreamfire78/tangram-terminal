@@ -118,6 +118,9 @@ impl BlockContent for NetAsk {
         if let Some(v) = &mut self.inner {
             return v.paint(host, ui, g, active, now);
         }
+        // The question has no own block zoom: the global zoom only.
+        let _z = super::zscale::Scope::global();
+        let sc = super::zscale::sc;
         let body = g.body;
         let p = ui.painter_at(body);
         p.rect_filled(
@@ -125,7 +128,7 @@ impl BlockContent for NetAsk {
             style::round_bottom(style::RADIUS),
             crate::glass::bg(ui::BG.c()),
         );
-        let inner = body.shrink2(vec2(16.0, 12.0));
+        let inner = body.shrink2(vec2(sc(16.0), sc(12.0)));
         let galley = p.layout_t(
             question(&self.path),
             ui::font(13.0),
@@ -137,12 +140,12 @@ impl BlockContent for NetAsk {
         // the text above them is cut off if the block is too low.
         let labels = [t::blocks::netask_open(), t::blocks::netask_cancel()];
         let widths = labels.each_ref().map(|l| ui::button_width(&p, l));
-        let row = widths[0] + 8.0 + widths[1] <= inner.width();
-        let buttons_h = if row { 26.0 } else { 26.0 * 2.0 + 6.0 };
-        let y0 = (inner.min.y + text_h + 14.0)
+        let row = widths[0] + sc(8.0) + widths[1] <= inner.width();
+        let buttons_h = if row { sc(26.0) } else { sc(26.0 * 2.0 + 6.0) };
+        let y0 = (inner.min.y + text_h + sc(14.0))
             .min(inner.max.y - buttons_h)
             .max(inner.min.y);
-        let text_clip = Rect::from_min_max(inner.min, pos2(inner.max.x, y0 - 6.0));
+        let text_clip = Rect::from_min_max(inner.min, pos2(inner.max.x, y0 - sc(6.0)));
         p.with_clip_rect(text_clip.intersect(body))
             .galley(inner.min, galley, ui::TEXT.c());
         let (mut x, mut y) = (inner.min.x, y0);
@@ -151,9 +154,9 @@ impl BlockContent for NetAsk {
             let w = widths[i];
             if i > 0 && !row {
                 x = inner.min.x;
-                y += 32.0;
+                y += sc(32.0);
             }
-            let r = Rect::from_min_size(pos2(x, y), vec2(w, 26.0));
+            let r = Rect::from_min_size(pos2(x, y), vec2(w, sc(26.0)));
             let focus = active && (i == 0) == self.on_open;
             if ui::button(
                 ui,
@@ -167,11 +170,11 @@ impl BlockContent for NetAsk {
             ) {
                 clicked = Some(i == 0);
             }
-            x += w + 8.0;
+            x += w + sc(8.0);
         }
-        if active && row && x + 260.0 <= inner.max.x {
+        if active && row && x + sc(260.0) <= inner.max.x {
             p.text_t(
-                pos2(x + 4.0, y + 13.0),
+                pos2(x + sc(4.0), y + sc(13.0)),
                 Align2::LEFT_CENTER,
                 t::blocks::netask_keys(),
                 ui::font(11.0),
@@ -275,12 +278,21 @@ impl BlockContent for NetAsk {
             v.set_zoom(old, new);
         }
     }
+
+    fn rescale(&mut self, ratio: f32) {
+        if let Some(v) = &mut self.inner {
+            v.rescale(ratio);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    // UNC paths and drive letters are Windows network paths; elsewhere they are plain names.
+    #[cfg(windows)]
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn the_question_names_path_and_server() {
         use tangram_i18n::Lang;
@@ -295,6 +307,7 @@ mod tests {
         assert!(q.contains("“srv”"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn nothing_is_open_before_the_answer() {
         let sources = crate::view::source::Sources::new(Arc::new(|| {}));

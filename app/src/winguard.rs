@@ -40,6 +40,9 @@
 //! The hook that does the subclassing (`WH_CBT`, `HCBT_CREATEWND`) is a thread hook of our own
 //! event loop thread; it does not touch windows of other programs.
 
+// The size rules serve the Windows window procedure; elsewhere only the tests use them.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 /// Smallest `max_texture_dimension_2d` a device may have here: egui-wgpu requires 8192 (main.rs
 /// raises it to what the adapter supports, which is known once the device exists).
 const MIN_MAX_SIDE: u32 = 8192;
@@ -493,14 +496,91 @@ mod imp {
     }
 }
 
+/// Elsewhere (Linux) there is no window procedure to hook: every session window gets the limits
+/// as its maximum inner size ([`max_inner_size`]), which X11 window managers (size hints) and
+/// Wayland compositors (`xdg_toplevel.set_max_size`) apply to maximizing and sizing. The GPU
+/// error handler (errlog.rs) still keeps a surface that is too large from ending the program.
 #[cfg(not(windows))]
 mod imp {
-    // Linux (M9): X11/Wayland windows need the same limit (e.g. via the viewport's maximum
-    // inner size); the GPU error handler (errlog.rs) already keeps a too-large surface from
-    // ending the program.
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::MIN_MAX_SIDE;
+
+    pub(super) static MAX_SIDE: AtomicU32 = AtomicU32::new(MIN_MAX_SIDE);
+
     pub fn install() {}
-    pub fn attach(_cc: &eframe::CreationContext<'_>) {}
+    pub fn attach(cc: &eframe::CreationContext<'_>) {
+        if let Some(rs) = cc.wgpu_render_state.as_ref() {
+            let max = rs.device.limits().max_texture_dimension_2d;
+            MAX_SIDE.store(max.max(1), Ordering::Relaxed);
+        }
+    }
     pub fn set_glass(_opaque: bool, _surface_rgb: [u8; 3], _acrylic: bool) {}
+
+    /// The size of all monitors together (pixels; 0 = unknown), asked at most every few seconds
+    /// (the builder of every window asks every frame).
+    #[cfg(target_os = "linux")]
+    pub(super) fn screen_size() -> (i32, i32) {
+        use std::cell::Cell;
+        use std::time::{Duration, Instant};
+        thread_local! {
+            static CACHE: Cell<Option<(Instant, (i32, i32))>> = const { Cell::new(None) };
+        }
+        if !crate::winsys::is_x11() {
+            return (0, 0);
+        }
+        let now = Instant::now();
+        if let Some((at, size)) = CACHE.get()
+            && now.duration_since(at) < Duration::from_secs(3)
+        {
+            return size;
+        }
+        let size = super::screen_extent(&crate::x11::monitors());
+        CACHE.set(Some((now, size)));
+        size
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn screen_size() -> (i32, i32) {
+        (0, 0)
+    }
+}
+
+/// Width and height of the box around all monitors (pixels; 0 without monitors).
+#[cfg_attr(windows, allow(dead_code))]
+fn screen_extent(monitors: &[eframe::egui::Rect]) -> (i32, i32) {
+    let Some(all) = monitors.iter().copied().reduce(|a, b| a.union(b)) else {
+        return (0, 0);
+    };
+    (all.width().round() as i32, all.height().round() as i32)
+}
+
+/// The largest inner size (points) for a window drawn with `ppp` pixels per point: the GPU limit
+/// and the size of all monitors plus a margin, as on Windows.
+#[cfg_attr(windows, allow(dead_code))]
+fn max_inner_points(lim: Limits, ppp: f32) -> eframe::egui::Vec2 {
+    let ppp = if ppp.is_finite() && ppp > 0.0 {
+        ppp
+    } else {
+        1.0
+    };
+    // Rounded down, so that points × ppp never ends above the limit.
+    eframe::egui::vec2(
+        (lim.w as f32 / ppp).floor().max(1.0),
+        (lim.h as f32 / ppp).floor().max(1.0),
+    )
+}
+
+/// The maximum inner size of a session window now (points; Linux, see `imp`).
+#[cfg(not(windows))]
+pub fn max_inner_size(ppp: f32) -> eframe::egui::Vec2 {
+    let (w, h) = imp::screen_size();
+    let lim = limits(
+        imp::MAX_SIDE.load(std::sync::atomic::Ordering::Relaxed),
+        w,
+        h,
+    );
+    max_inner_points(lim, ppp)
 }
 
 /// Before eframe creates its windows: guard every window of this thread from creation on.
@@ -542,6 +622,53 @@ mod tests {
         assert_eq!(limits(8192, 0, 0), TEX);
         // No overflow at the extremes.
         assert_eq!(limits(u32::MAX, i32::MAX, 1).w, i32::MAX);
+    }
+
+    #[test]
+    fn session_window_minimum_is_never_above_the_maximum() {
+        use crate::window::{MIN_INNER_SIZE, min_for_max};
+        for ppp in [1.0, 2.0, 4.0] {
+            for lim in [
+                limits(16_384, 3840, 2160),
+                limits(8192, 0, 0),
+                limits(2048, 1280, 720),
+            ] {
+                let max = max_inner_points(lim, ppp);
+                let min = min_for_max(MIN_INNER_SIZE, max);
+                // winit under Wayland raises the minimum to at least 2x1.
+                assert!(
+                    min.x.max(2.0) <= max.x && min.y.max(1.0) <= max.y,
+                    "{ppp} {max:?}"
+                );
+                assert!(min.x <= MIN_INNER_SIZE[0] && min.y <= MIN_INNER_SIZE[1]);
+            }
+        }
+        // A maximum below the usual minimum lowers the minimum.
+        let m = min_for_max(MIN_INNER_SIZE, eframe::egui::vec2(250.0, 900.0));
+        assert_eq!((m.x, m.y), (250.0, 200.0));
+    }
+
+    #[test]
+    fn the_maximum_inner_size_is_the_limit_in_points() {
+        use eframe::egui::{Rect, pos2, vec2};
+        // 16384 px at 1.5 pixels per point: rounded down, never above the limit in pixels.
+        let p = max_inner_points(limits(16_384, 0, 0), 1.5);
+        assert_eq!(p, vec2(10_922.0, 10_922.0));
+        assert!(p.x * 1.5 <= 16_384.0);
+        // The monitors decide when they are smaller; an unknown scale counts as 1.
+        assert_eq!(
+            max_inner_points(limits(16_384, 3840, 2160), 2.0),
+            vec2(2176.0, 1336.0)
+        );
+        assert_eq!(max_inner_points(TEX, 0.0), vec2(8192.0, 8192.0));
+        assert_eq!(max_inner_points(TEX, f32::NAN), vec2(8192.0, 8192.0));
+        // The box around all monitors.
+        let m = [
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1080.0)),
+            Rect::from_min_max(pos2(1920.0, -200.0), pos2(4480.0, 1240.0)),
+        ];
+        assert_eq!(screen_extent(&m), (4480, 1440));
+        assert_eq!(screen_extent(&[]), (0, 0));
     }
 
     #[test]

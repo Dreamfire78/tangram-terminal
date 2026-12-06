@@ -1,0 +1,19 @@
+# Settings, section System: the menu entry of the desktop (Linux; app/src/menuentry.rs, app/src/settings/system.rs).
+# The comment and name also land in the desktop file, in both languages.
+title = Menu entry
+intro = Adds Tangram Terminal to the application menu of your desktop. Nothing is installed in your user folder unless you click the button.
+portable-note = Portable mode: the entry is still written to your user folder (outside the portable folder) and starts this program from where it is now.
+state-missing = There is no menu entry yet.
+state-current = The menu entry exists and starts this program.
+state-outdated = The menu entry exists, but is outdated or incomplete. It starts: {exec}
+state-unreadable = The menu entry cannot be read: {error}
+create = Create menu entry
+update = Update menu entry
+remove = Remove menu entry
+created = Menu entry created.
+updated = Menu entry updated.
+removed = Menu entry removed.
+no-data-home = The folder for application data of your user could not be determined (XDG_DATA_HOME or HOME).
+unusable-path = The path of the program cannot be written into a menu entry: {path}
+failed = The menu entry could not be changed: {error}
+desktop-comment = Terminal with local and remote shells, files and system views

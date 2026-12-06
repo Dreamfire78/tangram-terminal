@@ -718,29 +718,37 @@ mod tests {
 
     #[test]
     fn history_back_forward_up() {
-        let mut m = DirModel::new("C:\\a");
-        assert!(!m.navigate("C:\\a"));
-        assert!(m.navigate("C:\\a\\b"));
-        assert!(m.navigate("C:\\a\\b\\c"));
-        assert_eq!(m.back().as_deref(), Some("C:\\a\\b"));
+        // Windows paths on Windows, the same folders as POSIX paths elsewhere (host path rules).
+        let p = |s: &str| {
+            if cfg!(windows) {
+                s.to_owned()
+            } else {
+                s.trim_start_matches("C:").replace('\\', "/")
+            }
+        };
+        let mut m = DirModel::new(p("C:\\a"));
+        assert!(!m.navigate(&p("C:\\a")));
+        assert!(m.navigate(&p("C:\\a\\b")));
+        assert!(m.navigate(&p("C:\\a\\b\\c")));
+        assert_eq!(m.back(), Some(p("C:\\a\\b")));
         m.set_rows(vec![row("c", true, 0, false), row("d", true, 0, false)]);
         assert_eq!(
             m.cursor_name(),
             Some("c"),
             "the folder we left gets the cursor"
         );
-        assert_eq!(m.back().as_deref(), Some("C:\\a"));
+        assert_eq!(m.back(), Some(p("C:\\a")));
         assert!(m.back().is_none());
-        assert_eq!(m.forward().as_deref(), Some("C:\\a\\b"));
+        assert_eq!(m.forward(), Some(p("C:\\a\\b")));
         // Navigating cuts off the forward history.
-        assert!(m.navigate("C:\\x"));
+        assert!(m.navigate(&p("C:\\x")));
         assert!(!m.can_forward());
-        assert_eq!(m.back().as_deref(), Some("C:\\a\\b"));
-        assert_eq!(m.up().as_deref(), Some("C:\\a"));
+        assert_eq!(m.back(), Some(p("C:\\a\\b")));
+        assert_eq!(m.up(), Some(p("C:\\a")));
         m.set_rows(vec![row("b", true, 0, false), row("z", false, 1, false)]);
         assert_eq!(m.cursor_name(), Some("b"));
         assert!(m.is_selected("b"));
-        assert_eq!(m.back().as_deref(), Some("C:\\a\\b"));
+        assert_eq!(m.back(), Some(p("C:\\a\\b")));
     }
 
     #[cfg(windows)]

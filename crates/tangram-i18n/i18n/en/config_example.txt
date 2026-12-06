@@ -9,7 +9,7 @@ settings-header = Settings of Tangram Terminal\n\nAll settings are listed here w
 allowed = Allowed: {allowed}
 
 # Below [shell]: own shell profiles.
-shell-profiles = Own shell profiles. A profile with the id of a built-in profile (powershell, pwsh, cmd,\ngit-bash on Windows; login on Linux) replaces it. Example:\n  [[shell.profiles]]\n  id = "wsl"\n  name = "Ubuntu (WSL)"\n  program = "wsl.exe"\n  args = ["-d", "Ubuntu"]\n  cwd = "C:\\\\Users\\\\me"\n  env = {{ MY_VARIABLE = "value" }}
+shell-profiles = Own shell profiles. A profile with the id of a built-in profile (powershell, pwsh, cmd,\ngit-bash on Windows; login on Linux) replaces it. Example:\n  [[shell.profiles]]\n  id = "wsl"\n  name = "Ubuntu (WSL)"\n  program = "wsl.exe"\n  args = ["-d", "Ubuntu"]\n  cwd = "C:\\\\Users\\\\me"\n  env = {{ MY_VARIABLE = "value" }}\n  admin = true    # Windows: always as administrator (UAC prompt)
 
 # Below [keybindings].
 keybindings-intro = Keyboard shortcuts. Every action has a fixed ID; its default shortcuts are listed here. An own\nlist replaces the default shortcuts of the action completely, an empty list ([]) switches it off.\nNotation: Ctrl+Shift+D, Alt+[, F2, Ctrl+Plus. Chord (two keys one after the other, within\n2 seconds): "Ctrl+Shift+S ArrowUp". "Alt" corresponds to "Cmd" in the documentation of the original.

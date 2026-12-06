@@ -5,14 +5,16 @@
 //! (or the key file) refuses is not deleted; it is replaced only when a new value was accepted
 //! with the checkbox ticked. A named secret is never written here.
 //!
-//! The store calls are short local calls (Windows Credential Manager); they run on the runtime
-//! thread of the attempt. No value ever appears in a message: errors of the store only carry
-//! their own text, never the secret.
+//! The store calls run on the blocking pool of the runtime, never on its worker threads: on Linux
+//! a locked keyring waits for the desktop's unlock dialog (up to minutes), and the other
+//! connections of the manager must go on meanwhile. No value ever appears in a message: errors of
+//! the store only carry their own text, never the secret.
 
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Arc;
 
-use tangram_secrets::{SecretKey, SecretStore};
+use tangram_secrets::{SecretError, SecretKey, SecretStore, Zeroizing};
 
 use crate::error::{CredentialKind as What, SshWarning};
 use crate::params::HostParams;
@@ -24,10 +26,36 @@ pub(crate) struct Candidate {
     pub(crate) source: StoredSource,
 }
 
+/// Something that receives warnings during the login (shared across awaits).
+pub(crate) type Warn<'w> = &'w (dyn Fn(SshWarning) + Sync);
+
+/// Runs one store call on the blocking pool and waits for it without holding a worker thread.
+async fn off_worker<T, F>(store: &Arc<dyn SecretStore>, call: F) -> tangram_secrets::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&dyn SecretStore) -> tangram_secrets::Result<T> + Send + 'static,
+{
+    let store = Arc::clone(store);
+    match tokio::task::spawn_blocking(move || call(store.as_ref())).await {
+        Ok(result) => result,
+        Err(_) => Err(SecretError::Internal {
+            what: "the store call was aborted",
+        }),
+    }
+}
+
+/// Reads one entry off the worker threads.
+async fn get(
+    store: &Arc<dyn SecretStore>,
+    key: SecretKey,
+) -> tangram_secrets::Result<Option<Zeroizing<String>>> {
+    off_worker(store, move |s| s.get(&key)).await
+}
+
 /// The stored values of one login step (password of a host, passphrase of a key file) and
 /// what happened to them.
-pub(crate) struct Slot<'a> {
-    store: Option<&'a dyn SecretStore>,
+pub(crate) struct Slot {
+    store: Option<Arc<dyn SecretStore>>,
     what: What,
     /// Key of the remembered entry.
     key: SecretKey,
@@ -58,19 +86,19 @@ pub(crate) fn passphrase_key(path: &Path) -> SecretKey {
     }
 }
 
-impl<'a> Slot<'a> {
+impl Slot {
     /// Reads the candidates. `named`: the named secret the connection refers to; `warn` gets
     /// structured warnings about missing or unreadable entries (without values).
-    pub(crate) fn load(
-        store: Option<&'a dyn SecretStore>,
+    pub(crate) async fn load(
+        store: Option<Arc<dyn SecretStore>>,
         what: What,
         named: Option<&str>,
         key: SecretKey,
         description: String,
-        warn: &dyn Fn(SshWarning),
-    ) -> Slot<'a> {
+        warn: Warn<'_>,
+    ) -> Slot {
         let mut slot = Slot {
-            store,
+            store: store.clone(),
             what,
             key,
             description,
@@ -82,7 +110,7 @@ impl<'a> Slot<'a> {
             return slot;
         };
         if let Some(name) = named.map(str::trim).filter(|n| !n.is_empty()) {
-            match store.get(&SecretKey::Named(name.to_owned())) {
+            match get(&store, SecretKey::Named(name.to_owned())).await {
                 Ok(Some(v)) => slot.pending.push_back(Candidate {
                     value: Secret::new(v.as_str()),
                     source: StoredSource::Named(name.to_owned()),
@@ -97,7 +125,7 @@ impl<'a> Slot<'a> {
                 }),
             }
         }
-        match store.get(&slot.key) {
+        match get(&store, slot.key.clone()).await {
             Ok(Some(v)) => {
                 slot.remembered = true;
                 // The same value as the named secret would only be refused twice.
@@ -150,17 +178,16 @@ impl<'a> Slot<'a> {
 
     /// A typed value was accepted: store it (`remember`), or forget the remembered one when
     /// the preselected checkbox was unticked. Problems go to `warn`.
-    pub(crate) fn typed_accepted(
-        &mut self,
-        value: &Secret,
-        remember: bool,
-        warn: &dyn Fn(SshWarning),
-    ) {
-        let Some(store) = self.store else {
+    pub(crate) async fn typed_accepted(&mut self, value: &Secret, remember: bool, warn: Warn<'_>) {
+        let Some(store) = self.store.clone() else {
             return;
         };
+        let key = self.key.clone();
         if remember {
-            match store.set(&self.key, value.expose(), &self.description) {
+            let value = value.clone();
+            let description = self.description.clone();
+            let stored = off_worker(&store, move |s| s.set(&key, value.expose(), &description));
+            match stored.await {
                 Ok(()) => self.remembered = true,
                 Err(error) => warn(SshWarning::NotRemembered {
                     what: self.what,
@@ -168,7 +195,7 @@ impl<'a> Slot<'a> {
                 }),
             }
         } else if self.remembered {
-            match store.delete(&self.key) {
+            match off_worker(&store, move |s| s.delete(&key)).await {
                 Ok(()) => self.remembered = false,
                 Err(error) => warn(SshWarning::NotRemoved {
                     what: self.what,
@@ -226,7 +253,7 @@ pub(crate) fn is_password_question(text: &str, echo: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
     use tangram_secrets::MemoryStore;
 
     fn params() -> HostParams {
@@ -236,53 +263,59 @@ mod tests {
         p
     }
 
-    fn load<'a>(
-        store: &'a MemoryStore,
+    async fn load(
+        store: &Arc<MemoryStore>,
         named: Option<&str>,
-        log: &RefCell<Vec<SshWarning>>,
-    ) -> Slot<'a> {
+        log: &Mutex<Vec<SshWarning>>,
+    ) -> Slot {
         let p = params();
+        let store: Arc<dyn SecretStore> = store.clone();
         Slot::load(
             Some(store),
             What::Password,
             named,
             password_key(&p),
             password_description(&p),
-            &|t| log.borrow_mut().push(t),
+            &|t| log.lock().unwrap().push(t),
         )
+        .await
     }
 
-    #[test]
-    fn order_named_then_remembered() {
-        let store = MemoryStore::new();
+    fn mem() -> Arc<MemoryStore> {
+        Arc::new(MemoryStore::new())
+    }
+
+    #[tokio::test]
+    async fn order_named_then_remembered() {
+        let store = mem();
         store
             .set(&SecretKey::Named("pw".into()), "named-value", "")
             .unwrap();
         store
             .set(&password_key(&params()), "remembered-value", "")
             .unwrap();
-        let log = RefCell::new(Vec::new());
-        let mut slot = load(&store, Some("pw"), &log);
+        let log = Mutex::new(Vec::new());
+        let mut slot = load(&store, Some("pw"), &log).await;
         let a = slot.next().unwrap();
         assert_eq!(a.source, StoredSource::Named("pw".into()));
         assert_eq!(a.value.expose(), "named-value");
         let b = slot.next().unwrap();
         assert_eq!(b.source, StoredSource::Remembered);
         assert!(slot.next().is_none());
-        assert!(log.borrow().is_empty());
+        assert!(log.lock().unwrap().is_empty());
         let offer = slot.offer();
         assert!(offer.available && offer.checked && offer.rejected.is_none());
     }
 
-    #[test]
-    fn missing_named_secret_warns_without_value() {
-        let store = MemoryStore::new();
-        let log = RefCell::new(Vec::new());
-        let mut slot = load(&store, Some("gone"), &log);
+    #[tokio::test]
+    async fn missing_named_secret_warns_without_value() {
+        let store = mem();
+        let log = Mutex::new(Vec::new());
+        let mut slot = load(&store, Some("gone"), &log).await;
         assert!(slot.next().is_none());
-        assert_eq!(log.borrow().len(), 1);
+        assert_eq!(log.lock().unwrap().len(), 1);
         assert_eq!(
-            log.borrow()[0],
+            log.lock().unwrap()[0],
             SshWarning::NamedSecretMissing {
                 name: "gone".into(),
                 what: What::Password
@@ -292,25 +325,25 @@ mod tests {
         assert!(offer.available && !offer.checked);
     }
 
-    #[test]
-    fn same_value_is_tried_once() {
-        let store = MemoryStore::new();
+    #[tokio::test]
+    async fn same_value_is_tried_once() {
+        let store = mem();
         store
             .set(&SecretKey::Named("pw".into()), "same", "")
             .unwrap();
         store.set(&password_key(&params()), "same", "").unwrap();
-        let log = RefCell::new(Vec::new());
-        let mut slot = load(&store, Some("pw"), &log);
+        let log = Mutex::new(Vec::new());
+        let mut slot = load(&store, Some("pw"), &log).await;
         assert!(slot.next().is_some());
         assert!(slot.next().is_none());
     }
 
-    #[test]
-    fn refused_hint_is_shown_once_and_ticks_the_box() {
-        let store = MemoryStore::new();
+    #[tokio::test]
+    async fn refused_hint_is_shown_once_and_ticks_the_box() {
+        let store = mem();
         store.set(&password_key(&params()), "old", "").unwrap();
-        let log = RefCell::new(Vec::new());
-        let mut slot = load(&store, None, &log);
+        let log = Mutex::new(Vec::new());
+        let mut slot = load(&store, None, &log).await;
         let c = slot.next().unwrap();
         slot.refused(c.source);
         let offer = slot.offer();
@@ -321,42 +354,43 @@ mod tests {
         assert!(store.get(&password_key(&params())).unwrap().is_some());
     }
 
-    #[test]
-    fn typed_value_is_stored_replaced_or_forgotten() {
-        let store = MemoryStore::new();
+    #[tokio::test]
+    async fn typed_value_is_stored_replaced_or_forgotten() {
+        let store = mem();
         let key = password_key(&params());
-        let log = RefCell::new(Vec::new());
-        let warn = |t: SshWarning| log.borrow_mut().push(t);
-        let mut slot = load(&store, None, &log);
+        let log = Mutex::new(Vec::new());
+        let warn = |t: SshWarning| log.lock().unwrap().push(t);
+        let mut slot = load(&store, None, &log).await;
         // Not ticked, nothing remembered: nothing happens.
-        slot.typed_accepted(&Secret::new("a"), false, &warn);
+        slot.typed_accepted(&Secret::new("a"), false, &warn).await;
         assert!(store.get(&key).unwrap().is_none());
-        slot.typed_accepted(&Secret::new("b"), true, &warn);
+        slot.typed_accepted(&Secret::new("b"), true, &warn).await;
         assert_eq!(store.get(&key).unwrap().unwrap().as_str(), "b");
         let list = store.list().unwrap();
         assert_eq!(
             list[0].description,
             "Tangram Terminal: SSH password for u@10.0.0.1:2222"
         );
-        slot.typed_accepted(&Secret::new("c"), true, &warn);
+        slot.typed_accepted(&Secret::new("c"), true, &warn).await;
         assert_eq!(store.get(&key).unwrap().unwrap().as_str(), "c");
         // Unticked while remembered: forgotten.
-        slot.typed_accepted(&Secret::new("d"), false, &warn);
+        slot.typed_accepted(&Secret::new("d"), false, &warn).await;
         assert!(store.get(&key).unwrap().is_none());
-        assert!(log.borrow().is_empty());
+        assert!(log.lock().unwrap().is_empty());
     }
 
-    #[test]
-    fn named_secret_is_never_written() {
-        let store = MemoryStore::new();
+    #[tokio::test]
+    async fn named_secret_is_never_written() {
+        let store = mem();
         store
             .set(&SecretKey::Named("pw".into()), "named", "")
             .unwrap();
-        let log = RefCell::new(Vec::new());
-        let mut slot = load(&store, Some("pw"), &log);
+        let log = Mutex::new(Vec::new());
+        let mut slot = load(&store, Some("pw"), &log).await;
         let c = slot.next().unwrap();
         slot.refused(c.source);
-        slot.typed_accepted(&Secret::new("new"), true, &|_| {});
+        slot.typed_accepted(&Secret::new("new"), true, &|_| {})
+            .await;
         assert_eq!(
             store
                 .get(&SecretKey::Named("pw".into()))
@@ -375,8 +409,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn without_store_nothing_is_offered() {
+    #[tokio::test]
+    async fn without_store_nothing_is_offered() {
         let p = params();
         let mut slot = Slot::load(
             None,
@@ -385,10 +419,12 @@ mod tests {
             password_key(&p),
             password_description(&p),
             &|_| panic!("no warning without a store"),
-        );
+        )
+        .await;
         assert!(slot.next().is_none());
         assert_eq!(slot.offer(), Remember::default());
-        slot.typed_accepted(&Secret::new("x"), true, &|_| panic!("nothing to store"));
+        slot.typed_accepted(&Secret::new("x"), true, &|_| panic!("nothing to store"))
+            .await;
     }
 
     #[test]

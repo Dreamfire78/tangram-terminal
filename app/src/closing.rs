@@ -1013,6 +1013,7 @@ mod tests {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         assert_eq!(kind_label(&ssh), "SSH");
         assert_eq!(kind_label(&BlockSpec::directory("C:\\")), "Verzeichnis");

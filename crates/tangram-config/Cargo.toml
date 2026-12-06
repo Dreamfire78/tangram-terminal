@@ -20,6 +20,10 @@ tangram-i18n = { workspace = true }
 # Registry access for the WSL distribution list (feature added on top of the workspace features).
 windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
 
+[target.'cfg(unix)'.dependencies]
+# The login shell from the user database (getpwuid_r) when `SHELL` is missing.
+libc = "0.2"
+
 [lints]
 workspace = true
 

@@ -5,7 +5,11 @@
 //! - Windows: `PowerRegisterSuspendResumeNotification` (callback, no window needed; `PBT_APMRESUMEAUTOMATIC` /
 //!   `PBT_APMRESUMESUSPEND`) and `NotifyIpInterfaceChange` (any interface added, removed or changed). Both call
 //!   back on a thread of the system's pool; the callbacks only count and wake the window.
-//! - Other systems: nothing yet (Linux later: logind `PrepareForSleep`, netlink).
+//! - Linux: logind's `PrepareForSleep(false)` on the system bus (one thread with its own D-Bus connection) and an
+//!   rtnetlink socket (`RTMGRP_LINK`, IPv4 and IPv6 addresses; one thread blocked in `recv`). Both threads are
+//!   started on first use and never touch the UI thread; if the system bus, logind or netlink is not there, a
+//!   line goes to stderr once and that event source stays silent. `TANGRAM_SYSEVENTS_TRACE=1` prints every event.
+//! - Other systems: nothing.
 //!
 //! The registrations live as long as the program. [`SystemEvents::inject`] plays an event for tests.
 
@@ -53,6 +57,7 @@ impl SystemEvents {
     }
 
     /// Something happened (from the system's callbacks, or a test).
+    #[cfg_attr(not(any(windows, target_os = "linux", test)), allow(dead_code))]
     pub(crate) fn inject(&self, e: SystemEvent) {
         match e {
             SystemEvent::Resumed => self.resumed.fetch_add(1, Ordering::AcqRel),
@@ -163,7 +168,11 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "sysevents_linux.rs"]
+pub(crate) mod platform;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
     pub(super) fn register(_ev: &'static super::SystemEvents) {}
 }

@@ -44,7 +44,19 @@ const BUTTON_H: f32 = 28.0;
 const CHECK_H: f32 = 22.0;
 /// Label of the checkbox that remembers a password or passphrase.
 pub(crate) fn remember_label() -> Text {
-    t::prompt::remember_label()
+    if cfg!(windows) {
+        t::prompt::remember_label()
+    } else {
+        t::prompt::remember_label_keyring()
+    }
+}
+/// Label of the checkbox that remembers the password of "run as another user".
+fn remember_label_run_as() -> Text {
+    if cfg!(windows) {
+        t::prompt::remember_label_run_as()
+    } else {
+        t::prompt::remember_label_run_as_keyring()
+    }
 }
 /// Room reserved in a secret field so typing rarely reallocates (old buffers are not
 /// overwritten by the allocator).
@@ -441,7 +453,7 @@ impl Form {
         let mut f = Self::new(title, text, vec![Field::new(field_label, false)], buttons);
         f.icon = "lock";
         f.check = Some(Check {
-            label: t::prompt::remember_label_run_as(),
+            label: remember_label_run_as(),
             checked: false,
         });
         f.error = error;

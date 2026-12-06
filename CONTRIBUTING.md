@@ -5,8 +5,8 @@ Thank you for your interest in Tangram Terminal.
 ## Issues are welcome
 
 Bug reports, ideas and questions are welcome as issues. Please use the templates and include the version (About
-dialog or `tangram --version`), your Windows version and, for display problems, whether you use a remote desktop
-session.
+dialog or `tangram --version`), your operating system (Windows version, or Linux distribution with desktop and Wayland or X11) and, for display
+problems, whether you use a remote desktop session.
 
 Security problems do not belong in issues; see [SECURITY.md](SECURITY.md).
 
@@ -18,6 +18,8 @@ the project small and its design consistent.
 
 ## Rules for agreed changes
 
+- On Windows run `scripts\check.ps1`; on Linux run `bash scripts/check-linux.sh` (set up with
+  `scripts/linux-setup.sh`, see the README). A change to platform code should pass on both systems.
 - Run these three commands before you send anything; all must pass:
 
   ```
@@ -34,5 +36,5 @@ the project small and its design consistent.
 - New dependencies need a good reason: maintained, permissively licensed, minimal features. After changing
   dependencies run `scripts\third-party.ps1` and commit the updated `THIRD-PARTY-NOTICES.md`.
 - No telemetry, no hidden network access, no secrets in code, tests or logs.
-- Platform specific code goes behind `cfg(windows)` / `cfg(unix)`.
+- Platform specific code goes behind `cfg(windows)` / `cfg(unix)` (or `target_os = "linux"`).
 - Code, identifiers, comments and commit messages are in English.

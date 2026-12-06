@@ -338,7 +338,23 @@ fn profile(id: &str, program: &str) -> ShellProfileDef {
         args: vec![],
         cwd: None,
         env: BTreeMap::new(),
+        admin: false,
     }
+}
+
+#[test]
+fn a_profile_as_administrator_is_written_and_read_and_cleared() {
+    let (_d, paths) = setup("profile-admin", Some("[shell]\n"));
+    let mut p = profile("pwsh-admin", "pwsh.exe");
+    p.admin = true;
+    upsert_shell_profile(&paths, &p).unwrap();
+    assert!(read(&paths).contains("admin = true"), "{}", read(&paths));
+    assert_eq!(load(&paths).shell.profiles, vec![p.clone()]);
+    // Off again: the key goes (nothing is written for a normal profile).
+    p.admin = false;
+    upsert_shell_profile(&paths, &p).unwrap();
+    assert!(!read(&paths).contains("admin ="), "{}", read(&paths));
+    assert_eq!(load(&paths).shell.profiles, vec![p]);
 }
 
 #[test]

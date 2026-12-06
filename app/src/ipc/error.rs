@@ -20,8 +20,10 @@ pub(crate) enum IpcError {
     InvalidPathArg(String),
     /// Empty path or a NUL in it.
     InvalidPath,
+    #[cfg_attr(not(windows), allow(dead_code))]
     DevicePath(String),
     NotAbsolute(String),
+    #[cfg_attr(not(windows), allow(dead_code))]
     IncompleteUnc(String),
     /// `activate`/`new-window` with a path.
     NoPathExpected(&'static str),
@@ -43,6 +45,8 @@ pub(crate) enum IpcError {
     CwdUnknown(String),
     CannotStart(Box<IpcError>),
     NoPath,
+    /// The path of the running program is unknown (needed to start a new instance).
+    OwnPathUnknown,
     /// A message of the operating system, shown as it is.
     Os(String),
     /// Another instance has the pipe or socket.
@@ -59,6 +63,30 @@ pub(crate) enum IpcError {
     NoAnswerDetail(String),
     #[cfg_attr(not(unix), allow(dead_code))]
     ConnectFailedDetail(String),
+    /// The socket folder is a link (Unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    FolderLink(String),
+    /// The socket folder is something other than a folder (Unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    FolderNotFolder(String),
+    /// The socket folder belongs to another user (Unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    FolderOwner {
+        path: String,
+        uid: u32,
+    },
+    /// Group or others have rights on the socket folder (Unix; the permission bits).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    FolderMode {
+        path: String,
+        mode: u32,
+    },
+    /// Where the socket belongs lies something that is not a socket of this user (Unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    NotOurSocket(String),
+    /// The process behind the socket runs as another user (Unix; the check's description).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    SocketOtherUser(String),
     #[cfg_attr(not(windows), allow(dead_code))]
     ApiFailed {
         call: &'static str,
@@ -107,12 +135,19 @@ impl IpcError {
             Self::CwdUnknown(d) => t::ipc::cwd_unknown(d),
             Self::CannotStart(e) => t::ipc::cannot_start(e.text()),
             Self::NoPath => t::ipc::no_path(),
+            Self::OwnPathUnknown => t::ipc::own_path_unknown(),
             Self::Os(s) => Text::data(s.clone()),
             Self::PipeTaken => t::ipc::pipe_taken(),
             Self::Thread(d) => t::ipc::thread_failed(d),
             Self::PathDetail { path, detail } => t::ipc::path_detail(detail, path),
             Self::NoAnswerDetail(d) => t::ipc::no_answer_detail(d),
             Self::ConnectFailedDetail(d) => t::ipc::connect_failed_detail(d),
+            Self::FolderLink(p) => t::ipc::folder_link(p),
+            Self::FolderNotFolder(p) => t::ipc::folder_not_folder(p),
+            Self::FolderOwner { path, uid } => t::ipc::folder_owner(path, uid),
+            Self::FolderMode { path, mode } => t::ipc::folder_mode(format!("{mode:o}"), path),
+            Self::NotOurSocket(p) => t::ipc::not_our_socket(p),
+            Self::SocketOtherUser(d) => t::ipc::socket_other_user(d),
             Self::ApiFailed { call, code } => t::ipc::api_failed(call, code),
             Self::PipeCreateFailed(c) => t::ipc::pipe_create_failed(c),
             Self::Busy => t::ipc::busy(),

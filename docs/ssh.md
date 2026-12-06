@@ -21,7 +21,7 @@ proxy_jump = "jump1"
 ```
 
 Authentication works with a password, a key (with passphrase) or the SSH agent. Passwords and passphrases are asked
-for when needed; you can let the program remember them in the Windows Credential Manager ("Remember password") or
+for when needed; you can let the program remember them in the Windows Credential Manager or, on Linux, the Secret Service of your desktop ("Remember password") or
 refer to a named secret with `password_secret` / `passphrase_secret` (manage them under *Secrets* in the Connections
 block or in the settings). Secrets are never written to `connections.toml`.
 

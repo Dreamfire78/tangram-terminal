@@ -573,6 +573,31 @@ impl Painter {
             }
         }
 
+        // tangram patch (see TANGRAM-PATCH.md): a viewport that is never shown is not drawn
+        // or presented. Its texture updates are applied all the same (they belong to all
+        // windows): uploads, a submit, then the frees.
+        if crate::tangram_skip::unshown(viewport_id) {
+            let mut renderer = render_state.renderer.write();
+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+            for (id, image_deltas) in textures_delta.set.drain() {
+                for image_delta in image_deltas {
+                    renderer.update_texture(
+                        &render_state.device,
+                        &render_state.queue,
+                        id,
+                        &image_delta,
+                    );
+                }
+            }
+            render_state.queue.submit([]);
+            render_queue_guard.commands_submitted = true;
+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+            for id in textures_delta.free.drain() {
+                renderer.free_texture(&id);
+            }
+            return vsync_sec;
+        }
+
         let Some(surface_state) = self.surfaces.get_mut(&viewport_id) else {
             return vsync_sec;
         };

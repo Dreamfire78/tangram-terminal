@@ -306,9 +306,9 @@ impl DirView {
         })
     }
 
-    /// Height of a list row at the block zoom (valid outside painting, too).
+    /// Height of a list row at the zoom (global times block; valid outside painting, too).
     pub(super) fn row_h(&self) -> f32 {
-        ROW_H * crate::zoom::factor(self.model.zoom)
+        ROW_H * crate::view::zscale::combined(crate::view::zscale::global(), self.model.zoom)
     }
 
     /// The row under `pos` in the list.

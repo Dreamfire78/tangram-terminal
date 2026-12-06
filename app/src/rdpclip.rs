@@ -38,8 +38,8 @@ pub(crate) trait LocalClip {
     fn write(&mut self, text: &str) -> bool;
 }
 
-/// The system clipboard through `arboard` (the one the app already holds).
-pub(crate) struct SystemClip<'a>(pub &'a mut Option<arboard::Clipboard>);
+/// The system clipboard through `tangram-clipboard` (the one the app already holds).
+pub(crate) struct SystemClip<'a>(pub &'a mut Option<tangram_clipboard::Clipboard>);
 
 impl LocalClip for SystemClip<'_> {
     fn sequence(&self) -> Option<u32> {
@@ -53,7 +53,7 @@ impl LocalClip for SystemClip<'_> {
         match cb.get_text() {
             Ok(t) if t.is_empty() => Read::NoText,
             Ok(t) => Read::Text(t),
-            Err(arboard::Error::ClipboardOccupied) => Read::Busy,
+            Err(e) if e.is_busy() => Read::Busy,
             Err(_) => Read::NoText,
         }
     }

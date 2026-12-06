@@ -4,8 +4,9 @@
 # Fails if a license expression is not covered by the allowed list (CLAUDE.md + lead exceptions).
 #
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\third-party.ps1 [-Target <triple>] [-Check] [-SelfTest] [-InjectTest]
-#   -Target      only this platform (with tangram and tangram-helper); default: the union of the Windows program and the
-#                Linux helper it embeds (x86_64- and aarch64-unknown-linux-musl, tangram-helper only)
+#   -Target      only this platform (with tangram and tangram-helper); default: the union of the Windows program, the
+#                Linux program (x86_64-unknown-linux-gnu) and the Linux helper they embed (x86_64- and
+#                aarch64-unknown-linux-musl, tangram-helper only)
 #   -Check       do not write; exit 1 if THIRD-PARTY-NOTICES.md differs from the generated text
 #   -SelfTest    unit-test the license evaluator and exit
 #   -InjectTest  add an artificial crate with a forbidden license (must make the script fail)
@@ -104,13 +105,15 @@ if ($SelfTest) {
 }
 
 # ---- Collect the release crate set ------------------------------------------------------------------------------
-# What is shipped: the Windows program (with its root packages) and, embedded in it, the Linux helper for
-# both musl targets (only `tangram-helper`). The notices list the union. `-Target` limits it to one target.
+# What is shipped: the Windows program and the Linux program (glibc, x64; each with its root packages) and,
+# embedded in them, the Linux helper for both musl targets (only `tangram-helper`). The notices list the union, so
+# one file serves both downloads. `-Target` limits it to one target.
 if ($Target) {
     $sets = @(@{ Target = $Target; Roots = $rootPackages })
 } else {
     $sets = @(
         @{ Target = 'x86_64-pc-windows-msvc'; Roots = $rootPackages },
+        @{ Target = 'x86_64-unknown-linux-gnu'; Roots = $rootPackages },
         @{ Target = 'x86_64-unknown-linux-musl'; Roots = @('tangram-helper') },
         @{ Target = 'aarch64-unknown-linux-musl'; Roots = @('tangram-helper') }
     )

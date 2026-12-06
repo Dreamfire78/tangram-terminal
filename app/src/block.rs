@@ -276,6 +276,10 @@ pub struct BlockView {
     /// Visible line of the cursor in the last drawn frame (`None`: hidden or not drawn); bars
     /// over the block (helper question) keep clear of it.
     pub cursor_line: Option<usize>,
+    /// A local shell as administrator: its state for the header.
+    pub admin: Option<Arc<crate::admin::AdminState>>,
+    /// The user clicked into an admin block that waits for its UAC prompt (applied after painting).
+    pub admin_start: bool,
 }
 
 impl BlockView {
@@ -377,6 +381,50 @@ impl BlockView {
         view
     }
 
+    /// A local shell as administrator behind the elevated helper (Windows): the UAC prompt opens now.
+    #[cfg(windows)]
+    pub fn admin(
+        starter: crate::admin::AdminStarter,
+        state: Arc<crate::admin::AdminState>,
+        profile_name: String,
+        size: TermSize,
+        options: TermOptions,
+        waker: Waker,
+        history: &History,
+    ) -> Self {
+        use tangram_term::Starter;
+        let mut view = Self::empty(profile_name);
+        view.command = starter.command().cloned();
+        view.admin = Some(state);
+        match Terminal::with_backend(starter, size, options, waker, history) {
+            Ok(t) => view.term = Some(t),
+            Err(e) => view.error = Some(t::block::error_retry(e)),
+        }
+        view
+    }
+
+    /// An admin block that starts nothing yet: after a restart of the program it waits for a click or Enter
+    /// before the UAC prompt; on a system without admin shells it only says so.
+    pub fn admin_waiting(profile_name: String, command: CommandSpec) -> Self {
+        use crate::admin::{AdminState, Phase};
+        let (phase, text) = if crate::admin::supported() {
+            (Phase::NeedsRights, t::admin::waiting())
+        } else {
+            (Phase::Unsupported, t::admin::unsupported())
+        };
+        let mut view = Self::failed(profile_name, text);
+        view.command = Some(command);
+        view.admin = Some(AdminState::new(phase));
+        view
+    }
+
+    /// Whether this is an admin block that waits for the user before its UAC prompt.
+    pub fn admin_needs_rights(&self) -> bool {
+        self.admin
+            .as_ref()
+            .is_some_and(|a| a.phase() == crate::admin::Phase::NeedsRights)
+    }
+
     /// The switch to another user of an SSH block (`None`: the login user).
     pub fn run_as(&self) -> Option<Arc<crate::run_as_term::TermAs>> {
         self.ssh.as_ref()?.run_as.clone()
@@ -426,6 +474,8 @@ impl BlockView {
             wheel_accum: 0.0,
             timing_logged: false,
             cursor_line: None,
+            admin: None,
+            admin_start: false,
         }
     }
 
@@ -744,6 +794,7 @@ mod tests {
             cwd: None,
             env,
             builtin: false,
+            admin: false,
         };
         let local = |_: &str| false;
         let c = command_for(Some(&p), None, &local);
@@ -843,6 +894,7 @@ mod tests {
             cwd: None,
             env: Default::default(),
             builtin: false,
+            admin: false,
         };
         let drives = |d: &str| d.starts_with("Z:");
         // UNC, mapped network drive and device paths: the profile's own folder or home.

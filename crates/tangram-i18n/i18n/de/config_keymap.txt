@@ -102,7 +102,7 @@ conn-end-session-desc = SSH: diese Sitzung beenden (nur dieser Block, die Verbin
 conn-disconnect = Verbindung trennen
 conn-disconnect-desc = SSH: Verbindung des aktuellen Blocks trennen (alle Blöcke dieser Verbindung)
 tab-multiexec = Multiexec ein/aus
-tab-multiexec-desc = Multiexec im aktiven Tab ein- oder ausschalten: Tastatureingaben gehen an alle teilnehmenden Terminals des Tabs
+tab-multiexec-desc = Multiexec im aktiven Tab ein- oder ausschalten: Tastatureingaben gehen an alle teilnehmenden Terminals und RDP-Blöcke des Tabs
 tab-arrange = Blöcke automatisch anordnen
 tab-arrange-desc = Alle Blöcke des aktiven Tabs automatisch anordnen: kleine Blöcke (System, Verzeichnis, Prozesse) an den Rand, der Rest als Raster
 

@@ -1,0 +1,22 @@
+[package]
+name = "tangram-clipboard"
+description = "System clipboard (text) for Tangram Terminal: arboard, and on Wayland the compositor connection of the window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arboard = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# Wayland clipboard over the connection the window already has (what egui-winit does with its `clipboard`
+# feature): without Xwayland arboard has no clipboard on Wayland. Same smithay stack as winit.
+# 0.7.2 uses the same smithay-client-toolkit (0.19) as winit 0.30; 0.7.3 would add a second copy.
+smithay-clipboard = "=0.7.2"
+# The display handle of the window (Wayland or X11), already in the build through winit/eframe.
+raw-window-handle = "0.6"
+
+[lints]
+workspace = true

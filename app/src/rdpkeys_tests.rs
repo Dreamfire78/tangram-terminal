@@ -851,3 +851,115 @@ fn local_ctrl_alt_arrow_with_ctrl_pressed_first_sends_no_extra_tap() {
         ]
     );
 }
+
+// Linux: no fake Ctrl in front of AltGr; the layout tells whether the right Alt is AltGr.
+
+/// Like [`run`], but a held-back left Ctrl goes at once (as on Linux).
+fn run_linux(r: &mut Router, local: &LocalKeys, keys: &[RawKey]) -> Vec<InputEvent> {
+    let mut ev = Vec::new();
+    for k in keys {
+        let o = r.key(*k, false, &De, local);
+        ev.extend(o.events);
+        if o.wait {
+            ev.extend(r.flush_pending(&De, local));
+        }
+    }
+    ev
+}
+
+#[test]
+fn a_right_alt_that_the_layout_makes_altgr_is_no_shortcut() {
+    // AltGr+M (µ on a German keyboard) goes to the session; Alt+M would be block:magnify.
+    let mut rt = Router::default();
+    rt.set_ralt_altgr(true);
+    let (ev, pass) = run(
+        &mut rt,
+        &defaults(),
+        &[
+            p(RALT),
+            press(0x4D, 0x32, false),
+            release(0x4D, 0x32, false),
+        ],
+    );
+    assert_eq!(
+        ev,
+        vec![
+            key(0x38, true, true),
+            key(0x32, false, true),
+            key(0x32, false, false)
+        ]
+    );
+    assert_eq!(pass, vec![true, false, false]);
+    // AltGr with End is no Ctrl+Alt+Del either.
+    let mut rt = Router::default();
+    rt.set_ralt_altgr(true);
+    let ev = run_linux(&mut rt, &defaults(), &[p(LCTRL), p(RALT), p(END_KEY)]);
+    assert_eq!(
+        ev,
+        vec![
+            key(0x1D, false, true),
+            key(0x38, true, true),
+            key(0x4F, true, true)
+        ]
+    );
+    // Left Ctrl and left Alt with End still make Ctrl+Alt+Del.
+    let mut rt = Router::default();
+    let ev = run_linux(&mut rt, &defaults(), &[p(LCTRL), p(LALT), p(END_KEY)]);
+    assert_eq!(ev.last(), Some(&key(0x53, true, true)));
+}
+
+#[test]
+fn a_right_alt_that_is_plain_alt_makes_shortcuts() {
+    let mut rt = Router::default();
+    rt.set_ralt_altgr(false);
+    let (ev, pass) = run(&mut rt, &defaults(), &[p(RALT), press(0x4D, 0x32, false)]);
+    assert_eq!(
+        ev,
+        vec![
+            key(0x38, true, true),
+            key(0x1D, false, true),
+            key(0x1D, false, false)
+        ]
+    );
+    assert_eq!(pass, vec![true, true]);
+}
+
+#[test]
+fn a_held_back_left_ctrl_flushed_at_once_keeps_the_order() {
+    // Linux flushes a held-back left Ctrl right away (no fake Ctrl can follow).
+    let mut rt = Router::default();
+    let local = defaults();
+    let o = rt.key(p(LCTRL), false, &De, &local);
+    assert!(o.wait && o.pass && o.events.is_empty());
+    let mut ev = rt.flush_pending(&De, &local);
+    ev.extend(rt.key(press(0x43, 0x2E, false), false, &De, &local).events);
+    ev.extend(rt.key(r(LCTRL), false, &De, &local).events);
+    assert_eq!(
+        ev,
+        vec![
+            key(0x1D, false, true),
+            key(0x2E, false, true),
+            key(0x1D, false, false)
+        ]
+    );
+}
+
+#[test]
+fn every_bound_key_counts_as_a_shortcut_for_multiexec() {
+    // Routed to the session or not: typed in an RDP block, a bound key never goes to the terminals.
+    let bound = LocalKeys::bound(&Keymap::defaults());
+    let m = |ctrl, alt, shift| {
+        Some(cfg::Modifiers {
+            ctrl,
+            alt,
+            shift,
+            meta: false,
+        })
+    };
+    assert!(bound.hit(0x43, m(true, false, true), &De)); // Ctrl+Shift+C (copy)
+    assert!(bound.hit(0x54, m(false, true, false), &De)); // Alt+T (new tab, goes to the session)
+    // Ctrl+C and plain keys are input; AltGr is never a shortcut.
+    assert!(!bound.hit(0x43, m(true, false, false), &De));
+    assert!(!bound.hit(0x41, m(false, false, false), &De));
+    assert!(!bound.hit(0x51, None, &De));
+}

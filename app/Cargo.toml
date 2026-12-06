@@ -28,6 +28,8 @@ tangram-rdp = { workspace = true }
 tangram-fs = { workspace = true }
 tangram-sys = { workspace = true }
 tangram-editor = { workspace = true }
+# Shells as administrator: the elevated helper `tangram --admin-host` and its pipe (Windows only).
+tangram-admin = { workspace = true }
 # Language catalogs and the egui text wrappers (docs/i18n.md).
 tangram-i18n = { workspace = true }
 tangram-i18n-egui = { workspace = true }
@@ -36,7 +38,8 @@ image = { workspace = true }
 resvg = { workspace = true }
 zeroize = { workspace = true }
 eframe = { workspace = true }
-arboard = { workspace = true }
+# System clipboard (arboard; on Wayland the window's own connection).
+tangram-clipboard = { workspace = true }
 # Log view rules and filter: the same regex engine as the editor search.
 regex = { workspace = true }
 # `tangram view` messages.
@@ -68,7 +71,43 @@ winit = { version = "0.30", default-features = false }
 wgpu = { workspace = true, features = ["dx12"] }
 
 [target.'cfg(unix)'.dependencies]
+# The socket of `tangram view`: geteuid and SO_PEERCRED/getpeereid (ipc/unix.rs). Already in the build through
+# tangram-fs and tangram-helper.
+libc = "0.2"
 wgpu = { workspace = true, features = ["vulkan", "gles"] }
+# The installed fonts (system fonts, ~/.local/share/fonts, the folders of /etc/fonts/fonts.conf) in pure Rust: the
+# font database with the fontconfig file parser, no libfontconfig. Already in the build through resvg.
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap", "fontconfig"] }
+# The window systems winit talks to on Linux: X11 and Wayland (eframe's defaults are off, see the workspace).
+eframe = { workspace = true, features = ["x11", "wayland"] }
+# libwayland-client is loaded at run time (dlopen) instead of being linked: no build dependency on the Wayland
+# development files, and the program also starts where only X11 is present. No client-side decorations
+# (wayland-csd-adwaita): the windows draw their own frame.
+winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
+# The key capture of RDP blocks (rdpkeys_unix.rs, syskeys.rs), all already in the build through eframe/winit (same
+# versions): egui-winit's window event hook (vendor/egui-winit); Xlib loaded at run time for the keyboard grab, the
+# lock keys and the X server's layout; winit's Wayland connection for the keyboard shortcuts inhibitor.
+egui-winit = { version = "0.37", default-features = false }
+x11-dl = "2.21"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", default-features = false, features = ["client_system"] }
+# `staging`: the window icon on Wayland (xdg-toplevel-icon-v1, wlicon.rs).
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "unstable", "staging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# D-Bus for the file dialog (XDG desktop portal) and the system events (logind): the library tangram-secrets
+# already uses, same features. Each use runs on its own thread with a small runtime of its own (linuxbus.rs).
+zbus = { version = "6", default-features = false, features = ["tokio"] }
+tokio = { workspace = true }
+# `StreamExt::next` for zbus's message streams (already in the build through zbus; no features).
+futures-util = { version = "0.3", default-features = false }
+# The active window of the window manager as the parent of the file dialog (portal.rs): Xlib loaded at run time
+# (dlopen, no link-time dependency). Already in the build through winit; no features.
+x11-dl = "2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The stand-in for the desktop portal in the D-Bus tests (linux_dbus_tests.rs) serves an interface.
+zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
 
 [lints]
 workspace = true

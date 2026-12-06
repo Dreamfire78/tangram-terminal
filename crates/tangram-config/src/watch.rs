@@ -15,6 +15,11 @@ use crate::paths::Paths;
 use crate::shell::{ShellProfile, detect_builtin_profiles};
 use crate::ssh_config::SshLocations;
 
+/// Pause between two looks while a change settles (independent of the polling interval), and how often to look
+/// at most.
+const SETTLE_STEP: Duration = Duration::from_millis(50);
+const SETTLE_ROUNDS: u32 = 6;
+
 /// Default polling interval.
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -118,14 +123,31 @@ impl ConfigWatcher {
             .name("tangram-config-watch".into())
             .spawn(move || {
                 loop {
+                    // `check_now` is for changes the program made itself (written atomically): no settling.
+                    let mut settle = true;
                     match stop_rx.recv_timeout(interval) {
-                        // time to look, or `check_now`
-                        Err(RecvTimeoutError::Timeout) | Ok(()) => {}
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Ok(()) => settle = false,
                         Err(RecvTimeoutError::Disconnected) => return, // handle dropped
                     }
-                    let now = fingerprint(&paths, &extra);
+                    let mut now = fingerprint(&paths, &extra);
                     if now == seen {
                         continue;
+                    }
+                    // Let a write in progress finish (an editor may truncate the file and write it
+                    // afterwards): reload only once the files stopped changing.
+                    for _ in 0..if settle { SETTLE_ROUNDS } else { 0 } {
+                        match stop_rx.recv_timeout(SETTLE_STEP) {
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Ok(()) => break, // `check_now`: look right away
+                            Err(RecvTimeoutError::Disconnected) => return,
+                        }
+                        let again = fingerprint(&paths, &extra);
+                        let settled = again == now;
+                        now = again;
+                        if settled {
+                            break;
+                        }
                     }
                     let ev = match Config::load_with(&paths, shells(), &ssh) {
                         Ok(c) => {
@@ -134,7 +156,16 @@ impl ConfigWatcher {
                         }
                         Err(e) => ReloadEvent::Failed(e),
                     };
-                    seen = fingerprint(&paths, &extra);
+                    // What was seen before loading counts as seen: a file that changes while it is
+                    // being loaded differs from this and is picked up at the next look. Files that
+                    // only became relevant through the reload are taken from their current state.
+                    seen = fingerprint(&paths, &extra)
+                        .into_iter()
+                        .map(|(p, meta)| match now.iter().find(|(q, _)| *q == p) {
+                            Some(before) => before.clone(),
+                            None => (p, meta),
+                        })
+                        .collect();
                     if tx.send(ev).is_err() {
                         return;
                     }

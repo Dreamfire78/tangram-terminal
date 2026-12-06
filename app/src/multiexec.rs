@@ -1,15 +1,16 @@
-//! Multiexec: typed keys go to all participating terminals of a tab.
+//! Multiexec: typed keys go to all participating terminals and RDP blocks of a tab.
 //!
 //! The mode is kept per tab, only in memory (after a restart it is off). While it is on, every
-//! terminal block of the tab takes part unless the user excluded it (chip "Multi" in the block
-//! header); new terminals and blocks moved into the tab take part at once. Turning the mode off
+//! terminal and RDP block of the tab takes part unless the user excluded it (chip "Multi" in the block
+//! header); new blocks and blocks moved into the tab take part at once. Turning the mode off
 //! forgets the exclusions.
 //!
-//! - **Participants** (chip on, coloured frame, count in the status bar): the terminal blocks of the
-//!   tab that are not excluded. Never views (RDP, files, logs, system, connections) and never a
-//!   block in a detached window.
+//! - **Participants** (chip on, coloured frame, count in the status bar): the terminal and RDP blocks
+//!   of the tab that are not excluded. Never other views (files, logs, system, connections) and never
+//!   a block in a detached window. Only the keyboard is spread, never the mouse; how a key typed in
+//!   one kind of block reaches the other kind: `mxkeys.rs`.
 //! - **Receivers**: the participants that take input right now (program runs, connected, no
-//!   question in the block). The others are marked as waiting: chip "Multi · wartet" with the
+//!   question in the block; an RDP block: connected). The others are marked as waiting: chip "Multi · wartet" with the
 //!   reason as tooltip, dashed frame; the status bar counts only receivers ("3 von 4"). Typed keys are spread only if the focused block is a participant;
 //!   otherwise they go to the focused block alone, as without the mode.
 //!
@@ -86,7 +87,7 @@ impl Wait {
     }
 }
 
-/// The chip "Multi" of a terminal in a tab with the mode on.
+/// The chip "Multi" of a terminal or RDP block in a tab with the mode on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Chip {
     /// Takes part and gets the typed keys.
@@ -259,7 +260,7 @@ impl Multiexec {
 
 impl TangramApp {
     /// The Multiexec part of the status bar, from `left` on (only while the active tab has the mode
-    /// on): "Multiexec: n terminals", "Paste to all", "End". Returns where the next part may start.
+    /// on): "Multiexec: n blocks", "Paste to all", "End". Returns where the next part may start.
     pub(crate) fn paint_multiexec_status(
         &mut self,
         ui: &egui::Ui,
@@ -346,11 +347,11 @@ impl TangramApp {
         x
     }
 
-    /// Whether block `id` is a terminal that may take part: a terminal block (no view) that is not in
-    /// a detached window.
-    pub(crate) fn multiexec_terminal(&self, id: BlockId) -> bool {
-        self.blocks.contains_key(&id)
-            && !self.is_view_block(id)
+    /// Whether block `id` may take part: a terminal block (no view) or an RDP block that is not in a
+    /// detached window.
+    pub(crate) fn multiexec_member(&self, id: BlockId) -> bool {
+        ((self.blocks.contains_key(&id) && !self.is_view_block(id))
+            || self.rdp.blocks.contains_key(&id))
             && self
                 .session
                 .locate_block(id)
@@ -365,10 +366,26 @@ impl TangramApp {
 
     /// Why block `id` does not take spread input right now (`None`: it does).
     pub(crate) fn multiexec_wait(&self, id: BlockId) -> Option<Wait> {
+        if let Some(r) = self.rdp.blocks.get(&id) {
+            if self.dialog_of(id).is_some() {
+                return Some(Wait::Question);
+            }
+            return rdp_wait(r.live().map(|l| &l.state));
+        }
         let Some(b) = self.blocks.get(&id) else {
             return Some(Wait::Ended);
         };
         if b.net_ask.is_some() || b.waiting_for_enter {
+            return Some(Wait::Question);
+        }
+        // An admin block before or during its UAC prompt: never started by spread input (one prompt per block,
+        // only on the user's own click or Enter in it).
+        if b.admin.as_ref().is_some_and(|a| {
+            matches!(
+                a.phase(),
+                crate::admin::Phase::NeedsRights | crate::admin::Phase::Asking
+            )
+        }) {
             return Some(Wait::Question);
         }
         if !b.is_running() {
@@ -396,7 +413,7 @@ impl TangramApp {
     /// The participants of `tab` (chip on, frame); empty while the mode is off.
     pub(crate) fn multiexec_participants(&self, tab: TabId) -> Vec<BlockId> {
         self.multiexec
-            .participants(tab, &self.tab_blocks(tab), |b| self.multiexec_terminal(b))
+            .participants(tab, &self.tab_blocks(tab), |b| self.multiexec_member(b))
     }
 
     /// The participants of `tab` that take input right now ("Paste to all").
@@ -419,15 +436,15 @@ impl TangramApp {
             tab,
             focused,
             &self.tab_blocks(tab),
-            |b| self.multiexec_terminal(b),
+            |b| self.multiexec_member(b),
             |b| self.multiexec_live(b),
         )
     }
 
-    /// The chip "Multi" of block `id`: `None` = no chip (mode off, no terminal).
+    /// The chip "Multi" of block `id`: `None` = no chip (mode off, neither terminal nor RDP block).
     pub(crate) fn multiexec_chip(&self, id: BlockId) -> Option<Chip> {
         let (_, tab) = self.session.locate_block(id)?;
-        if !self.multiexec.is_on(tab) || !self.multiexec_terminal(id) {
+        if !self.multiexec.is_on(tab) || !self.multiexec_member(id) {
             return None;
         }
         Some(if self.multiexec.is_excluded(tab, id) {
@@ -529,18 +546,36 @@ impl TangramApp {
         }
     }
 
-    /// Typed text into the terminals `targets` (each that still runs).
+    /// Typed text into the terminals and RDP blocks `targets` (each terminal that still runs, each
+    /// connected RDP session as Unicode key events).
     pub(crate) fn send_text_to(&self, targets: &[BlockId], text: &str, alt: bool) {
         for id in targets {
-            if let Some(t) = self.blocks.get(id).and_then(|b| b.term.as_ref())
-                && t.is_running()
-            {
-                t.send_text(text, alt);
+            if let Some(t) = self.blocks.get(id).and_then(|b| b.term.as_ref()) {
+                if t.is_running() {
+                    t.send_text(text, alt);
+                }
+            } else {
+                self.send_rdp(*id, &crate::mxkeys::text_events(text));
             }
         }
     }
 
-    /// A key into the terminals `targets` (each encodes it with its own key modes). Returns whether
+    /// Key events into the RDP block `id` if its session is connected; returns whether it was.
+    pub(crate) fn send_rdp(&self, id: BlockId, events: &[tangram_rdp::InputEvent]) -> bool {
+        let Some(l) = self.rdp.blocks.get(&id).and_then(|r| r.live()) else {
+            return false;
+        };
+        if !matches!(l.state, tangram_rdp::SessionState::Connected(_)) {
+            return false;
+        }
+        if !events.is_empty() {
+            l.session.send_input(events);
+        }
+        true
+    }
+
+    /// A key into the terminals and RDP blocks `targets` (each terminal encodes it with its own key
+    /// modes; an RDP block gets `rdp`, the key's scancode events, if it has any). Returns whether
     /// the first one took it as a key, and the targets that did not (they get the text that
     /// follows the key).
     pub(crate) fn send_key_to(
@@ -549,11 +584,23 @@ impl TangramApp {
         key: tangram_term::Key,
         mods: tangram_term::Modifiers,
         enter: bool,
+        rdp: Option<&[tangram_rdp::InputEvent]>,
     ) -> (bool, Vec<BlockId>) {
         let now = std::time::Instant::now();
         let mut first = false;
         let mut rest = Vec::new();
         for (i, id) in targets.iter().enumerate() {
+            if self.rdp.blocks.contains_key(id) {
+                // An RDP block: the key's scancodes, or (none) the text that follows.
+                let took = rdp.is_some_and(|ev| self.send_rdp(*id, ev));
+                if i == 0 {
+                    first = took;
+                }
+                if !took {
+                    rest.push(*id);
+                }
+                continue;
+            }
             let Some(b) = self.blocks.get_mut(id) else {
                 continue;
             };
@@ -572,6 +619,44 @@ impl TangramApp {
         (first, rest)
     }
 
+    /// Keys typed in a captured RDP block (queued by the key capture, `mxkeys.rs`) into the
+    /// terminals of its tab; the other RDP blocks got them from the capture already.
+    pub(crate) fn spread_rdp_keys(&mut self) {
+        for (from, k) in crate::mxkeys::take_term_keys() {
+            let targets: Vec<BlockId> = self
+                .multiexec_targets(from)
+                .into_iter()
+                .filter(|b| *b != from && !self.rdp.blocks.contains_key(b))
+                .collect();
+            if targets.is_empty() {
+                continue;
+            }
+            let rest = match k.key {
+                Some(key) => self.send_key_to(&targets, key, k.mods, k.enter, None).1,
+                None => targets,
+            };
+            if let Some(text) = &k.text
+                && !rest.is_empty()
+            {
+                self.send_text_to(&rest, text, k.alt);
+            }
+            if k.enter {
+                (self.waker)(); // the next frame schedules the lookup (block title)
+            }
+        }
+    }
+
+    /// Text typed into the RDP block `id` without a key (programs, IME) into the other receivers
+    /// of its tab.
+    pub(crate) fn spread_rdp_text(&self, id: BlockId, text: &str) {
+        let others: Vec<BlockId> = self
+            .multiexec_targets(id)
+            .into_iter()
+            .filter(|b| *b != id)
+            .collect();
+        self.send_text_to(&others, text, false);
+    }
+
     /// Forgets closed tabs and the exclusions of blocks that left their tab (once per frame).
     pub(crate) fn prune_multiexec(&mut self) {
         if !self.multiexec.any_on() {
@@ -580,6 +665,18 @@ impl TangramApp {
         let session = &self.session;
         self.multiexec
             .prune(|tab| session.tab(tab).map(|t| t.blocks()));
+    }
+}
+
+/// Why an RDP block with the session state `state` (`None`: no session) takes no spread keys
+/// (`None`: it takes them).
+fn rdp_wait(state: Option<&tangram_rdp::SessionState>) -> Option<Wait> {
+    use tangram_rdp::SessionState as S;
+    match state {
+        None | Some(S::Disconnected(_)) => Some(Wait::Disconnected),
+        Some(S::Connecting | S::LoggingIn) => Some(Wait::Connecting),
+        Some(S::AwaitingTrust(_)) => Some(Wait::Question),
+        Some(S::Connected(_)) => None,
     }
 }
 
@@ -619,10 +716,10 @@ mod tests {
     }
 
     #[test]
-    fn all_terminals_take_part_and_views_never() {
+    fn all_terminals_and_rdp_blocks_take_part_and_other_views_never() {
         let mut m = Multiexec::default();
         m.set(T1, true);
-        let terminal = |x: BlockId| x != b(3); // block 3 is a view (RDP, files, ...)
+        let terminal = |x: BlockId| x != b(3); // block 3 is a view (files, logs, ...)
         assert_eq!(
             m.participants(T1, &[b(1), b(2), b(3)], terminal),
             vec![b(1), b(2)]
@@ -777,15 +874,34 @@ mod tests {
         use tangram_i18n::Lang;
         assert_eq!(
             t::multiexec::count(4).resolve_in(Lang::De),
-            "Multiexec: 4 Terminals"
+            "Multiexec: 4 Blöcke"
         );
         assert_eq!(
             t::multiexec::count_active(4, 3).resolve_in(Lang::De),
-            "Multiexec: 3 von 4 Terminals"
+            "Multiexec: 3 von 4 Blöcken"
         );
         assert_eq!(
             t::multiexec::count_active(1, 0).resolve_in(Lang::En),
-            "Multiexec: 0 of 1 terminal"
+            "Multiexec: 0 of 1 block"
         );
+    }
+    #[test]
+    fn an_rdp_block_takes_keys_only_while_connected() {
+        use tangram_rdp::{DisconnectReason, SessionState as S};
+        assert_eq!(rdp_wait(None), Some(Wait::Disconnected));
+        assert_eq!(rdp_wait(Some(&S::Connecting)), Some(Wait::Connecting));
+        assert_eq!(rdp_wait(Some(&S::LoggingIn)), Some(Wait::Connecting));
+        assert_eq!(
+            rdp_wait(Some(&S::Disconnected(DisconnectReason::UserRequested))),
+            Some(Wait::Disconnected)
+        );
+        let up = S::Connected(tangram_rdp::ConnectedInfo {
+            fingerprint: tangram_rdp::Fingerprint([0; 32]),
+            protocol: String::new(),
+            width: 800,
+            height: 600,
+            setup_time: std::time::Duration::ZERO,
+        });
+        assert_eq!(rdp_wait(Some(&up)), None);
     }
 }

@@ -34,6 +34,9 @@ disconnect = Verbindung trennen
 # Dateien und Ordner mit dem Programm des Systems öffnen.
 open-failed = „{path}“ konnte nicht geöffnet werden
 open-failed-because = „{path}“ konnte nicht geöffnet werden: {e}
+open-exit-failed = „{path}“ konnte nicht geöffnet werden (das Programm zum Öffnen endete mit Code {code})
+open-killed = „{path}“ konnte nicht geöffnet werden (das Programm zum Öffnen wurde beendet)
+open-no-program = „{path}“ konnte nicht geöffnet werden: Weder „xdg-open“ noch „gio“ ist installiert
 editor-failed = Der Editor konnte nicht gestartet werden: {e}
 
 # Über-Dialog.

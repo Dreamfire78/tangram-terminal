@@ -11,7 +11,7 @@ tip-system = CPU, Speicher und Netz anzeigen
 tip-processes = Prozessliste anzeigen
 tip-connections = Verbindungen öffnen
 tip-rdp = RDP-Ziel wählen
-tip-multiexec = Multiexec im aktiven Tab ein/aus: Tastatureingaben gehen an alle Terminals des Tabs
+tip-multiexec = Multiexec im aktiven Tab ein/aus: Tastatureingaben gehen an alle Terminals und RDP-Blöcke des Tabs
 tip-settings = Einstellungen öffnen
 
 # Ein wiederhergestellter Befehlsblock wartet auf Enter.

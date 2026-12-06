@@ -9,7 +9,7 @@
 #
 # Usage (PowerShell, from the repository root):
 #   powershell -ExecutionPolicy Bypass -File scripts\test-xrdp-wsl.ps1 -Action Start [-Security tls|negotiate|rdp]
-#       [-CryptLevel low|medium|high]
+#       [-CryptLevel low|medium|high] [-SessionPolicy Default|Separate]
 #   cargo run -p tangram-rdp --example rdp_snapshot
 #   powershell -ExecutionPolicy Bypass -File scripts\test-xrdp-wsl.ps1 -Action Stop
 #
@@ -41,6 +41,10 @@ param(
     [string]$Security = 'tls',
     [ValidateSet('low', 'medium', 'high')]
     [string]$CryptLevel = 'high',
+    # sesman session policy: Default (a second login of the test user takes over its session and the first
+    # client is disconnected) or Separate (every connection gets its own session, e.g. two RDP blocks).
+    [ValidateSet('Default', 'Separate')]
+    [string]$SessionPolicy = 'Default',
     [string]$Distro = 'kali-linux',
     # 3389 is the Windows host's own RDP port; 3390 is used by the distro's own xrdp.ini (Win-KeX).
     [int]$Port = 3391
@@ -100,10 +104,10 @@ echo "install ok: user $USER_NAME"
 $SetupScript = @'
 #!/bin/bash
 # Runs as root inside WSL. $1 = Windows test folder (WSL path), $2 = port, $3 = security layer, $4 = user,
-# $5 = crypt level.
+# $5 = crypt level, $6 = sesman session policy.
 # The password comes in "$WIN/password.in" (the caller deletes it right after).
 set -euo pipefail
-WIN="$1"; PORT="$2"; SEC="$3"; USER_NAME="$4"; CRYPT="${5:-high}"
+WIN="$1"; PORT="$2"; SEC="$3"; USER_NAME="$4"; CRYPT="${5:-high}"; POLICY="${6:-Default}"
 DIR=/tmp/tangram-xrdp-test
 mkdir -p "$DIR"
 chmod 755 "$DIR"
@@ -164,7 +168,7 @@ port=-1
 code=20
 EOF
 # sesman: the distro's file with own logging; it listens on the default socket (/run/xrdp/sesman.socket).
-sed -e "s|^LogFile=.*|LogFile=$DIR/sesman.log|" -e 's|^EnableSyslog=.*|EnableSyslog=false|' \
+sed -e "s|^LogFile=.*|LogFile=$DIR/sesman.log|" -e 's|^EnableSyslog=.*|EnableSyslog=false|'     -e "s|^Policy=.*|Policy=$POLICY|" \
     /etc/xrdp/sesman.ini > "$DIR/sesman.ini"
 # Foreground runner (kept alive by the hidden wsl.exe): sesman in the background, xrdp in the foreground.
 cat > "$DIR/run.sh" <<EOF
@@ -207,7 +211,7 @@ function Initialize-TestServer {
     [IO.File]::WriteAllText($passIn, $password)
     $wslWin = Get-WslPath $WinDir
     try {
-        Invoke-Wsl @('bash', "$wslWin/setup.sh", $wslWin, "$Port", $Security, $User, $CryptLevel)
+        Invoke-Wsl @('bash', "$wslWin/setup.sh", $wslWin, "$Port", $Security, $User, $CryptLevel, $SessionPolicy)
     } finally {
         Remove-Item -Force -ErrorAction SilentlyContinue $passIn
     }

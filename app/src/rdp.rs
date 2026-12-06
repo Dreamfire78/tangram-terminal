@@ -245,8 +245,14 @@ fn parse_klid(text: &str) -> Option<u32> {
     }
 }
 
-/// Elsewhere the server chooses (until Linux gets its own lookup).
-#[cfg(not(windows))]
+/// Linux: the desktop's XKB layout as a layout id, else the locale's (`kbdlayout.rs`).
+#[cfg(unix)]
+fn system_keyboard_layout() -> u32 {
+    crate::kbdlayout::system_layout()
+}
+
+/// Elsewhere the server chooses.
+#[cfg(not(any(windows, unix)))]
 fn system_keyboard_layout() -> u32 {
     0
 }

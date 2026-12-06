@@ -1,0 +1,28 @@
+[package]
+name = "tangram-admin"
+description = "Shells as administrator for Tangram Terminal: the elevated helper (`tangram --admin-host`), its pipe protocol and the checks of both sides (Windows)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Pipe name and one-time secret.
+getrandom = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# The shell of the helper runs in a ConPTY.
+tangram-pty = { workspace = true }
+# Named pipe with its own ACL, process checks (PID, image file), ShellExecuteExW `runas`, token elevation.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# The helper runs as a separate process of the test binary itself (the helper checks that the server is the same
+# file), so this test has its own `main`.
+[[test]]
+name = "host_process"
+harness = false
+
+[lints]
+workspace = true

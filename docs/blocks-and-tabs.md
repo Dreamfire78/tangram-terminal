@@ -6,12 +6,12 @@ you decide how the space is shared.
 
 ## Opening blocks
 
-- **New tab**: `Alt+T`, the **+** button of the tab bar or the app menu (☰).
+- **New tab**: `Alt+T`, the **+** button of the tab bar or the app menu (☰). The tab starts empty; `Alt+N` opens a block in it.
 - **New block** (a terminal in the same folder as the active one): `Alt+N`.
 - **Split** the active block: `Alt+D` (new block on the right), `Alt+Shift+D` (new block below), or the split
   buttons in the block header. `Ctrl+Shift+S` followed by an arrow key splits in that direction.
 - **Choose a connection or shell** for the active block: `Alt+G` opens a picker with local shells, WSL
-  distributions and SSH and RDP connections. Typing filters the list; `user@host:port` or `rdp://host` connects to
+  distributions (Windows) and SSH and RDP connections. Typing filters the list; `user@host:port` or `rdp://host` connects to
   a new target.
 - **Directory**, **System**, **Processes** and **Connections** blocks are in the app menu under *Open*. The same
   views also exist as widgets in the sidebar (`Ctrl+Shift+B` shows or hides it).
@@ -34,7 +34,10 @@ closing windows one by one keeps only the last one.
 ## Undock and dock
 
 The header button **Undock** turns a block into a window of its own (the block keeps running). **Dock** puts it back
-into a tab. If you close the last main window while detached windows are open, the program offers to keep them open.
+into a tab. You can also drag a block out of the window to undock it, or onto another window to dock it there.
+Under Wayland the desktop does not tell programs where windows are, so an undocked window is moved by dragging its
+block header, it has no tab bar, and it is docked again with the **Dock** button; a tab dropped outside all windows
+opens a new window. If you close the last main window while detached windows are open, the program offers to keep them open.
 
 ## Tabs
 
@@ -48,9 +51,25 @@ active tab at once. Turn it off the same way.
 
 ## Terminal blocks
 
-Terminals use ConPTY on Windows. Scrollback, search (`Alt+F`), selection and clipboard, Unicode and box-drawing
+Terminals use ConPTY on Windows and a Unix pseudo-terminal on Linux. Scrollback, search (`Alt+F`), selection and clipboard, Unicode and box-drawing
 characters are supported. `Ctrl+Shift+C` copies and `Ctrl+Shift+V` (or `Ctrl+V`) pastes; multi-line pastes are
 confirmed first. Shells, fonts, color schemes and key bindings are configured in the [settings](settings.md).
+
+## Shells as administrator (Windows)
+
+A local shell can run with administrator rights; Tangram Terminal itself keeps running without them. There are three
+ways to start one:
+
+- In the **New block** list, every local shell has an entry "… as administrator".
+- In the settings, a shell profile has the option **Always as administrator**; every block that uses the profile then
+  starts elevated.
+- The menu of a terminal block has **New terminal here as administrator** (a new elevated terminal in the same
+  folder).
+
+Windows asks for confirmation (UAC) at every start. Blocks that run as administrator show a red **Administrator**
+chip. After a restart of the program such a block does not ask at once: it shows "Admin rights needed" and starts
+only when you click it or press Enter, and Windows asks again. The same happens after you decline the prompt. On
+Linux this feature does not exist; use `sudo` or `su` in the shell.
 
 ## Other blocks
 

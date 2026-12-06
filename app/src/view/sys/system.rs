@@ -439,7 +439,8 @@ impl BlockContent for SystemView {
         let sys_cfg = host.app.config.settings.system.clone();
         self.body = body;
         self.disks_ok = disks_ok;
-        let z = crate::zoom::factor(self.zoom);
+        // Sizes are scaled by hand here (no `zscale::Scope`): global zoom times block zoom.
+        let z = crate::view::zscale::combined(crate::view::zscale::global(), self.zoom);
         // Right click anywhere in the block: the curve menu (registered first, so that the
         // graphs and the list lie above it).
         let area = ui.interact(body, Id::unique(("sys-body", host.block)), Sense::click());
@@ -636,7 +637,7 @@ struct PlotSpec<'a> {
     io: Option<&'a str>,
     /// Disks to choose from (name, model).
     choices: &'a [(String, String)],
-    /// Block zoom as a factor.
+    /// Zoom as a factor (global zoom times block zoom).
     z: f32,
 }
 

@@ -2,21 +2,24 @@
 //! "Save as". Each dialog runs on its own thread (COM single-threaded apartment), owned by the window that
 //! was in front when it was asked for, so the UI thread keeps painting; the result comes on a channel.
 //!
-//! Windows: `IFileOpenDialog` / `IFileSaveDialog`. Other platforms have no dialog yet (answer `None`).
+//! Windows: `IFileOpenDialog` / `IFileSaveDialog`. Linux: the XDG desktop portal (portal.rs; without one the
+//! answer is [`DialogError::Unavailable`]). Other platforms have no dialog.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 
 use tangram_i18n::{Text, t};
 
-/// What to ask.
+/// What to ask (the texts are read by the Windows dialogs and the Linux portal only).
 #[derive(Debug, Clone)]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) enum Ask {
     /// Files to upload (several).
     OpenFiles { title: Text },
     /// One folder (download target, or a folder to upload).
     Folder { title: Text, ok: Text },
-    /// Where to save one file; Windows asks itself before replacing an existing one.
+    /// Where to save one file; the dialog asks itself before replacing an existing one (Windows; the GTK and
+    /// KDE portal backends do the same).
     SaveAs { title: Text, name: String },
 }
 
@@ -191,7 +194,21 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::{Answer, Ask};
+
+    /// Nothing is looked up on the UI thread: the dialog thread finds the active window itself (portal.rs).
+    pub(super) fn foreground_owner() -> isize {
+        0
+    }
+
+    pub(super) fn run(a: &Ask, _owner: isize) -> Answer {
+        crate::portal::run(a, crate::portal::active_own_window())
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 mod platform {
     use super::{Answer, Ask, DialogError};
 

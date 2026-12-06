@@ -1,0 +1,19 @@
+# Einstellungen, Bereich System: Menüeintrag des Desktops (Linux; app/src/menuentry.rs, app/src/settings/system.rs).
+# Kommentar und Name landen auch in der Desktop-Datei, in beiden Sprachen.
+title = Menüeintrag
+intro = Fügt Tangram Terminal dem Anwendungsmenü deines Desktops hinzu. In deinem Benutzerordner wird nichts angelegt, solange du den Knopf nicht drückst.
+portable-note = Portabler Modus: Der Eintrag wird trotzdem in deinen Benutzerordner geschrieben (außerhalb des portablen Ordners) und startet dieses Programm von dort, wo es jetzt liegt.
+state-missing = Es gibt noch keinen Menüeintrag.
+state-current = Der Menüeintrag ist vorhanden und startet dieses Programm.
+state-outdated = Der Menüeintrag ist vorhanden, aber veraltet oder unvollständig. Er startet: {exec}
+state-unreadable = Der Menüeintrag kann nicht gelesen werden: {error}
+create = Menüeintrag anlegen
+update = Menüeintrag aktualisieren
+remove = Menüeintrag entfernen
+created = Menüeintrag angelegt.
+updated = Menüeintrag aktualisiert.
+removed = Menüeintrag entfernt.
+no-data-home = Der Ordner für die Anwendungsdaten deines Benutzers konnte nicht ermittelt werden (XDG_DATA_HOME oder HOME).
+unusable-path = Der Pfad des Programms lässt sich nicht in einen Menüeintrag schreiben: {path}
+failed = Der Menüeintrag konnte nicht geändert werden: {error}
+desktop-comment = Terminal mit lokalen und entfernten Shells, Dateien und Systemansichten

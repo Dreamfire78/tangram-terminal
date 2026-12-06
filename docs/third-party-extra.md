@@ -65,6 +65,17 @@ compiled into the executable (features `default-syntaxes`, `default-themes`). Th
   `textureLoad` instead of `textureSample`. The changed files (`src/lib.rs`, `src/renderer.rs`) are marked with
   "tangram patch" comments; the complete diff is in `vendor/egui-wgpu/TANGRAM-PATCH.md`.
 
+## Modified crate: egui-winit 0.37.0
+
+- Location: `vendor/egui-winit/`, used instead of the crates.io package via `[patch.crates-io]` in `Cargo.toml`.
+- Source: crates.io package `egui-winit` 0.37.0 (https://github.com/emilk/egui, `crates/egui-winit`, git commit
+  `7c0b40402271e8d40cda69f87cf3c2617c2e4382`), by Emil Ernerfeldt.
+- License: MIT OR Apache-2.0, texts in `vendor/egui-winit/LICENSE-MIT` and `LICENSE-APACHE` (part 3).
+- Modified by the Tangram Terminal project (2026-12-06): a hook that the application can set sees every window
+  event before egui translates it and may swallow it (the keyboard of remote desktop blocks on Linux). The changed
+  file (`src/lib.rs`) and the new file `src/tangram_hook.rs` are marked with "tangram patch" comments; the complete
+  diff is in `vendor/egui-winit/TANGRAM-PATCH.md`.
+
 <!-- scripts/third-party.ps1 emits a "Modified crate" section only while that crate is in the release build (picky/sspi/winscard: once the app uses tangram-rdp). -->
 
 ## Modified crate: picky 7.0.0-rc.26

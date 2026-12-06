@@ -7,7 +7,7 @@ members = ["app", "crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -16,6 +16,7 @@ publish = false
 [workspace.dependencies]
 # Internal crates
 tangram-pty = { path = "crates/tangram-pty" }
+tangram-admin = { path = "crates/tangram-admin" }
 tangram-layout = { path = "crates/tangram-layout" }
 tangram-config = { path = "crates/tangram-config" }
 tangram-term = { path = "crates/tangram-term" }
@@ -32,6 +33,7 @@ tangram-rdp = { path = "crates/tangram-rdp" }
 tangram-testutil = { path = "crates/tangram-testutil" }
 tangram-i18n = { path = "crates/tangram-i18n" }
 tangram-i18n-egui = { path = "crates/tangram-i18n-egui" }
+tangram-clipboard = { path = "crates/tangram-clipboard" }
 
 # External
 tempfile = "3"
@@ -79,6 +81,9 @@ resvg = { version = "0.50", default-features = false, features = ["text", "syste
 # Must stay the version eframe uses.
 [patch.crates-io]
 egui-wgpu = { path = "vendor/egui-wgpu" }
+# egui-winit with a hook that sees window events before egui (scancodes of RDP blocks on Linux),
+# vendor/egui-winit/TANGRAM-PATCH.md.
+egui-winit = { path = "vendor/egui-winit" }
 # IronRDP's authentication crates with their exact pins rsa =0.10.0-rc.18 / pkcs1 =0.8.0-rc.4 loosened to the
 # final releases, so russh stays at 0.65.4 (vendor/<crate>/TANGRAM-PATCH.md). Must stay the
 # versions ironrdp-connector uses (it pins picky =7.0.0-rc.26; sspi 0.23.0 / winscard 0.4.0 are built on it).
@@ -96,6 +101,14 @@ expect_used = "warn"
 
 # Release: optimise for speed (terminal throughput), keep size down with LTO + strip.
 # panic stays "unwind" so a panicking worker thread/task does not take down the whole app.
+# Debug builds: line tables only for our crates (backtraces keep file:line), no debug info for
+# dependencies. Keeps target/ (Windows, WSL, every agent worktree) small; see PROGRESS.md §6.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = 3
 lto = "fat"

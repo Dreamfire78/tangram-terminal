@@ -63,6 +63,124 @@ pub(crate) enum HeaderCmd {
     Multiexec(BlockId),
     /// A click on the chip "connected" or "durable": the menu of that chip below it.
     ChipMenu(BlockId, Rect, ChipMenu),
+    /// A click on the chip "+N" (chips that did not fit): the list of the hidden chips below it.
+    OverflowMenu(BlockId, Rect),
+}
+
+/// What a click on a chip does (in the header and in the list of the hidden chips).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChipClick {
+    /// The link chip: its menu (disconnect / reconnect).
+    Link,
+    /// The chip "durable": its menu.
+    Durable,
+    /// The user chip: the user list.
+    User,
+    /// The chip "Multi": exclude the terminal or take it back in.
+    Multi,
+}
+
+/// A chip that did not fit into the header (shown by the tooltip and the list of "+N").
+#[derive(Debug, Clone)]
+pub(crate) struct HiddenChip {
+    pub text: Text,
+    pub tone: Tone,
+    pub click: Option<ChipClick>,
+}
+
+/// Where the header leaves the hidden chips of block `id` for the click on "+N".
+pub(crate) fn hidden_key(id: BlockId) -> Id {
+    Id::unique(("hdr-hidden", id))
+}
+
+/// The rows of the list that "+N" opens: every hidden chip as a row; clickable chips (menus,
+/// user, Multi) are entries that do what the chip does in the header, the others headings.
+pub(crate) fn overflow_rows(id: BlockId, hidden: &[HiddenChip]) -> Vec<crate::menu::MenuRow> {
+    use crate::menu::{MenuCmd, MenuRow};
+    hidden
+        .iter()
+        .map(|h| match h.click {
+            Some(click) => MenuRow {
+                label: Some(h.text.clone()),
+                icon: "",
+                shortcut: String::new(),
+                cmd: Some(MenuCmd::ChipClick(id, click)),
+            },
+            None => MenuRow::heading(h.text.clone()),
+        })
+        .collect()
+}
+
+impl TangramApp {
+    /// Opens the menu of a chip ("connected", "durable") below `button`.
+    pub(crate) fn open_chip_menu(&mut self, id: BlockId, button: Rect, kind: ChipMenu) {
+        if let Some(t) = self.tab_mut() {
+            let _ = t.focus(id);
+        }
+        let rows = match kind {
+            ChipMenu::Link => self.link_chip_rows(id),
+            ChipMenu::Durable => self.durable_chip_rows(id),
+        };
+        if !rows.is_empty() {
+            self.win.menu = Some(crate::menu::Menu::new(&rows));
+            self.win.menu_block = Some((id, button));
+            self.win.menu_rows = rows;
+        }
+    }
+
+    /// A chip was chosen in the list of the hidden chips: the same as a click on it in the header.
+    pub(crate) fn click_chip(&mut self, id: BlockId, click: ChipClick) {
+        let anchor = self
+            .win
+            .overflow_anchor
+            .unwrap_or_else(|| Rect::from_min_size(Pos2::ZERO, Vec2::ZERO));
+        match click {
+            ChipClick::Link => self.open_chip_menu(id, anchor, ChipMenu::Link),
+            ChipClick::Durable => self.open_chip_menu(id, anchor, ChipMenu::Durable),
+            ChipClick::User => self.view_menu_item(id, crate::run_as_ui::ITEM_RUN_AS),
+            ChipClick::Multi => self.toggle_multiexec_block(id),
+        }
+    }
+}
+
+/// How many of `widths` (chips, left to right) fit into `avail` points: the last `visible` ones
+/// stay (the right ones are the status, they win), the others are hidden. `extra_hidden` chips
+/// are hidden anyway (the "Multi" chip that found no room); `more_w(n)` is the width of the
+/// chip "+n". When something is hidden, that chip needs room, too (left of the visible ones).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChipFit {
+    pub visible: usize,
+    pub show_more: bool,
+}
+
+pub(crate) fn chip_fit(
+    widths: &[f32],
+    avail: f32,
+    gap: f32,
+    extra_hidden: usize,
+    more_w: impl Fn(usize) -> f32,
+) -> ChipFit {
+    let n = widths.len();
+    for visible in (0..=n).rev() {
+        let hidden = n - visible + extra_hidden;
+        let shown: f32 = widths[n - visible..].iter().sum();
+        let needed = if hidden == 0 {
+            shown + gap * visible.saturating_sub(1) as f32
+        } else {
+            shown + gap * visible as f32 + more_w(hidden)
+        };
+        if needed <= avail {
+            return ChipFit {
+                visible,
+                show_more: hidden > 0,
+            };
+        }
+    }
+    // Not even "+N" fits: nothing is shown.
+    ChipFit {
+        visible: 0,
+        show_more: false,
+    }
 }
 
 /// The chips of a terminal block that open a menu.
@@ -432,9 +550,15 @@ impl TangramApp {
             .and_then(|t| t.number_of(id))
             .map_or(String::new(), |n| n.to_string());
         // Chips: kind and status, right-aligned next to the buttons; the title is
-        // clipped before them. Chips that do not fit are dropped (status first).
+        // clipped before them. Chips that do not fit are replaced by a chip "+N" (the status
+        // chips on the right stay longest).
+        // An admin block before its UAC prompt.
+        let admin_status = view
+            .and_then(|v| v.admin.as_ref())
+            .and_then(|a| a.status_chip());
         let status = match link {
             _ if view.is_some_and(|v| v.net_ask.is_some()) => Some((t::block::asks(), Tone::Warn)),
+            _ if admin_status.is_some() => admin_status,
             _ if view.is_some_and(|v| v.waiting_for_enter) => {
                 Some((t::block::waits_for_enter(), Tone::Neutral))
             }
@@ -456,6 +580,10 @@ impl TangramApp {
                 crate::block::BlockKind::Ssh => Tone::Ssh,
             };
             chips.push((v.kind().label(), tone));
+            // The shell runs as administrator: red, like no other chip.
+            if v.admin.is_some() {
+                chips.push(crate::admin::chip());
+            }
         }
         // The shell runs as a durable session on the target.
         let durable_index = self.durable_chip(id).then(|| {
@@ -486,6 +614,7 @@ impl TangramApp {
         let mut title_right = x;
         // Multiexec: the chip "Multi" next to the buttons, placed first so that it stays when
         // the block is narrow; a click excludes the terminal or takes it back in.
+        let mut multi_hidden: Option<HiddenChip> = None;
         if let Some(state) = self.multiexec_chip(id) {
             let mut text = state.text();
             let mut w = style::chip_width(&painter, &text);
@@ -514,28 +643,98 @@ impl TangramApp {
                 }
                 chip_right = left - style::CHIP_GAP;
                 title_right = chip_right;
+            } else {
+                multi_hidden = Some(HiddenChip {
+                    text,
+                    tone: Tone::Neutral,
+                    click: Some(ChipClick::Multi),
+                });
+            }
+        }
+        let switchable = content.is_some() || self.block_helper_key(id).is_some();
+        let click_of = |i: usize| -> Option<ChipClick> {
+            if durable_index == Some(i) {
+                Some(ChipClick::Durable)
+            } else if link_index == Some(i) {
+                Some(ChipClick::Link)
+            } else if switchable && user_index == Some(i) {
+                Some(ChipClick::User)
+            } else {
+                None
+            }
+        };
+        let widths: Vec<f32> = chips
+            .iter()
+            .map(|(text, _)| style::chip_width(&painter, text))
+            .collect();
+        let fit = chip_fit(
+            &widths,
+            chip_right - min_title_x,
+            style::CHIP_GAP,
+            usize::from(multi_hidden.is_some()),
+            |n| style::chip_width(&painter, &t::block::more_chips(n)),
+        );
+        let first_visible = chips.len() - fit.visible;
+        // "+N" stands at the right end of the chips (next to the buttons); the chips that fit
+        // lie left of it.
+        let mut more_left = None;
+        if fit.show_more {
+            let mut hidden: Vec<HiddenChip> = chips[..first_visible]
+                .iter()
+                .enumerate()
+                .map(|(i, (text, tone))| HiddenChip {
+                    text: text.clone(),
+                    tone: *tone,
+                    click: click_of(i),
+                })
+                .collect();
+            hidden.extend(multi_hidden.take());
+            let text = t::block::more_chips(hidden.len());
+            let w = style::chip_width(&painter, &text);
+            let left = chip_right - w;
+            chip_right = left - style::CHIP_GAP;
+            more_left = Some(left);
+            style::paint_chip(&painter, left, rect.center().y, &text, Tone::Neutral);
+            let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
+            button_rects.push(r);
+            let resp = ui.interact(r, Id::unique(("hdr-more", id)), Sense::CLICK);
+            if resp.hovered() && self.drag.is_none() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                let chip = Rect::from_min_size(
+                    pos2(left, rect.center().y - style::CHIP_H / 2.0),
+                    vec2(w, style::CHIP_H),
+                );
+                painter.rect_filled(chip, style::RADIUS, Color32::from_white_alpha(28));
+            }
+            let resp = resp.on_hover_ui(|ui| {
+                ui.horizontal(|ui| {
+                    for h in &hidden {
+                        style::chip_colored(ui, &h.text, style::chip_colors(h.tone));
+                    }
+                });
+            });
+            if resp.clicked() {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(hidden_key(id), hidden);
+                });
+                cmds.push(HeaderCmd::OverflowMenu(id, r));
             }
         }
         let mut placed: Vec<(usize, f32)> = Vec::new();
-        for (i, (text, _)) in chips.iter().enumerate().rev() {
-            let w = style::chip_width(&painter, text);
-            if chip_right - w < min_title_x {
-                break;
-            }
-            chip_right -= w;
+        for i in (first_visible..chips.len()).rev() {
+            chip_right -= widths[i];
             placed.push((i, chip_right));
             chip_right -= style::CHIP_GAP;
         }
+        let leftmost = placed.last().map(|c| c.1).or(more_left);
         for &(i, left) in &placed {
             let (text, tone) = &chips[i];
             style::paint_chip(&painter, left, rect.center().y, text, *tone);
             // Clickable for remote views and SSH terminals (a new terminal block as the chosen user).
-            let menu = if durable_index == Some(i) {
-                Some(ChipMenu::Durable)
-            } else if link_index == Some(i) {
-                Some(ChipMenu::Link)
-            } else {
-                None
+            let menu = match click_of(i) {
+                Some(ChipClick::Durable) => Some(ChipMenu::Durable),
+                Some(ChipClick::Link) => Some(ChipMenu::Link),
+                _ => None,
             };
             if let Some(kind) = menu {
                 let w = style::chip_width(&painter, text);
@@ -554,8 +753,7 @@ impl TangramApp {
                     cmds.push(HeaderCmd::ChipMenu(id, r, kind));
                 }
             }
-            let switchable = content.is_some() || self.block_helper_key(id).is_some();
-            if switchable && user_index == Some(i) {
+            if click_of(i) == Some(ChipClick::User) {
                 let w = style::chip_width(&painter, text);
                 let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
                 button_rects.push(r);
@@ -570,7 +768,7 @@ impl TangramApp {
                 }
             }
         }
-        let chips_left = placed.last().map_or(title_right, |c| c.1 - style::CHIP_GAP);
+        let chips_left = leftmost.map_or(title_right, |l| l - style::CHIP_GAP);
         let title_rect = Rect::from_min_max(rect.min, pos2(chips_left, rect.max.y));
         // The title only senses clicks for the tooltip and the double click of a detached block
         // (maximize / restore); pressing and moving drags the block (the header below senses
@@ -704,6 +902,16 @@ impl TangramApp {
         }
 
         let painter = ui.painter_at(g.body);
+        // An admin block before its UAC prompt (restored, or the prompt was declined): a click into it starts the
+        // prompt (applied after painting, like Enter).
+        let admin_waits = view.admin_needs_rights();
+        if admin_waits
+            && ui
+                .interact(g.body, Id::unique(("admin-start", g.id)), Sense::click())
+                .clicked()
+        {
+            view.admin_start = true;
+        }
         let Some(term) = &view.term else {
             painter.rect_filled(
                 g.body,
@@ -717,14 +925,20 @@ impl TangramApp {
             if let Some(ask) = &mut view.net_ask {
                 ask.paint(ui, &painter, g.body, g.id, focused);
             }
+            // An admin block before its UAC prompt is no error.
             if let Some(e) = &view.error {
+                let color = if admin_waits {
+                    HEADER_TEXT.c()
+                } else {
+                    Tok(AppColor::ErrorText).c()
+                };
                 let galley = painter.layout_t(
                     e,
                     FontId::new(13.0, FontFamily::Proportional),
-                    Tok(AppColor::ErrorText).c(),
+                    color,
                     inner.width().max(50.0),
                 );
-                painter.galley(inner.min, galley, Tok(AppColor::ErrorText).c());
+                painter.galley(inner.min, galley, color);
             }
             return wait;
         };
@@ -1047,6 +1261,120 @@ pub(crate) fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, color: Color32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fit(widths: &[f32], avail: f32, extra: usize) -> ChipFit {
+        chip_fit(widths, avail, 4.0, extra, |_| 20.0)
+    }
+
+    #[test]
+    fn the_overflow_list_of_plain_chips_cannot_be_chosen() {
+        use crate::menu::{Menu, MenuOutcome};
+        let id = BlockId(1);
+        let chip = |click| HiddenChip {
+            text: Text::data("x".to_owned()),
+            tone: Tone::Neutral,
+            click,
+        };
+        let rows = overflow_rows(id, &[chip(None), chip(None)]);
+        assert!(rows.iter().all(|r| !r.selectable()));
+        let mut menu = Menu::new(&rows);
+        for key in [egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::Enter] {
+            assert!(matches!(menu.key(key, &rows), MenuOutcome::None));
+        }
+        assert!(matches!(
+            menu.key(egui::Key::Escape, &rows),
+            MenuOutcome::Close
+        ));
+        let rows = overflow_rows(id, &[chip(None), chip(Some(ChipClick::Link))]);
+        assert!(rows[1].selectable() && !rows[0].selectable());
+    }
+
+    #[test]
+    fn all_chips_fit_without_more() {
+        // 30 + 4 + 40 + 4 + 50 = 128
+        let f = fit(&[30.0, 40.0, 50.0], 128.0, 0);
+        assert_eq!(
+            f,
+            ChipFit {
+                visible: 3,
+                show_more: false
+            }
+        );
+        assert_eq!(
+            fit(&[], 0.0, 0),
+            ChipFit {
+                visible: 0,
+                show_more: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_left_chips_give_way_to_more() {
+        // One point less: the first chip goes; "+1" (20) and the two others need 90 + 2 * 4 + 20 = 118.
+        let f = fit(&[30.0, 40.0, 50.0], 127.0, 0);
+        assert_eq!(
+            f,
+            ChipFit {
+                visible: 2,
+                show_more: true
+            }
+        );
+        assert_eq!(fit(&[30.0, 40.0, 50.0], 117.0, 0).visible, 1);
+        assert_eq!(fit(&[30.0, 40.0, 50.0], 74.0, 0).visible, 1);
+        assert_eq!(fit(&[30.0, 40.0, 50.0], 73.0, 0).visible, 0);
+        assert_eq!(
+            fit(&[30.0, 40.0, 50.0], 24.0, 0),
+            ChipFit {
+                visible: 0,
+                show_more: true
+            }
+        );
+    }
+
+    #[test]
+    fn nothing_is_shown_without_room_for_more() {
+        assert_eq!(
+            fit(&[30.0], 10.0, 0),
+            ChipFit {
+                visible: 0,
+                show_more: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_hidden_extra_chip_always_needs_more() {
+        let f = fit(&[30.0], 100.0, 1);
+        assert_eq!(
+            f,
+            ChipFit {
+                visible: 1,
+                show_more: true
+            }
+        );
+    }
+
+    #[test]
+    fn more_width_follows_the_hidden_count() {
+        let more = |n: usize| if n >= 2 { 30.0 } else { 10.0 };
+        let f = chip_fit(&[20.0; 3], 55.0, 0.0, 0, more);
+        assert_eq!(
+            f,
+            ChipFit {
+                visible: 2,
+                show_more: true
+            }
+        );
+        let f = chip_fit(&[20.0; 3], 45.0, 0.0, 0, more);
+        assert_eq!(
+            f,
+            ChipFit {
+                visible: 0,
+                show_more: true
+            }
+        );
+    }
 
     #[test]
     fn buttons_of_a_detached_header_do_not_move_the_window() {

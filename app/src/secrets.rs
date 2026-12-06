@@ -3,7 +3,11 @@
 //! secrets exist and which connections have a remembered password.
 //!
 //! Listing goes through a short-lived cache, so the connections block does not enumerate the
-//! Windows Credential Manager every frame. Values are never read here.
+//! store (Windows Credential Manager, Linux Secret Service) every frame. Values are never read here.
+//!
+//! On Linux the store waits only briefly for the keyring; the SSH manager and the remote helpers get a
+//! patient handle of the same store ([`AppSecrets::background_store`]) that also waits for the desktop's
+//! unlock prompt (they run off the UI thread).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,26 +18,39 @@ use tangram_secrets::{SecretEntry, SecretKey, SecretStore};
 /// How long a listing of the store is reused.
 const CACHE_TTL: Duration = Duration::from_secs(2);
 
+/// The store for the UI thread and the one for background work (the same on Windows).
+type Stores = (Arc<dyn SecretStore>, Arc<dyn SecretStore>);
+
 /// The secret store and a cached listing of its entries.
 #[derive(Default)]
 pub(crate) struct AppSecrets {
     /// `None`: not opened yet; `Some(None)`: no store on this system.
-    store: Option<Option<Arc<dyn SecretStore>>>,
+    store: Option<Option<Stores>>,
     cache: Option<(Instant, Vec<SecretEntry>)>,
     /// Counts the changes announced with `invalidate`: lists of the secrets section (one per place)
     /// compare it to see that another place changed something.
     generation: u64,
 }
 
-/// The platform store, if this system has one.
-fn open_store() -> Option<Arc<dyn SecretStore>> {
+/// The platform store, if this system has one. Never talks to a service (that happens on first use).
+fn open_store() -> Option<Stores> {
     #[cfg(windows)]
     {
-        Some(Arc::from(tangram_secrets::default_store()))
+        let s: Arc<dyn SecretStore> = Arc::from(tangram_secrets::default_store());
+        Some((Arc::clone(&s), s))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     {
-        // Secret Service follows in M9; until then nothing is stored.
+        // Without a session bus no keyring can answer (checked without D-Bus traffic).
+        if !tangram_secrets::session_bus_present() {
+            return None;
+        }
+        let ui = tangram_secrets::SecretServiceStore::new();
+        let background: Arc<dyn SecretStore> = Arc::new(ui.patient());
+        Some((Arc::new(ui), background))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
         None
     }
 }
@@ -52,15 +69,28 @@ impl AppSecrets {
     #[cfg(test)]
     pub fn with_store(store: Option<Arc<dyn SecretStore>>) -> Self {
         Self {
-            store: Some(store),
+            store: Some(store.map(|s| (Arc::clone(&s), s))),
             cache: None,
             generation: 0,
         }
     }
 
-    /// The store, opened on first use; `None` if this system has none.
+    /// The store for the UI thread, opened on first use; `None` if this system has none. It never waits
+    /// for the user (a locked keyring is reported as such).
     pub fn store(&mut self) -> Option<Arc<dyn SecretStore>> {
-        self.store.get_or_insert_with(open_store).clone()
+        self.store
+            .get_or_insert_with(open_store)
+            .as_ref()
+            .map(|(ui, _)| Arc::clone(ui))
+    }
+
+    /// The same store for work off the UI thread (SSH sign-in, remote helpers): may wait until the user
+    /// has answered the desktop's unlock prompt.
+    pub fn background_store(&mut self) -> Option<Arc<dyn SecretStore>> {
+        self.store
+            .get_or_insert_with(open_store)
+            .as_ref()
+            .map(|(_, bg)| Arc::clone(bg))
     }
 
     /// Forgets the cached listing (after something may have been stored or deleted).
@@ -168,6 +198,7 @@ mod tests {
     fn without_store_nothing_is_listed() {
         let mut a = AppSecrets::with_store(None);
         assert!(a.store().is_none());
+        assert!(a.background_store().is_none());
         assert!(a.named().is_empty());
         assert!(!a.has_password("u", "h", 22));
         assert!(a.forget_password("u", "h", 22).is_err());

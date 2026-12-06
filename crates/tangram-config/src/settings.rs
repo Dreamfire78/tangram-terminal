@@ -31,6 +31,8 @@ pub struct TerminalSettings {
     pub line_height: f32,
     pub scrollback_lines: u32,
     pub copy_on_select: bool,
+    /// Ctrl+C copies the selection (and clears it); without a selection it goes to the shell.
+    pub ctrl_c_copies: bool,
     /// Name of the colour scheme.
     pub theme: String,
     pub cursor_shape: CursorShape,
@@ -51,6 +53,7 @@ impl Default for TerminalSettings {
             line_height: schema::DEFAULT_LINE_HEIGHT,
             scrollback_lines: schema::DEFAULT_SCROLLBACK,
             copy_on_select: false,
+            ctrl_c_copies: true,
             theme: schema::DEFAULT_THEME.to_string(),
             cursor_shape: CursorShape::Block,
             cursor_blink: true,
@@ -79,6 +82,9 @@ pub struct ShellProfileDef {
     /// Additional environment variables.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Always start this profile as administrator (Windows). Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
 }
 
 /// `[shell]`

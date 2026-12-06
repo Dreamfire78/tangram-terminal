@@ -197,6 +197,12 @@ pub(crate) fn secret_error_text(error: &SecretError) -> Text {
         SecretError::AlreadyExists => t::ssh::secret_exists(),
         SecretError::Os { code } => t::ssh::secret_os(format!("{code:08X}")),
         SecretError::Unavailable => t::ssh::secret_unavailable(),
+        SecretError::NoService => t::ssh::secret_no_service(),
+        SecretError::Locked => t::ssh::secret_locked(),
+        SecretError::Timeout { secs } => t::ssh::secret_timeout(secs),
+        SecretError::NoDefaultCollection => t::ssh::secret_no_collection(),
+        SecretError::Service { detail } => t::ssh::secret_service(Text::data(detail.clone())),
+        SecretError::Internal { .. } => t::ssh::secret_internal(),
     }
 }
 
@@ -320,6 +326,20 @@ mod tests {
         );
         let t = secret_error_text(&SecretError::Os { code: 0x5 });
         assert!(en(&t).contains("0x00000005"));
+        // Linux keyring kinds.
+        let t = secret_error_text(&SecretError::Timeout { secs: 4 });
+        assert_eq!(
+            de(&t),
+            "Der Schlüsselbund antwortet nicht (Zeitüberschreitung nach 4 s)."
+        );
+        assert!(en(&secret_error_text(&SecretError::Locked)).contains("locked"));
+        assert!(de(&secret_error_text(&SecretError::NoService)).contains("Secret Service"));
+        let t = secret_error_text(&SecretError::Service {
+            detail: "org.example.Error".into(),
+        });
+        assert!(en(&t).ends_with("org.example.Error"));
+        let t = secret_error_text(&SecretError::Internal { what: "x" });
+        assert!(en(&t).contains("internal error"));
         let t = warning_text(&SshWarning::NamedSecretMissing {
             name: "gone".into(),
             what: CredentialKind::Passphrase,

@@ -162,7 +162,7 @@ pub(crate) fn hand_over(op: Op, path: &str) -> Result<bool, IpcError> {
 /// Starts the program for `path` and returns at once: the calling shell never waits for the
 /// window, and the new process gets none of this process' handles.
 fn start_instance(op: Op, path: &str) -> Result<(), IpcError> {
-    let exe = std::env::current_exe().map_err(|e| IpcError::Os(e.to_string()))?;
+    let exe = std::env::current_exe().map_err(|_| IpcError::OwnPathUnknown)?;
     let flag = match op {
         Op::View => "--open-view",
         Op::Edit => "--open-edit",

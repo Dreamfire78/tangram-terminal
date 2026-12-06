@@ -21,7 +21,7 @@ clipboard = true
 ```
 
 Sign-in uses NLA (NTLM) or TLS. The password is asked for when connecting. With *Remember in the secret store* it is
-kept in the Windows Credential Manager; without it, a password you typed in the connection editor is used for the next
+kept in the Windows Credential Manager (on Linux in the Secret Service of your desktop); without it, a password you typed in the connection editor is used for the next
 connection attempt only and is never stored. You can also refer to a named secret with `password_secret`.
 
 The first time you connect to a server, its certificate and fingerprint are shown and need your confirmation. Trusted
@@ -30,7 +30,13 @@ the connection is aborted unless you confirm it. *Forget* in the connection edit
 
 ## In a session
 
-- Keyboard and mouse go to the remote desktop. The server's mouse pointer is shown as the real Windows cursor.
+- Keyboard and mouse go to the remote desktop. On Linux the keyboard layout is read from your desktop settings.
+   The server's mouse pointer is shown as the real Windows cursor; on Linux it is drawn into the picture.
+- System keys such as the Windows key and Alt+Tab go to the remote session while an RDP block has the focus and
+  its session is connected, and stay with your own desktop otherwise. On Linux this needs the desktop's help: under
+  X11 the program grabs the keyboard, under Wayland it asks the compositor to stop handling its own shortcuts
+  (GNOME asks you once). Compositors without this protocol keep the keys; some shortcuts of the desktop, such as
+  Super+L or Ctrl+Shift+Esc, can stay with the local desktop even then.
 - The block menu has **Disconnect**, **Reconnect** and **Send Ctrl+Alt+Del**.
 - The text clipboard is shared with the session (switch it off with `clipboard = false`). Text above 16 MiB is not
   transferred.

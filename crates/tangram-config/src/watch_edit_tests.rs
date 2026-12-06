@@ -55,6 +55,7 @@ fn own_writes_reload_exactly_once() {
             args: vec![],
             cwd: None,
             env: Default::default(),
+            admin: false,
         },
     )
     .unwrap();

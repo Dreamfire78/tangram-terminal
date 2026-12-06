@@ -45,6 +45,11 @@ pub(crate) enum MenuCmd {
     OpenProcesses(Option<tangram_layout::BlockId>),
     /// "Dauerhafte Sitzung ein-/ausschalten" of an SSH block.
     DurableToggle(tangram_layout::BlockId),
+    /// "Neues Terminal hier als Administrator" of a local terminal block.
+    AdminTerminalHere(tangram_layout::BlockId),
+    /// A clickable chip in the list of the hidden header chips ("+N"): does what a click on it
+    /// in the header does.
+    ChipClick(tangram_layout::BlockId, crate::tiles::ChipClick),
     /// "Trennen" of an SSH/WSL block: ends only this block's session.
     BlockDisconnect(tangram_layout::BlockId),
     /// "Neu verbinden" of an SSH/WSL block: starts only this block again.
@@ -541,7 +546,7 @@ fn first_item(rows: &[MenuRow]) -> Option<usize> {
 }
 
 /// Opens a file or folder with the program the system has for it. Windows: the shell "open"
-/// verb; without an association a text file goes to Notepad. Unix: `xdg-open` (not tested).
+/// verb; without an association a text file goes to Notepad. Unix: `xdg-open` or `gio open` (`opener.rs`).
 pub(crate) fn open_path(path: &Path) -> Result<(), Text> {
     #[cfg(windows)]
     {
@@ -577,11 +582,7 @@ pub(crate) fn open_path(path: &Path) -> Result<(), Text> {
     }
     #[cfg(unix)]
     {
-        std::process::Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| t::menu::open_failed_because(e, path.display()))
+        crate::opener::open(path)
     }
 }
 

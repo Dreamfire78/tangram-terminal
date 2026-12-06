@@ -630,9 +630,13 @@ impl BlockContent for ProcView {
     }
 
     fn set_zoom(&mut self, old: u16, new: u16) {
-        // The scroll position is in points: keep the same rows in view.
-        self.scroll *= f32::from(new) / f32::from(old.max(1));
+        self.rescale(f32::from(new) / f32::from(old.max(1)));
         self.zoom = new;
+    }
+
+    fn rescale(&mut self, ratio: f32) {
+        // The scroll position is in points: keep the same rows in view.
+        self.scroll *= ratio;
     }
 
     fn close(&mut self, _host: &mut Host) {

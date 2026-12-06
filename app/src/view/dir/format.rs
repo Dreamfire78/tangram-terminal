@@ -59,7 +59,7 @@ pub(crate) fn date_text(d: DateTime) -> Text {
     )
 }
 
-/// The change time as local time (Windows; elsewhere UTC until the Linux port, M9).
+/// The change time as local time (Windows: the system conversion; Unix: the time zone of `tangram_fs::localtime`).
 pub(crate) fn modified_cell(time: Option<SystemTime>) -> Text {
     time.and_then(local_time)
         .map(date_text)
@@ -101,10 +101,11 @@ fn local_time(t: SystemTime) -> Option<DateTime> {
 #[cfg(not(windows))]
 fn local_time(t: SystemTime) -> Option<DateTime> {
     let secs = t.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
-    Some(utc_time(secs))
+    let local = tangram_fs::localtime::to_local_secs(i64::try_from(secs).ok()?);
+    Some(utc_time(u64::try_from(local).ok()?))
 }
 
-/// Civil date and time of a Unix time (UTC; H. Hinnant's algorithm).
+/// Civil date and time of a Unix time as is (H. Hinnant's algorithm); callers shift it to local time first.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn utc_time(secs: u64) -> DateTime {
     let days = i64::try_from(secs / 86_400).unwrap_or(0);

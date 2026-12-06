@@ -1,3 +1,5 @@
 # Built-in shell profiles (crates/tangram-config: shell.rs): names that are not product names.
 cmd = Eingabeaufforderung
 login = Login-Shell
+# Installed shell (Linux, /etc/shells) whose name occurs twice: name and folder.
+installed-at = {name} ({folder})

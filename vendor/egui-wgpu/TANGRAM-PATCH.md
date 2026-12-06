@@ -71,8 +71,17 @@ over the terminal 100 %, over buttons and tabs 85–95 % of the frames).
    The primitive hashing is shared with the new public `egui_wgpu::primitives_key(&[ClippedPrimitive])`, with
    which the application keys primitives it draws in a callback. Two more tests.
 
+7. `src/tangram_skip.rs`, `src/lib.rs`, `src/winit.rs`: the new public `egui_wgpu::set_root_unshown(bool)`. When
+   set, `paint_and_update_textures` draws nothing for the root viewport: nothing is acquired, drawn or presented.
+   Its texture updates are still applied (uploads, an empty submit, then the frees; eframe keeps the root's
+   `TexturesDelta` apart from those of the immediate viewports, so nobody else would apply them), and the other
+   surfaces are marked for redrawing as with any texture upload (point 3). tangram draws all its windows as immediate viewports from the root's frame
+   and sets this on Wayland only: a toplevel that never gets a buffer is not mapped, so the root window does not
+   appear in the taskbar or the window switcher (Wayland has no other way to hide a window). One test.
+
 With a GPU nothing changes: same options, byte-identical shader, every frame drawn as before (the font texture is
-bound to the same flags buffer as before; `set_pace_wait` only matters for skipped frames).
+bound to the same flags buffer as before; `set_pace_wait` only matters for skipped frames; `set_root_unshown` is
+off unless the application sets it).
 
 ## Updating egui-wgpu
 
@@ -93,7 +102,7 @@ adapters and skips unchanged frames there (or the skipping moves into tangram).
 diff --git a/vendor/egui-wgpu/src/lib.rs b/vendor/egui-wgpu/src/lib.rs
 --- a/vendor/egui-wgpu/src/lib.rs
 +++ b/vendor/egui-wgpu/src/lib.rs
-@@ -37,6 +37,16 @@
+@@ -37,6 +37,19 @@
  #[cfg(feature = "winit")]
  pub mod winit;
  
@@ -106,11 +115,14 @@ diff --git a/vendor/egui-wgpu/src/lib.rs b/vendor/egui-wgpu/src/lib.rs
 +// tangram patch (see TANGRAM-PATCH.md): a key of primitives drawn in a paint callback.
 +#[cfg(feature = "winit")]
 +pub use tangram_skip::primitives_key;
++// tangram patch (see TANGRAM-PATCH.md): the root viewport is never presented (Wayland).
++#[cfg(feature = "winit")]
++pub use tangram_skip::set_root_unshown;
 +
  use std::sync::Arc;
  
  use epaint::mutex::RwLock;
-@@ -270,6 +280,15 @@
+@@ -270,6 +283,15 @@
          };
          let target_format = crate::preferred_framebuffer_format(&surface_formats)?;
  
@@ -434,7 +446,7 @@ diff --git a/vendor/egui-wgpu/src/winit.rs b/vendor/egui-wgpu/src/winit.rs
  
          Self::configure_surface(surface_state, render_state, &self.config.surface);
  
-@@ -546,10 +563,52 @@
+@@ -546,10 +563,77 @@
              commands_submitted: false,
          };
  
@@ -446,6 +458,31 @@ diff --git a/vendor/egui-wgpu/src/winit.rs b/vendor/egui-wgpu/src/winit.rs
 +            for surface in self.surfaces.values_mut() {
 +                surface.presented = None;
 +            }
++        }
++
++        // tangram patch (see TANGRAM-PATCH.md): a viewport that is never shown is not drawn
++        // or presented. Its texture updates are applied all the same (they belong to all
++        // windows): uploads, a submit, then the frees.
++        if crate::tangram_skip::unshown(viewport_id) {
++            let mut renderer = render_state.renderer.write();
++            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
++            for (id, image_deltas) in textures_delta.set.drain() {
++                for image_delta in image_deltas {
++                    renderer.update_texture(
++                        &render_state.device,
++                        &render_state.queue,
++                        id,
++                        &image_delta,
++                    );
++                }
++            }
++            render_state.queue.submit([]);
++            render_queue_guard.commands_submitted = true;
++            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
++            for id in textures_delta.free.drain() {
++                renderer.free_texture(&id);
++            }
++            return vsync_sec;
 +        }
 +
          let Some(surface_state) = self.surfaces.get_mut(&viewport_id) else {
@@ -487,7 +524,7 @@ diff --git a/vendor/egui-wgpu/src/winit.rs b/vendor/egui-wgpu/src/winit.rs
          let mut encoder =
              render_state
                  .device
-@@ -791,6 +850,12 @@
+@@ -791,6 +875,12 @@
              let start = web_time::Instant::now();
              render_state.queue.present(output_frame);
              vsync_sec += start.elapsed().as_secs_f32();
@@ -504,7 +541,7 @@ diff --git a/vendor/egui-wgpu/src/tangram_skip.rs b/vendor/egui-wgpu/src/tangram
 new file mode 100644
 --- /dev/null
 +++ b/vendor/egui-wgpu/src/tangram_skip.rs
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,371 @@
 +//! tangram patch (see TANGRAM-PATCH.md): do not draw a frame again that the window
 +//! already shows.
 +//!
@@ -634,6 +671,21 @@ new file mode 100644
 +        Some(wait) => wait(d),
 +        None => std::thread::sleep(d),
 +    }
++}
++
++static ROOT_UNSHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// tangram patch: the root viewport is never presented (`true`), so its window never gets
++/// content. On Wayland a toplevel without a buffer is not mapped: the root window, which the
++/// application only uses to draw its other viewports from, shows up nowhere (Wayland cannot hide
++/// a window otherwise). Texture updates that come with a root frame are still applied.
++pub fn set_root_unshown(unshown: bool) {
++    ROOT_UNSHOWN.store(unshown, std::sync::atomic::Ordering::Relaxed);
++}
++
++/// Whether a frame of `viewport` is to be left unpresented ([`set_root_unshown`]).
++pub(crate) fn unshown(viewport: egui::ViewportId) -> bool {
++    viewport == egui::ViewportId::ROOT && ROOT_UNSHOWN.load(std::sync::atomic::Ordering::Relaxed)
 +}
 +
 +#[cfg(test)]
@@ -847,6 +899,18 @@ new file mode 100644
 +        super::pace_wait(Duration::from_secs(5));
 +        assert!(t0.elapsed() < Duration::from_secs(1), "no sleep");
 +        assert_eq!(WAITED_US.load(Ordering::Relaxed), 5_000_000);
++    }
++
++    #[test]
++    fn only_the_root_is_left_unshown_and_only_on_request() {
++        use egui::ViewportId;
++        let other = ViewportId::from_hash_of("window");
++        assert!(!super::unshown(ViewportId::ROOT));
++        super::set_root_unshown(true);
++        assert!(super::unshown(ViewportId::ROOT));
++        assert!(!super::unshown(other));
++        super::set_root_unshown(false);
++        assert!(!super::unshown(ViewportId::ROOT));
 +    }
 +}
 ```

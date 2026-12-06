@@ -309,14 +309,15 @@ pub(crate) fn local_now() -> LocalTime {
     }
 }
 
-/// The current time (UTC: without a time zone library; Linux port, M9).
+/// The current local time (the machine's time zone, read from the TZif file by `tangram_fs::localtime`).
 #[cfg(not(windows))]
 pub(crate) fn local_now() -> LocalTime {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    utc_time(secs)
+    let local = tangram_fs::localtime::to_local_secs(i64::try_from(secs).unwrap_or(0));
+    utc_time(u64::try_from(local).unwrap_or(0))
 }
 
 /// Day, month, hour and minute of a Unix time (UTC).
@@ -361,6 +362,40 @@ pub(crate) fn bounds_from(
         }),
         _ => current(outer, inner, scale, maximized).or(old),
     }
+}
+
+/// [`bounds_from`] where the system does not tell where windows are (Wayland): the inner `size`
+/// (points) and the maximized state are kept, `x`/`y` stay as they were (they are not used there).
+pub(crate) fn bounds_without_position(
+    old: Option<WindowBounds>,
+    size: Option<Vec2>,
+    scale: f32,
+    maximized: bool,
+    minimized: bool,
+) -> Option<WindowBounds> {
+    if minimized {
+        return old;
+    }
+    if let (true, Some(b)) = (maximized, old) {
+        return Some(WindowBounds {
+            maximized: true,
+            ..b
+        });
+    }
+    let size = size.filter(|s| {
+        s.x.is_finite() && s.y.is_finite() && scale.is_finite() && s.x > 0.0 && s.y > 0.0
+    });
+    let Some(size) = size else {
+        return old;
+    };
+    Some(WindowBounds {
+        x: old.map_or(0.0, |b| b.x),
+        y: old.map_or(0.0, |b| b.y),
+        width: size.x,
+        height: size.y,
+        scale,
+        maximized,
+    })
 }
 
 fn current(
@@ -432,8 +467,19 @@ pub(crate) fn point_on_screen(p: Pos2) -> bool {
     !monitor.is_null()
 }
 
-/// Without a monitor query (Linux port, M9) every position is accepted.
-#[cfg(not(windows))]
+/// X11: on one of the monitors (RandR/Xinerama, x11.rs). Wayland: never – a client cannot place
+/// its windows there, so no position is set (the compositor places the window).
+#[cfg(target_os = "linux")]
+pub(crate) fn point_on_screen(p: Pos2) -> bool {
+    match crate::winsys::current() {
+        crate::winsys::WinSys::X11 => crate::x11::monitors().iter().any(|m| m.contains(p)),
+        crate::winsys::WinSys::Wayland => false,
+        _ => true,
+    }
+}
+
+/// Without a monitor query every position is accepted.
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn point_on_screen(_p: Pos2) -> bool {
     true
 }
@@ -701,6 +747,56 @@ mod tests {
         // Unknown rectangles keep the old value.
         assert_eq!(bounds_from(Some(b), None, None, 1.0, false, false), Some(b));
         assert_eq!(bounds_from(None, None, None, 1.0, false, false), None);
+    }
+
+    #[test]
+    fn without_positions_size_and_maximized_are_kept() {
+        // Wayland: no rectangles, only the size of the content.
+        let b = bounds_without_position(None, Some(vec2(800.0, 600.0)), 2.0, false, false).unwrap();
+        assert_eq!(
+            (b.x, b.y, b.width, b.height, b.scale, b.maximized),
+            (0.0, 0.0, 800.0, 600.0, 2.0, false)
+        );
+        // A position saved earlier (e.g. under X11) stays as it is.
+        let old = WindowBounds {
+            x: 300.0,
+            y: 200.0,
+            ..b
+        };
+        let n = bounds_without_position(Some(old), Some(vec2(900.0, 700.0)), 2.0, false, false)
+            .unwrap();
+        assert_eq!((n.x, n.y, n.width, n.height), (300.0, 200.0, 900.0, 700.0));
+        // Maximized: the normal size stays, the flag is set; minimized or unknown: unchanged.
+        let m =
+            bounds_without_position(Some(n), Some(vec2(2000.0, 1200.0)), 2.0, true, false).unwrap();
+        assert_eq!((m.width, m.maximized), (900.0, true));
+        assert_eq!(
+            bounds_without_position(Some(n), Some(vec2(1.0, 1.0)), 2.0, false, true),
+            Some(n)
+        );
+        assert_eq!(
+            bounds_without_position(Some(n), None, 2.0, false, false),
+            Some(n)
+        );
+        assert_eq!(
+            bounds_without_position(None, Some(vec2(0.0, 600.0)), 1.0, false, false),
+            None
+        );
+    }
+
+    #[test]
+    fn a_restored_window_without_a_screen_gets_no_position() {
+        // Wayland answers "not on a screen" for every point: size and maximized only.
+        let b = WindowBounds {
+            x: 300.0,
+            y: 200.0,
+            width: 900.0,
+            height: 700.0,
+            scale: 1.0,
+            maximized: true,
+        };
+        let (size, pos, max) = window_placement(Some(&b), vec2(1000.0, 700.0), |_| false);
+        assert_eq!((size, pos, max), (vec2(900.0, 700.0), None, true));
     }
 
     #[test]

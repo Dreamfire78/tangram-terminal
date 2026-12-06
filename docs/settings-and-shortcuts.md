@@ -9,7 +9,7 @@ differs from the default is marked and has a *Reset* button.
 | Section | What you can set |
 |---|---|
 | Terminal | font family and size, line height, scrollback, copy on select, color scheme, cursor shape and blinking, shell integration, paste protection, prompt marks |
-| Shells | the default shell and own shell profiles (PowerShell, Command Prompt, Git Bash, WSL distributions and others) |
+| Shells | the default shell and own shell profiles (on Windows PowerShell, Command Prompt, Git Bash, WSL distributions and others; on Linux your login shell and the shells of `/etc/shells`) |
 | Connections | create, edit and delete SSH and RDP connections |
 | Window | language (automatic, Deutsch, English), zoom, window size, ask before closing a terminal, restore session, behavior of a second start, app theme, accent color, transparency and blur, size of the magnified block, docking strip |
 | App theme | the colors of the interface (Tangram Dark and Tangram Light are built in); own themes in `app-themes\` |

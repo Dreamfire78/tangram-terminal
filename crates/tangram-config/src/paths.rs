@@ -284,18 +284,12 @@ mod tests {
     fn standard_unix_folders() {
         let env = env_of(&[("HOME", "/home/u")]);
         let p = Paths::resolve(&env, None).unwrap();
-        assert_eq!(
-            p.config_dir,
-            PathBuf::from("/home/u/.config/Tangram Terminal")
-        );
-        assert_eq!(
-            p.state_dir,
-            PathBuf::from("/home/u/.local/state/Tangram Terminal")
-        );
+        assert_eq!(p.config_dir, PathBuf::from("/home/u/.config/tangram"));
+        assert_eq!(p.state_dir, PathBuf::from("/home/u/.local/state/tangram"));
         let env = env_of(&[("XDG_CONFIG_HOME", "/c"), ("XDG_STATE_HOME", "/s")]);
         let p = Paths::resolve(&env, None).unwrap();
-        assert_eq!(p.config_dir, PathBuf::from("/c/Tangram Terminal"));
-        assert_eq!(p.state_dir, PathBuf::from("/s/Tangram Terminal"));
+        assert_eq!(p.config_dir, PathBuf::from("/c/tangram"));
+        assert_eq!(p.state_dir, PathBuf::from("/s/tangram"));
     }
 
     #[test]

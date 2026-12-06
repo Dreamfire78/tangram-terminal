@@ -416,11 +416,22 @@ impl TangramApp {
             Some(BlockSpec::Terminal {
                 connection: Connection::Local,
                 ..
-            }) => vec![row(
-                t::blocks::menu_open_dir_here(),
-                "folder-open",
-                MenuCmd::OpenDirectory(Some(id)),
-            )],
+            }) => {
+                let mut rows = vec![row(
+                    t::blocks::menu_open_dir_here(),
+                    "folder-open",
+                    MenuCmd::OpenDirectory(Some(id)),
+                )];
+                // The same shell in the same folder as administrator (Windows only).
+                if crate::admin::supported() {
+                    rows.push(row(
+                        t::admin::menu_terminal_here(),
+                        "shield-halved",
+                        MenuCmd::AdminTerminalHere(id),
+                    ));
+                }
+                rows
+            }
             // The remote machine through its helper.
             Some(BlockSpec::Terminal {
                 connection: Connection::Ssh { .. },
@@ -609,6 +620,38 @@ impl TangramApp {
         self.add_view_block(spec, area, m, ppp);
     }
 
+    /// "Neues Terminal hier als Administrator": the shell of local terminal `from` in its working directory, as
+    /// administrator, in a new block beside it. A reported network folder asks first, as for every local shell.
+    pub(crate) fn open_admin_terminal_here(
+        &mut self,
+        from: BlockId,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) {
+        let Some(BlockSpec::Terminal {
+            profile,
+            connection: Connection::Local,
+            cwd,
+            ..
+        }) = self.session.spec(from)
+        else {
+            return;
+        };
+        let spec = BlockSpec::Terminal {
+            profile: profile.clone(),
+            connection: Connection::Local,
+            cwd: cwd.clone(),
+            zoom_percent: DEFAULT_ZOOM_PERCENT,
+            run: None,
+            durable: None,
+            durable_mode: None,
+            run_as: None,
+            admin: true,
+        };
+        self.add_view_block(spec, area, m, ppp);
+    }
+
     /// "Terminal hier öffnen": a local terminal with the default shell in `cwd`.
     fn open_terminal_in(&mut self, cwd: &str, area: Rect, m: &Metrics, ppp: f32) {
         let profile = self
@@ -625,6 +668,7 @@ impl TangramApp {
             durable: None,
             durable_mode: None,
             run_as: None,
+            admin: false,
         };
         self.add_view_block(spec, area, m, ppp);
     }

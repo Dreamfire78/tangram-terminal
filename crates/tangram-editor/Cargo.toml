@@ -12,7 +12,8 @@ eframe = { workspace = true }
 ropey = { workspace = true }
 syntect = { workspace = true }
 regex = { workspace = true }
-arboard = { workspace = true }
+# System clipboard (arboard; on Wayland the window's own connection).
+tangram-clipboard = { workspace = true }
 # Texts of the bars in German and English.
 tangram-i18n = { workspace = true }
 tangram-i18n-egui = { workspace = true }
@@ -29,6 +30,10 @@ windows-sys = { workspace = true }
 [target.'cfg(windows)'.dev-dependencies]
 # The demo opens its own window (DX12 only, like the app).
 wgpu = { workspace = true, features = ["dx12"] }
+
+[target.'cfg(unix)'.dependencies]
+# winit needs at least one window system on Linux (also when this crate is built on its own).
+eframe = { workspace = true, features = ["x11", "wayland"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 wgpu = { workspace = true, features = ["vulkan", "gles"] }

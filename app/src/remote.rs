@@ -432,10 +432,10 @@ impl Remote {
             return Ok(Arc::clone(m));
         }
         let m = Arc::new(SshManager::new(Arc::clone(waker)).map_err(|e| e.to_string())?);
-        m.set_secret_store(self.secrets.store());
+        m.set_secret_store(self.secrets.background_store());
         let helpers = tangram_remote::Helpers::new(Arc::clone(&m), Arc::clone(waker));
         // Remembered sudo/su passwords.
-        helpers.set_secret_store(self.secrets.store());
+        helpers.set_secret_store(self.secrets.background_store());
         self.sessions = Some(tangram_remote::SessionLinks::new(helpers.clone()));
         self.helpers = Some(helpers);
         self.mgr = Some(Arc::clone(&m));

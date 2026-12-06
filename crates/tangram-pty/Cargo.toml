@@ -14,5 +14,9 @@ portable-pty = { workspace = true }
 # Process table (Toolhelp snapshot) for `child_programs`.
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Wdk_System_Threading"] }
 
+[target.'cfg(unix)'.dependencies]
+# Login shell from the user database (getpwuid_r) and the end of a program (pidfd_open + poll).
+libc = "0.2"
+
 [lints]
 workspace = true

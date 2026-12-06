@@ -316,6 +316,28 @@ impl Session {
         Ok((tab, block))
     }
 
+    /// Adds a tab without any block to a window. `name = None` gives "Tab N".
+    pub fn add_empty_tab(
+        &mut self,
+        window: WindowId,
+        name: Option<&str>,
+        activate: bool,
+    ) -> Result<TabId, SessionError> {
+        let w = self
+            .window(window)
+            .ok_or(SessionError::UnknownWindow(window))?;
+        if w.is_detached() {
+            return Err(SessionError::Detached(window));
+        }
+        let count = w.tabs.len();
+        let tab = self.alloc_tab_id();
+        let name = name.map_or_else(|| format!("Tab {}", count + 1), str::to_string);
+        self.window_mut(window)
+            .ok_or(SessionError::UnknownWindow(window))?
+            .add_tab(Tab::empty(tab, name, TabKind::Blocks), activate)?;
+        Ok(tab)
+    }
+
     /// Activates the settings tab of `window`, creating it (named `name`, at the end) if the
     /// window has none. Returns the tab and whether it was created.
     pub fn open_settings_tab(
@@ -865,6 +887,18 @@ mod tests {
     }
 
     #[test]
+    fn add_empty_tab_has_no_block() {
+        let (mut s, nw) = setup();
+        let t2 = s.add_empty_tab(nw.window, None, true).unwrap();
+        assert_eq!(s.window(nw.window).and_then(|w| w.active_tab), Some(t2));
+        assert!(s.tab(t2).is_some_and(|t| t.is_empty() && t.holds_blocks()));
+        assert_eq!(s.blocks.len(), 1);
+        assert!(s.is_valid());
+        let b = s.add_block_balanced(t2, term(), area(), 4.0).unwrap();
+        assert_eq!(s.tab(t2).and_then(|t| t.focused), Some(b));
+    }
+
+    #[test]
     fn split_registers_spec_and_focus() {
         let (mut s, nw) = setup();
         let b = s
@@ -880,6 +914,7 @@ mod tests {
                     durable: None,
                     durable_mode: None,
                     run_as: None,
+                    admin: false,
                 },
             )
             .unwrap();

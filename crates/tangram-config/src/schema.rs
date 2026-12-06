@@ -217,6 +217,13 @@ static SCHEMA: &[SettingDef] = &[
         description: s::terminal_copy_on_select_desc,
     },
     SettingDef {
+        key: "terminal.ctrl_c_copies",
+        label: s::terminal_ctrl_c_copies,
+        kind: Kind::Bool,
+        default: DefaultValue::Bool(true),
+        description: s::terminal_ctrl_c_copies_desc,
+    },
+    SettingDef {
         key: "terminal.theme",
         label: s::terminal_theme,
         kind: Kind::Text,

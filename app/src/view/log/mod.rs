@@ -1005,7 +1005,7 @@ impl LogView {
         use egui::Key;
         let ctrl = k.mods.ctrl && !k.mods.alt;
         let plain = !k.mods.ctrl && !k.mods.alt;
-        let row = 20.0 * crate::zoom::factor(self.zoom);
+        let row = 20.0 * crate::view::zscale::combined(crate::view::zscale::global(), self.zoom);
         match k.key {
             // Back to the view below (the directory), like the other file views.
             Key::ArrowLeft if k.mods.alt && !k.mods.ctrl => {
@@ -1290,9 +1290,13 @@ impl BlockContent for LogView {
     }
 
     fn set_zoom(&mut self, old: u16, new: u16) {
-        self.top_off *= f32::from(new) / f32::from(old.max(1));
-        self.hscroll *= f32::from(new) / f32::from(old.max(1));
+        self.rescale(f32::from(new) / f32::from(old.max(1)));
         self.zoom = new;
+    }
+
+    fn rescale(&mut self, ratio: f32) {
+        self.top_off *= ratio;
+        self.hscroll *= ratio;
     }
 
     fn close(&mut self, _host: &mut Host) {

@@ -1,6 +1,6 @@
 [package]
 name = "tangram-secrets"
-description = "Secret store (Windows Credential Manager) for Tangram Terminal"
+description = "Secret store (Windows Credential Manager, Secret Service on Linux) for Tangram Terminal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,13 @@ zeroize = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # Win32 Cred* API; this feature set is deliberately kept to this crate.
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Secret Service over D-Bus: pure Rust (zbus), session encrypted with RustCrypto; no libdbus, no OpenSSL.
+secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"] }
+tokio = { workspace = true }
+# The D-Bus library the crate above uses (no further crates): a bus address for tests, a time limit per call.
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [lints]
 workspace = true

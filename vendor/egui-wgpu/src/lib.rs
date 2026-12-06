@@ -46,6 +46,9 @@ pub use tangram_skip::set_pace_wait;
 // tangram patch (see TANGRAM-PATCH.md): a key of primitives drawn in a paint callback.
 #[cfg(feature = "winit")]
 pub use tangram_skip::primitives_key;
+// tangram patch (see TANGRAM-PATCH.md): the root viewport is never presented (Wayland).
+#[cfg(feature = "winit")]
+pub use tangram_skip::set_root_unshown;
 
 use std::sync::Arc;
 

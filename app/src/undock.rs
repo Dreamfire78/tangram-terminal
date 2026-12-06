@@ -134,7 +134,73 @@ pub(crate) fn restored_grab(screen: Pos2, inner: egui::Rect, ppp: f32, normal_wi
     vec2(share * normal_width * ppp, at.y.max(0.0))
 }
 
+/// What dragging a block header does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderDrag {
+    /// A drag of the block (docked: to another place or out of the window; detached: the
+    /// window follows the pointer where the system tells where it is, `cursor.rs`).
+    Block,
+    /// The desktop moves the detached window (Wayland: `ViewportCommand::StartDrag`, i.e.
+    /// `xdg_toplevel.move`); the program learns nothing of the move.
+    DesktopMove,
+    /// Nothing (yet): this press already handed the move to the desktop, or the window has no
+    /// keyboard focus yet (egui-winit drops `StartDrag` then; the header reports the drag again
+    /// next frame while the button is held).
+    Nothing,
+}
+
+/// What a header drag does: in a detached window on a system where the program cannot place
+/// windows (`positions` false: Wayland) the desktop moves it, once per press (`press`: egui's
+/// press start time; `handed`: the press of the last move handed to the desktop), and only
+/// with the keyboard focus (`focused`).
+///
+/// Once per press because the desktop takes the pointer for the move and the release never
+/// reaches the window: egui keeps the button down and the header keeps reporting the drag.
+pub(crate) fn header_drag_mode(
+    detached: bool,
+    positions: bool,
+    focused: bool,
+    press: Option<f64>,
+    handed: Option<f64>,
+) -> HeaderDrag {
+    if !detached || positions {
+        HeaderDrag::Block
+    } else if !focused || (press.is_some() && press == handed) {
+        HeaderDrag::Nothing
+    } else {
+        HeaderDrag::DesktopMove
+    }
+}
+
+/// Whether the pointer at `local` (points from the window's top-left) is outside the window
+/// whose own area is `content`. Where the position of a window is not known (Wayland) this is
+/// all the program learns of a drop outside: the window keeps getting the pointer while the
+/// button is held, also beyond its edges.
+pub(crate) fn outside_window(content: egui::Rect, local: Pos2) -> bool {
+    content.is_positive() && !content.contains(local)
+}
+
 impl TangramApp {
+    /// A block header was dragged beyond the drag threshold ([`header_drag_mode`]).
+    pub(crate) fn header_drag(&mut self, ctx: &egui::Context, id: BlockId, pos: Pos2) {
+        let press = ctx.input(|i| i.pointer.press_start_time());
+        let mode = header_drag_mode(
+            self.in_detached_window(),
+            crate::winsys::has_positions(),
+            self.win.focused,
+            press,
+            self.win.desktop_move_press,
+        );
+        match mode {
+            HeaderDrag::Block => self.start_drag(DragKind::Block(id), pos),
+            HeaderDrag::DesktopMove => {
+                self.win.desktop_move_press = press;
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+            HeaderDrag::Nothing => {}
+        }
+    }
+
     pub(crate) fn window_is_detached(&self, id: WindowId) -> bool {
         self.session.window(id).is_some_and(|w| w.is_detached())
     }
@@ -247,10 +313,12 @@ impl TangramApp {
     }
 
     /// Starts moving the current (detached) window with the pointer, if the system tells where
-    /// the pointer is.
+    /// the pointer is (Windows, X11; cursor.rs). Wayland tells no client where the pointer is
+    /// outside its windows, nor lets it place a window: there the desktop moves the window
+    /// ([`header_drag_mode`]) and this is not reached.
     pub(crate) fn window_move_start(&self) -> Option<WindowMove> {
         let screen = crate::cursor::screen_pos()?;
-        let outer = self.win.outer?;
+        let outer = self.win.placed()?;
         let ppp = self.win.ppp;
         // A maximized window is restored when it starts to move (winit ends the maximize with
         // the first position); it then keeps the pointer at the same share of its width.
@@ -367,8 +435,21 @@ impl TangramApp {
 
     /// A drag released outside all windows: a block is detached (or its detached window moved
     /// there), a tab opens in a new window; both at the pointer.
+    ///
+    /// Wayland (no window positions): a docked block or a tab (unless it is the only one of its
+    /// window) leaves its window into a new window the desktop places.
     pub(crate) fn drop_outside(&mut self, ctx: &egui::Context, d: &Drag) {
         let Some(screen) = d.screen else {
+            if !crate::winsys::has_positions() {
+                match d.kind {
+                    DragKind::Block(b) if self.session.detached_window_of(b).is_none() => {
+                        self.detach_block_at(b, None, d.size);
+                    }
+                    DragKind::Tab(tab) => self.tab_to_new_window(ctx, tab, None, d.size),
+                    _ => return,
+                }
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
             return;
         };
         let ppp = self.windows.get(&d.source).map_or(1.0, |w| w.ppp);
@@ -386,40 +467,62 @@ impl TangramApp {
                 let pos = place_at_pointer(screen, d.grab + vec2(GAP, GAP), ppp);
                 self.detach_block_at(b, Some(pos), d.size);
             }
-            DragKind::Tab(tab) => self.tab_to_new_window(ctx, tab, screen, d.grab, d.size, ppp),
+            DragKind::Tab(tab) => {
+                let grab = vec2(d.grab.x.min(TAB_GRAB_X), d.grab.y.clamp(0.0, TABBAR_H));
+                let pos = place_at_pointer(screen, grab, ppp);
+                self.tab_to_new_window(ctx, tab, Some(pos), d.size);
+            }
             DragKind::Files(_) => {}
         }
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
-    /// Opens `tab` in a new window at the pointer. The only tab of a window moves its window
-    /// there instead.
+    /// Opens `tab` in a new window, at `pos` (`None`: the desktop places it, Wayland). The only
+    /// tab of a window moves its window to `pos` instead (nothing without a position).
     fn tab_to_new_window(
         &mut self,
         ctx: &egui::Context,
         tab: TabId,
-        screen: Pos2,
-        grab: Vec2,
+        pos: Option<Pos2>,
         size: Vec2,
-        ppp: f32,
     ) {
         let Some(src) = self.session.window_of_tab(tab) else {
             return;
         };
-        let grab = vec2(grab.x.min(TAB_GRAB_X), grab.y.clamp(0.0, TABBAR_H));
-        let pos = place_at_pointer(screen, grab, ppp);
-        let only_tab = self.session.window(src).is_some_and(|w| w.tabs.len() == 1);
-        if only_tab {
-            if let Some(w) = self.windows.get(&src) {
-                ctx.send_viewport_cmd_to(w.viewport, ViewportCommand::OuterPosition(pos));
+        let tabs = self.session.window(src).map_or(0, |w| w.tabs.len());
+        match tab_drop_outside(tabs, pos.is_some()) {
+            TabOutside::MoveWindow => {
+                if let (Some(pos), Some(w)) = (pos, self.windows.get(&src)) {
+                    ctx.send_viewport_cmd_to(w.viewport, ViewportCommand::OuterPosition(pos));
+                }
+                return;
             }
-            return;
+            TabOutside::Stay => return,
+            TabOutside::NewWindow => {}
         }
         let Ok((wid, _)) = self.session.move_tab_to_new_window(tab) else {
             return;
         };
-        self.windows
-            .insert(wid, WinState::new(wid, size, Some(pos)));
+        self.windows.insert(wid, WinState::new(wid, size, pos));
+    }
+}
+
+/// What a tab released outside all windows does.
+#[derive(Debug, PartialEq, Eq)]
+enum TabOutside {
+    /// Opens in a new window.
+    NewWindow,
+    /// The only tab of its window: the window moves there.
+    MoveWindow,
+    /// The only tab and no position to move to (Wayland): nothing.
+    Stay,
+}
+
+fn tab_drop_outside(tabs_in_window: usize, has_pos: bool) -> TabOutside {
+    match (tabs_in_window, has_pos) {
+        (0 | 1, true) => TabOutside::MoveWindow,
+        (0 | 1, false) => TabOutside::Stay,
+        _ => TabOutside::NewWindow,
     }
 }
 
@@ -427,6 +530,14 @@ impl TangramApp {
 mod tests {
     use super::*;
     use tangram_layout::Direction;
+
+    #[test]
+    fn a_tab_outside_opens_a_window_unless_it_is_the_only_one() {
+        assert_eq!(tab_drop_outside(3, true), TabOutside::NewWindow);
+        assert_eq!(tab_drop_outside(2, false), TabOutside::NewWindow);
+        assert_eq!(tab_drop_outside(1, true), TabOutside::MoveWindow);
+        assert_eq!(tab_drop_outside(1, false), TabOutside::Stay);
+    }
 
     #[test]
     fn shortcuts_that_need_tabs_do_nothing_when_detached() {
@@ -559,6 +670,58 @@ mod tests {
         let g = restored_grab(Pos2::new(-10.0, -5.0), inner, 1.5, 1000.0);
         assert_eq!(g, vec2(0.0, 0.0));
     }
+    #[test]
+    fn wayland_hands_the_move_of_a_detached_window_to_the_desktop_once_per_press() {
+        use HeaderDrag::*;
+        // Windows, X11: always a drag of the block (the detached window follows the pointer).
+        assert_eq!(header_drag_mode(true, true, true, Some(1.0), None), Block);
+        assert_eq!(header_drag_mode(false, true, true, Some(1.0), None), Block);
+        // Wayland, docked block: a drag of the block (moving it, or out of the window).
+        assert_eq!(
+            header_drag_mode(false, false, true, Some(1.0), Some(1.0)),
+            Block
+        );
+        // Wayland, detached window: the desktop moves it, once for this press.
+        assert_eq!(
+            header_drag_mode(true, false, true, Some(1.0), None),
+            DesktopMove
+        );
+        assert_eq!(
+            header_drag_mode(true, false, true, Some(1.0), Some(1.0)),
+            Nothing
+        );
+        // The next press moves it again.
+        assert_eq!(
+            header_drag_mode(true, false, true, Some(2.5), Some(1.0)),
+            DesktopMove
+        );
+        assert_eq!(header_drag_mode(true, false, true, None, None), DesktopMove);
+        // Without the keyboard focus egui-winit would drop the move: wait for the focus.
+        assert_eq!(
+            header_drag_mode(true, false, false, Some(3.0), None),
+            Nothing
+        );
+        assert_eq!(
+            header_drag_mode(true, false, false, Some(3.0), None),
+            header_drag_mode(true, false, false, Some(3.0), Some(1.0))
+        );
+    }
+
+    #[test]
+    fn a_pointer_beyond_the_edges_is_outside_the_window() {
+        let content = egui::Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        assert!(!outside_window(content, Pos2::new(10.0, 10.0)));
+        assert!(!outside_window(content, Pos2::new(0.0, 0.0)));
+        assert!(outside_window(content, Pos2::new(-1.0, 300.0)));
+        assert!(outside_window(content, Pos2::new(400.0, 600.5)));
+        assert!(outside_window(content, Pos2::new(900.0, 10.0)));
+        // Size not known yet: never outside.
+        assert!(!outside_window(
+            egui::Rect::NOTHING,
+            Pos2::new(-50.0, -50.0)
+        ));
+    }
+
     #[test]
     fn detached_window_size_and_place() {
         assert_eq!(detached_size(vec2(600.0, 400.0)), vec2(608.0, 408.0));

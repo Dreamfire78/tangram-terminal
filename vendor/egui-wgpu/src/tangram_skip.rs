@@ -129,6 +129,21 @@ pub(crate) fn pace_wait(d: Duration) {
     }
 }
 
+static ROOT_UNSHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// tangram patch: the root viewport is never presented (`true`), so its window never gets
+/// content. On Wayland a toplevel without a buffer is not mapped: the root window, which the
+/// application only uses to draw its other viewports from, shows up nowhere (Wayland cannot hide
+/// a window otherwise). Texture updates that come with a root frame are still applied.
+pub fn set_root_unshown(unshown: bool) {
+    ROOT_UNSHOWN.store(unshown, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a frame of `viewport` is to be left unpresented ([`set_root_unshown`]).
+pub(crate) fn unshown(viewport: egui::ViewportId) -> bool {
+    viewport == egui::ViewportId::ROOT && ROOT_UNSHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tangram_patch_tests {
     use super::{Duration, Instant, MIN_SKIP_INTERVAL, frame_key, pace, unchanged};
@@ -340,5 +355,17 @@ mod tangram_patch_tests {
         super::pace_wait(Duration::from_secs(5));
         assert!(t0.elapsed() < Duration::from_secs(1), "no sleep");
         assert_eq!(WAITED_US.load(Ordering::Relaxed), 5_000_000);
+    }
+
+    #[test]
+    fn only_the_root_is_left_unshown_and_only_on_request() {
+        use egui::ViewportId;
+        let other = ViewportId::from_hash_of("window");
+        assert!(!super::unshown(ViewportId::ROOT));
+        super::set_root_unshown(true);
+        assert!(super::unshown(ViewportId::ROOT));
+        assert!(!super::unshown(other));
+        super::set_root_unshown(false);
+        assert!(!super::unshown(ViewportId::ROOT));
     }
 }

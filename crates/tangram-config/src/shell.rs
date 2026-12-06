@@ -28,6 +28,8 @@ pub struct ShellProfile {
     pub env: BTreeMap<String, String>,
     /// True for profiles detected by the program, false for profiles from the settings file.
     pub builtin: bool,
+    /// Always started as administrator (`admin = true`; Windows).
+    pub admin: bool,
 }
 
 impl ShellProfile {
@@ -51,12 +53,27 @@ fn builtin(id: &str, name: &str, program: impl Into<String>, args: &[&str]) -> S
         cwd: None,
         env: BTreeMap::new(),
         builtin: true,
+        admin: false,
     }
 }
 
 /// Detects the built-in profiles on this machine.
+#[cfg(windows)]
 pub fn detect_builtin_profiles() -> Vec<ShellProfile> {
     detect_with(&|k| std::env::var_os(k), &|p| p.is_file())
+}
+
+/// Detects the built-in profiles on this machine: the login shell (`SHELL`, the user database,
+/// `/bin/sh`) and the installed shells of `/etc/shells`.
+#[cfg(unix)]
+pub fn detect_builtin_profiles() -> Vec<ShellProfile> {
+    let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+    detect_with(
+        std::env::var_os("SHELL"),
+        passwd_shell(),
+        &listed,
+        &installed_shell,
+    )
 }
 
 /// Like [`detect_builtin_profiles`] with injectable environment and file check (for tests).
@@ -122,17 +139,133 @@ pub fn detect_with(
     v
 }
 
-/// Like [`detect_builtin_profiles`] with injectable environment and file check (for tests).
+/// Like [`detect_builtin_profiles`] with injected inputs (for tests): the value of `SHELL`, the
+/// shell of the user database, the text of `/etc/shells` and a check that returns the real
+/// (canonical) path of an executable file, `None` for anything else.
+///
+/// The login shell comes first (the default profile), then one profile per installed shell in
+/// the order of the file: without duplicates (`/bin/bash` and `/usr/bin/bash` are one file),
+/// without entries that refuse logins (`nologin`, `false`) and without terminal multiplexers
+/// (`tmux`, `screen`), which the file lists as login shells too. All start with `-l`, like the
+/// login shell.
 #[cfg(unix)]
 pub fn detect_with(
-    env: &dyn Fn(&str) -> Option<OsString>,
-    _exists: &dyn Fn(&Path) -> bool,
+    env_shell: Option<OsString>,
+    passwd_shell: Option<OsString>,
+    listed: &str,
+    installed: &dyn Fn(&Path) -> Option<PathBuf>,
 ) -> Vec<ShellProfile> {
-    let program = env("SHELL").filter(|s| !s.is_empty()).map_or_else(
-        || "/bin/sh".to_string(),
-        |s| s.to_string_lossy().into_owned(),
-    );
-    vec![builtin("login", &m::login().resolve(), program, &["-l"])]
+    let login = login_shell(env_shell, passwd_shell);
+    let mut v = vec![builtin("login", &m::login().resolve(), login, &["-l"])];
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for line in listed.lines() {
+        let entry = line.split('#').next().unwrap_or("").trim();
+        let path = Path::new(entry);
+        if !path.is_absolute() {
+            continue;
+        }
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if NOT_SHELLS.contains(&name.as_str()) {
+            continue;
+        }
+        let Some(real) = installed(path) else {
+            continue;
+        };
+        if seen.contains(&real) {
+            continue;
+        }
+        seen.push(real);
+        found.push((name, path.to_path_buf()));
+    }
+    for (i, (name, path)) in found.iter().enumerate() {
+        let same_name = found.iter().filter(|(n, _)| n == name).count();
+        let rank = found[..i].iter().filter(|(n, _)| n == name).count();
+        let id = if rank == 0 {
+            name.clone()
+        } else {
+            format!("{name}-{}", rank + 1)
+        };
+        // Two shells of the same name (`/bin/bash`, `/usr/local/bin/bash`): the folder tells
+        // them apart.
+        let shown = if same_name > 1 {
+            let folder = path.parent().unwrap_or(path).display().to_string();
+            m::installed_at(folder, name).resolve()
+        } else {
+            name.clone()
+        };
+        v.push(builtin(&id, &shown, path.to_string_lossy(), &["-l"]));
+    }
+    v
+}
+
+/// Entries of `/etc/shells` that are no shells for a terminal block.
+#[cfg(unix)]
+const NOT_SHELLS: &[&str] = &["nologin", "false", "true", "git-shell", "tmux", "screen"];
+
+/// The login shell: `SHELL`, else the shell of the user database (unless it refuses logins),
+/// else `/bin/sh`.
+#[cfg(unix)]
+fn login_shell(env_shell: Option<OsString>, passwd_shell: Option<OsString>) -> String {
+    env_shell
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            passwd_shell.filter(|s| {
+                let name = Path::new(s).file_name().unwrap_or_default();
+                !s.is_empty() && name != "nologin" && name != "false"
+            })
+        })
+        .map_or_else(
+            || "/bin/sh".to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        )
+}
+
+/// The canonical path of `path` if it is an executable file.
+#[cfg(unix)]
+fn installed_shell(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let real = std::fs::canonicalize(path).ok()?;
+    let md = std::fs::metadata(&real).ok()?;
+    (md.is_file() && md.permissions().mode() & 0o111 != 0).then_some(real)
+}
+
+/// The shell of the current user in the user database (`getpwuid_r`).
+#[cfg(unix)]
+fn passwd_shell() -> Option<OsString> {
+    use std::ffi::{CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut buf = vec![0u8; 1024];
+    loop {
+        // SAFETY: `passwd` is plain data; all-zero is a valid value that getpwuid_r overwrites.
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: the pointers are valid for the call; the strings it stores point into `buf`
+        // and are copied below before `buf` changes.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                libc::getuid(),
+                &mut pwd,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if rc == libc::ERANGE && buf.len() < 1 << 20 {
+            let n = buf.len() * 2;
+            buf.resize(n, 0);
+            continue;
+        }
+        if rc != 0 || result.is_null() || pwd.pw_shell.is_null() {
+            return None;
+        }
+        // SAFETY: on success `pw_shell` points to a NUL-terminated string inside `buf`.
+        let shell = unsafe { CStr::from_ptr(pwd.pw_shell) }.to_bytes();
+        return (!shell.is_empty()).then(|| OsStr::from_bytes(shell).to_owned());
+    }
 }
 
 #[cfg(windows)]
@@ -160,6 +293,7 @@ pub fn merge_profiles(builtin: Vec<ShellProfile>, user: &[ShellProfileDef]) -> V
             cwd: d.cwd.as_ref().map(PathBuf::from),
             env: d.env.clone(),
             builtin: false,
+            admin: d.admin,
         };
         match out.iter_mut().find(|o| o.id == p.id) {
             Some(slot) => *slot = p,
@@ -172,6 +306,7 @@ pub fn merge_profiles(builtin: Vec<ShellProfile>, user: &[ShellProfileDef]) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::collections::HashSet;
     use tangram_i18n::Lang;
 
@@ -183,6 +318,7 @@ mod tests {
             args: vec![],
             cwd: Some("C:/x".into()),
             env: BTreeMap::new(),
+            admin: false,
         }
     }
 
@@ -227,14 +363,71 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn unix_login_shell() {
-        let v = detect_with(
-            &|k| (k == "SHELL").then(|| OsString::from("/bin/zsh")),
-            &|_| false,
-        );
+        let s = |v: &str| Some(OsString::from(v));
+        let none = |_: &Path| None;
+        let v = detect_with(s("/bin/zsh"), s("/bin/bash"), "", &none);
         assert_eq!(v.len(), 1);
-        assert_eq!(v[0].program, "/bin/zsh");
-        let v = detect_with(&|_| None, &|_| false);
-        assert_eq!(v[0].program, "/bin/sh");
+        assert_eq!(
+            (v[0].id.as_str(), v[0].program.as_str()),
+            ("login", "/bin/zsh")
+        );
+        assert_eq!(v[0].args, ["-l"]);
+        // Without SHELL: the user database, unless it refuses logins; then /bin/sh.
+        assert_eq!(
+            detect_with(None, s("/usr/bin/fish"), "", &none)[0].program,
+            "/usr/bin/fish"
+        );
+        assert_eq!(
+            detect_with(s(""), s("/bin/bash"), "", &none)[0].program,
+            "/bin/bash"
+        );
+        assert_eq!(
+            detect_with(None, s("/usr/sbin/nologin"), "", &none)[0].program,
+            "/bin/sh"
+        );
+        assert_eq!(detect_with(None, None, "", &none)[0].program, "/bin/sh");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_installed_shells_from_etc_shells() {
+        // Ubuntu 22.04 with usrmerge: /bin -> usr/bin, sh -> dash, rbash -> bash.
+        let listed = "# /etc/shells: valid login shells\n/bin/sh\n/bin/bash\n/usr/bin/bash\n\
+            /bin/rbash\n/usr/bin/rbash\n/usr/bin/sh\n/bin/dash\n/usr/bin/dash\n/usr/bin/tmux\n\
+            /usr/bin/screen\n/bin/zsh\n/usr/bin/zsh\n  /usr/sbin/nologin \nrelative/fish\n\
+            /usr/local/bin/bash # own build\n/opt/gone/ksh\n/bin/false\n/usr/bin/git-shell\n";
+        let installed = |p: &Path| -> Option<PathBuf> {
+            let real = match p.to_str()? {
+                "/bin/sh" | "/usr/bin/sh" | "/bin/dash" | "/usr/bin/dash" => "/usr/bin/dash",
+                "/bin/bash" | "/usr/bin/bash" | "/bin/rbash" | "/usr/bin/rbash" => "/usr/bin/bash",
+                "/bin/zsh" | "/usr/bin/zsh" => "/usr/bin/zsh",
+                "/usr/bin/tmux" | "/usr/bin/screen" | "/usr/sbin/nologin" | "/bin/false"
+                | "/usr/bin/git-shell" => p.to_str()?,
+                "/usr/local/bin/bash" => "/usr/local/bin/bash",
+                _ => return None,
+            };
+            Some(PathBuf::from(real))
+        };
+        let v = detect_with(Some("/bin/bash".into()), None, listed, &installed);
+        let got: Vec<(&str, &str, &str)> = v
+            .iter()
+            .map(|p| (p.id.as_str(), p.name.as_str(), p.program.as_str()))
+            .collect();
+        assert_eq!(got[0].0, "login");
+        assert_eq!(
+            got[1..],
+            [
+                ("sh", "sh", "/bin/sh"),
+                ("bash", "bash (/bin)", "/bin/bash"),
+                ("zsh", "zsh", "/bin/zsh"),
+                ("bash-2", "bash (/usr/local/bin)", "/usr/local/bin/bash"),
+            ]
+        );
+        assert!(v.iter().all(|p| p.builtin && p.args == ["-l"]));
+        // Product names are shown as they are; only the login shell has a translated name.
+        assert_eq!(v[3].title().resolve_in(Lang::De), "zsh");
+        // No /etc/shells: only the login shell.
+        assert_eq!(detect_with(None, None, "", &installed).len(), 1);
     }
 
     #[test]

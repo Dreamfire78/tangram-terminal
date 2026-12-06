@@ -12,6 +12,7 @@ use tangram_layout::BlockId;
 use super::dir::model::Row;
 use super::dir::platform;
 use super::ui::{self, font};
+use super::zscale::sc;
 use super::{BlockContent, Chip, Host, KeyPress, Painted, ViewAction};
 use crate::menu::{MenuCmd, MenuRow};
 use crate::style::{self, Tone};
@@ -115,6 +116,8 @@ impl BlockContent for FileInfoView {
         _active: bool,
         _now: Instant,
     ) -> Painted {
+        // No own block zoom: the global zoom only.
+        let _z = super::zscale::Scope::global();
         let body = g.body;
         let p = ui.painter_at(body);
         p.rect_filled(
@@ -122,34 +125,34 @@ impl BlockContent for FileInfoView {
             style::round_bottom(style::RADIUS),
             crate::glass::bg(ui::BG.c()),
         );
-        let w = (body.width() - 32.0).clamp(120.0, 520.0);
+        let w = (body.width() - sc(32.0)).clamp(sc(120.0), sc(520.0));
         let x = body.center().x - w / 2.0;
-        let mut y = body.min.y + (body.height() * 0.18).clamp(16.0, 80.0);
+        let mut y = body.min.y + (body.height() * 0.18).clamp(sc(16.0), sc(80.0));
         let e = &self.row.entry;
         crate::icons::paint(
             &p,
             super::dir::format::icon_of(e),
-            pos2(body.center().x, y + 22.0),
-            40.0,
+            pos2(body.center().x, y + sc(22.0)),
+            sc(40.0),
             ui::DIM.c(),
         );
-        y += 58.0;
+        y += sc(58.0);
         let name = p.layout_t(Text::data(e.name.clone()), font(16.0), ui::STRONG.c(), w);
         p.galley(
             pos2(body.center().x - name.size().x / 2.0, y),
             name.clone(),
             ui::STRONG.c(),
         );
-        y += name.size().y + 6.0;
+        y += name.size().y + sc(6.0);
         p.text_t(
-            pos2(body.center().x, y + 8.0),
+            pos2(body.center().x, y + sc(8.0)),
             Align2::CENTER_CENTER,
             t::dir::fi_cannot_show(),
             font(13.0),
             ui::DIM.c(),
         );
-        y += 30.0;
-        let label_w = 80.0;
+        y += sc(30.0);
+        let label_w = sc(80.0);
         for (label, value) in [
             (t::dir::col_size(), self.row.size.clone()),
             (t::dir::col_type(), self.row.kind.clone()),
@@ -160,22 +163,22 @@ impl BlockContent for FileInfoView {
                 continue;
             }
             p.text_t(
-                pos2(x, y + 9.0),
+                pos2(x, y + sc(9.0)),
                 Align2::LEFT_CENTER,
                 &label,
                 font(13.0),
                 ui::MUTED.c(),
             );
             let v = p.layout_t(&value, font(13.0), ui::TEXT.c(), w - label_w);
-            let h = v.size().y.max(18.0);
+            let h = v.size().y.max(sc(18.0));
             p.galley(pos2(x + label_w, y), v, ui::TEXT.c());
-            y += h + 4.0;
+            y += h + sc(4.0);
         }
-        y += 14.0;
+        y += sc(14.0);
         if self.local {
             let label = t::dir::menu_open_default();
             let bw = ui::button_width(&p, &label);
-            let r = Rect::from_min_size(pos2(body.center().x - bw / 2.0, y), vec2(bw, 30.0));
+            let r = Rect::from_min_size(pos2(body.center().x - bw / 2.0, y), vec2(bw, sc(30.0)));
             if ui::button(
                 ui,
                 &p,
@@ -188,7 +191,7 @@ impl BlockContent for FileInfoView {
             ) {
                 self.open();
             }
-            y += 44.0;
+            y += sc(44.0);
         }
         if let Some(err) = &self.error {
             let galley = p.layout_t(err, font(13.0), ui::ERROR.c(), w);

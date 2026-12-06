@@ -1052,3 +1052,42 @@ fn agent_login() {
         ConnState::Disconnected(DisconnectReason::AuthFailed { .. })
     ));
 }
+
+/// Login through a real OpenSSH `ssh-agent` found via `SSH_AUTH_SOCK` (the default agent on Unix), with an
+/// Ed25519, an ECDSA and an RSA key (RSA signs with rsa-sha2 through the agent). Ignored: run by
+/// `scripts/test-secrets-linux.sh`, which starts a private agent with fresh test keys and sets
+/// `TANGRAM_AGENT_TEST_KEYS` (folder of the `.pub` files) and `TANGRAM_AGENT_TEST_SOCK`.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs the private ssh-agent of scripts/test-secrets-linux.sh"]
+fn openssh_agent_login_via_ssh_auth_sock() {
+    let (Some(keys), Some(sock)) = (
+        std::env::var_os("TANGRAM_AGENT_TEST_KEYS"),
+        std::env::var_os("TANGRAM_AGENT_TEST_SOCK"),
+    ) else {
+        eprintln!("skipped: run through scripts/test-secrets-linux.sh (private ssh-agent)");
+        return;
+    };
+    // Only the private test agent, never the agent of the user's session.
+    assert_eq!(std::env::var_os("SSH_AUTH_SOCK"), Some(sock));
+    let keys = std::path::PathBuf::from(keys);
+    for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
+        let text = std::fs::read_to_string(keys.join(format!("{name}.pub"))).unwrap();
+        let public = russh::keys::PublicKey::from_openssh(text.trim()).unwrap();
+        let mut cfg = ServerConfig::new();
+        cfg.authorized = vec![public];
+        let srv = TestServer::start(cfg);
+        let dir = temp_dir("openssh-agent");
+        trust(&dir, srv.port, &srv.host_key);
+        let mut p = params(srv.port, &dir);
+        p.identity_agent = IdentityAgent::Default;
+        p.preferred_auth = vec![AuthMethod::PublicKey];
+        let m = manager();
+        let key = m.connect(&p, PromptPolicy::Interactive);
+        assert_eq!(
+            wait_state(&m, &key, is_settled),
+            ConnState::Connected,
+            "login with {name} through ssh-agent"
+        );
+    }
+}

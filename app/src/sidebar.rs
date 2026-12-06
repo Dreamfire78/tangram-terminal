@@ -222,6 +222,7 @@ pub(crate) fn widget_spec(
         durable: None,
         durable_mode: None,
         run_as: None,
+        admin: false,
     })
 }
 
@@ -958,10 +959,13 @@ mod tests {
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            args("C:\\Windows\\System32\\cmd.exe"),
-            ["/d", "/c", "echo hi"]
-        );
+        // A backslash separates folders on Windows only.
+        let cmd = if cfg!(windows) {
+            "C:\\Windows\\System32\\cmd.exe"
+        } else {
+            "cmd.exe"
+        };
+        assert_eq!(args(cmd), ["/d", "/c", "echo hi"]);
         assert_eq!(args("pwsh.exe"), ["-NoLogo", "-Command", "echo hi"]);
         assert_eq!(args("/bin/bash"), ["-c", "echo hi"]);
     }

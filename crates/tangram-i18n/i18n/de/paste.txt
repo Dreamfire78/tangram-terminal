@@ -2,8 +2,8 @@
 # Terminals geht. Blocktitel sind Daten.
 title = Einfügen bestätigen
 target-one = In „{name}“ einfügen
-target-many[one] = In {n} Terminal einfügen: {list}
-target-many[other] = In {n} Terminals einfügen: {list}
+target-many[one] = In {n} Block einfügen: {list}
+target-many[other] = In {n} Blöcke einfügen: {list}
 lines[one] = {n} Zeile
 lines[other] = {n} Zeilen
 chars[one] = {n} Zeichen

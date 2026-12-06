@@ -13,7 +13,8 @@ use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::{Context, FontId, ViewportId};
 
-/// A substitute font group (an installed system font, see [`Group::files`]).
+/// A substitute font group (an installed system font, see `Group::files` on Windows and
+/// [`Group::families`] elsewhere).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Group {
     Symbols,
@@ -26,8 +27,9 @@ pub enum Group {
 }
 
 impl Group {
-    /// Candidate files in the system font folder, the first existing one is used (`name#index`
-    /// for collections). Order of the groups in the font chain = declaration order above.
+    /// Windows: candidate files in the system font folder, the first existing one is used
+    /// (`name#index` for collections). Order of the groups in the font chain = declaration order above.
+    #[cfg(windows)]
     pub fn files(self) -> &'static [&'static str] {
         match self {
             Group::Symbols => &["seguisym.ttf"],
@@ -36,6 +38,57 @@ impl Group {
             Group::Japanese => &["msgothic.ttc#0", "YuGothM.ttc#0"],
             Group::Korean => &["malgun.ttf"],
         }
+    }
+
+    /// Elsewhere (fontconfig/`fontdb` family names, most preferred first): what is installed is used,
+    /// there are no fixed folders. Only monochrome fonts: egui cannot draw colour bitmaps (Noto Color Emoji).
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn families(self) -> &'static [&'static str] {
+        match self {
+            Group::Symbols => &[
+                "DejaVu Sans",
+                "Noto Sans Symbols 2",
+                "Noto Sans Symbols",
+                "Noto Sans Math",
+                "Symbola",
+                "FreeSerif",
+            ],
+            Group::Emoji => &["Noto Emoji", "Noto Sans Emoji", "OpenMoji Black", "Symbola"],
+            Group::Cjk => &[
+                "Noto Sans CJK SC",
+                "Noto Sans SC",
+                "Source Han Sans SC",
+                "WenQuanYi Micro Hei",
+                "WenQuanYi Zen Hei",
+                "Droid Sans Fallback",
+                "AR PL UMing CN",
+                "Noto Sans CJK JP",
+            ],
+            Group::Japanese => &[
+                "Noto Sans CJK JP",
+                "Noto Sans JP",
+                "Source Han Sans JP",
+                "IPAexGothic",
+                "IPAGothic",
+                "TakaoGothic",
+                "VL Gothic",
+            ],
+            Group::Korean => &[
+                "Noto Sans CJK KR",
+                "Noto Sans KR",
+                "Source Han Sans KR",
+                "NanumGothic",
+                "UnDotum",
+                "Baekmuk Gulim",
+            ],
+        }
+    }
+
+    /// Whether every installed family of [`Group::families`] is used (symbol fonts complement each other:
+    /// each covers other blocks) or only the first one found (one CJK font is enough, and they are big).
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn takes_all_families(self) -> bool {
+        matches!(self, Group::Symbols)
     }
 }
 
@@ -251,28 +304,69 @@ mod tests {
         }
     }
 
+    const GROUPS: [Group; 5] = [
+        Group::Symbols,
+        Group::Emoji,
+        Group::Cjk,
+        Group::Japanese,
+        Group::Korean,
+    ];
+
     #[test]
     fn every_group_names_a_file() {
-        for g in [
-            Group::Symbols,
-            Group::Emoji,
-            Group::Cjk,
-            Group::Japanese,
-            Group::Korean,
-        ] {
+        for g in GROUPS {
+            assert!(!g.families().is_empty());
+            #[cfg(windows)]
             assert!(!g.files().is_empty());
         }
     }
 
-    /// The whole flow with a real egui context (Windows system fonts): a missing character is
+    #[test]
+    fn installed_families_are_chosen_without_fixed_folders() {
+        let e = |n: &str, f: &str| (n.to_owned(), std::path::PathBuf::from(f));
+        // A machine with the Noto CJK collection (one file, several faces), DejaVu and a variable emoji font.
+        let installed = vec![
+            e(
+                "DejaVu Sans",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ),
+            e("DejaVu Sans Bold", "/x/DejaVuSans-Bold.ttf"),
+            e(
+                "Noto Sans CJK JP & Noto Sans CJK KR & Noto Sans CJK SC & Noto Sans CJK TC",
+                "/opt/fonts/NotoSansCJK-Regular.ttc",
+            ),
+            e("Noto Emoji", "/home/u/.local/share/fonts/NotoEmoji.ttf"),
+            e(
+                "Noto Sans Symbols 2",
+                "/usr/share/fonts/NotoSansSymbols2.ttf",
+            ),
+        ];
+        let pick = |g: Group| {
+            crate::fonts::find_families(&installed, g.families(), g.takes_all_families())
+        };
+        let cjk = pick(Group::Cjk);
+        assert_eq!(cjk.len(), 1);
+        assert_eq!(cjk[0].index, 2, "SC is the third face of the collection");
+        assert_eq!(pick(Group::Japanese)[0].index, 0);
+        assert_eq!(pick(Group::Korean)[0].index, 1);
+        // Symbol fonts add up, in the order of preference.
+        let symbols: Vec<_> = pick(Group::Symbols).into_iter().map(|f| f.path).collect();
+        assert_eq!(symbols.len(), 2);
+        assert!(
+            symbols[0].ends_with("DejaVuSans.ttf") && symbols[1].ends_with("NotoSansSymbols2.ttf")
+        );
+        assert_eq!(pick(Group::Emoji).len(), 1);
+        // Nothing installed: nothing chosen (the placeholder box stays).
+        assert!(crate::fonts::find_families(&[], Group::Cjk.families(), false).is_empty());
+    }
+
+    /// The whole flow with a real egui context (system fonts): a missing character is
     /// noticed, the group is added, the rebuilt fonts have the glyph.
-    #[cfg(windows)]
     fn frame(ctx: &Context) {
         let mut out = ctx.run_ui(Default::default(), |_| {});
         out.textures_delta.clear();
     }
 
-    #[cfg(windows)]
     #[test]
     fn missing_character_gets_a_substitute_font() {
         let ctx = Context::default();
@@ -285,6 +379,17 @@ mod tests {
         let c = '\u{327F}';
         if has(c) {
             return; // the text font covers it: nothing to test
+        }
+        #[cfg(not(windows))]
+        {
+            // Without any font that has the character installed (a bare container) there is nothing to find.
+            let installed = crate::fonts::installed_fonts();
+            if candidates(c).iter().all(|g| {
+                crate::fonts::find_families(&installed, g.families(), g.takes_all_families())
+                    .is_empty()
+            }) {
+                return;
+            }
         }
         note_char(c);
         for _ in 0..6 {

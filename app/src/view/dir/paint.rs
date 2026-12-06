@@ -107,8 +107,9 @@ pub(super) fn cursor_menu_anchor(v: &DirView) -> Option<Rect> {
     let row = v.model.cursor_row().unwrap_or(0) as f32;
     let y = (list.min.y + (row + 1.0) * v.row_h() - v.scroll).clamp(list.min.y, list.max.y);
     // Called from key handling: outside the zoom scope, so the factor comes from the model.
+    let z = crate::view::zscale::combined(crate::view::zscale::global(), v.model.zoom);
     Some(Rect::from_min_size(
-        pos2(list.min.x + 40.0 * crate::zoom::factor(v.model.zoom), y),
+        pos2(list.min.x + 40.0 * z, y),
         Vec2::ZERO,
     ))
 }

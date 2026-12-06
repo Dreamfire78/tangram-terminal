@@ -95,10 +95,49 @@ fn remote_session() -> bool {
         // SAFETY: plain query without pointers.
         unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let session = std::env::var("XDG_SESSION_ID")
+            .ok()
+            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+            .and_then(|id| std::fs::read_to_string(format!("/run/systemd/sessions/{id}")).ok());
+        linux_remote_session(
+            std::env::var("XRDP_SESSION").ok().as_deref(),
+            session.as_deref(),
+        )
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         false
     }
+}
+
+/// Linux: is the program shown through a remote desktop? Only what is sure counts:
+/// - xrdp sets `XRDP_SESSION` in the sessions it starts;
+/// - logind's record of the session (`/run/systemd/sessions/<XDG_SESSION_ID>`, the data
+///   `loginctl show-session` prints, read without D-Bus on the start path): a remote session
+///   (`REMOTE=1`) of a graphical type (`TYPE=x11` or `wayland`). `REMOTE=1` alone is not enough:
+///   every SSH login is remote too (`TYPE=tty`). This covers remote logins through xrdp and GNOME
+///   Remote Desktop; sharing a local desktop (GNOME desktop sharing, VNC) is not detectable.
+///
+/// As on Windows the answer goes to `gpu.txt` only: the rules for a software adapter follow the
+/// adapter itself (`DeviceType::Cpu`, e.g. llvmpipe), whatever the session is.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_remote_session(xrdp: Option<&str>, logind_session: Option<&str>) -> bool {
+    if xrdp.is_some_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
+    let Some(record) = logind_session else {
+        return false;
+    };
+    let value = |key: &str| {
+        record.lines().find_map(|l| {
+            l.strip_prefix(key)
+                .and_then(|rest| rest.strip_prefix('='))
+                .map(str::trim)
+        })
+    };
+    value("REMOTE") == Some("1") && matches!(value("TYPE"), Some("x11" | "wayland"))
 }
 
 /// The text of `gpu.txt` (a diagnosis file like the logs: English);
@@ -171,6 +210,31 @@ mod tests {
                 .presentation_system,
             wgpu::Dx12SwapchainKind::DxgiFromHwnd
         );
+    }
+
+    #[test]
+    fn a_linux_remote_desktop_is_detected_only_when_sure() {
+        // xrdp.
+        assert!(linux_remote_session(Some("1"), None));
+        assert!(!linux_remote_session(Some(""), None));
+        assert!(!linux_remote_session(None, None));
+        // logind: a remote graphical session (xrdp, GNOME Remote Desktop login).
+        let xrdp = "# This is private data. Do not parse.\nUID=1000\nACTIVE=1\n\
+                    TYPE=x11\nCLASS=user\nREMOTE=1\nSERVICE=xrdp-sesman\n";
+        assert!(linux_remote_session(None, Some(xrdp)));
+        let grd = "TYPE=wayland\nREMOTE=1\nSERVICE=gnome-remote-desktop\n";
+        assert!(linux_remote_session(None, Some(grd)));
+        // An SSH login is remote, but no desktop.
+        let ssh = "TYPE=tty\nREMOTE=1\nREMOTE_HOST=10.0.0.2\nSERVICE=sshd\n";
+        assert!(!linux_remote_session(None, Some(ssh)));
+        // A local desktop.
+        let local = "TYPE=wayland\nREMOTE=0\nSERVICE=gdm-password\n";
+        assert!(!linux_remote_session(None, Some(local)));
+        // A key that only starts like another one.
+        assert!(!linux_remote_session(
+            None,
+            Some("REMOTE_HOST=x\nTYPE=x11\n")
+        ));
     }
 
     #[test]

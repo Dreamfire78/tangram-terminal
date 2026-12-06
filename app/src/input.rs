@@ -457,7 +457,26 @@ impl TangramApp {
         m: &Metrics,
         now: Instant,
     ) {
+        // Multiexec: keys typed in a captured RDP block, for the terminals of its tab.
+        self.spread_rdp_keys();
         let events = keys::mark_bare_text(ctx.input(|i| i.events.clone()));
+        if crate::rdptrace::on() {
+            let kinds: Vec<&str> = events
+                .iter()
+                .filter_map(|(e, _)| match e {
+                    Event::Key { pressed: true, .. } => Some("key"),
+                    Event::Text(_) => Some("text"),
+                    Event::PointerButton { pressed: true, .. } => Some("press"),
+                    _ => None,
+                })
+                .collect();
+            if !kinds.is_empty() {
+                crate::rdptrace::rdp_trace!(
+                    "frame keyboard: focused={:?} events={kinds:?}",
+                    self.focused()
+                );
+            }
+        }
         let ppp = ctx.pixels_per_point();
         let cb = &mut self.clipboard;
         crate::inputs::clipboard_in(ctx, || cb.as_mut().and_then(|c| c.get_text().ok()));
@@ -691,6 +710,8 @@ impl TangramApp {
                         if crate::keys::text_reaches_view(bare_text, crate::rdpkeys::capturing(id))
                         {
                             self.view_text(id, &text);
+                            // Multiexec: also into the other receivers of the tab.
+                            self.spread_rdp_text(id, &text);
                         }
                         continue;
                     }
@@ -811,14 +832,37 @@ impl TangramApp {
             }
             return;
         }
+        // Ctrl+C with a selection copies (and clears it) instead of interrupting; only this block,
+        // nothing goes to the other receivers of a multiexec tab.
+        if ctrl_c_copies(
+            key,
+            mods,
+            self.config.settings.terminal.ctrl_c_copies,
+            self.blocks
+                .get(&id)
+                .and_then(|b| b.term.as_ref())
+                .is_some_and(|t| t.selected_text().is_some()),
+        ) {
+            self.win.suppress_text = true;
+            self.copy(Some(id));
+            if let Some(t) = self.blocks.get(&id).and_then(|b| b.term.as_ref()) {
+                t.clear_selection();
+            }
+            return;
+        }
         if let Some(k) = keys::term_key(key, physical)
             && self.blocks.get(&id).is_some_and(|b| b.term.is_some())
         {
-            // Multiexec: the other receivers of the tab get the key too, each encoded with
-            // its own key modes; those without an own encoding get the text that follows.
+            // Multiexec: the other receivers of the tab get the key too, each terminal encoded
+            // with its own key modes, each RDP block as scancodes (`mxkeys.rs`); those without an
+            // own encoding get the text that follows.
             let targets = self.multiexec_targets(id);
             let enter = key == egui::Key::Enter;
-            let (took, rest) = self.send_key_to(&targets, k, keys::term_mods(mods), enter);
+            let rdp = (targets.len() > 1)
+                .then(|| crate::mxkeys::rdp_key_events(key, physical, mods))
+                .flatten();
+            let (took, rest) =
+                self.send_key_to(&targets, k, keys::term_mods(mods), enter, rdp.as_deref());
             if targets.len() > 1 {
                 self.win.text_targets = Some(rest);
             }
@@ -858,6 +902,14 @@ impl TangramApp {
         let mut wheel = 0.0f32;
         let mut wheel_mods = egui::Modifiers::NONE;
         for ev in events {
+            // Wayland: a block released outside another window may have been dropped here.
+            if self.drag.as_ref().is_some_and(|d| d.source != self.win.id) {
+                match ev {
+                    Event::PointerMoved(pos) => self.drag_pointer_entered(pos),
+                    Event::PointerGone => self.drag_pointer_left(),
+                    _ => {}
+                }
+            }
             // A drag & drop in progress (started in this window) gets the pointer.
             if self.drag.as_ref().is_some_and(|d| d.source == self.win.id) {
                 match ev {
@@ -868,6 +920,7 @@ impl TangramApp {
                         pressed: false,
                         ..
                     } => self.drag_pointer(pos, true),
+                    Event::PointerGone => self.drag_pointer_gone(),
                     _ => {}
                 }
                 continue;
@@ -971,6 +1024,7 @@ impl TangramApp {
             return;
         };
         // Any press inside a block focuses it.
+        crate::rdptrace::rdp_trace!("pointer press focuses {:?}", g.id);
         if let Some(t) = self.tab_mut() {
             let _ = t.focus(g.id);
         }
@@ -1156,8 +1210,46 @@ impl TangramApp {
     }
 }
 
+/// Whether Ctrl+C copies the selection (`terminal.ctrl_c_copies`) instead of going to the shell
+/// as an interrupt: only the plain key, only with a selection, only if the setting is on.
+fn ctrl_c_copies(
+    key: egui::Key,
+    mods: egui::Modifiers,
+    enabled: bool,
+    has_selection: bool,
+) -> bool {
+    enabled && has_selection && key == egui::Key::C && mods.ctrl && !mods.shift && !mods.alt
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ctrl_c_copies_only_with_selection_and_setting() {
+        use egui::{Key, Modifiers};
+        let ctrl = Modifiers::CTRL;
+        assert!(ctrl_c_copies(Key::C, ctrl, true, true));
+        assert!(
+            !ctrl_c_copies(Key::C, ctrl, true, false),
+            "no selection: interrupt"
+        );
+        assert!(
+            !ctrl_c_copies(Key::C, ctrl, false, true),
+            "setting off: interrupt"
+        );
+        assert!(!ctrl_c_copies(Key::V, ctrl, true, true));
+        assert!(!ctrl_c_copies(Key::C, Modifiers::NONE, true, true));
+        let shifted = Modifiers {
+            shift: true,
+            ..ctrl
+        };
+        assert!(
+            !ctrl_c_copies(Key::C, shifted, true, true),
+            "Ctrl+Shift+C is the keymap's"
+        );
+        let alt = Modifiers { alt: true, ..ctrl };
+        assert!(!ctrl_c_copies(Key::C, alt, true, true));
+    }
+
     use super::*;
     use eframe::egui::{Id, RawInput, Sense, pos2, vec2};
 
