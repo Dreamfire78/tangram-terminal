@@ -401,3 +401,14 @@ fn built_in_designs_are_shown_in_the_current_language() {
         "Mein Design"
     );
 }
+
+#[test]
+fn retired_chip_colours_of_old_designs_load_without_a_warning() {
+    // The chip kind "System" is gone; designs written before still load quietly.
+    let (t, w) = parse(
+        "chip_system = \"#112233\"\nchip_system_text = \"#445566\"\nchip_files = \"#778899\"\n",
+    )
+    .unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(t.get(AppColor::ChipFiles), Some(Rgba::rgb(0x778899)));
+}

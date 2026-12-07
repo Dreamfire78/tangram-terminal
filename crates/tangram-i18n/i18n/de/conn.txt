@@ -203,3 +203,18 @@ err-secret-missing = Das Geheimnis „{name}“ gibt es nicht (mehr).
 err-not-saved = Nicht gespeichert: {error}
 err-saved-password-failed = Die Verbindung ist gespeichert, aber das Passwort nicht: {error}
 err-saved-pin-failed = Die Verbindung ist gespeichert, aber der Fingerabdruck blieb stehen: {error}
+
+# Gruppen von Verbindungen.
+label-group = Gruppe
+ph-group = Keine Gruppe (Ebenen mit / trennen, z. B. Kunde A/Prod)
+btn-open-all = Alle öffnen
+menu-open-all = Alle öffnen
+menu-fold = Zuklappen
+menu-unfold = Aufklappen
+
+confirm-open-group[one] = Die {n} Verbindung der Gruppe „{group}“ (samt Untergruppen) öffnen?\n„{cancel}“ öffnet nichts.
+confirm-open-group[other] = Alle {n} Verbindungen der Gruppe „{group}“ (samt Untergruppen) auf einmal öffnen?\n„{cancel}“ öffnet nichts.
+group-choice-title[one] = {n} Verbindung in welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
+group-choice-title[other] = {n} Verbindungen in welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
+tab-new = Neuer Tab
+info-group-empty = Die Gruppe enthält keine Verbindungen.

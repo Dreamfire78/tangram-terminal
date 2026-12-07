@@ -3,13 +3,13 @@
 # löst seine eigenen Meldungen auf; eine Antwort der Instanz trägt den Text in der Sprache der Instanz.
 
 help-intro = tt – Ordner und Dateien aus der Shell in Tangram Terminal öffnen
-help-commands = Befehle:\n  tt view <pfad>    Ordner oder Datei in einem neuen Block öffnen\n                    (Ordner im Verzeichnis-Block, Dateien je nach Dateityp)\n  tt edit <datei>   Datei im Editor öffnen\n  tt help           diese Hilfe (auch: tt, tt -h, tt --help)
-help-examples = Beispiele:\n  tt view .\n  tt view C:\\Logs\\dienst.log\n  tt edit notizen.txt\n  tt view \\\\server\\freigabe\\ordner
+help-commands = Befehle:\n  tt view <pfad>    Ordner oder Datei in einem neuen Block öffnen\n                    (Ordner im Verzeichnis-Block, Dateien je nach Dateityp)\n  tt edit <datei>   Datei im Editor öffnen\n  befehl | tt view  Ausgabe einer Pipe live in einem Log-Block zeigen\n  tt view -- befehl [argumente …]\n                    Befehl hier ausführen, Ausgabe live im Log-Block zeigen\n                    (Standardausgabe und Standardfehler getrennt, Exit-Code\n                    am Ende; Schließen des Blocks beendet den Befehl)\n  tt help           diese Hilfe (auch: tt, tt -h, tt --help)\n  tt --version      Version zeigen (auch: tt -V)
+help-examples = Beispiele:\n  tt view .\n  tt view C:\\Logs\\dienst.log\n  tt edit notizen.txt\n  tt view \\\\server\\freigabe\\ordner\n  Get-Content -Wait dienst.log | tt view\n  tt view -- ping -n 5 server
 help-notes = Der Block öffnet sich im zuletzt benutzten Fenster. Läuft Tangram Terminal\nnicht, startet es und öffnet den Block.\n\nIn SSH-Blöcken gibt es `tt` ebenfalls, wenn auf dem Rechner der Helfer\ninstalliert ist; er öffnet dann Ordner und Dateien dieses Rechners.\nOhne Helfer gibt es dort kein `tt`.
-help-exit = Exit-Codes:\n  0  geöffnet (bzw. Hilfe gezeigt)\n  1  Fehler (Pfad fehlt, nicht erreichbar, Tangram Terminal antwortet nicht)\n  2  falscher Aufruf
+help-exit = Exit-Codes:\n  0  geöffnet (bzw. Hilfe gezeigt)\n  1  Fehler (Pfad fehlt, nicht erreichbar, Tangram Terminal antwortet nicht)\n  2  falscher Aufruf\n  tt view -- befehl endet mit dem Exit-Code des Befehls.
 version = Tangram Terminal {version}
 help = {intro}\n\n{commands}\n\n{examples}\n\n{notes}\n\n{exit}
-usage = Aufruf:\n  tt view <pfad>    Ordner oder Datei in Tangram Terminal öffnen\n  tt edit <datei>   Datei im Editor öffnen\nMehr: tt help
+usage = Aufruf:\n  tt view <pfad>    Ordner oder Datei in Tangram Terminal öffnen\n  tt edit <datei>   Datei im Editor öffnen\n  befehl | tt view  Ausgabe einer Pipe zeigen\n  tt view -- befehl Ausgabe eines Befehls zeigen\nMehr: tt help
 unknown-command = tt: unbekannter Befehl „{other}“.\n\n{help}
 missing-path = tt {op}: Pfad fehlt.\n{usage}
 one-path-only = tt {op}: genau ein Pfad erwartet (Pfade mit Leerzeichen in Anführungszeichen).\n{usage}

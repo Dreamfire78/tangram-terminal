@@ -84,6 +84,37 @@ fn shortcut_key(key: egui::Key, physical: Option<egui::Key>) -> egui::Key {
     }
 }
 
+/// Removes the text of Alt key presses from the events egui widgets see (editor, text fields).
+/// `Alt+M` is a shortcut (or has no meaning): the `m` that comes with it must not be typed. The
+/// app's own handling works on a copy taken before (the shell needs that text, Alt+x is ESC x
+/// there). Ctrl+Alt (AltGr) keeps its text: those characters come from [`ctrl_alt_char`], and
+/// text without a key press in front (programs, on-screen keyboards) is never touched.
+pub fn drop_alt_text(events: &mut Vec<egui::Event>) {
+    let mut alt_only = false;
+    events.retain(|ev| match ev {
+        egui::Event::Key {
+            key:
+                egui::Key::ShiftLeft
+                | egui::Key::ShiftRight
+                | egui::Key::ControlLeft
+                | egui::Key::ControlRight
+                | egui::Key::AltLeft
+                | egui::Key::AltRight
+                | egui::Key::SuperLeft
+                | egui::Key::SuperRight,
+            ..
+        } => true,
+        egui::Event::Key {
+            pressed, modifiers, ..
+        } => {
+            alt_only = *pressed && modifiers.alt && !modifiers.ctrl && !modifiers.mac_cmd;
+            true
+        }
+        egui::Event::Text(_) => !std::mem::take(&mut alt_only),
+        _ => true,
+    });
+}
+
 /// Pairs every event with "this is text that does not directly follow a key press".
 ///
 /// Programs that type text (password managers, on-screen keyboards, `SendInput` with
@@ -381,6 +412,68 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         }
+    }
+
+    #[test]
+    fn alt_shortcuts_write_no_text_into_widgets() {
+        use egui::Key as E;
+        let text = |s: &str| egui::Event::Text(s.into());
+        let key = |k: egui::Key, m: egui::Modifiers| egui::Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed: true,
+            repeat: false,
+            modifiers: m,
+        };
+        let alt = egui::Modifiers::ALT;
+        let altgr = egui::Modifiers {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        };
+        let run = |mut evs: Vec<egui::Event>| {
+            drop_alt_text(&mut evs);
+            evs.iter()
+                .filter_map(|e| match e {
+                    egui::Event::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Alt+M with its text, an Alt key press in between, then plain typing.
+        let evs = vec![
+            key(E::AltLeft, alt),
+            key(E::M, alt),
+            text("m"),
+            key(E::A, egui::Modifiers::NONE),
+            text("a"),
+            text("b"),
+        ];
+        assert_eq!(run(evs), ["a", "b"]);
+        // AltGr characters and bare text (no key press in front) stay.
+        assert_eq!(run(vec![key(E::Q, altgr), text("@")]), ["@"]);
+        assert_eq!(run(vec![text("x")]), ["x"]);
+        // Alt codes on the keypad: the text comes after the key releases, it stays.
+        let release = |k: egui::Key| egui::Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let evs = vec![
+            key(E::Num6, alt),
+            release(E::Num6),
+            key(E::Num4, alt),
+            release(E::Num4),
+            release(E::AltLeft),
+            text("@"),
+        ];
+        assert_eq!(run(evs), ["@"]);
+        // Alt+Shift+M too.
+        let mut alt_shift = alt;
+        alt_shift.shift = true;
+        assert!(run(vec![key(E::M, alt_shift), text("M")]).is_empty());
     }
 
     #[test]

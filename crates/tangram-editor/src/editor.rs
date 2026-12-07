@@ -26,6 +26,9 @@ pub enum EditorEvent {
     SaveRequested,
     /// The text changed (typing, undo, replace, ...).
     TextChanged,
+    /// "Reopen with encoding" in the status bar (only with [Editor::offer_reopen]): the caller reads the
+    /// file again in this encoding and loads it. The editor changes nothing itself.
+    ReopenRequested(Encoding),
 }
 
 /// The text state at the last load / save (for "modified").
@@ -122,6 +125,9 @@ pub struct Editor {
     pub show_status_bar: bool,
     /// Ctrl+wheel and Ctrl+Plus/Minus/0 change the zoom (turn off when the host zooms).
     pub handle_zoom: bool,
+    /// The encoding menu offers "Reopen with encoding" ([EditorEvent::ReopenRequested]); only for a host that
+    /// can read the file again.
+    pub offer_reopen: bool,
     /// How the host draws the text fields of the find / replace / go-to bars (see [`FieldFn`]).
     pub(crate) field_fn: Option<FieldFn>,
 }
@@ -183,6 +189,7 @@ impl Editor {
             suppress_text: false,
             show_status_bar: true,
             handle_zoom: true,
+            offer_reopen: false,
             field_fn: None,
         }
     }
@@ -1004,7 +1011,9 @@ impl Editor {
                     return;
                 }
                 // A shortcut with Alt / Ctrl may still produce a text event (e.g. Alt+Z): drop
-                // it. Keys without modifiers that the editor handles produce no text.
+                // it. Keys without modifiers that the editor handles produce no text. (Alt text of
+                // keys the app handles is dropped by the app before the editor sees it; egui-winit
+                // sends no text for Ctrl keys.)
                 if self.key(ctx, *key, *modifiers)
                     && (modifiers.alt || modifiers.ctrl || modifiers.command)
                 {

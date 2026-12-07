@@ -13,6 +13,11 @@
 //! - A stale socket is removed only when it is a socket of this user in the checked folder and nobody answers on
 //!   it. A link or any other kind of file there is never followed, never removed, and stops the server.
 //!
+//! An output stream (`tt view`) ends its request with a line break instead of closing its
+//! sending side, gets its answer with a line break too and keeps the connection for the frames
+//! ([`UnixConn`]). An older instance waits for the end of the request in vain and gives no
+//! answer: `tt` then says the instance is too old.
+//!
 //! The same pattern as the helper's sockets (`tangram-helper`: session daemon and `tt`), mirrored here because the
 //! app does not link the helper and its messages go through the catalog.
 
@@ -26,8 +31,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use super::{
-    IpcError, MAX_MESSAGE, Reply, Request, decode_reply, decode_request, encode, instance_key,
+    Handled, IpcError, MAX_MESSAGE, Reply, Request, decode_reply, decode_request, encode,
+    instance_key,
 };
+use crate::view::log::stream::StreamConn;
+
+/// How long a stream reader waits for data before it looks whether its block was closed.
+const STREAM_TICK: Duration = Duration::from_millis(250);
 
 const IO_LIMIT: Duration = Duration::from_secs(2);
 /// The socket folder below `$XDG_RUNTIME_DIR`.
@@ -220,6 +230,50 @@ fn read_limited(s: &mut UnixStream) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// A message up to the end of the sending side or a line break (a stream request, which keeps
+/// its connection); returns the message and what came after the line break.
+fn read_message(s: &mut UnixStream) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(i) = buf.iter().position(|&b| b == b'\n') {
+            let rest = buf.split_off(i + 1);
+            buf.pop();
+            return Ok((buf, rest));
+        }
+        if buf.len() > MAX_MESSAGE {
+            return Ok((buf, Vec::new()));
+        }
+        match s.read(&mut chunk)? {
+            0 => return Ok((buf, Vec::new())),
+            n => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+}
+
+/// The instance's end of an accepted stream; dropping it closes the socket (`tt` sees the end).
+struct UnixConn {
+    s: UnixStream,
+    /// Bytes that came with the request.
+    pending: Vec<u8>,
+}
+
+impl StreamConn for UnixConn {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.pending.is_empty() {
+            let n = buf.len().min(self.pending.len());
+            buf[..n].copy_from_slice(&self.pending[..n]);
+            self.pending.drain(..n);
+            return Ok(n);
+        }
+        Read::read(&mut self.s, buf)
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        Write::write_all(&mut self.s, data)
+    }
+}
+
 /// Makes room for the socket at `path` in the checked folder. `Err(PipeTaken)`: an instance answers there. A
 /// stale socket of this user is removed; anything else (a link, a file, a socket of another user) is left alone
 /// and stops the server.
@@ -257,7 +311,7 @@ fn bind(state_dir: &Path, runtime: Option<&Path>) -> Result<UnixListener, IpcErr
 }
 
 /// Answers each connection of this user with `handler` (on the calling thread, until the listener fails).
-fn serve_listener(listener: &UnixListener, handler: &impl Fn(Request) -> Reply) {
+fn serve_listener(listener: &UnixListener, handler: &impl Fn(Request) -> Handled) {
     for stream in listener.incoming() {
         let Ok(mut s) = stream else { continue };
         if let Err(e) = check_peer(&s) {
@@ -266,22 +320,36 @@ fn serve_listener(listener: &UnixListener, handler: &impl Fn(Request) -> Reply) 
         }
         let _ = s.set_read_timeout(Some(IO_LIMIT));
         let _ = s.set_write_timeout(Some(IO_LIMIT));
-        let reply = match read_limited(&mut s) {
-            Ok(b) if b.len() > MAX_MESSAGE => Reply::error(&IpcError::RequestTooLarge),
-            Ok(b) => match decode_request(&b) {
-                Ok(req) => handler(req),
-                Err(e) => Reply::error(&e),
+        let (handled, rest) = match read_message(&mut s) {
+            Ok((b, _)) if b.len() > MAX_MESSAGE => {
+                (Reply::error(&IpcError::RequestTooLarge).into(), Vec::new())
+            }
+            Ok((b, rest)) => match decode_request(&b) {
+                Ok(req) => (handler(req), rest),
+                Err(e) => (Reply::error(&e).into(), Vec::new()),
             },
             Err(_) => continue,
         };
-        let _ = s.write_all(&encode(&reply));
+        let Handled { reply, take } = handled;
+        let mut data = encode(&reply);
+        if take.is_some() {
+            data.push(b'\n');
+        }
+        if s.write_all(&data).is_err() {
+            continue;
+        }
+        if let Some(take) = take
+            && s.set_read_timeout(Some(STREAM_TICK)).is_ok()
+        {
+            take(Box::new(UnixConn { s, pending: rest }));
+        }
     }
 }
 
 fn serve_in(
     state_dir: &Path,
     runtime: Option<&Path>,
-    handler: impl Fn(Request) -> Reply + Send + 'static,
+    handler: impl Fn(Request) -> Handled + Send + 'static,
 ) -> Result<(), IpcError> {
     let listener = bind(state_dir, runtime).inspect_err(|e| {
         eprintln!("tangram: tt socket not available: {e:?}");
@@ -295,7 +363,7 @@ fn serve_in(
 
 pub(super) fn serve(
     state_dir: &Path,
-    handler: impl Fn(Request) -> Reply + Send + 'static,
+    handler: impl Fn(Request) -> Handled + Send + 'static,
 ) -> Result<(), IpcError> {
     serve_in(state_dir, runtime_env().as_deref(), handler)
 }
@@ -308,13 +376,49 @@ pub(super) enum SendError {
 }
 
 fn send_in(state_dir: &Path, runtime: Option<&Path>, req: &Request) -> Result<Reply, SendError> {
+    let mut s = connect_in(state_dir, runtime)?;
+    let failed = |e: std::io::Error| SendError::Failed(IpcError::NoAnswerDetail(e.to_string()));
+    s.write_all(&encode(req)).map_err(failed)?;
+    s.shutdown(std::net::Shutdown::Write).map_err(failed)?;
+    let b = read_limited(&mut s).map_err(failed)?;
+    decode_reply(&b).map_err(SendError::Failed)
+}
+
+/// Sends a `stream` request (ended by a line break, the socket stays open both ways); on an
+/// accepted one the socket carries the frames afterwards (no time limits from then on).
+fn send_stream_in(
+    state_dir: &Path,
+    runtime: Option<&Path>,
+    req: &Request,
+) -> Result<(Reply, UnixStream), SendError> {
+    let mut s = connect_in(state_dir, runtime)?;
+    let failed = |e: std::io::Error| SendError::Failed(IpcError::NoAnswerDetail(e.to_string()));
+    let mut data = encode(req);
+    data.push(b'\n');
+    s.write_all(&data).map_err(failed)?;
+    let (b, _) = read_message(&mut s).map_err(failed)?;
+    let reply = decode_reply(&b).map_err(SendError::Failed)?;
+    s.set_read_timeout(None).map_err(failed)?;
+    s.set_write_timeout(None).map_err(failed)?;
+    Ok((reply, s))
+}
+
+pub(super) fn send_stream(
+    state_dir: &Path,
+    req: &Request,
+) -> Result<(Reply, UnixStream), SendError> {
+    send_stream_in(state_dir, runtime_env().as_deref(), req)
+}
+
+/// Connects to the running instance of `state_dir` and checks the other end.
+fn connect_in(state_dir: &Path, runtime: Option<&Path>) -> Result<UnixStream, SendError> {
     let dir = socket_dir(state_dir, runtime);
     match std::fs::symlink_metadata(&dir) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(SendError::NoInstance),
         _ => check_private_dir(&dir).map_err(SendError::Failed)?,
     }
     let path = dir.join(socket_name(state_dir));
-    let mut s = match UnixStream::connect(&path) {
+    let s = match UnixStream::connect(&path) {
         Ok(s) => s,
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
             return Err(SendError::NoInstance);
@@ -328,11 +432,7 @@ fn send_in(state_dir: &Path, runtime: Option<&Path>, req: &Request) -> Result<Re
     check_peer(&s).map_err(|e| SendError::Failed(IpcError::SocketOtherUser(e.to_string())))?;
     let _ = s.set_read_timeout(Some(IO_LIMIT * 2));
     let _ = s.set_write_timeout(Some(IO_LIMIT * 2));
-    let failed = |e: std::io::Error| SendError::Failed(IpcError::NoAnswerDetail(e.to_string()));
-    s.write_all(&encode(req)).map_err(failed)?;
-    s.shutdown(std::net::Shutdown::Write).map_err(failed)?;
-    let b = read_limited(&mut s).map_err(failed)?;
-    decode_reply(&b).map_err(SendError::Failed)
+    Ok(s)
 }
 
 pub(super) fn send(state_dir: &Path, req: &Request) -> Result<Reply, SendError> {

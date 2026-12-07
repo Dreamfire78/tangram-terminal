@@ -16,6 +16,9 @@
 //!   (`renderer.rs`, "Failed to create staging buffer"). A window larger than all monitors
 //!   shows nothing more anyway;
 //! - `WM_GETMINMAXINFO`: the same limits for maximizing and interactive sizing;
+//! - `WM_NCCALCSIZE`: a window that goes to full screen while maximized gets the whole monitor
+//!   as its client area (winit cuts it to the work area, which left a black strip where the
+//!   taskbar is; see [`nc_client`]);
 //! - the invisible root window (rootwin.rs) keeps its size, position and visibility,
 //!   is never minimized or maximized and keeps its tool-window style (winit rewrites the
 //!   extended style from its own flags now and then, which dropped it);
@@ -109,6 +112,42 @@ fn clamp_max(v: i32, max: i32) -> i32 {
     v.clamp(0, max)
 }
 
+/// Win32 `WS_THICKFRAME` (`WS_SIZEBOX`): winit removes it, with the rest of
+/// `WS_OVERLAPPEDWINDOW`, while a window is in full screen.
+const WS_THICKFRAME: u32 = 0x0004_0000;
+
+/// A screen rectangle in pixels (left, top, right, bottom), a copy of the Win32 `RECT`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScreenRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+/// The client rectangle a window gets from `WM_NCCALCSIZE`. winit makes the client area of a
+/// maximized undecorated window the work area of its monitor (without that it would include
+/// the frame that hangs over the monitor edge). Borderless full screen keeps the window
+/// maximized, drops the frame styles and lays the window over the whole monitor – winit then
+/// still cuts the client area to the work area, and a black strip as wide as the taskbar
+/// stayed. A maximized window without a sizing frame that covers exactly its monitor is in
+/// full screen: its client area is the whole window. Everything else keeps winit's answer
+/// (after leaving full screen the window covers the monitor for a moment too, but has its
+/// frame styles back).
+fn nc_client(
+    proposed: ScreenRect,
+    winit: ScreenRect,
+    zoomed: bool,
+    style: u32,
+    monitor: Option<ScreenRect>,
+) -> ScreenRect {
+    if zoomed && style & WS_THICKFRAME == 0 && monitor == Some(proposed) {
+        proposed
+    } else {
+        winit
+    }
+}
+
 /// Show commands that would minimize or maximize a window (refused for the root window).
 fn changes_min_max(cmd: i32) -> bool {
     // SW_SHOWMINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWMINNOACTIVE, SW_FORCEMINIMIZE
@@ -127,20 +166,24 @@ mod imp {
         DwmEnableBlurBehindWindow, DwmSetWindowAttribute,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateRectRgn, CreateSolidBrush, DeleteObject, FillRect, HDC, InvalidateRect,
+        CreateRectRgn, CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, HDC,
+        InvalidateRect, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect,
     };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, CallWindowProcW, EnumThreadWindows, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC,
         GetClassNameW, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-        HCBT_CREATEWND, HCBT_MINMAX, HTCLIENT, IsIconic, IsZoomed, MINMAXINFO, SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN, STYLESTRUCT, SetWindowLongPtrW, SetWindowsHookExW, WH_CBT, WINDOWPOS,
-        WM_CREATE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KILLFOCUS, WM_NCHITTEST, WM_SETCURSOR,
-        WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WNDPROC, WS_SIZEBOX,
+        HCBT_CREATEWND, HCBT_MINMAX, HTCLIENT, IsIconic, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, STYLESTRUCT, SetWindowLongPtrW, SetWindowsHookExW,
+        WH_CBT, WINDOWPOS, WM_CREATE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KILLFOCUS, WM_NCCALCSIZE,
+        WM_NCHITTEST, WM_SETCURSOR, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WNDPROC, WS_SIZEBOX,
     };
 
-    use super::{Limits, MIN_MAX_SIDE, PosChange, changes_min_max, clamp_max, guard_pos, limits};
+    use super::{
+        Limits, MIN_MAX_SIDE, PosChange, ScreenRect, changes_min_max, clamp_max, guard_pos, limits,
+        nc_client,
+    };
     use crate::frame::{RESIZE_BORDER, RESIZE_CORNER, edge_at, hit_code};
 
     type Proc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
@@ -387,6 +430,30 @@ mod imp {
         }
     }
 
+    fn screen_rect(r: RECT) -> ScreenRect {
+        ScreenRect {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        }
+    }
+
+    /// The whole rectangle of the monitor that `r` lies on (as winit picks it in
+    /// `WM_NCCALCSIZE`: `MonitorFromRect`), if any.
+    fn monitor_rect(r: &RECT) -> Option<ScreenRect> {
+        // SAFETY: `r` is a valid rectangle; `info` is a valid MONITORINFO with its size set.
+        unsafe {
+            let m = MonitorFromRect(r, MONITOR_DEFAULTTONULL);
+            if m.is_null() {
+                return None;
+            }
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            (GetMonitorInfoW(m, &mut info) != 0).then(|| screen_rect(info.rcMonitor))
+        }
+    }
+
     unsafe extern "system" fn cbt_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let hwnd = wparam as HWND;
         if code >= 0 {
@@ -454,6 +521,36 @@ mod imp {
                     (*mmi).ptMaxSize.y = clamp_max((*mmi).ptMaxSize.y, lim.h);
                     (*mmi).ptMaxTrackSize.x = clamp_max((*mmi).ptMaxTrackSize.x, lim.w);
                     (*mmi).ptMaxTrackSize.y = clamp_max((*mmi).ptMaxTrackSize.y, lim.h);
+                }
+                r
+            }
+            WM_NCCALCSIZE if wparam != 0 && lparam != 0 && !root => {
+                let params = lparam as *mut NCCALCSIZE_PARAMS;
+                // The proposed window rectangle, before winit changes it into the client area.
+                let proposed = unsafe { (*params).rgrc[0] };
+                let r = unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) };
+                let client = unsafe { (*params).rgrc[0] };
+                let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+                let zoomed = unsafe { IsZoomed(hwnd) } != 0;
+                let monitor = if zoomed {
+                    monitor_rect(&proposed)
+                } else {
+                    None
+                };
+                let c = nc_client(
+                    screen_rect(proposed),
+                    screen_rect(client),
+                    zoomed,
+                    style,
+                    monitor,
+                );
+                unsafe {
+                    (*params).rgrc[0] = RECT {
+                        left: c.left,
+                        top: c.top,
+                        right: c.right,
+                        bottom: c.bottom,
+                    };
                 }
                 r
             }
@@ -720,5 +817,79 @@ mod tests {
         for cmd in [0, 1, 4, 5, 8, 9] {
             assert!(!changes_min_max(cmd), "{cmd}");
         }
+    }
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> ScreenRect {
+        ScreenRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    /// Measured on Windows 11: 3840×2160 monitor, taskbar on the right (72 px).
+    #[test]
+    fn full_screen_from_maximized_gets_the_whole_monitor() {
+        let monitor = rect(0, 0, 3840, 2160);
+        let work = rect(0, 0, 3768, 2160);
+        // winit styles of a maximized undecorated window and of the same window in full screen.
+        let maximized_style = 0x17CF_0000;
+        let full_screen_style = 0x1700_0000;
+        // Full screen from maximized: winit's work area is replaced by the whole monitor.
+        assert_eq!(
+            nc_client(monitor, work, true, full_screen_style, Some(monitor)),
+            monitor
+        );
+        // Maximized: the window hangs over the monitor edge by its frame; winit's work area stays.
+        let max_window = rect(-11, -11, 3779, 2171);
+        assert_eq!(
+            nc_client(max_window, work, true, maximized_style, Some(monitor)),
+            work
+        );
+        // Back from full screen: still over the whole monitor, but with the frame styles again –
+        // the taskbar must not cover the content.
+        assert_eq!(
+            nc_client(monitor, work, true, maximized_style, Some(monitor)),
+            work
+        );
+        // Entering full screen: styles already changed, window not moved yet.
+        assert_eq!(
+            nc_client(max_window, work, true, full_screen_style, Some(monitor)),
+            work
+        );
+        // Full screen from a normal window: winit's answer (not maximized) is kept.
+        let shadow = rect(0, 1, 3840, 2161);
+        assert_eq!(
+            nc_client(monitor, shadow, false, full_screen_style, Some(monitor)),
+            shadow
+        );
+        // No monitor under the window: winit's answer.
+        assert_eq!(
+            nc_client(monitor, work, true, full_screen_style, None),
+            work
+        );
+    }
+
+    /// Second monitor left of the primary one, with an offset origin (1920×1080, 48 px taskbar).
+    #[test]
+    fn full_screen_on_a_monitor_with_an_offset_origin() {
+        let monitor = rect(-2560, 6, -640, 1086);
+        let work = rect(-2560, 6, -688, 1086);
+        assert_eq!(
+            nc_client(monitor, work, true, 0x1700_0000, Some(monitor)),
+            monitor
+        );
+        // Another monitor's rectangle never matches.
+        assert_eq!(
+            nc_client(
+                monitor,
+                work,
+                true,
+                0x1700_0000,
+                Some(rect(0, 0, 3840, 2160))
+            ),
+            work
+        );
     }
 }

@@ -108,6 +108,9 @@ pub(crate) enum IpcError {
     NotVerifiable(u32),
     #[cfg_attr(not(windows), allow(dead_code))]
     OtherUser,
+    /// Too many output streams of `tt view` at the same time.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    TooManyStreams,
 }
 
 impl IpcError {
@@ -157,6 +160,7 @@ impl IpcError {
             Self::NoAnswerReply => t::ipc::no_answer_reply(),
             Self::NotVerifiable(c) => t::ipc::not_verifiable(c),
             Self::OtherUser => t::ipc::other_user(),
+            Self::TooManyStreams => t::tt_stream::too_many_streams(),
         }
     }
 }
@@ -169,6 +173,8 @@ pub(crate) enum Usage {
     UnknownCommand(String),
     MissingPath(&'static str),
     OnePathOnly(&'static str),
+    /// `tt view --` without a command.
+    MissingCommand,
 }
 
 impl Usage {
@@ -178,6 +184,7 @@ impl Usage {
             Self::UnknownCommand(other) => t::ipc::unknown_command(help(), other),
             Self::MissingPath(op) => t::ipc::missing_path(op, t::ipc::usage()),
             Self::OnePathOnly(op) => t::ipc::one_path_only(op, t::ipc::usage()),
+            Self::MissingCommand => t::tt_stream::usage_missing_command(),
         }
     }
 }

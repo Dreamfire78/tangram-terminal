@@ -59,6 +59,17 @@ pub struct ConnectionEntry {
     pub name: String,
     pub source: ConnectionSource,
     pub kind: ConnectionKind,
+    /// Group path (`Customer A/Prod`, segments separated by `/`, see [`normalize_group`]); empty: no group.
+    pub group: String,
+}
+
+/// The canonical form of a group path: segments trimmed, empty ones dropped, joined with `/`. Empty: no group.
+pub fn normalize_group(path: &str) -> String {
+    path.split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Why an input could not be resolved. The UI shows [`ResolveError::text`]; `Display` is English (logs).
@@ -332,6 +343,12 @@ impl Connections {
                     ConnectionSource::SshConfig
                 },
                 kind: ConnectionKind::Ssh,
+                group: self
+                    .own
+                    .find_ssh(a)
+                    .and_then(|o| o.group.as_deref())
+                    .map(normalize_group)
+                    .unwrap_or_default(),
             });
         }
         for e in &self.own.ssh {
@@ -343,6 +360,7 @@ impl Connections {
                 name: e.name.clone(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Ssh,
+                group: e.group.as_deref().map(normalize_group).unwrap_or_default(),
             });
         }
         for r in &self.own.rdp {
@@ -351,9 +369,21 @@ impl Connections {
                 name: r.name.clone(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Rdp,
+                group: r.group.as_deref().map(normalize_group).unwrap_or_default(),
             });
         }
         out
+    }
+
+    /// The group of WSL distribution `name` (case-insensitive); empty: none.
+    pub fn wsl_group(&self, name: &str) -> String {
+        self.own
+            .wsl
+            .iter()
+            .find(|w| w.name.eq_ignore_ascii_case(name))
+            .and_then(|w| w.group.as_deref())
+            .map(normalize_group)
+            .unwrap_or_default()
     }
 
     /// The RDP entries (stored for M7).
@@ -627,6 +657,7 @@ pub fn all_connections(
             name: s.name.clone(),
             source: ConnectionSource::Local,
             kind: ConnectionKind::Local,
+            group: String::new(),
         })
         .collect();
     out.extend(wsl.iter().map(|d| ConnectionEntry {
@@ -634,6 +665,7 @@ pub fn all_connections(
         name: d.name.clone(),
         source: ConnectionSource::Wsl,
         kind: ConnectionKind::Wsl,
+        group: connections.wsl_group(&d.name),
     }));
     out.extend(connections.entries());
     out

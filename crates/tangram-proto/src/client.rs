@@ -18,7 +18,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use tangram_fs::{
-    Appended, Chunk, CommitOptions, Entry, ErrorKind, FileContent, FileInfo, FileReader,
+    Appended, Chunk, CommitOptions, Encoding, Entry, ErrorKind, FileContent, FileInfo, FileReader,
     FileSystem, FileWriter, FollowEvent, FollowHandle, FollowOptions, FsError, FsEvent, TextFormat,
     WatchHandle, WriteOptions,
 };
@@ -43,6 +43,9 @@ pub struct ClientOptions {
     /// Notice a silently dropped connection ([`crate::keepalive`]); `None` waits for the end of the
     /// transport as before (and the helper does too).
     pub keepalive: Option<KeepaliveOptions>,
+    /// What this client takes from the helper beyond requests (sent in `HELLO`), e.g.
+    /// [`crate::caps::SHELL_STREAM`]: only a client that handles `ShellEvent::Stream` says so.
+    pub accepts: Vec<String>,
 }
 
 type EventFn = Arc<dyn Fn(&[u8]) + Send + Sync>;
@@ -72,6 +75,7 @@ impl Default for ClientOptions {
             handshake_timeout: crate::handshake::HANDSHAKE_TIMEOUT,
             on_event: None,
             keepalive: Some(KeepaliveOptions::default()),
+            accepts: Vec::new(),
         }
     }
 }
@@ -754,6 +758,11 @@ impl Default for RemoteFsOptions {
 pub const HELPER_TOO_OLD: &str =
     "the helper is too old for writing files in pieces (fs.write_stream)";
 
+/// Detail of the `Unsupported` error of `read_file_as`, and of `write_file` in a single-byte encoding, on a helper
+/// without `fs.encodings` (an older helper).
+pub const HELPER_NO_ENCODINGS: &str =
+    "the helper is too old for single-byte text encodings (fs.encodings)";
+
 static WRITE_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 /// Reads a remote file: the credit-controlled stream of the helper, or ranges from an older helper.
@@ -1102,11 +1111,56 @@ impl FileSystem for RemoteFs {
     }
 
     fn read_file(&self, path: &str, max_bytes: u64) -> tangram_fs::Result<FileContent> {
-        let req = Request::ReadFile {
-            path: path.into(),
-            max_bytes,
+        // An older helper (no `fs.encodings`) answers with UTF-8/UTF-16 or binary only.
+        let req = if self.conn.has(caps::FS_ENCODINGS) {
+            Request::ReadText {
+                path: path.into(),
+                max_bytes,
+                encoding: None,
+                raw: false,
+            }
+        } else {
+            Request::ReadFile {
+                path: path.into(),
+                max_bytes,
+            }
         };
         match self.call(path, &req)? {
+            Reply::Content(c) => Ok(c),
+            r => Err(unexpected(path, &r)),
+        }
+    }
+
+    fn read_file_as(
+        &self,
+        path: &str,
+        max_bytes: u64,
+        encoding: Encoding,
+        raw: bool,
+    ) -> tangram_fs::Result<FileContent> {
+        if !self.conn.has(caps::FS_ENCODINGS) {
+            return Err(FsError::new(
+                ErrorKind::Unsupported,
+                path,
+                HELPER_NO_ENCODINGS,
+            ));
+        }
+        let req = Request::ReadText {
+            path: path.into(),
+            max_bytes,
+            encoding: Some(encoding),
+            raw,
+        };
+        match self.call(path, &req)? {
+            // The wire format does not carry `raw`: it is what was asked for.
+            Reply::Content(FileContent::Text {
+                text,
+                mut format,
+                info,
+            }) => {
+                format.raw = raw;
+                Ok(FileContent::Text { text, format, info })
+            }
             Reply::Content(c) => Ok(c),
             r => Err(unexpected(path, &r)),
         }
@@ -1214,6 +1268,14 @@ impl FileSystem for RemoteFs {
         format: TextFormat,
         expected_modified: Option<SystemTime>,
     ) -> tangram_fs::Result<FileInfo> {
+        // An older helper cannot decode the codes of single-byte encodings: refuse here, write nothing.
+        if (format.encoding.is_single_byte() || format.raw) && !self.conn.has(caps::FS_ENCODINGS) {
+            return Err(FsError::new(
+                ErrorKind::Unsupported,
+                path,
+                HELPER_NO_ENCODINGS,
+            ));
+        }
         let req = Request::WriteFile {
             path: path.into(),
             text: text.into(),
@@ -1461,6 +1523,10 @@ mod tests {
     }
 
     fn pair_with(opts: ClientOptions) -> (Connection, Fake) {
+        pair_full(opts, welcome())
+    }
+
+    fn pair_full(opts: ClientOptions, welcome: Welcome) -> (Connection, Fake) {
         let (c_read, mut f_write) = std::io::pipe().unwrap();
         let (f_read, c_write) = std::io::pipe().unwrap();
         let fake = std::thread::spawn(move || {
@@ -1472,14 +1538,8 @@ mod tests {
             let h = Hello::from_bytes(&hello.payload).unwrap();
             assert_eq!(h.max_version, PROTOCOL_VERSION);
             f_write.write_all(&HELPER_MAGIC).unwrap();
-            frame::write_message(
-                &mut f_write,
-                Kind::Welcome,
-                0,
-                &welcome().to_bytes(),
-                1 << 16,
-            )
-            .unwrap();
+            frame::write_message(&mut f_write, Kind::Welcome, 0, &welcome.to_bytes(), 1 << 16)
+                .unwrap();
             Fake {
                 r,
                 w: f_write,
@@ -1606,6 +1666,88 @@ mod tests {
         assert_eq!(fs.path_style(), PathStyle::Posix);
         assert_eq!(fs.path_style().join("/home/u", "a\\b"), "/home/u/a\\b");
         assert_eq!(fs.home_dir().as_deref(), Some("/home/u"));
+    }
+
+    /// Single-byte encodings with an older helper (no `fs.encodings`): the legacy `READ_FILE`, and nothing is sent
+    /// that it could not decode. With a newer helper: `READ_TEXT`.
+    #[test]
+    fn text_encodings_follow_the_capability() {
+        let latin1 = TextFormat {
+            encoding: Encoding::Windows1252,
+            ..TextFormat::default()
+        };
+        let (conn, mut fake) = pair();
+        let fs = RemoteFs::new(conn);
+        let e = fs
+            .read_file_as("/t", 9, Encoding::Iso8859_1, false)
+            .unwrap_err();
+        assert_eq!(
+            (e.kind(), e.detail()),
+            (ErrorKind::Unsupported, HELPER_NO_ENCODINGS)
+        );
+        let e = fs.write_file("/t", "x", latin1, None).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.detail()),
+            (ErrorKind::Unsupported, HELPER_NO_ENCODINGS)
+        );
+        let info = FileInfo {
+            size: 1,
+            modified: None,
+            read_only: false,
+        };
+        let reader = std::thread::spawn(move || fs.read_file("/t", 9));
+        // The first request on the wire is the read: the two refusals above sent nothing.
+        let (id, req) = fake.request();
+        assert_eq!(
+            req,
+            Request::ReadFile {
+                path: "/t".into(),
+                max_bytes: 9
+            }
+        );
+        fake.respond(
+            id,
+            &Ok(Reply::Content(FileContent::Binary { info: info.clone() })),
+        );
+        assert!(matches!(
+            reader.join().unwrap(),
+            Ok(FileContent::Binary { .. })
+        ));
+
+        let mut w = welcome();
+        w.capabilities.push(caps::FS_ENCODINGS.into());
+        let (conn, mut fake) = pair_full(ClientOptions::default(), w);
+        let fs = RemoteFs::new(conn);
+        let reader = std::thread::spawn(move || {
+            (
+                fs.read_file("/t", 9),
+                fs.read_file_as("/t", 9, Encoding::Iso8859_15, true),
+            )
+        });
+        for (want, raw) in [(None, false), (Some(Encoding::Iso8859_15), true)] {
+            let (id, req) = fake.request();
+            assert_eq!(
+                req,
+                Request::ReadText {
+                    path: "/t".into(),
+                    max_bytes: 9,
+                    encoding: want,
+                    raw,
+                }
+            );
+            fake.respond(
+                id,
+                &Ok(Reply::Content(FileContent::Text {
+                    text: "\u{2400}".into(),
+                    format: TextFormat::default(),
+                    info: info.clone(),
+                })),
+            );
+        }
+        let (a, b) = reader.join().unwrap();
+        // `raw` is not on the wire inside the format: the client sets what it asked for.
+        assert!(matches!(a, Ok(FileContent::Text { format, .. }) if !format.raw));
+        assert!(matches!(b, Ok(FileContent::Text { format, .. }) if format.raw));
     }
 
     #[test]

@@ -23,12 +23,17 @@
 
 mod error;
 mod fsutil;
+mod saved;
 mod store;
 #[cfg(test)]
 mod testutil;
 mod writer;
 
 pub use error::{IoAction, StateError, StateNotice};
+pub use saved::{
+    LoadedPart, SAVED_FORMAT, SavedEntry, SavedError, SavedKind, SavedStore, Unreadable, file_stem,
+    same_name,
+};
 pub use store::{DEFAULT_SCROLLBACK_LIMIT, LoadOutcome, LoadSource, StateStore};
 pub use writer::{DEFAULT_MIN_INTERVAL, StateWriter};
 

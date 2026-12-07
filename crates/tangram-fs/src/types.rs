@@ -73,6 +73,13 @@ pub enum Encoding {
     Utf16LeNoBom,
     /// UTF-16 BE detected by heuristic (no BOM in the file); saved without a BOM again.
     Utf16BeNoBom,
+    /// Windows-1252 (Western European): the guess for text that is neither UTF-8 nor UTF-16. A superset of the
+    /// printable part of ISO-8859-1; its five undefined bytes map to U+0081/U+008D/U+008F/U+0090/U+009D.
+    Windows1252,
+    /// ISO-8859-1 (Latin-1): every byte is the code point of the same number.
+    Iso8859_1,
+    /// ISO-8859-15 (Latin-9): ISO-8859-1 with eight positions changed (e.g. the euro sign at 0xA4).
+    Iso8859_15,
 }
 
 impl Encoding {
@@ -84,7 +91,18 @@ impl Encoding {
             Encoding::Utf16Be => "UTF-16 BE",
             Encoding::Utf16LeNoBom => "UTF-16 LE without BOM",
             Encoding::Utf16BeNoBom => "UTF-16 BE without BOM",
+            Encoding::Windows1252 => "Windows-1252",
+            Encoding::Iso8859_1 => "ISO-8859-1",
+            Encoding::Iso8859_15 => "ISO-8859-15",
         }
+    }
+
+    /// A single-byte encoding (not Unicode): not every character can be written in it.
+    pub fn is_single_byte(self) -> bool {
+        matches!(
+            self,
+            Encoding::Windows1252 | Encoding::Iso8859_1 | Encoding::Iso8859_15
+        )
     }
 }
 
@@ -114,6 +132,9 @@ pub struct TextFormat {
     pub line_ending: LineEnding,
     /// Style used when saving (CRLF or LF). For `Mixed`: the more frequent one.
     pub save_crlf: bool,
+    /// A file that is not text, opened anyway ([`crate::decode_raw`]): NUL and CR bytes are the control pictures
+    /// U+2400 (␀) and U+240D (␍) in the text and are written back as NUL and CR, so unchanged bytes stay the same.
+    pub raw: bool,
 }
 
 impl Default for TextFormat {
@@ -122,6 +143,7 @@ impl Default for TextFormat {
             encoding: Encoding::Utf8,
             line_ending: LineEnding::Lf,
             save_crlf: false,
+            raw: false,
         }
     }
 }
@@ -143,7 +165,7 @@ pub enum FileContent {
         format: TextFormat,
         info: FileInfo,
     },
-    /// Not text: contains NUL bytes or is not valid UTF-8/UTF-16.
+    /// Not text: contains NUL bytes, is not valid UTF-8/UTF-16 after a BOM, or does not look like text.
     Binary { info: FileInfo },
 }
 

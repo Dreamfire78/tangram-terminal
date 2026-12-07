@@ -310,6 +310,13 @@ impl TangramApp {
                 Some(OpenWhat::Target(Target::Ssh { name, key })) => {
                     used.extend(key.clone().or_else(|| names.key(name)));
                 }
+                Some(OpenWhat::Group { targets, .. }) => {
+                    for t in targets {
+                        if let Target::Ssh { name, key } = t {
+                            used.extend(key.clone().or_else(|| names.key(name)));
+                        }
+                    }
+                }
                 _ => {}
             }
         }

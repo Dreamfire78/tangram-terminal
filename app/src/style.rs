@@ -253,10 +253,6 @@ pub(crate) enum Tone {
     Ssh,
     /// Block kind "WSL".
     Wsl,
-    /// Block kind "files" (directory block and file views).
-    Files,
-    /// Block kind "system" (system graphs and process list).
-    System,
     /// Source of a connection (ssh/config, own).
     Source,
     /// A key shortcut.
@@ -265,7 +261,7 @@ pub(crate) enum Tone {
 
 impl Tone {
     /// All tones.
-    pub(crate) const ALL: [Tone; 12] = [
+    pub(crate) const ALL: [Tone; 10] = [
         Tone::Ok,
         Tone::Warn,
         Tone::Err,
@@ -274,8 +270,6 @@ impl Tone {
         Tone::Local,
         Tone::Ssh,
         Tone::Wsl,
-        Tone::Files,
-        Tone::System,
         Tone::Source,
         Tone::Key,
     ];
@@ -291,8 +285,6 @@ impl Tone {
             Tone::Local => (AppColor::ChipLocal, AppColor::ChipLocalText),
             Tone::Ssh => (AppColor::ChipSsh, AppColor::ChipSshText),
             Tone::Wsl => (AppColor::ChipWsl, AppColor::ChipWslText),
-            Tone::Files => (AppColor::ChipFiles, AppColor::ChipFilesText),
-            Tone::System => (AppColor::ChipSystem, AppColor::ChipSystemText),
             Tone::Source => (AppColor::ChipSource, AppColor::ChipSourceText),
             Tone::Key => (AppColor::ChipKey, AppColor::ChipKeyText),
         }

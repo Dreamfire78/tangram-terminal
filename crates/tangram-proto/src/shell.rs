@@ -4,6 +4,10 @@
 //! The program only ever opens a view for such an event; nothing is run or written. The helper has already
 //! looked at the path itself (the `tt` client's claims are not trusted), so `is_dir` and `size` come from the
 //! helper's own `stat`.
+//!
+//! [`ShellEvent::Stream`] announces an output stream of `tt view` (`befehl | tt view`, `tt view -- befehl`); the
+//! program opens a log view and takes the data with `SHELL_STREAM` (`crate::pipe`). Only sent to a program that
+//! named `shell.stream` in its `HELLO`.
 
 use crate::wire::{DecodeError, DecodeResult, Decoder, Encoder, Wire};
 
@@ -11,6 +15,8 @@ use crate::wire::{DecodeError, DecodeResult, Decoder, Encoder, Wire};
 pub mod code {
     /// `tt view` / `tt edit`: open a path.
     pub const OPEN: u16 = 0xA0;
+    /// `befehl | tt view` / `tt view -- befehl`: an output stream is waiting.
+    pub const STREAM: u16 = 0xA1;
 }
 
 /// The longest path a shell command may carry (bytes).
@@ -52,6 +58,13 @@ pub enum ShellEvent {
         is_dir: bool,
         size: u64,
     },
+    /// An output stream of `tt view` waits under `stream` (take it with `Request::ShellStream`). `title` is the
+    /// command line as typed (only for showing; at most [`crate::pipe::MAX_TITLE`] bytes, empty for a pipe).
+    Stream {
+        stream: u64,
+        kind: crate::pipe::StreamKind,
+        title: String,
+    },
 }
 
 impl Wire for ShellEvent {
@@ -68,6 +81,16 @@ impl Wire for ShellEvent {
                 e.str(path);
                 e.bool(*is_dir);
                 e.u64(*size);
+            }
+            ShellEvent::Stream {
+                stream,
+                kind,
+                title,
+            } => {
+                e.u16(code::STREAM);
+                e.u64(*stream);
+                e.u8(kind.code());
+                e.str(title);
             }
         }
     }
@@ -89,6 +112,24 @@ impl Wire for ShellEvent {
                     path,
                     is_dir: d.bool()?,
                     size: d.u64()?,
+                })
+            }
+            code::STREAM => {
+                let stream = d.u64()?;
+                let k = d.u8()?;
+                let kind =
+                    crate::pipe::StreamKind::from_code(k).ok_or(DecodeError::UnknownTag {
+                        what: "stream kind",
+                        tag: k.into(),
+                    })?;
+                let title = d.str()?;
+                if title.len() > crate::pipe::MAX_TITLE {
+                    return Err(DecodeError::Invalid("title too long"));
+                }
+                Ok(ShellEvent::Stream {
+                    stream,
+                    kind,
+                    title,
                 })
             }
             c => Err(DecodeError::UnknownTag {
@@ -115,6 +156,27 @@ mod tests {
             };
             assert_eq!(ShellEvent::from_bytes(&ev.to_bytes()).unwrap(), ev);
         }
+    }
+
+    #[test]
+    fn stream_event_roundtrips_and_long_titles_are_refused() {
+        for kind in [
+            crate::pipe::StreamKind::Pipe,
+            crate::pipe::StreamKind::Command,
+        ] {
+            let ev = ShellEvent::Stream {
+                stream: 7,
+                kind,
+                title: "sh -c \"echo ä\"".into(),
+            };
+            assert_eq!(ShellEvent::from_bytes(&ev.to_bytes()).unwrap(), ev);
+        }
+        let long = ShellEvent::Stream {
+            stream: 1,
+            kind: crate::pipe::StreamKind::Pipe,
+            title: "x".repeat(crate::pipe::MAX_TITLE + 1),
+        };
+        assert!(ShellEvent::from_bytes(&long.to_bytes()).is_err());
     }
 
     #[test]

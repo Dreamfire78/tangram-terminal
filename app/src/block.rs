@@ -210,6 +210,19 @@ impl BlockKind {
     }
 }
 
+impl BlockKind {
+    /// Colour of the chip: the one place that maps a location to a chip tone (terminal blocks and
+    /// the blocks of directories, files, system and processes).
+    pub(crate) fn tone(self) -> crate::style::Tone {
+        use crate::style::Tone;
+        match self {
+            BlockKind::Local => Tone::Local,
+            BlockKind::Wsl => Tone::Wsl,
+            BlockKind::Ssh => Tone::Ssh,
+        }
+    }
+}
+
 /// Kind of a local block from its command (`None` = SSH).
 pub fn kind_of_command(command: Option<&CommandSpec>) -> BlockKind {
     let Some(c) = command else {
@@ -278,8 +291,14 @@ pub struct BlockView {
     pub cursor_line: Option<usize>,
     /// A local shell as administrator: its state for the header.
     pub admin: Option<Arc<crate::admin::AdminState>>,
-    /// The user clicked into an admin block that waits for its UAC prompt (applied after painting).
+    /// The user clicked into an admin block that waits for its UAC prompt, or into a loaded block that
+    /// waits to connect (applied after painting).
     pub admin_start: bool,
+    /// A block of a loaded workspace or tab that connects (SSH, WSL) only after a click or Enter
+    /// (`saved.rs`); nothing runs yet.
+    pub connect_on_click: bool,
+    /// What the block will be once it connects (header chip while nothing runs).
+    pending_kind: Option<BlockKind>,
 }
 
 impl BlockView {
@@ -476,7 +495,18 @@ impl BlockView {
             cursor_line: None,
             admin: None,
             admin_start: false,
+            connect_on_click: false,
+            pending_kind: None,
         }
+    }
+
+    /// A block of a loaded workspace or tab that connects only after a click or Enter: nothing runs, the
+    /// body says so, the header shows `kind`.
+    pub fn waits_to_connect(profile_name: String, kind: BlockKind) -> Self {
+        let mut view = Self::failed(profile_name, t::saved::connect_hint());
+        view.connect_on_click = true;
+        view.pending_kind = Some(kind);
+        view
     }
 
     /// Whether the program runs (input is only sent then).
@@ -488,6 +518,8 @@ impl BlockView {
     pub fn kind(&self) -> BlockKind {
         if self.ssh.is_some() {
             BlockKind::Ssh
+        } else if let Some(k) = self.pending_kind {
+            k
         } else {
             kind_of_command(self.command.as_ref())
         }

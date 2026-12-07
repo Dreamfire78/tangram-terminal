@@ -210,7 +210,7 @@ pub(crate) fn kind_label(spec: &BlockSpec) -> Text {
         BlockSpec::Directory { .. } => c::kind_directory(),
         BlockSpec::System { .. } => c::kind_system(),
         BlockSpec::Processes { .. } => c::kind_processes(),
-        BlockSpec::Log { .. } => c::kind_log(),
+        BlockSpec::Log { .. } | BlockSpec::Stream { .. } => c::kind_log(),
         BlockSpec::File { file, .. } => match file.view {
             FileView::Editor => c::kind_editor(),
             FileView::Markdown => c::kind_markdown(),

@@ -33,6 +33,10 @@
 //! messages and sets `$LASTEXITCODE`); without the integration PowerShell finds `tt.cmd`. The
 //! messages are UTF-8; the function switches `[Console]::OutputEncoding` to UTF-8 for the call
 //! only (the console code page would turn „ö“ into mojibake) and restores it.
+//! `… | tt view`: the function starts the program itself and writes each line to its
+//! standard input as it comes (UTF-8, formatted like on screen): Windows PowerShell would collect
+//! a pipe into a program until the end. PowerShell takes `--` away from the arguments of a
+//! function; the function puts it back for `tt view -- befehl` (from the parsed command line).
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -304,14 +308,62 @@ const PS_ENTER_MARK: &str = r#"try {
 "#;
 
 const PS_TT: &str = r#"if ($env:TANGRAM_EXE) { function global:tt {
-    $__tangramEnc = [Console]::OutputEncoding
-    try {
-        [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
-        # Part of a pipeline (`tt help | Select-Object -First 3`): output goes into it (the loop makes
-        # PowerShell wait for the GUI program and capture its output); else straight to the host.
-        if ($MyInvocation.PipelineLength -gt 1) { & $env:TANGRAM_EXE --tt @args | ForEach-Object { $_ } } else { & $env:TANGRAM_EXE --tt @args | Out-Host }
+    begin {
+        $__tangramA = @($args)
+        # PowerShell takes `--` (end of parameters) itself: `tt view -- git log` needs it back.
+        try {
+            $__tangramAt = $MyInvocation.OffsetInLine - 1
+            $__tangramAst = [System.Management.Automation.Language.Parser]::ParseInput($MyInvocation.Line, [ref]$null, [ref]$null)
+            $__tangramCmd = $__tangramAst.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.Extent.StartOffset -eq $__tangramAt }, $true)
+            if ($__tangramCmd -and $__tangramCmd.CommandElements.Count -gt 2 -and $__tangramCmd.CommandElements[2].Extent.Text -eq '--' -and $__tangramA[1] -ne '--') {
+                $__tangramA = @($__tangramA[0]; '--') + @($__tangramA | Select-Object -Skip 1)
+            }
+        } catch { }
+        $__tangramP = $null
+        if ($MyInvocation.ExpectingInput) {
+            # `… | tt view`: the program reads the text line by line as it comes (a pipe into a
+            # program would be collected by Windows PowerShell until the end).
+            $__tangramI = New-Object Diagnostics.ProcessStartInfo $env:TANGRAM_EXE
+            $__tangramI.Arguments = (@('--tt') + $__tangramA | ForEach-Object {
+                if ($_ -eq '' -or $_ -match '[\s"]') { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' } else { $_ }
+            }) -join ' '
+            $__tangramI.UseShellExecute = $false
+            $__tangramI.RedirectStandardInput = $true
+            $__tangramP = [Diagnostics.Process]::Start($__tangramI)
+            $__tangramW = New-Object IO.StreamWriter($__tangramP.StandardInput.BaseStream, [Text.UTF8Encoding]::new($false))
+            $__tangramF = { Out-String -Stream }.GetSteppablePipeline()
+            $__tangramF.Begin($true)
+        }
     }
-    finally { [Console]::OutputEncoding = $__tangramEnc }
+    process {
+        if ($__tangramP) {
+            # The block was closed (`tt` ended): the rest of the input goes nowhere.
+            if ($__tangramP.HasExited) { return }
+            try {
+                foreach ($__tangramL in $__tangramF.Process($_)) { $__tangramW.WriteLine($__tangramL.TrimEnd()) }
+                $__tangramW.Flush()
+            } catch { }
+        }
+    }
+    end {
+        if ($__tangramP) {
+            try {
+                foreach ($__tangramL in $__tangramF.End()) { $__tangramW.WriteLine($__tangramL.TrimEnd()) }
+                $__tangramW.Close()
+            } catch { }
+            $__tangramP.WaitForExit()
+            $global:LASTEXITCODE = $__tangramP.ExitCode
+            return
+        }
+        $__tangramEnc = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+            # Part of a pipeline (`tt help | Select-Object -First 3`): output goes into it (the loop makes
+            # PowerShell wait for the GUI program and capture its output); else straight to the host.
+            if ($MyInvocation.PipelineLength -gt 1) { & $env:TANGRAM_EXE --tt @__tangramA | ForEach-Object { $_ } } else { & $env:TANGRAM_EXE --tt @__tangramA | Out-Host }
+        }
+        finally { [Console]::OutputEncoding = $__tangramEnc }
+    }
 } }
 "#;
 
@@ -1104,11 +1156,17 @@ mod tests {
     fn powershell_defines_the_waiting_wrapper() {
         assert!(powershell_script(true).contains("function global:tt "));
         assert!(!powershell_script(true).contains("function global:tangram"));
-        assert!(powershell_script(true).contains("& $env:TANGRAM_EXE --tt @args | Out-Host"));
+        assert!(powershell_script(true).contains("& $env:TANGRAM_EXE --tt @__tangramA | Out-Host"));
         // In a pipeline the output is not sent to the host, so it can be limited.
         assert!(powershell_script(true).contains(
-            "if ($MyInvocation.PipelineLength -gt 1) { & $env:TANGRAM_EXE --tt @args | ForEach-Object { $_ } } else {"
+            "if ($MyInvocation.PipelineLength -gt 1) { & $env:TANGRAM_EXE --tt @__tangramA | ForEach-Object { $_ } } else {"
         ));
+        // `… | tt view`: the program gets the lines as they come, as UTF-8.
+        assert!(powershell_script(true).contains("if ($MyInvocation.ExpectingInput) {"));
+        assert!(powershell_script(true).contains("[Text.UTF8Encoding]::new($false)"));
+        assert!(powershell_script(true).contains("$global:LASTEXITCODE = $__tangramP.ExitCode"));
+        // `tt view -- befehl`: PowerShell's `--` is put back.
+        assert!(powershell_script(true).contains("Extent.Text -eq '--'"));
         // UTF-8 only for the call; the old encoding comes back.
         assert!(
             powershell_script(true)

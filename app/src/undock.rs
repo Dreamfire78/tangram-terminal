@@ -214,7 +214,7 @@ impl TangramApp {
     pub(crate) fn block_title(&self, id: BlockId) -> String {
         match self.blocks.get(&id) {
             Some(v) => v.header_title().to_owned(),
-            None => self.view_header(id).map(|h| h.0).unwrap_or_default(),
+            None => self.view_header(id).map(|h| h.title).unwrap_or_default(),
         }
     }
 

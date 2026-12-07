@@ -20,6 +20,19 @@ identity_file = "~/.ssh/id_ed25519"
 proxy_jump = "jump1"
 ```
 
+### Groups
+
+Give a connection a `group` to sort it into a folder of the Connections block. Levels are separated by `/`, for
+example `group = "Customer A/Prod"`. The field exists for `[[ssh]]` and `[[rdp]]` entries and for WSL distributions
+(`[[wsl]]` with `name` and `group`); for hosts from `~/.ssh/config` the group is stored in `connections.toml`, your
+`~/.ssh/config` stays unchanged. The connection form has a *Group* field with the groups you already use.
+
+In the Connections block groups can be expanded and collapsed, show how many connections they hold, and the search
+finds group names as well. **Open all** (button or context menu of a group) opens every connection of the group and
+its subgroups: Tangram asks in which tab (a tab of the active window or a new tab), opens one block per connection
+and arranges the blocks. With more than eight connections it asks first. The `Alt+G` picker shows the group next to
+each connection.
+
 Authentication works with a password, a key (with passphrase) or the SSH agent. Passwords and passphrases are asked
 for when needed; you can let the program remember them in the Windows Credential Manager or, on Linux, the Secret Service of your desktop ("Remember password") or
 refer to a named secret with `password_secret` / `passphrase_secret` (manage them under *Secrets* in the Connections
@@ -59,6 +72,19 @@ tt edit <file>    open a file in the editor
 
 The block shows the files of the remote host, not of your computer. `tt` works only in shells that Tangram Terminal
 started itself.
+
+`tt` also shows the output of commands, in local shells as well as on the server:
+
+```
+ls -la | tt view                      follow the output of a pipe live in a log block
+tt view -- make test                  run a command; stdout and stderr in different colors
+tt --version                          show the version (on a server: the version of the helper)
+```
+
+With `tt view -- command` the log block has a switch each for stdout and stderr, shows the exit code at the end,
+and `tt` ends with that exit code. Closing the block while the command runs asks first and then stops it.
+*Save as …* in the block menu writes what is shown to a file. The command gets no input; interactive programs do not
+work this way.
 
 ## Durable sessions
 

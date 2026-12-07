@@ -118,6 +118,7 @@ ssh-helper-update = Other version of the helper on the remote host: "auto" = rep
 ssh-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file).
 ssh-passphrase-secret = Name of a stored secret with the passphrase of the key.
 ssh-ignore-ssh-config = true: ignore ~/.ssh/config completely for this connection.
+ssh-group = Group in the connections block, as a path with "/" (for example "Customer A/Prod"). Also for hosts of ~/.ssh/config (that file stays unchanged).
 
 # Fields of connections.toml: [[rdp]]
 rdp-name = Name of the RDP connection.
@@ -128,6 +129,9 @@ rdp-domain = Windows domain.
 rdp-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file). If not set, a password remembered in the secret store is used, or it is asked for when connecting.
 rdp-keyboard-layout = Keyboard layout reported to the server: "auto" (default: the layout active right now), "server" (the layout of the server), a language such as "de-DE" or "en-US" or a hexadecimal layout ID such as "0x0407".
 rdp-clipboard = Share the text clipboard with the remote desktop: true (default) or false.
+rdp-group = Group in the connections block, as a path with "/" (for example "Customer A/Prod").
+wsl-name = Name of the WSL distribution.
+wsl-group = Group of the distribution in the connections block, as a path with "/" (for example "Customer A/Prod").
 
 # Docking of dragged blocks
 window-dock-edge-percent = Docking strip of a block

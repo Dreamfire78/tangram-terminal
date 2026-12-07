@@ -4,6 +4,7 @@ use super::*;
 use crate::ipc::{Op, VERSION};
 use std::os::unix::fs::symlink;
 use std::sync::Mutex;
+use std::time::Duration;
 use tangram_testutil::TestDir;
 
 /// The umask is process-wide: the tests that set it run one after the other.
@@ -35,8 +36,7 @@ fn is_root() -> bool {
 fn req(path: &str) -> Request {
     Request {
         v: VERSION,
-        op: Op::View,
-        path: path.into(),
+        ..Request::new(Op::View, path.into())
     }
 }
 
@@ -180,10 +180,10 @@ fn stale_socket_is_replaced_and_live_one_kept() {
         send_in(&state, Some(&rt), &req("/")),
         Err(SendError::NoInstance)
     ));
-    serve_in(&state, Some(&rt), |_| Reply::ok()).unwrap();
+    serve_in(&state, Some(&rt), |_| Reply::ok().into()).unwrap();
     // A second server finds the live one and keeps its socket.
     assert_eq!(
-        serve_in(&state, Some(&rt), |_| Reply::ok()).err(),
+        serve_in(&state, Some(&rt), |_| Reply::ok().into()).err(),
         Some(IpcError::PipeTaken)
     );
     assert!(send_in(&state, Some(&rt), &req("/")).ok().unwrap().ok);
@@ -199,7 +199,7 @@ fn link_or_file_at_the_socket_name_is_left_alone() {
     // A link to a socket of a live server elsewhere: never followed (connect, remove) nor replaced.
     let other = TestDir::new("ipc-state");
     let other_rt = runtime();
-    serve_in(&other, Some(&other_rt), |_| Reply::ok()).unwrap();
+    serve_in(&other, Some(&other_rt), |_| Reply::ok().into()).unwrap();
     let target = other_rt.join(RUNTIME_SUBDIR).join(socket_name(&other));
     symlink(&target, &sock).unwrap();
     assert_eq!(
@@ -238,9 +238,9 @@ fn round_trip_over_the_socket() {
     ));
     serve_in(&state, Some(&rt), |r: Request| {
         if r.path.ends_with("bad") {
-            Reply::error(&IpcError::Os("nein".into()))
+            Reply::error(&IpcError::Os("nein".into())).into()
         } else {
-            Reply::ok()
+            Reply::ok().into()
         }
     })
     .unwrap();
@@ -252,6 +252,71 @@ fn round_trip_over_the_socket() {
         send_in(&state, None, &req("/")),
         Err(SendError::NoInstance)
     ));
+}
+
+#[test]
+fn streams_over_the_socket() {
+    use std::io::{Read, Write};
+    use tangram_proto::pipe::{Channel, Frame, FrameReader, read_frame};
+    let state = TestDir::new("ipc-state");
+    let rt = runtime();
+    let (tx, rx) = std::sync::mpsc::channel();
+    serve_in(&state, Some(&rt), move |r: Request| {
+        if r.op != Op::Stream {
+            return Reply::ok().into();
+        }
+        let tx = tx.clone();
+        Handled {
+            reply: Reply::ok().for_stream(),
+            take: Some(Box::new(move |c| {
+                let _ = tx.send(c);
+            })),
+        }
+    })
+    .unwrap();
+    let mut s = Request::new(Op::Stream, String::new());
+    s.stream = Some(crate::ipc::StreamInfo {
+        command: false,
+        title: String::new(),
+    });
+    let (reply, mut sock) = send_stream_in(&state, Some(&rt), &s).ok().unwrap();
+    assert!(reply.ok && reply.stream);
+    let mut conn = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The server listens on meanwhile.
+    assert!(send_in(&state, Some(&rt), &req("/")).ok().unwrap().ok);
+    sock.write_all(
+        &Frame::Data {
+            channel: Channel::Out,
+            bytes: b"hello\n".to_vec(),
+        }
+        .to_bytes(),
+    )
+    .unwrap();
+    let mut fr = FrameReader::new();
+    let mut buf = vec![0u8; 4096];
+    let frame = loop {
+        let n = conn.read(&mut buf).unwrap();
+        fr.push(&buf[..n]);
+        if let Some(f) = fr.next_frame().unwrap() {
+            break f;
+        }
+    };
+    assert!(
+        matches!(frame, Frame::Data { channel: Channel::Out, ref bytes } if bytes == b"hello\n")
+    );
+    // Silence: the reader sees a tick.
+    let e = conn.read(&mut buf).unwrap_err();
+    assert!(matches!(
+        e.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut
+    ));
+    conn.write_all(&Frame::Ack.to_bytes()).unwrap();
+    let mut back = FrameReader::new();
+    assert_eq!(read_frame(&mut sock, &mut back).unwrap(), Some(Frame::Ack));
+    // Closing the block: `tt` sees the end.
+    drop(conn);
+    assert_eq!(read_frame(&mut sock, &mut back).unwrap(), None);
+    let _ = sock.read(&mut buf);
 }
 
 #[test]

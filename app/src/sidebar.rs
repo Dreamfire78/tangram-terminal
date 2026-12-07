@@ -292,6 +292,7 @@ impl TangramApp {
             || self.win.menu.is_some()
             || self.win.status_popup
             || self.win.about
+            || self.win.saved.is_open()
             || self.paste_ask_open()
             || self.drag.is_some();
         let painter = ui.painter().clone();

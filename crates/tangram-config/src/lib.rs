@@ -59,16 +59,16 @@ pub use logview::{
     save_log_view,
 };
 pub use own::{
-    ConnectionFieldDef, DurableOrphan, HelperUpdate, OwnConnections, OwnRdp, OwnSsh,
+    ConnectionFieldDef, DurableOrphan, HelperUpdate, OwnConnections, OwnRdp, OwnSsh, OwnWsl,
     RdpKeyboardLayout, connection_fields, ensure_connections_file, example_connections_file,
     rdp_keyboard_locales, remember_rdp, remember_target, remove_rdp, remove_ssh, set_ssh_durable,
-    set_ssh_helper, upsert_rdp, upsert_ssh,
+    set_ssh_helper, set_wsl_group, upsert_rdp, upsert_ssh,
 };
 pub use paths::{APP_NAME, HOME_ENV, PORTABLE_MARKER, PRODUCT_NAME, PathMode, Paths, PathsError};
 pub use resolve::{
     ConnectionEntry, ConnectionKind, ConnectionSource, Connections, HostAppSettings, RdpTarget,
-    ResolveError, ResolvedHost, StrictHostKeyChecking, Target, all_connections, parse_rdp_target,
-    parse_target,
+    ResolveError, ResolvedHost, StrictHostKeyChecking, Target, all_connections, normalize_group,
+    parse_rdp_target, parse_target,
 };
 pub use schema::{
     DefaultValue, Kind, SectionDef, SettingDef, find_setting, section_title, sections,

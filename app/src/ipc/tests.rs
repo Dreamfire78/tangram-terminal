@@ -43,9 +43,9 @@ fn command_line() {
             path: "a b.txt".into()
         }
     );
-    assert!(usage_de(&parse_args(&args(&["view"]))).contains("Pfad fehlt"));
+    assert!(usage_de(&parse_args_piped(&args(&["view"]), &|| false)).contains("Pfad fehlt"));
     assert_eq!(
-        parse_args(&args(&["view"])),
+        parse_args_piped(&args(&["view"]), &|| false),
         Cli::Usage(Usage::MissingPath("view"))
     );
     assert!(matches!(parse_args(&args(&["edit", " "])), Cli::Usage(_)));
@@ -77,7 +77,7 @@ fn command_line_of_tt() {
     let tt = |a: &[&str]| {
         let mut v = vec![TT_SWITCH];
         v.extend_from_slice(a);
-        parse_args(&args(&v))
+        parse_args_piped(&args(&v), &|| false)
     };
     assert_eq!(tt(&[]), Cli::Help, "bare tt shows the help");
     for h in ["help", "--help", "-h", "/?", "-?"] {
@@ -270,11 +270,84 @@ fn reported_working_directories_become_windows_paths() {
 }
 
 fn req(op: Op, path: &str) -> Request {
-    Request {
-        v: VERSION,
-        op,
-        path: path.into(),
-    }
+    Request::new(op, path.into())
+}
+
+#[test]
+fn output_streams_on_the_command_line() {
+    let tt = |a: &[&str], piped: bool| {
+        let mut v = vec![TT_SWITCH];
+        v.extend_from_slice(a);
+        parse_args_piped(&args(&v), &move || piped)
+    };
+    assert_eq!(tt(&["view"], true), Cli::Stream { command: None });
+    assert_eq!(tt(&["view"], false), Cli::Usage(Usage::MissingPath("view")));
+    // A path wins over the pipe.
+    assert!(matches!(tt(&["view", "x.log"], true), Cli::Send { .. }));
+    assert_eq!(
+        tt(&["view", "--", "ping", "-n", "2", "a b"], false),
+        Cli::Stream {
+            command: Some(args(&["ping", "-n", "2", "a b"]))
+        }
+    );
+    assert_eq!(tt(&["view", "--"], true), Cli::Usage(Usage::MissingCommand));
+    assert!(de(&Usage::MissingCommand.text()).contains("Befehl fehlt"));
+    // Only `view` streams.
+    assert!(matches!(tt(&["edit"], true), Cli::Usage(_)));
+    assert!(matches!(tt(&["edit", "--", "x"], false), Cli::Usage(_)));
+    // Standard input is only looked at when it matters.
+    let asked = std::cell::Cell::new(false);
+    let _ = parse_args_piped(&args(&[TT_SWITCH, "view", "a"]), &|| {
+        asked.set(true);
+        true
+    });
+    assert!(!asked.get());
+}
+
+#[test]
+fn stream_requests_are_checked_and_older_instances_recognised() {
+    let mut r = Request::new(Op::Stream, String::new());
+    assert!(check_stream(&r).is_err(), "nothing said about the stream");
+    r.stream = Some(StreamInfo {
+        command: true,
+        title: "make\u{1b}[31m -j8".into(),
+    });
+    let (kind, title) = check_stream(&r).unwrap();
+    assert_eq!(kind, StreamKind::Command);
+    assert_eq!(title, "make [31m -j8", "no control characters");
+    // Through `command_for` (the checks for paths) a stream is refused: it needs the connection.
+    assert!(command_for(&r, &|_| Probe::Dir).is_err());
+    r.path = "/x".into();
+    assert!(check_stream(&r).is_err());
+    // Requests without a stream stay as they were (older instances read them).
+    let plain = String::from_utf8(encode(&req(Op::View, "C:\\"))).unwrap();
+    assert!(!plain.contains("stream"));
+    // An answer without the mark comes from an instance that does not know streams.
+    let old = decode_reply(br#"{"ok":false,"error":"unknown variant"}"#).unwrap();
+    assert!(!old.stream);
+    assert!(
+        decode_reply(&encode(&Reply::ok().for_stream()))
+            .unwrap()
+            .stream
+    );
+    assert!(
+        !String::from_utf8(encode(&Reply::ok()))
+            .unwrap()
+            .contains("stream")
+    );
+    // An older instance's parser does not know the operation.
+    let wire = encode(&Request {
+        stream: Some(StreamInfo {
+            command: false,
+            title: String::new(),
+        }),
+        ..Request::new(Op::Stream, String::new())
+    });
+    assert!(
+        String::from_utf8(wire)
+            .unwrap()
+            .contains(r#""op":"stream""#)
+    );
 }
 
 #[cfg(windows)]
@@ -474,14 +547,14 @@ fn round_trip_over_the_pipe() {
     ));
     transport::serve(&dir, |r: Request| {
         if r.path.ends_with("bad") {
-            Reply::error(&IpcError::Os("nein".into()))
+            Reply::error(&IpcError::Os("nein".into())).into()
         } else {
-            Reply::ok()
+            Reply::ok().into()
         }
     })
     .unwrap();
     // A second server for the same folder is refused (first pipe instance).
-    assert!(transport::serve(&dir, |_| Reply::ok()).is_err());
+    assert!(transport::serve(&dir, |_| Reply::ok().into()).is_err());
     let ok = transport::send(&dir, &req(Op::View, "C:\\")).ok().unwrap();
     assert!(ok.ok);
     let bad = transport::send(&dir, &req(Op::Edit, "C:\\bad"))
@@ -497,4 +570,101 @@ fn round_trip_over_the_pipe() {
                 .ok
         );
     }
+}
+
+/// An output stream over the pipe: the instance keeps listening, frames go both ways, closing
+/// the block ends the client's connection.
+#[cfg(windows)]
+#[test]
+fn streams_over_the_pipe() {
+    use std::io::Write;
+    use tangram_proto::pipe::{Channel, Frame, FrameReader, read_frame};
+    let dir = tangram_testutil::TestDir::new("rs-ipc-stream");
+    let (tx, rx) = mpsc::channel();
+    transport::serve(&dir, move |r: Request| {
+        if r.op != Op::Stream {
+            return Reply::ok().into();
+        }
+        let tx = tx.clone();
+        Handled {
+            reply: Reply::ok().for_stream(),
+            take: Some(Box::new(move |c| {
+                let _ = tx.send(c);
+            })),
+        }
+    })
+    .unwrap();
+    let mut s = Request::new(Op::Stream, String::new());
+    s.stream = Some(StreamInfo {
+        command: false,
+        title: String::new(),
+    });
+    let (reply, mut pipe) = transport::send_stream(&dir, &s).ok().unwrap();
+    assert!(reply.ok && reply.stream);
+    let mut conn = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The instance listens on meanwhile.
+    assert!(
+        transport::send(&dir, &req(Op::Activate, ""))
+            .ok()
+            .unwrap()
+            .ok
+    );
+    // A second stream at the same time.
+    let (r2, _pipe2) = transport::send_stream(&dir, &s).ok().unwrap();
+    assert!(r2.ok);
+    let _conn2 = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    pipe.write_all(
+        &Frame::Data {
+            channel: Channel::Err,
+            bytes: b"oops\n".to_vec(),
+        }
+        .to_bytes(),
+    )
+    .unwrap();
+    let mut fr = FrameReader::new();
+    let mut buf = vec![0u8; tangram_proto::pipe::MAX_FRAME];
+    let frame = loop {
+        match conn.read(&mut buf) {
+            Ok(n) => fr.push(&buf[..n]),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+        }
+        if let Some(f) = fr.next_frame().unwrap() {
+            break f;
+        }
+    };
+    assert!(
+        matches!(frame, Frame::Data { channel: Channel::Err, ref bytes } if bytes == b"oops\n")
+    );
+    // Silence: the reader sees a tick.
+    let t0 = std::time::Instant::now();
+    let e = conn.read(&mut buf).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock);
+    assert!(t0.elapsed() < Duration::from_secs(2));
+    conn.write_all(&Frame::Ack.to_bytes()).unwrap();
+    let mut r = pipe.try_clone().unwrap();
+    let mut back = FrameReader::new();
+    assert_eq!(read_frame(&mut r, &mut back).unwrap(), Some(Frame::Ack));
+    // Closing the block: the client sees the end, writing fails.
+    drop(conn);
+    assert_eq!(read_frame(&mut r, &mut back).unwrap(), None);
+    assert!(pipe.write_all(&Frame::Ack.to_bytes()).is_err());
+}
+
+/// An instance that does not know streams: an answer without the stream mark.
+#[cfg(windows)]
+#[test]
+fn an_older_instance_answers_streams_without_the_mark() {
+    let dir = tangram_testutil::TestDir::new("rs-ipc-old");
+    // Like an older instance: every request answered the old way.
+    transport::serve(&dir, |_| {
+        Reply::error(&IpcError::InvalidRequest("op".into())).into()
+    })
+    .unwrap();
+    let mut s = Request::new(Op::Stream, String::new());
+    s.stream = Some(StreamInfo {
+        command: true,
+        title: "x".into(),
+    });
+    let (reply, _pipe) = transport::send_stream(&dir, &s).ok().unwrap();
+    assert!(!reply.ok && !reply.stream);
 }

@@ -7,7 +7,7 @@ use eframe::egui::{
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText, hint_text, label_styled};
 
-use crate::editor::Editor;
+use crate::editor::{Editor, EditorEvent};
 use crate::highlight::{SyntaxChoice, syntax_names};
 use crate::indent::IndentUnit;
 use crate::style::EditorStyle;
@@ -455,6 +455,21 @@ impl Editor {
                             self.set_encoding(e);
                             ui.close();
                         }
+                    }
+                    if self.offer_reopen {
+                        ui.separator();
+                        ui.menu_button_t(t::editor::status_reopen(), |ui| {
+                            for e in Encoding::REOPEN {
+                                if ui
+                                    .button_t(e.label())
+                                    .on_hover_t(t::editor::status_reopen_tip())
+                                    .clicked()
+                                {
+                                    self.events.push(EditorEvent::ReopenRequested(e));
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                 });
             }

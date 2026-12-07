@@ -110,6 +110,7 @@ where
             interval: k.interval,
             idle_limit: k.helper_idle,
         }),
+        accepts: opts.accepts.clone(),
     };
     let fragment = opts.fragment;
     let preamble = Arc::new(Mutex::new(Preamble::default()));

@@ -446,6 +446,7 @@ impl TangramApp {
             && self.win.disconnect.is_none()
             && self.win.durable_toggle.is_none()
             && !self.win.about
+            && !self.win.saved.is_open()
             && !self.paste_ask_open()
             && !(self.settings_tab_active() && crate::settings::keybindings::capture_active())
     }
@@ -460,6 +461,9 @@ impl TangramApp {
         // Multiexec: keys typed in a captured RDP block, for the terminals of its tab.
         self.spread_rdp_keys();
         let events = keys::mark_bare_text(ctx.input(|i| i.events.clone()));
+        // Alt shortcuts write no text into widgets (editor, fields); the loop below works on the
+        // copy, the shell still gets Alt+x.
+        ctx.input_mut(|i| keys::drop_alt_text(&mut i.events));
         if crate::rdptrace::on() {
             let kinds: Vec<&str> = events
                 .iter()
@@ -577,11 +581,13 @@ impl TangramApp {
                         ..
                     } => {
                         self.win.suppress_text = false;
+                        self.win.text_alt = modifiers.alt;
                         self.status_popup_key(key, physical_key, modifiers, area, m, ppp, now);
                     }
                     Event::Text(text) => {
                         if !std::mem::take(&mut self.win.suppress_text)
                             && !self.win.field_focus
+                            && (bare_text || !self.win.text_alt)
                             && let Some(v) = self.conn_views.get_mut(&crate::connui::POPUP_CONN)
                         {
                             v.text(&text);
@@ -610,6 +616,7 @@ impl TangramApp {
                 || self.win.disconnect.is_some()
                 || self.win.durable_toggle.is_some()
                 || self.win.about
+                || self.win.saved.is_open()
             {
                 if let Event::WindowFocused(f) = ev {
                     self.win.focused = f;
@@ -645,6 +652,7 @@ impl TangramApp {
                         ..
                     } => {
                         self.win.suppress_text = false;
+                        self.win.text_alt = modifiers.alt;
                         self.conn_key(
                             crate::connui::SETTINGS_CONN,
                             key,
@@ -659,6 +667,7 @@ impl TangramApp {
                     Event::Text(text) => {
                         if !std::mem::take(&mut self.win.suppress_text)
                             && !self.win.field_focus
+                            && (bare_text || !self.win.text_alt)
                             && let Some(v) = self.conn_views.get_mut(&crate::connui::SETTINGS_CONN)
                         {
                             v.text(&text);
@@ -697,8 +706,14 @@ impl TangramApp {
                     // text itself.
                     let field = self.win.field_focus;
                     let new_pick = self.win.picker.is_some();
+                    // Text of an Alt chord (Alt+M): only a shell gets it (as Alt+x, ESC prefix);
+                    // forms, views, the picker and the search bar must not type it.
+                    let alt_text = !bare_text && self.win.text_alt;
                     if !new_pick && let Some(idx) = self.focused().and_then(|b| self.dialog_of(b)) {
-                        if !field && let Some(d) = self.dialogs.get_mut(idx) {
+                        if !field
+                            && !alt_text
+                            && let Some(d) = self.dialogs.get_mut(idx)
+                        {
                             d.form.text(&text);
                         }
                         continue;
@@ -707,7 +722,11 @@ impl TangramApp {
                     {
                         // A captured RDP block gets its typed keys from the window messages; text after a key
                         // press belongs to a key that stayed local (a shortcut), never to the session.
-                        if crate::keys::text_reaches_view(bare_text, crate::rdpkeys::capturing(id))
+                        if !alt_text
+                            && crate::keys::text_reaches_view(
+                                bare_text,
+                                crate::rdpkeys::capturing(id),
+                            )
                         {
                             self.view_text(id, &text);
                             // Multiexec: also into the other receivers of the tab.
@@ -716,7 +735,7 @@ impl TangramApp {
                         continue;
                     }
                     if let Some(p) = &mut self.win.picker {
-                        if !field {
+                        if !field && !alt_text {
                             p.text(&text);
                         }
                         continue;
@@ -728,7 +747,7 @@ impl TangramApp {
                         .as_mut()
                         .filter(|b| b.focused && Some(b.block) == focused)
                     {
-                        if !field {
+                        if !field && !alt_text {
                             bar.text(&text);
                         }
                         continue;

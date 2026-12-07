@@ -30,6 +30,7 @@ macro_rules! fs_suite {
             create_rename_remove,
             normalize_paths,
             read_write_roundtrip_formats,
+            single_byte_encodings,
             binary_and_too_large,
             write_is_atomic_and_leaves_no_temp_files,
             read_only_and_conflict,
@@ -236,7 +237,11 @@ pub fn normalize_paths(fs: &dyn FileSystem) {
 
 pub fn read_write_roundtrip_formats(fs: &dyn FileSystem) {
     let t = TempDir::new("rw");
-    let cases: [(&str, Vec<u8>); 5] = [
+    let cases: [(&str, Vec<u8>); 6] = [
+        (
+            "latin1.txt",
+            b"hinzugef\xFCgt \xC4\xD6\xDC\xDF \x80\r\nzweite\r\n".to_vec(),
+        ),
         ("utf8.txt", "grüß dich\nzweite\n".as_bytes().to_vec()),
         ("crlf.txt", "a\r\nb\r\n".as_bytes().to_vec()),
         (
@@ -251,8 +256,10 @@ pub fn read_write_roundtrip_formats(fs: &dyn FileSystem) {
                     encoding: Encoding::Utf16Le,
                     line_ending: LineEnding::Crlf,
                     save_crlf: true,
+                    raw: false,
                 },
-            ),
+            )
+            .unwrap(),
         ),
         (
             "be.txt",
@@ -262,7 +269,8 @@ pub fn read_write_roundtrip_formats(fs: &dyn FileSystem) {
                     encoding: Encoding::Utf16Be,
                     ..Default::default()
                 },
-            ),
+            )
+            .unwrap(),
         ),
     ];
     for (name, bytes) in cases {
@@ -276,6 +284,82 @@ pub fn read_write_roundtrip_formats(fs: &dyn FileSystem) {
         assert_eq!(std::fs::read(&p).unwrap(), bytes, "{name} round trip");
         assert_eq!(new_info.size, bytes.len() as u64);
     }
+}
+
+/// Windows-1252 detection, "Reopen with encoding" and the refusal to write a character the encoding lacks.
+pub fn single_byte_encodings(fs: &dyn FileSystem) {
+    let t = TempDir::new("enc");
+    let p = t.s("readme.txt");
+    let bytes = b"Gr\xF6\xDFe \xA4 \x80\nx\n".to_vec();
+    std::fs::write(&p, &bytes).unwrap();
+    let FileContent::Text { text, format, info } = fs.read_file(&p, 1 << 20).unwrap() else {
+        panic!("Latin-1 text should be text");
+    };
+    assert_eq!(format.encoding, Encoding::Windows1252);
+    assert_eq!(text, "Größe ¤ €\nx\n");
+    // Edited and saved: still Windows-1252.
+    let edited = text.replace("x", "Maß");
+    let info = fs.write_file(&p, &edited, format, info.modified).unwrap();
+    assert_eq!(
+        std::fs::read(&p).unwrap(),
+        b"Gr\xF6\xDFe \xA4 \x80\nMa\xDF\n"
+    );
+    // Reopened as ISO-8859-15: the same bytes, other characters.
+    let FileContent::Text { text, format, .. } = fs
+        .read_file_as(&p, 1 << 20, Encoding::Iso8859_15, false)
+        .unwrap()
+    else {
+        panic!("forced reading gives text");
+    };
+    assert_eq!(format.encoding, Encoding::Iso8859_15);
+    assert_eq!(text, "Größe € \u{80}\nMaß\n");
+    // Not valid UTF-8: reopening as UTF-8 refuses instead of replacing bytes.
+    assert_eq!(
+        fs.read_file_as(&p, 1 << 20, Encoding::Utf8, false)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotText
+    );
+    // A character ISO-8859-1 cannot hold: nothing is written.
+    let latin1 = TextFormat {
+        encoding: Encoding::Iso8859_1,
+        ..format
+    };
+    let e = fs
+        .write_file(&p, "Preis 5 €\n", latin1, info.modified)
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::NotText);
+    assert_eq!(
+        std::fs::read(&p).unwrap(),
+        b"Gr\xF6\xDFe \xA4 \x80\nMa\xDF\n"
+    );
+    // Binary stays binary.
+    let b = t.s("data.bin");
+    std::fs::write(&b, [0x89u8, b'P', b'N', b'G', 1, 2, 3, 4, 0xFF, 0x05, 0x06]).unwrap();
+    assert!(matches!(
+        fs.read_file(&b, 100).unwrap(),
+        FileContent::Binary { .. }
+    ));
+    // ... and opens anyway (raw): NUL and CR as symbols, saved back byte for byte, also after an edit.
+    let raw = b"\0\x01PNG\r\nx\ny\r\0".to_vec();
+    std::fs::write(&b, &raw).unwrap();
+    assert!(matches!(
+        fs.read_file(&b, 100).unwrap(),
+        FileContent::Binary { .. }
+    ));
+    let FileContent::Text { text, format, info } = fs
+        .read_file_as(&b, 100, Encoding::Windows1252, true)
+        .unwrap()
+    else {
+        panic!("opened anyway");
+    };
+    assert!(format.raw);
+    assert_eq!(text, "\u{2400}\u{1}PNG\u{240D}\nx\ny\u{240D}\u{2400}");
+    let info = fs.write_file(&b, &text, format, info.modified).unwrap();
+    assert_eq!(std::fs::read(&b).unwrap(), raw);
+    fs.write_file(&b, &text.replace('x', "Z"), format, info.modified)
+        .unwrap();
+    assert_eq!(std::fs::read(&b).unwrap(), b"\0\x01PNG\r\nZ\ny\r\0");
 }
 
 pub fn binary_and_too_large(fs: &dyn FileSystem) {

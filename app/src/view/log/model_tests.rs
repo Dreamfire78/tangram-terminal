@@ -6,6 +6,44 @@ fn rules() -> RuleSet {
     RuleSet::new(&default_log_rules())
 }
 
+#[test]
+fn stream_lines_keep_their_numbers_and_channels() {
+    use tangram_proto::pipe::{Channel, StreamEnd};
+    let r = rules();
+    let mut m = LogLines::with_max(4);
+    m.numbered_by_start = true;
+    m.reset(Vec::new(), 0);
+    let line = |i: u64, c: Channel| stream_line(&format!("l{i}"), i, c, &r);
+    m.append(vec![line(0, Channel::Out), line(1, Channel::Err)], &r, None);
+    // Lines left out (the feed was full) keep the numbers of the ones after them right.
+    m.push_marker(Marker::StreamSkipped(3));
+    m.append(vec![line(5, Channel::Out)], &r, None);
+    m.push_marker(Marker::StreamEnd(StreamEnd::Exit(3)));
+    // The memory bound dropped the first line.
+    assert_eq!(m.len(), 4);
+    let nums: Vec<Option<u64>> = (m.first_seq()..m.end_seq())
+        .map(|s| m.get(s).and_then(|l| m.number(l)))
+        .collect();
+    assert_eq!(nums, vec![Some(2), None, Some(6), None]);
+    // Standard error off: the markers stay.
+    let f = Filter {
+        hidden_channels: [false, true],
+        ..Filter::default()
+    };
+    m.set_filter(f);
+    m.refresh();
+    assert_eq!(
+        texts(&m),
+        vec![
+            Marker::StreamSkipped(3).text().resolve(),
+            "l5".to_owned(),
+            Marker::StreamEnd(StreamEnd::Exit(3)).text().resolve()
+        ]
+    );
+    // Saving writes what is shown, without the markers.
+    assert_eq!(m.shown_text(), "l5\n");
+}
+
 /// Lines of `text` starting at `start` (complete lines only at the end, like a whole read).
 fn lines(text: &str, start: u64) -> Vec<NewLine> {
     read_lines(text, start, false, false, &rules())

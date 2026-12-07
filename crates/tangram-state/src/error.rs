@@ -15,6 +15,8 @@ pub enum IoAction {
     Create,
     /// Reading a file or folder.
     Read,
+    /// Deleting a file.
+    Remove,
 }
 
 /// Errors of the state store.
@@ -58,6 +60,7 @@ impl fmt::Display for StateError {
                     IoAction::RenameTo => "renaming to",
                     IoAction::Create => "creating",
                     IoAction::Read => "reading",
+                    IoAction::Remove => "deleting",
                 };
                 write!(f, "{what} {} failed: {source}", path.display())
             }

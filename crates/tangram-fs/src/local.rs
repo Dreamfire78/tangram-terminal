@@ -7,7 +7,9 @@ use crate::stream::{self, FileReader, FileWriter, WriteOptions};
 use crate::sys;
 use crate::tail::{self, Appended, Chunk, FollowEvent, FollowHandle, FollowOptions};
 use crate::text::{self, Decoded};
-use crate::types::{Entry, EntryKind, FileContent, FileInfo, FsEvent, TextFormat, UnixPermissions};
+use crate::types::{
+    Encoding, Entry, EntryKind, FileContent, FileInfo, FsEvent, TextFormat, UnixPermissions,
+};
 use crate::watch::{self, WatchHandle};
 use crate::{FileSystem, path};
 use std::fs::{self, Metadata};
@@ -24,6 +26,20 @@ pub struct LocalFs;
 impl LocalFs {
     pub fn new() -> Self {
         Self
+    }
+
+    /// The bytes of a file for the editor and its metadata; `TooLarge` above `max_bytes`.
+    fn read_limited(&self, p: &str, max_bytes: u64) -> Result<(Vec<u8>, FileInfo)> {
+        let info = self.file_info(p)?;
+        if info.size > max_bytes {
+            return Err(FsError::new(
+                ErrorKind::TooLarge,
+                p,
+                format!("{} bytes > limit {max_bytes}", info.size),
+            ));
+        }
+        let bytes = fs::read(p).map_err(|e| err(&e, p))?;
+        Ok((bytes, info))
     }
 }
 
@@ -267,19 +283,34 @@ impl FileSystem for LocalFs {
     }
 
     fn read_file(&self, p: &str, max_bytes: u64) -> Result<FileContent> {
-        let info = self.file_info(p)?;
-        if info.size > max_bytes {
-            return Err(FsError::new(
-                ErrorKind::TooLarge,
-                p,
-                format!("{} bytes > limit {max_bytes}", info.size),
-            ));
-        }
-        let bytes = fs::read(p).map_err(|e| err(&e, p))?;
+        let (bytes, info) = self.read_limited(p, max_bytes)?;
         Ok(match text::decode(&bytes) {
             Decoded::Text { text, format } => FileContent::Text { text, format, info },
             Decoded::Binary => FileContent::Binary { info },
         })
+    }
+
+    fn read_file_as(
+        &self,
+        p: &str,
+        max_bytes: u64,
+        encoding: Encoding,
+        raw: bool,
+    ) -> Result<FileContent> {
+        let (bytes, info) = self.read_limited(p, max_bytes)?;
+        let decoded = if raw {
+            text::decode_raw(&bytes, encoding)
+        } else {
+            text::decode_as(&bytes, encoding)
+        };
+        match decoded {
+            Some(Decoded::Text { text, format }) => Ok(FileContent::Text { text, format, info }),
+            _ => Err(FsError::new(
+                ErrorKind::NotText,
+                p,
+                format!("not valid {}", encoding.label()),
+            )),
+        }
     }
 
     fn read_bytes(&self, p: &str, max_bytes: u64) -> Result<Vec<u8>> {
@@ -356,7 +387,19 @@ impl FileSystem for LocalFs {
                 ));
             }
         }
-        let bytes = text::encode(content, format);
+        // A character the encoding cannot hold: nothing is written (never a silent `?`).
+        let bytes = text::encode(content, format).map_err(|u| {
+            FsError::new(
+                ErrorKind::NotText,
+                p,
+                format!(
+                    "U+{:04X} (line {}) cannot be written in {}",
+                    u32::from(u.ch),
+                    u.line,
+                    format.encoding.label()
+                ),
+            )
+        })?;
         // Unix: a file of someone else must keep its owner. A normal user cannot hand a new file to another
         // owner, so the old file is written into directly (not atomic, but the only way to keep the owner).
         #[cfg(unix)]

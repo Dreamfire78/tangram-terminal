@@ -1,0 +1,12 @@
+# Output streams of `tt view`: `befehl | tt view` and `tt view -- befehl …`. Printed by `tt` (the remote
+# helper's `tt` and the local `tt` of Tangram Terminal) in the language of its shell.
+
+usage-missing-command = tt view --: command missing.
+no-streams = The Tangram Terminal connected to this helper does not take output streams (older version); please update Tangram Terminal.
+too-many-streams = Too many output streams at the same time; please close one of their blocks.
+helper-too-old = The helper on this machine does not know output streams (older version); reconnect so that Tangram Terminal updates it.
+instance-too-old = The running Tangram Terminal does not take output streams (older version): {detail}
+no-instance = Tangram Terminal is not running; start it first, then send the output again.
+closed = tt: the view was closed; the stream has ended.
+not-started = tt: “{command}” cannot be started: {detail}
+send-failed = tt: the output could not be sent: {detail}

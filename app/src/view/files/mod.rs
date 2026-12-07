@@ -13,6 +13,8 @@ pub(crate) mod bg;
 mod doc;
 mod find;
 pub(crate) mod kind;
+#[cfg(test)]
+mod legacy_enc_tests;
 pub(crate) mod markdown;
 mod picture;
 mod table;
@@ -29,7 +31,7 @@ use tangram_fs::{
     Entry, FileContent, FileInfo, FileSystem, FsError, PathStyle, Pending, TextFormat, WatchHandle,
 };
 use tangram_i18n::{Text, t};
-use tangram_i18n_egui::PainterText;
+use tangram_i18n_egui::{PainterText, ResponseText};
 use tangram_layout::{BlockId, BlockSpec, FileView, OpenFile};
 
 use self::doc::{Answer, Ask, Outside, Saved, Stamp, Step, Then};
@@ -44,9 +46,9 @@ use super::dir::platform;
 use super::fileinfo::FileInfoView;
 use super::source::SourceHandle;
 use super::ui::{self, font};
-use super::{BlockContent, Chip, HeaderToggle, Host, KeyPress, Painted, ViewAction};
+use super::{BlockContent, HeaderToggle, Host, KeyPress, Painted, ViewAction};
 use crate::menu::{MenuCmd, MenuRow};
-use crate::style::{self, Tone};
+use crate::style;
 use crate::tiles::BlockGeom;
 
 /// Entries of the block menu.
@@ -113,6 +115,10 @@ enum Loaded {
         format: TextFormat,
         info: FileInfo,
         built: Built,
+        /// Shown above the view ("Reopen with encoding" did not work).
+        note: Option<Text>,
+        /// A file that is not text, opened anyway: how many NUL/CR symbols the text has.
+        marks: usize,
     },
     Picture {
         entry: Entry,
@@ -173,6 +179,8 @@ fn build(
     }
 }
 
+/// `load_job_with` without SVG pictures and with the detected encoding (tests).
+#[cfg(test)]
 fn load_job(
     fs: &dyn FileSystem,
     path: &str,
@@ -182,7 +190,7 @@ fn load_job(
     dark: bool,
     external: bool,
 ) -> Loaded {
-    load_job_with(fs, path, want, forced, max_side, dark, external, None)
+    load_job_with(fs, path, want, forced, max_side, dark, external, None, None)
 }
 
 /// Pictures an SVG references outside its folder, read beforehand, and how many could not be read.
@@ -198,6 +206,7 @@ fn load_job_with(
     dark: bool,
     external: bool,
     svg_files: Option<SvgFiles>,
+    read_as: Option<(tangram_editor::Encoding, bool)>,
 ) -> Loaded {
     let entry = match fs.stat(path) {
         Ok(e) => e,
@@ -247,8 +256,39 @@ fn load_job_with(
             } else {
                 kind::TEXT_LIMIT
             };
-            match fs.read_file(path, limit) {
+            // "Reopen with encoding": if that fails, the detected encoding and a note.
+            // A file that is not text, opened anyway, stays so (Windows-1252).
+            let (read, note) = match read_as {
+                Some((enc, raw)) => match fs.read_file_as(path, limit, doc::enc_to_fs(enc), raw) {
+                    Err(e) if e.kind() != tangram_fs::ErrorKind::TooLarge => {
+                        let again = if raw {
+                            fs.read_file_as(path, limit, tangram_fs::Encoding::Windows1252, true)
+                        } else {
+                            fs.read_file(path, limit)
+                        };
+                        // Not even Windows-1252 (a helper too old for it): back to the info view, with the reason.
+                        if raw && let Err(e2) = &again {
+                            return Loaded::Info {
+                                entry,
+                                note: Some(doc::reopen_failed(
+                                    tangram_editor::Encoding::Windows1252,
+                                    e2,
+                                )),
+                            };
+                        }
+                        (again, Some(doc::reopen_failed(enc, &e)))
+                    }
+                    r => (r, None),
+                },
+                None => (fs.read_file(path, limit), None),
+            };
+            match read {
                 Ok(FileContent::Text { text, format, info }) => {
+                    let marks = if format.raw {
+                        doc::raw_marks(text.chars())
+                    } else {
+                        0
+                    };
                     let view = kind::resolve(want, &entry.name, Some(true));
                     let built = build(
                         view,
@@ -265,6 +305,8 @@ fn load_job_with(
                         format,
                         info,
                         built,
+                        note,
+                        marks,
                     }
                 }
                 Ok(FileContent::Binary { .. }) => Loaded::Info {
@@ -396,6 +438,15 @@ pub(crate) struct FileBlock {
     loading_since: Instant,
     /// "Trotzdem öffnen" was answered.
     forced: bool,
+    /// "Reopen with encoding" / "Open anyway": read the file in this encoding, as a file that is not text if
+    /// `true` (until another file is shown).
+    read_as: Option<(tangram_editor::Encoding, bool)>,
+    /// A file that is not text, opened anyway, still read-only (until "Allow editing").
+    raw_locked: bool,
+    /// NUL/CR symbols of such a file as read or saved (more at saving: typed or pasted ones, see `doc::raw_marks`).
+    raw_marks: usize,
+    /// "Reopen with encoding" was chosen in the editor this frame.
+    reopen_requested: Option<tangram_editor::Encoding>,
     ask: Option<Ask>,
     outside: Outside,
     watch: Option<WatchHandle>,
@@ -475,6 +526,10 @@ impl FileBlock {
             load: None,
             loading_since: Instant::now(),
             forced: false,
+            read_as: None,
+            raw_locked: false,
+            raw_marks: 0,
+            reopen_requested: None,
             ask: None,
             outside: Outside::Same,
             watch: None,
@@ -601,6 +656,7 @@ impl FileBlock {
                     dark,
                     true,
                     Some(files),
+                    None,
                 )
             }));
         }
@@ -624,8 +680,11 @@ impl FileBlock {
         let max_side = ctx.input(|i| i.max_texture_side);
         let dark = crate::palette::is_dark();
         let external = self.external_ok;
+        let read_as = self.read_as;
         self.load = Some(self.src.fs().run(move |fs: &dyn FileSystem| {
-            load_job(fs, &path, want, forced, max_side, dark, external)
+            load_job_with(
+                fs, &path, want, forced, max_side, dark, external, None, read_as,
+            )
         }));
         self.loading_since = Instant::now();
     }
@@ -657,6 +716,8 @@ impl FileBlock {
         self.want = FileView::Auto;
         self.shown = FileView::Auto;
         self.forced = false;
+        self.read_as = None;
+        self.raw_locked = false;
         // The permission for pictures outside the folder belongs to the file.
         self.external_ok = false;
         self.pic_refs.clear();
@@ -685,11 +746,14 @@ impl FileBlock {
             }
             Loaded::Info { entry, note } => {
                 self.shown = FileView::Info;
+                // "Open anyway" did not work: no editor, so nothing stays locked or forced.
+                self.read_as = None;
+                self.raw_locked = false;
                 self.message = note.map(|n| (n, false));
-                self.body = Body::Info(FileInfoView::new(
-                    Row::new(entry.clone()),
-                    self.src.is_local(),
-                ));
+                self.body = Body::Info(
+                    FileInfoView::new(Row::new(entry.clone()), self.src.is_local())
+                        .offer_open_as_text(),
+                );
                 self.entry = Some(entry);
             }
             Loaded::Picture {
@@ -719,7 +783,15 @@ impl FileBlock {
                 format,
                 info,
                 built,
+                note,
+                marks,
             } => {
+                self.raw_marks = marks;
+                if let Some(n) = note {
+                    // Read with the detected encoding instead: a later reload detects again.
+                    self.read_as = None;
+                    self.message = Some((n, true));
+                }
                 self.shown = view;
                 self.format = format;
                 self.read_only = info.read_only;
@@ -741,13 +813,14 @@ impl FileBlock {
                 let mut ed = self.editor.take().unwrap_or_else(|| {
                     let mut e = Editor::new(("file-editor", self.block.0, self.path.clone()));
                     e.handle_zoom = false;
+                    e.offer_reopen = true;
                     // The bar fields get the menu and clipboard of the app's other fields.
                     e.set_field_fn(|ui, id, edit| ui.add(crate::inputs::Field::new(id, edit)));
                     e
                 });
                 ed.load(prepared);
                 ed.detect_syntax(std::path::Path::new(&self.path));
-                ed.set_read_only(self.read_only);
+                ed.set_read_only(self.read_only || self.raw_locked);
                 if let Some(r) = &restore {
                     ed.set_wrap(r.wrap);
                     if r.cursor > 0 {
@@ -919,8 +992,28 @@ impl FileBlock {
             return;
         }
         let snap = ed.snapshot();
+        let raw = self.format.raw;
+        // A file opened anyway: a NUL/CR symbol that was not read from the file would silently become a byte.
+        if raw && doc::raw_marks(snap.rope().chars()) > self.raw_marks {
+            self.message = Some((t::files::raw_typed_marks(), true));
+            self.after_save = None;
+            return;
+        }
+        // A character the encoding cannot hold: ask before writing anything (never a silent `?`).
+        if let Some(u) = doc::unencodable(&snap, raw) {
+            self.ask = Some(Ask::Unencodable {
+                ch: u.ch,
+                line: u.line,
+                encoding: snap.encoding(),
+                overwrite,
+            });
+            return;
+        }
         let path = self.path.clone();
-        let format = doc::to_fs(snap.encoding(), snap.line_ending());
+        let format = TextFormat {
+            raw,
+            ..doc::to_fs(snap.encoding(), snap.line_ending())
+        };
         let expected = if overwrite {
             None
         } else {
@@ -949,7 +1042,13 @@ impl FileBlock {
                 if let Some(ed) = &mut self.editor {
                     ed.mark_saved(&snap);
                 }
-                self.format = doc::to_fs(snap.encoding(), snap.line_ending());
+                self.format = TextFormat {
+                    raw: self.format.raw,
+                    ..doc::to_fs(snap.encoding(), snap.line_ending())
+                };
+                if self.format.raw {
+                    self.raw_marks = doc::raw_marks(snap.rope().chars());
+                }
                 self.stamp = Some(Stamp::from(&info));
                 self.outside = Outside::Same;
                 self.message = None;
@@ -998,6 +1097,11 @@ impl FileBlock {
                 self.reset_to(p);
             }
             Then::Reload => self.reload(),
+            Then::Reopen(enc) => {
+                self.read_as = Some((enc, self.format.raw));
+                self.message = None;
+                self.reload();
+            }
             Then::OpenAs(FileView::Log) => {
                 // The log view is a view of its own: it replaces this one.
                 self.editor = None;
@@ -1037,6 +1141,18 @@ impl FileBlock {
                     self.after_save = None;
                 }
             }
+            Ask::Unencodable { overwrite, .. } => {
+                if a == Answer::Yes {
+                    // "Save as UTF-8": the encoding changes in the editor, the save goes on (and what was to
+                    // follow it, e.g. closing).
+                    if let Some(ed) = &mut self.editor {
+                        ed.set_encoding(tangram_editor::Encoding::Utf8);
+                    }
+                    self.save(overwrite);
+                } else {
+                    self.after_save = None;
+                }
+            }
             Ask::Large(_) => match a {
                 Answer::Yes => {
                     self.forced = true;
@@ -1045,6 +1161,25 @@ impl FileBlock {
                 Answer::Log => self.run_then(host, Then::OpenAs(FileView::Log)),
                 Answer::Discard | Answer::Cancel => self.run_then(host, Then::Back),
             },
+        }
+    }
+
+    /// "Open anyway" in the view of a file that is not text: the editor shows it as Windows-1252, read-only until
+    /// "Allow editing"; NUL and CR bytes as symbols that are written back as the same bytes.
+    fn open_anyway(&mut self) {
+        self.read_as = Some((tangram_editor::Encoding::Windows1252, true));
+        self.raw_locked = true;
+        self.want = FileView::Editor;
+        self.shown = FileView::Editor;
+        self.message = None;
+        self.reload();
+    }
+
+    /// "Allow editing" of a file opened anyway.
+    fn allow_raw_editing(&mut self) {
+        self.raw_locked = false;
+        if let Some(ed) = &mut self.editor {
+            ed.set_read_only(self.read_only);
         }
     }
 
@@ -1282,6 +1417,33 @@ impl FileBlock {
                 }
             }
         }
+        if self.raw_locked && self.editor_shown() && self.editor.is_some() {
+            let bar = Rect::from_min_size(r.min, vec2(r.width(), BAR_H));
+            r.min.y = bar.max.y;
+            let p = ui.painter_at(bar);
+            p.rect_filled(bar, 0.0, ui::NOTICE.c());
+            let label = t::files::raw_allow_edit();
+            let w = ui::button_width(&p, &label);
+            let text_r = Rect::from_min_max(bar.min, pos2(bar.max.x - w - 16.0, bar.max.y));
+            // Cut off in a narrow block: the whole hint on hover.
+            ui.interact(text_r, id.with("raw-hint"), egui::Sense::hover())
+                .on_hover_t(t::files::raw_hint());
+            let tp = p.with_clip_rect(text_r);
+            tp.text_t(
+                pos2(bar.min.x + 10.0, bar.center().y),
+                Align2::LEFT_CENTER,
+                t::files::raw_hint(),
+                font(13.0),
+                ui::TEXT.c(),
+            );
+            let b = Rect::from_min_size(
+                pos2(bar.max.x - 8.0 - w, bar.min.y + 4.0),
+                vec2(w, BAR_H - 8.0),
+            );
+            if ui::button(ui, &p, b, id.with("raw-edit"), &label, false, true, true) {
+                self.allow_raw_editing();
+            }
+        }
         let read_only_hint = self.read_only && self.editor_shown();
         let msg = match &self.message {
             Some((m, err)) => Some((m.clone(), *err)),
@@ -1400,18 +1562,14 @@ impl FileBlock {
 }
 
 impl BlockContent for FileBlock {
-    fn chip(&self) -> Option<Chip> {
-        let label = match self.shown {
+    fn kind_label(&self) -> Option<Text> {
+        Some(match self.shown {
             FileView::Editor => t::files::chip_editor(),
             FileView::Markdown => t::files::chip_markdown(),
             FileView::Table => t::files::chip_table(),
             FileView::Image => t::files::chip_image(),
             FileView::Log => t::files::chip_log(),
             FileView::Info | FileView::Auto => t::files::chip_file(),
-        };
-        Some(Chip {
-            label,
-            tone: Tone::Files,
         })
     }
 
@@ -1692,6 +1850,7 @@ impl BlockContent for FileBlock {
                     match ev {
                         EditorEvent::SaveRequested => self.save_requested = true,
                         EditorEvent::TextChanged => self.stale = true,
+                        EditorEvent::ReopenRequested(e) => self.reopen_requested = Some(e),
                     }
                 }
                 // Scrolls in visual rows: with wrapping it takes a few frames to reach the line.
@@ -1706,6 +1865,9 @@ impl BlockContent for FileBlock {
             }
             if std::mem::take(&mut self.save_requested) {
                 self.save(false);
+            }
+            if let Some(enc) = self.reopen_requested.take() {
+                self.request(host, Then::Reopen(enc));
             }
         } else {
             self.had_keyboard = false;
@@ -1751,6 +1913,9 @@ impl BlockContent for FileBlock {
                 Body::Info(info) => {
                     let g2 = BlockGeom { body: rest, ..*g };
                     info.paint(host, ui, &g2, active, now);
+                    if info.take_open_as_text() {
+                        self.open_anyway();
+                    }
                 }
             }
         }
@@ -1877,6 +2042,10 @@ impl BlockContent for FileBlock {
             }
             _ => {}
         }
+    }
+
+    fn mouse_back(&self) -> bool {
+        true
     }
 
     fn can_back(&self) -> bool {
@@ -2224,6 +2393,7 @@ mod tests {
             true,
             true,
             Some((files, 1)),
+            None,
         )
         else {
             panic!("expected a picture");

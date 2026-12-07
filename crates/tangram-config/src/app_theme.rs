@@ -348,8 +348,6 @@ app_colors! {
     ChipWslText => "chip_wsl_text", Chips, color_chip_wsl_text, false;
     ChipFiles => "chip_files", Chips, color_chip_files, false;
     ChipFilesText => "chip_files_text", Chips, color_chip_files_text, false;
-    ChipSystem => "chip_system", Chips, color_chip_system, false;
-    ChipSystemText => "chip_system_text", Chips, color_chip_system_text, false;
     ChipSource => "chip_source", Chips, color_chip_source, false;
     ChipSourceText => "chip_source_text", Chips, color_chip_source_text, false;
     ChipKey => "chip_key", Chips, color_chip_key, false;
@@ -509,8 +507,6 @@ fn dark_value(c: AppColor) -> Option<Rgba> {
         ChipWslText => Rgba::rgb(0x56B6C2),
         ChipFiles => Rgba::rgb(0xD19A66),
         ChipFilesText => Rgba::rgb(0xD19A66),
-        ChipSystem => Rgba::rgb(0x7FD1A0),
-        ChipSystemText => Rgba::rgb(0x7FD1A0),
         ChipSource => Rgba::rgb(0x6FA3FF),
         ChipSourceText => Rgba::rgb(0x6FA3FF),
         ChipKey => Rgba::rgb(0xA8A8B0),
@@ -604,8 +600,6 @@ fn light_value(c: AppColor) -> Option<Rgba> {
         ChipWslText => Rgba::rgb(0x0E6B78),
         ChipFiles => Rgba::rgb(0x9A5212),
         ChipFilesText => Rgba::rgb(0x9A5212),
-        ChipSystem => Rgba::rgb(0x1F7A4A),
-        ChipSystemText => Rgba::rgb(0x1F7A4A),
         ChipSource => Rgba::rgb(0x1F4FB8),
         ChipSourceText => Rgba::rgb(0x1F4FB8),
         ChipKey => Rgba::rgb(0x55555E),
@@ -645,6 +639,10 @@ pub struct AppTheme {
 
 /// Keys of a design file besides the colours.
 const META_KEYS: &[&str] = &["base"];
+
+/// Colours of earlier versions that no longer exist (the chip kind "System" is gone, the block
+/// shows its location instead): read and ignored without a warning, so old designs still load.
+const RETIRED_KEYS: &[&str] = &["chip_system", "chip_system_text"];
 
 impl AppTheme {
     fn builtin(name: &str, value: fn(AppColor) -> Option<Rgba>) -> Self {
@@ -746,7 +744,7 @@ impl AppTheme {
         }
         let mut colors = [None; AppColor::COUNT];
         for (k, v) in &table {
-            if META_KEYS.contains(&k.as_str()) {
+            if META_KEYS.contains(&k.as_str()) || RETIRED_KEYS.contains(&k.as_str()) {
                 continue;
             }
             let Some(c) = AppColor::from_key(k) else {

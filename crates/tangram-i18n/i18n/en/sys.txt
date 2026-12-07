@@ -1,7 +1,6 @@
 # System and Processes blocks (app/src/view/sys/**).
 
 # Block header: chip, title, tooltip.
-chip = System
 title-system = System
 tooltip-system = CPU, memory, network and disks of the last minute
 title-processes = Processes

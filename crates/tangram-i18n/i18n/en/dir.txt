@@ -1,5 +1,4 @@
 # Folder blocks, file dialogs, transfers and file errors (app/src/view/dir, transfers.rs, filedlg.rs, view/fileinfo.rs).
-chip = Files
 
 # Context menu and block menu.
 menu-open = Open

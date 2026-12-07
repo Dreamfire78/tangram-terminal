@@ -2,7 +2,10 @@
 //! growing file with truncation and rotation detection. All files are opened shared, so writers and log rotation
 //! are never blocked.
 //!
-//! Data is returned as lossy UTF-8 text; chunks never end inside a multi-byte character (the offset stays before
+//! Data is returned as UTF-8 text: a line that is not valid UTF-8 but looks like text is read as Windows-1252
+//! (Latin-1 logs), other invalid bytes become U+FFFD. Line positions the log view derives from the text length are
+//! therefore approximate for such lines (as they were with U+FFFD; `Chunk::end` stays exact).
+//! Chunks never end inside a multi-byte character (the offset stays before
 //! the incomplete sequence and the rest is delivered with the next read). Files with a UTF-16 BOM (LE/BE) are
 //! decoded to UTF-8 text as well; their offsets stay byte offsets in the file, always even, and chunks never end
 //! inside a surrogate pair. A BOM is delivered as U+FEFF at the very start (offset 0). UTF-16 without a BOM is
@@ -135,8 +138,28 @@ fn decode_chunk(buf: &[u8], enc: Enc) -> (String, usize) {
         (decode_wide(&buf[..keep], enc), keep)
     } else {
         let keep = complete_prefix_len(buf);
-        (String::from_utf8_lossy(&buf[..keep]).into_owned(), keep)
+        (decode_narrow(&buf[..keep]), keep)
     }
+}
+
+/// UTF-8 text; a line that is not valid UTF-8 but looks like text is read as Windows-1252 (Latin-1 logs, also mixed
+/// with UTF-8 lines), anything else lossily. Line by line, because a growing log has no single encoding that a
+/// sample of its start could tell.
+pub fn decode_narrow(buf: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(buf) {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(buf.len() + buf.len() / 8);
+    for line in buf.split_inclusive(|&b| b == b'\n') {
+        match std::str::from_utf8(line) {
+            Ok(s) => out.push_str(s),
+            Err(_) if crate::text::looks_like_single_byte_text(line) => {
+                out.push_str(&crate::legacy::decode(Encoding::Windows1252, line));
+            }
+            Err(_) => out.push_str(&String::from_utf8_lossy(line)),
+        }
+    }
+    out
 }
 
 /// Cut `buf` so that it ends on a UTF-8 character boundary (drops at most 3 trailing bytes).
@@ -431,5 +454,25 @@ impl FollowState {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latin1_lines_of_a_log_are_read_as_windows_1252() {
+        // A UTF-8 line, a Latin-1 line, a line of binary noise.
+        let buf = b"ok \xC3\xA4\nfehler: Datei ge\xF6ffnet \x80\n\x01\x02\x03\xFF\n";
+        let (text, keep) = decode_chunk(buf, Enc::Utf8);
+        assert_eq!(keep, buf.len());
+        assert_eq!(
+            text,
+            "ok \u{e4}\nfehler: Datei ge\u{f6}ffnet \u{20ac}\n\u{1}\u{2}\u{3}\u{FFFD}\n"
+        );
+        // Pure UTF-8 stays as it is; an incomplete sequence at the end waits for the next read.
+        let (text, keep) = decode_chunk(b"a\xC3\xA4b\xC3", Enc::Utf8);
+        assert_eq!((text.as_str(), keep), ("a\u{e4}b", 4));
     }
 }

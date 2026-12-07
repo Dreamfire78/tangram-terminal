@@ -196,8 +196,12 @@ impl TangramApp {
                 crate::ipc::Command::Open(r) => self.queue_open_request(&r),
                 crate::ipc::Command::Activate => self.activate_main_window(),
                 crate::ipc::Command::NewWindow => self.new_window_from_start(),
+                crate::ipc::Command::Stream(s) => {
+                    self.open_local_stream(s.conn, s.kind, s.title);
+                }
             }
         }
+        self.expire_streams();
     }
 
     /// A directory block for `path` (checked with `ipc::check_path`) next to the active block.

@@ -16,13 +16,14 @@ pub mod frame;
 pub mod handshake;
 pub mod keepalive;
 pub mod msg;
+pub mod pipe;
 pub mod session;
 pub mod shell;
 pub mod wire;
 
 pub use client::{
-    ClientOptions, ConnectError, Connection, EventSink, HELPER_TOO_OLD, HandshakeFault, RemoteFs,
-    RemoteFsOptions, RemoteSystem, StreamHandle, StreamMsg,
+    ClientOptions, ConnectError, Connection, EventSink, HELPER_NO_ENCODINGS, HELPER_TOO_OLD,
+    HandshakeFault, RemoteFs, RemoteFsOptions, RemoteSystem, StreamHandle, StreamMsg,
 };
 pub use handshake::{HANDSHAKE_TIMEOUT, TransportControl, TransportExit};
 pub use keepalive::KeepaliveOptions;

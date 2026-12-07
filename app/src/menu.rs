@@ -60,6 +60,8 @@ pub(crate) enum MenuCmd {
     Toggle(tangram_layout::BlockId, u32, Mark),
     /// Run the action with this ID of the key map; a check mark at the right shows its state (on/off).
     Switch(&'static str, bool),
+    /// Saving and loading workspaces and tabs (`saved.rs`).
+    Saved(crate::saved::SavedCmd),
     /// A greyed-out row that does nothing; the reason is its tooltip. Built with
     /// [`MenuRow::disabled`]; never reported as a chosen command.
     Disabled(DisabledReason),
@@ -90,6 +92,8 @@ pub(crate) enum DisabledReason {
     OwnProcessRemote,
     OwnProcessSelf,
     OwnProcessTree,
+    /// "Tab speichern unter …" while the settings tab is active.
+    SettingsTabNotSaved,
 }
 
 impl DisabledReason {
@@ -101,6 +105,7 @@ impl DisabledReason {
             Self::OwnProcessRemote => t::sys::menu_own_remote(),
             Self::OwnProcessSelf => t::sys::menu_own_self(),
             Self::OwnProcessTree => t::sys::menu_own_tree(),
+            Self::SettingsTabNotSaved => t::saved::settings_tab_not_saved(),
         }
     }
 }

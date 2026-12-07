@@ -146,6 +146,10 @@ impl Wire for Encoding {
             Encoding::Utf16Be => 3,
             Encoding::Utf16LeNoBom => 4,
             Encoding::Utf16BeNoBom => 5,
+            // Only with capability `fs.encodings` (older peers do not know these codes).
+            Encoding::Windows1252 => 6,
+            Encoding::Iso8859_1 => 7,
+            Encoding::Iso8859_15 => 8,
         });
     }
     fn decode(d: &mut Decoder<'_>) -> DecodeResult<Self> {
@@ -156,6 +160,9 @@ impl Wire for Encoding {
             3 => Encoding::Utf16Be,
             4 => Encoding::Utf16LeNoBom,
             5 => Encoding::Utf16BeNoBom,
+            6 => Encoding::Windows1252,
+            7 => Encoding::Iso8859_1,
+            8 => Encoding::Iso8859_15,
             t => return unknown("encoding", t.into()),
         })
     }
@@ -190,6 +197,8 @@ impl Wire for TextFormat {
             encoding: Encoding::decode(d)?,
             line_ending: LineEnding::decode(d)?,
             save_crlf: d.bool()?,
+            // Not on the wire inside the format (see `Request::WriteFile`/`ReadText`).
+            raw: false,
         })
     }
 }
@@ -630,6 +639,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn encodings_have_fixed_codes() {
+        let all = [
+            Encoding::Utf8,
+            Encoding::Utf8Bom,
+            Encoding::Utf16Le,
+            Encoding::Utf16Be,
+            Encoding::Utf16LeNoBom,
+            Encoding::Utf16BeNoBom,
+            Encoding::Windows1252,
+            Encoding::Iso8859_1,
+            Encoding::Iso8859_15,
+        ];
+        for (code, enc) in all.into_iter().enumerate() {
+            let mut e = Encoder::new();
+            enc.encode(&mut e);
+            assert_eq!(e.into_bytes(), vec![code as u8], "{enc:?}");
+            roundtrip(&enc);
+        }
+        // An unknown code (newer peer) is a decode error of this message only.
+        assert!(Encoding::decode(&mut Decoder::new(&[9])).is_err());
+    }
+
+    #[test]
     fn fs_types_roundtrip() {
         roundtrip(&sample_entry());
         roundtrip(&Entry {
@@ -648,6 +680,7 @@ pub(crate) mod tests {
             encoding: Encoding::Utf16Be,
             line_ending: LineEnding::Mixed,
             save_crlf: true,
+            raw: false,
         };
         roundtrip(&FileContent::Text {
             text: "a\nb".into(),

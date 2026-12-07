@@ -23,6 +23,7 @@ fn entry() -> ConnectionEntry {
         name: "pc".into(),
         source: ConnectionSource::Own,
         kind: ConnectionKind::Rdp,
+        group: String::new(),
     }
 }
 

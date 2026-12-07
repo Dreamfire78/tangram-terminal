@@ -5,6 +5,7 @@ io-write = Writing {path} failed: {detail}
 io-rename = Renaming to {path} failed: {detail}
 io-create = Creating {path} failed: {detail}
 io-read = Reading {path} failed: {detail}
+io-remove = Deleting {path} failed: {detail}
 serialize = The session could not be serialized: {detail}
 in-use = The state folder is already in use (another instance); nothing is saved.
 

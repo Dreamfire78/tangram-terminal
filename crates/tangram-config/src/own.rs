@@ -54,6 +54,9 @@ pub struct OwnSsh {
     pub passphrase_secret: Option<String>,
     /// Ignore `~/.ssh/config` completely for this connection.
     pub ignore_ssh_config: bool,
+    /// Group in the connections block: a path with `/` (`Customer A/Prod`); not set = no group. For a host of
+    /// `~/.ssh/config` this is a deviation like the other fields (the file itself is never changed).
+    pub group: Option<String>,
 }
 
 /// `durable_orphan` of an SSH connection: how long a detached durable session lives on the target.
@@ -136,6 +139,19 @@ pub struct OwnRdp {
     /// Send the user name before TLS, unencrypted (X.224 cookie `mstshash`; only connection brokers need it);
     /// `None`: off.
     pub send_user_name: Option<bool>,
+    /// Group in the connections block: a path with `/` (`Customer A/Prod`); not set = no group.
+    pub group: Option<String>,
+}
+
+/// The group of a WSL distribution (`[[wsl]]`): distributions come from the system, so the assignment is all
+/// this file knows about them.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OwnWsl {
+    /// Name of the distribution.
+    pub name: String,
+    /// Group path with `/`.
+    pub group: Option<String>,
 }
 
 /// The keyboard layout an RDP connection reports to the server (`keyboard_layout` of `[[rdp]]`).
@@ -322,12 +338,13 @@ impl OwnRdp {
 pub struct OwnConnections {
     pub ssh: Vec<OwnSsh>,
     pub rdp: Vec<OwnRdp>,
+    pub wsl: Vec<OwnWsl>,
 }
 
 /// Description of one field of `connections.toml`, for the example file and a future UI.
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectionFieldDef {
-    /// `ssh` or `rdp`.
+    /// `ssh`, `rdp` or `wsl`.
     pub table: &'static str,
     pub key: &'static str,
     /// Example value as TOML text.
@@ -406,6 +423,7 @@ static FIELDS: &[ConnectionFieldDef] = &[
         "false",
         s::ssh_ignore_ssh_config,
     ),
+    field("ssh", "group", "\"Customer A/Prod\"", s::ssh_group),
     field("rdp", "name", "\"office-pc\"", s::rdp_name),
     field("rdp", "host", "\"pc01.example.org\"", s::rdp_host),
     field("rdp", "port", "3389", s::rdp_port),
@@ -424,6 +442,9 @@ static FIELDS: &[ConnectionFieldDef] = &[
         s::rdp_keyboard_layout,
     ),
     field("rdp", "clipboard", "false", s::rdp_clipboard),
+    field("rdp", "group", "\"Customer A/Prod\"", s::rdp_group),
+    field("wsl", "name", "\"Ubuntu\"", s::wsl_name),
+    field("wsl", "group", "\"Customer A/Dev\"", s::wsl_group),
 ];
 
 /// All fields of `connections.toml` with their descriptions.
@@ -456,6 +477,11 @@ impl OwnConnections {
         for (i, s) in this.ssh.iter().enumerate() {
             if s.name.trim().is_empty() {
                 return Err(ConfigIssue::new(file, m::ssh_entry_no_name(i + 1)));
+            }
+        }
+        for (i, w) in this.wsl.iter().enumerate() {
+            if w.name.trim().is_empty() {
+                return Err(ConfigIssue::new(file, m::wsl_entry_no_name(i + 1)));
             }
         }
         for (i, r) in this.rdp.iter().enumerate() {
@@ -525,6 +551,7 @@ impl OwnConnections {
             if e.ignore_ssh_config {
                 kv(&mut out, "ignore_ssh_config", Some("true".into()));
             }
+            kv(&mut out, "group", e.group.as_deref().map(q));
         }
         for e in &self.rdp {
             out.push_str("\n[[rdp]]\n");
@@ -559,6 +586,16 @@ impl OwnConnections {
                 "send_user_name",
                 e.send_user_name.map(|b| b.to_string()),
             );
+            kv(&mut out, "group", e.group.as_deref().map(q));
+        }
+        for e in &self.wsl {
+            out.push_str(
+                "
+[[wsl]]
+",
+            );
+            kv(&mut out, "name", Some(q(&e.name)));
+            kv(&mut out, "group", e.group.as_deref().map(q));
         }
         out
     }
@@ -614,7 +651,7 @@ pub fn example_connections_file() -> String {
     let mut s = header();
     s.push('\n');
     push_comment(&mut s, &x::connections_intro());
-    for table in ["ssh", "rdp"] {
+    for table in ["ssh", "rdp", "wsl"] {
         s.push_str(&format!("\n# [[{table}]]\n"));
         for f in FIELDS.iter().filter(|f| f.table == table) {
             push_comment(&mut s, &f.description());
@@ -772,6 +809,7 @@ fn fill_ssh(t: &mut Table, e: &OwnSsh) {
         "ignore_ssh_config",
         e.ignore_ssh_config.then(|| Value::from(true)),
     );
+    set_field(t, "group", text(&e.group));
 }
 
 fn fill_rdp(t: &mut Table, e: &OwnRdp) {
@@ -791,6 +829,7 @@ fn fill_rdp(t: &mut Table, e: &OwnRdp) {
     );
     set_field(t, "legacy_security", e.legacy_security.map(Value::from));
     set_field(t, "send_user_name", e.send_user_name.map(Value::from));
+    set_field(t, "group", text(&e.group));
 }
 
 /// Adds an own SSH entry or replaces the one with the same name (case-insensitive). Comments
@@ -853,6 +892,20 @@ fn name_new_entry(t: &mut Table, name: &str) {
             set_field(t, "port", target.port.map(|p| Value::from(i64::from(p))));
         }
     }
+}
+
+/// Sets the group of WSL distribution `name` (`None` or empty: no group). The entry is written only while it holds
+/// a group and removed otherwise, so the file does not collect empty entries.
+pub fn set_wsl_group(paths: &Paths, name: &str, group: Option<&str>) -> Result<(), ConfigIssue> {
+    let group = group.map(str::trim).filter(|g| !g.is_empty());
+    edit(paths, |doc| match group {
+        Some(g) => upsert_entry(doc, "wsl", name, |t| {
+            set_field(t, "name", Some(Value::from(name)));
+            set_field(t, "group", Some(Value::from(g)));
+        }),
+        None => Ok(remove_entries(doc, "wsl", name)),
+    })
+    .map(|_| ())
 }
 
 /// Adds or replaces an own RDP entry (case-insensitive name; comments and other entries stay).
@@ -962,6 +1015,7 @@ mod tests {
                     password_secret: Some("build-pw".into()),
                     passphrase_secret: Some("build-key".into()),
                     ignore_ssh_config: true,
+                    group: Some("Kunde A/Prod".into()),
                 },
                 OwnSsh {
                     name: "min".into(),
@@ -980,6 +1034,11 @@ mod tests {
                 send_navigation_keys: Some(true),
                 legacy_security: Some(true),
                 send_user_name: Some(true),
+                group: Some("Büro".into()),
+            }],
+            wsl: vec![OwnWsl {
+                name: "Ubuntu".into(),
+                group: Some("Kunde A/Dev".into()),
             }],
         }
     }

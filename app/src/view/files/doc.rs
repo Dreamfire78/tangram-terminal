@@ -18,6 +18,8 @@ pub(crate) enum Then {
     Reload,
     /// Show the file in a view that drops the text ("Open as image").
     OpenAs(tangram_layout::FileView),
+    /// Read the file again in this encoding ("Reopen with encoding").
+    Reopen(tangram_editor::Encoding),
 }
 
 /// A question shown over the view.
@@ -29,12 +31,20 @@ pub(crate) enum Ask {
     Conflict,
     /// The text file is larger than the direct limit: "Open anyway / Back".
     Large(u64),
+    /// The text has a character the file's encoding cannot hold: "Save as UTF-8 / Cancel".
+    Unencodable {
+        ch: char,
+        line: usize,
+        encoding: tangram_editor::Encoding,
+        /// Saving overwrites an outside change (the answer to [Ask::Conflict] came first).
+        overwrite: bool,
+    },
 }
 
 /// The buttons of a question (meaning per question: see [`Ask`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Answer {
-    /// Save / Overwrite / Open anyway.
+    /// Save / Overwrite / Open anyway / Save as UTF-8.
     Yes,
     /// Discard (only [`Ask::Unsaved`]).
     Discard,
@@ -89,6 +99,10 @@ pub(crate) fn buttons(ask: &Ask) -> Vec<(Answer, Text)> {
             (Answer::Log, t::files::ask_open_as_log()),
             (Answer::Cancel, t::files::ask_back()),
         ],
+        Ask::Unencodable { .. } => vec![
+            (Answer::Yes, t::files::ask_save_utf8()),
+            (Answer::Cancel, t::files::ask_cancel()),
+        ],
     }
 }
 
@@ -98,6 +112,9 @@ pub(crate) fn question(ask: &Ask, name: &str) -> Text {
         Ask::Unsaved(_) => t::files::ask_unsaved(name),
         Ask::Conflict => t::files::ask_conflict(name),
         Ask::Large(size) => t::files::ask_large(name, human_size(*size)),
+        Ask::Unencodable {
+            ch, line, encoding, ..
+        } => t::files::ask_unencodable(shown_char(*ch), encoding.label(), line, name),
     }
 }
 
@@ -180,6 +197,7 @@ pub(crate) fn save_outcome(r: Result<FileInfo, FsError>) -> Saved {
     match r {
         Ok(info) => Saved::Ok(info),
         Err(e) if e.kind() == ErrorKind::Conflict => Saved::Conflict,
+        Err(e) if is_helper_without_encodings(&e) => Saved::Failed(t::files::helper_old_encoding()),
         Err(e) => Saved::Failed(crate::view::dir::format::error_text(
             t::files::what_save(),
             &e,
@@ -197,6 +215,55 @@ pub(crate) fn same_path(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// An older remote helper that knows no single-byte encodings (`fs.encodings`).
+pub(crate) fn is_helper_without_encodings(e: &FsError) -> bool {
+    e.kind() == ErrorKind::Unsupported && e.detail() == tangram_proto::HELPER_NO_ENCODINGS
+}
+
+/// A character for a message: control and invisible characters as their code (`U+0080`), others as they are.
+fn shown_char(ch: char) -> Text {
+    if ch.is_control() || ch.is_whitespace() {
+        Text::data(format!("U+{:04X}", u32::from(ch)))
+    } else {
+        Text::data(ch.to_string())
+    }
+}
+
+/// The first character of the editor text that its encoding cannot hold (single-byte encodings only; `raw`: a file
+/// opened anyway, whose NUL/CR symbols are written as bytes).
+pub(crate) fn unencodable(
+    snap: &tangram_editor::TextSnapshot,
+    raw: bool,
+) -> Option<tangram_fs::Unencodable> {
+    let enc = enc_to_fs(snap.encoding());
+    if !enc.is_single_byte() {
+        return None;
+    }
+    tangram_fs::first_unencodable(snap.rope().chars(), enc, raw)
+}
+
+/// How many NUL/CR symbols (`tangram_fs::RAW_NUL`/`RAW_CR`) a text has. In a file opened anyway they are written
+/// as NUL/CR bytes. A symbol is not marked as read or typed, so saving refuses when the text has more of them than
+/// the file had bytes: a typed or pasted one would otherwise become a NUL/CR byte without anyone noticing. (Deleting
+/// one and typing one elsewhere keeps the count; that writes the byte the user sees moved, which is what the symbol
+/// means in this mode.)
+pub(crate) fn raw_marks(chars: impl Iterator<Item = char>) -> usize {
+    chars
+        .filter(|c| matches!(*c, tangram_fs::RAW_NUL | tangram_fs::RAW_CR))
+        .count()
+}
+
+/// The message after "Reopen with encoding" failed (the file was read with the detected encoding instead).
+pub(crate) fn reopen_failed(enc: tangram_editor::Encoding, e: &FsError) -> Text {
+    if is_helper_without_encodings(e) {
+        t::files::helper_old_encoding()
+    } else if e.kind() == ErrorKind::NotText {
+        t::files::reopen_invalid(enc.label())
+    } else {
+        t::files::reopen_failed(enc.label(), crate::view::dir::format::why_text(e))
+    }
+}
+
 /// Encoding and line ending for the editor from what `tangram-fs` read.
 pub(crate) fn to_editor(f: TextFormat) -> (tangram_editor::Encoding, tangram_editor::LineEnding) {
     let enc = match f.encoding {
@@ -206,6 +273,9 @@ pub(crate) fn to_editor(f: TextFormat) -> (tangram_editor::Encoding, tangram_edi
         tangram_fs::Encoding::Utf16Be => tangram_editor::Encoding::Utf16Be,
         tangram_fs::Encoding::Utf16LeNoBom => tangram_editor::Encoding::Utf16LeNoBom,
         tangram_fs::Encoding::Utf16BeNoBom => tangram_editor::Encoding::Utf16BeNoBom,
+        tangram_fs::Encoding::Windows1252 => tangram_editor::Encoding::Windows1252,
+        tangram_fs::Encoding::Iso8859_1 => tangram_editor::Encoding::Iso8859_1,
+        tangram_fs::Encoding::Iso8859_15 => tangram_editor::Encoding::Iso8859_15,
     };
     let le = if f.save_crlf {
         tangram_editor::LineEnding::CrLf
@@ -217,14 +287,7 @@ pub(crate) fn to_editor(f: TextFormat) -> (tangram_editor::Encoding, tangram_edi
 
 /// The format to write with, from the editor's (possibly changed) encoding and line ending.
 pub(crate) fn to_fs(enc: tangram_editor::Encoding, le: tangram_editor::LineEnding) -> TextFormat {
-    let encoding = match enc {
-        tangram_editor::Encoding::Utf8 => tangram_fs::Encoding::Utf8,
-        tangram_editor::Encoding::Utf8Bom => tangram_fs::Encoding::Utf8Bom,
-        tangram_editor::Encoding::Utf16Le => tangram_fs::Encoding::Utf16Le,
-        tangram_editor::Encoding::Utf16Be => tangram_fs::Encoding::Utf16Be,
-        tangram_editor::Encoding::Utf16LeNoBom => tangram_fs::Encoding::Utf16LeNoBom,
-        tangram_editor::Encoding::Utf16BeNoBom => tangram_fs::Encoding::Utf16BeNoBom,
-    };
+    let encoding = enc_to_fs(enc);
     let crlf = le == tangram_editor::LineEnding::CrLf;
     TextFormat {
         encoding,
@@ -234,6 +297,22 @@ pub(crate) fn to_fs(enc: tangram_editor::Encoding, le: tangram_editor::LineEndin
             tangram_fs::LineEnding::Lf
         },
         save_crlf: crlf,
+        raw: false,
+    }
+}
+
+/// The encoding of `tangram-fs` for one of the editor.
+pub(crate) fn enc_to_fs(enc: tangram_editor::Encoding) -> tangram_fs::Encoding {
+    match enc {
+        tangram_editor::Encoding::Utf8 => tangram_fs::Encoding::Utf8,
+        tangram_editor::Encoding::Utf8Bom => tangram_fs::Encoding::Utf8Bom,
+        tangram_editor::Encoding::Utf16Le => tangram_fs::Encoding::Utf16Le,
+        tangram_editor::Encoding::Utf16Be => tangram_fs::Encoding::Utf16Be,
+        tangram_editor::Encoding::Utf16LeNoBom => tangram_fs::Encoding::Utf16LeNoBom,
+        tangram_editor::Encoding::Utf16BeNoBom => tangram_fs::Encoding::Utf16BeNoBom,
+        tangram_editor::Encoding::Windows1252 => tangram_fs::Encoding::Windows1252,
+        tangram_editor::Encoding::Iso8859_1 => tangram_fs::Encoding::Iso8859_1,
+        tangram_editor::Encoding::Iso8859_15 => tangram_fs::Encoding::Iso8859_15,
     }
 }
 
@@ -360,6 +439,7 @@ mod tests {
             encoding: tangram_fs::Encoding::Utf8,
             line_ending: tangram_fs::LineEnding::Mixed,
             save_crlf: true,
+            raw: false,
         };
         assert_eq!(to_editor(mixed).1, tangram_editor::LineEnding::CrLf);
     }

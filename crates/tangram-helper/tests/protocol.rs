@@ -69,6 +69,7 @@ impl Raw {
             client_version: "raw".into(),
             max_message: 1 << 24,
             keepalive,
+            accepts: Vec::new(),
         };
         frame::write_message(&mut w, Kind::Hello, 0, &hello.to_bytes(), 1 << 16).unwrap();
         let mut r = r;
@@ -120,6 +121,7 @@ fn handshake_rejects_unknown_versions() {
         client_version: "future".into(),
         max_message: 1 << 20,
         keepalive: None,
+        accepts: Vec::new(),
     };
     frame::write_message(&mut w, Kind::Hello, 0, &hello.to_bytes(), 1 << 16).unwrap();
     frame::read_magic(&mut r, &HELPER_MAGIC, 0).unwrap();
@@ -208,6 +210,69 @@ fn helper_requires_the_client_magic() {
         t.join().unwrap(),
         Err(ServeError::Frame(FrameError::BadMagic))
     ));
+}
+
+#[test]
+fn single_byte_text_only_for_clients_that_ask_for_it() {
+    use tangram_fs::{Encoding, FileContent};
+    let dir = TempDir::new("enc");
+    let p = dir.s("latin1.txt");
+    std::fs::write(&p, b"hinzugef\xFCgt\n").unwrap();
+    let (mut raw, welcome, t) = Raw::start(ServeOptions::default());
+    assert!(welcome.has(caps::FS_ENCODINGS));
+    // An older client sends READ_FILE: Windows-1252 text comes back as binary, never with an encoding code it
+    // could not decode.
+    raw.request(
+        1,
+        &Request::ReadFile {
+            path: p.clone(),
+            max_bytes: 1 << 20,
+        },
+    );
+    assert!(matches!(
+        raw.response(1),
+        Ok(Reply::Content(FileContent::Binary { .. }))
+    ));
+    // A newer client sends READ_TEXT.
+    raw.request(
+        2,
+        &Request::ReadText {
+            path: p.clone(),
+            max_bytes: 1 << 20,
+            encoding: None,
+            raw: false,
+        },
+    );
+    match raw.response(2) {
+        Ok(Reply::Content(FileContent::Text { text, format, .. })) => {
+            assert_eq!(text, "hinzugefügt\n");
+            assert_eq!(format.encoding, Encoding::Windows1252);
+        }
+        r => panic!("unexpected {r:?}"),
+    }
+    raw.request(
+        3,
+        &Request::ReadText {
+            path: p.clone(),
+            max_bytes: 1 << 20,
+            encoding: Some(Encoding::Utf8),
+            raw: false,
+        },
+    );
+    assert!(matches!(raw.response(3), Err(RemoteError::Fs(_))));
+    // A future encoding code is a bad request of this message only; the session stays.
+    let mut e = Encoder::new();
+    e.u16(tangram_proto::op::READ_TEXT);
+    e.str(&p);
+    e.u64(1 << 20);
+    e.u8(1);
+    e.u8(200);
+    raw.send(Kind::Request, 4, &e.into_bytes());
+    assert!(matches!(raw.response(4), Err(RemoteError::BadRequest(_))));
+    raw.request(5, &Request::Ping);
+    assert_eq!(raw.response(5), Ok(Reply::Unit));
+    drop(raw);
+    t.join().unwrap().unwrap();
 }
 
 #[test]

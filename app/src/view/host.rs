@@ -13,7 +13,7 @@ use super::conn::ConnContent;
 use super::dir::DirView;
 use super::log::LogView;
 use super::source::SourceHandle;
-use super::{BlockContent, Host, KeyPress, ViewAction, ViewStack};
+use super::{BlockContent, HeaderInfo, Host, KeyPress, ViewAction, ViewStack};
 use crate::app::{NoticeSource, TangramApp};
 use crate::menu::{DisabledReason, Menu, MenuCmd, MenuRow};
 use crate::render::Metrics;
@@ -30,6 +30,8 @@ impl TangramApp {
     /// provide it; the block then says so).
     pub(crate) fn source(&mut self, source: &Source) -> Option<Arc<SourceHandle>> {
         let ssh_dir = self.ssh_dir();
+        // A block of a loaded workspace or tab connects only after "Verbinden".
+        let connect = !self.saved.no_connect;
         let (sources, remote, config, waker) = (
             &mut self.sources,
             &mut self.remote,
@@ -37,7 +39,7 @@ impl TangramApp {
             &self.waker,
         );
         sources.get(source, |s| {
-            super::remote_app::provider(s, remote, config, ssh_dir.as_ref(), waker)
+            super::remote_app::provider(s, remote, config, ssh_dir.as_ref(), waker, connect)
         })
     }
 
@@ -179,6 +181,15 @@ impl TangramApp {
     ) -> Option<Duration> {
         let active = focused && self.win.focused;
         let painted = self.with_view(g.id, |st, h| st.top_mut().paint(h, ui, g, active, now))?;
+        // The "back" side button of the mouse over a file view: like the back button in the title.
+        if self
+            .views
+            .get(&g.id)
+            .is_some_and(|st| st.top().mouse_back())
+            && side_back_pressed(ui, g)
+        {
+            self.view_back(g.id);
+        }
         // A remote block that lost its helper: a strip with the state over the views.
         let strip = self
             .views
@@ -285,11 +296,9 @@ impl TangramApp {
         });
     }
 
-    /// Header data of a view block: title, tooltip, chip, whether "back" does something.
-    pub(crate) fn view_header(
-        &self,
-        id: BlockId,
-    ) -> Option<(String, String, Option<super::Chip>, bool)> {
+    /// Header data of a view block: title, tooltip, status chip, whether "back" does something,
+    /// and where it works (kind and connection name, as the location chip shows it).
+    pub(crate) fn view_header(&self, id: BlockId) -> Option<HeaderInfo> {
         let st = self.views.get(&id)?;
         let top = st.top();
         let (mut title, mut tip) = (top.title(), top.tooltip());
@@ -302,7 +311,17 @@ impl TangramApp {
                 format!("{h}\n{tip}")
             };
         }
-        Some((title, tip, top.chip(), st.can_back()))
+        // Where the block works: the same chip as a terminal block shows. Views of no place
+        // (RDP, connections, unavailable) have none.
+        let location = st.location();
+        Some(super::HeaderInfo {
+            title,
+            tooltip: tip,
+            chip: top.chip(),
+            can_back: st.can_back(),
+            location,
+            kind_label: top.kind_label(),
+        })
     }
 
     /// The switch in the block title of a view block.
@@ -344,6 +363,20 @@ impl TangramApp {
     }
 
     /// Files with unsaved changes in `blocks`: block and file name.
+    /// The view blocks among `blocks` whose command still runs (output of `tt view`), with the
+    /// programs to name.
+    pub(crate) fn running_commands(&self, blocks: &[BlockId]) -> Vec<(BlockId, Vec<String>)> {
+        blocks
+            .iter()
+            .filter_map(|b| {
+                let st = self.views.get(b)?;
+                st.views()
+                    .find_map(|v| v.running_command())
+                    .map(|p| (*b, p))
+            })
+            .collect()
+    }
+
     pub(crate) fn unsaved_files(&self, blocks: &[BlockId]) -> Vec<(BlockId, String)> {
         let mut out = Vec::new();
         for b in blocks {
@@ -759,6 +792,13 @@ fn make_views(
         (BlockSpec::System { .. }, Some(src)) => Box::new(super::sys::SystemView::new(src, spec)),
         (BlockSpec::Processes { .. }, Some(src)) => Box::new(super::sys::ProcView::new(src, spec)),
         (BlockSpec::Log { .. }, Some(src)) => Box::new(LogView::new(host, src, spec)),
+        // The output of `tt view`: lines from its feed; filtering runs on this computer's
+        // worker threads.
+        (BlockSpec::Stream { live, .. }, None) => {
+            let local = host.app.source(&tangram_layout::Source::Local)?;
+            let feed = host.app.take_stream_feed(*live);
+            Box::new(LogView::stream(host, local, spec, feed))
+        }
         (BlockSpec::File { file, .. }, Some(src)) => super::files::restore(host, src, file),
         _ => return None,
     };
@@ -781,6 +821,17 @@ fn menu_anchor(at: Rect, h: f32, area: Rect) -> Rect {
     }
     let top = (at.min.y - h).min(area.max.y - h).max(area.min.y);
     Rect::from_min_size(egui::pos2(at.min.x, top - 2.0), egui::Vec2::ZERO)
+}
+
+/// Whether the "back" side button of the mouse was pressed over block `g` in this frame.
+fn side_back_pressed(ui: &egui::Ui, g: &BlockGeom) -> bool {
+    use super::dir::{HistoryStep, history_step};
+    ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(e, egui::Event::PointerButton { pos, button, pressed: true, .. }
+                if g.rect.contains(*pos) && history_step(*button) == Some(HistoryStep::Back))
+        })
+    })
 }
 
 #[cfg(test)]

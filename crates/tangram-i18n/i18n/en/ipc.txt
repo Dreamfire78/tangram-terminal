@@ -3,13 +3,13 @@
 # its own messages; an answer of the instance carries the text in the instance's language.
 
 help-intro = tt – open folders and files from the shell in Tangram Terminal
-help-commands = Commands:\n  tt view <path>    open a folder or file in a new block\n                    (folders in the directory block, files by file type)\n  tt edit <file>    open a file in the editor\n  tt help           this help (also: tt, tt -h, tt --help)
-help-examples = Examples:\n  tt view .\n  tt view C:\\Logs\\service.log\n  tt edit notes.txt\n  tt view \\\\server\\share\\folder
+help-commands = Commands:\n  tt view <path>    open a folder or file in a new block\n                    (folders in the directory block, files by file type)\n  tt edit <file>    open a file in the editor\n  command | tt view show the output of a pipe live in a log block\n  tt view -- command [args …]\n                    run the command here, its output live in a log block\n                    (standard output and standard error apart, exit code at\n                    the end; closing the block ends the command)\n  tt help           this help (also: tt, tt -h, tt --help)\n  tt --version      show the version (also: tt -V)
+help-examples = Examples:\n  tt view .\n  tt view C:\\Logs\\service.log\n  tt edit notes.txt\n  tt view \\\\server\\share\\folder\n  Get-Content -Wait service.log | tt view\n  tt view -- ping -n 5 server
 help-notes = The block opens in the window used last. If Tangram Terminal is not running,\nit starts and opens the block.\n\nSSH blocks have `tt` as well if the helper is installed on the remote\nhost; it then opens folders and files of that host. Without the helper\nthere is no `tt` there.
-help-exit = Exit codes:\n  0  opened (or help shown)\n  1  error (path missing, unreachable, Tangram Terminal does not answer)\n  2  wrong use
+help-exit = Exit codes:\n  0  opened (or help shown)\n  1  error (path missing, unreachable, Tangram Terminal does not answer)\n  2  wrong use\n  tt view -- command ends with the exit code of the command.
 version = Tangram Terminal {version}
 help = {intro}\n\n{commands}\n\n{examples}\n\n{notes}\n\n{exit}
-usage = Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\nMore: tt help
+usage = Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\nMore: tt help
 unknown-command = tt: unknown command “{other}”.\n\n{help}
 missing-path = tt {op}: path missing.\n{usage}
 one-path-only = tt {op}: exactly one path expected (put paths with spaces in quotation marks).\n{usage}

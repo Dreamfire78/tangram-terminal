@@ -149,6 +149,7 @@ pub fn capabilities() -> Vec<String> {
         caps::FS_FOLLOW,
         caps::FS_READ_STREAM,
         caps::FS_WRITE_STREAM,
+        caps::FS_ENCODINGS,
         caps::SYS,
         caps::SYS_SUBSCRIBE,
         caps::SYS_DISKS,
@@ -158,11 +159,13 @@ pub fn capabilities() -> Vec<String> {
     .collect()
 }
 
-/// Capabilities of a session with these options (`shell.commands` only where `tt` is offered).
+/// Capabilities of a session with these options (`shell.commands` and `shell.stream` only where `tt` is
+/// offered).
 pub fn capabilities_for(opts: &ServeOptions) -> Vec<String> {
     let mut caps = capabilities();
     if opts.shell_commands && cfg!(unix) {
         caps.push(caps::SHELL_COMMANDS.to_owned());
+        caps.push(caps::SHELL_STREAM.to_owned());
     }
     caps
 }
@@ -246,6 +249,8 @@ struct Session {
     /// Largest message the client accepts.
     client_max: usize,
     poll: Duration,
+    /// Output streams of `tt view` waiting for the client (`SHELL_STREAM`).
+    streams: Arc<tt::stream::Streams>,
 }
 
 impl Session {
@@ -407,6 +412,7 @@ where
         )?),
         None => None,
     };
+    let streams = Arc::new(tt::stream::Streams::new());
     let session = Arc::new(Session {
         outbox,
         fs,
@@ -416,14 +422,19 @@ where
         inflight: AtomicUsize::new(0),
         client_max: usize::try_from(hello.max_message).unwrap_or(usize::MAX),
         poll: opts.poll,
+        streams: Arc::clone(&streams),
     });
-    // `tt` of the shells of this connection; the socket goes away when the session ends.
+    // `tt` of the shells of this connection; the socket goes away when the session ends. Output streams only
+    // for a client that takes them (an older program would drop their announcement).
     #[cfg(unix)]
     let _tt = if opts.shell_commands {
-        tt::unix::listen(tt_fs, session.outbox.clone())
+        let accepts = hello.accepts.iter().any(|a| a == caps::SHELL_STREAM);
+        tt::unix::listen(tt_fs, session.outbox.clone(), accepts, streams)
     } else {
         None
     };
+    #[cfg(not(unix))]
+    drop(streams);
 
     // The input is read on its own thread so this loop can notice silence: a blocking read of stdin cannot be
     // interrupted. The small queue keeps the backpressure of reading in place.
@@ -583,6 +594,17 @@ fn start_request(
     }
 }
 
+/// Text in a single-byte encoding as binary (for `READ_FILE` of a client without `fs.encodings`, which could not
+/// decode the encoding's code).
+fn unicode_only(c: tangram_fs::FileContent) -> tangram_fs::FileContent {
+    match c {
+        tangram_fs::FileContent::Text { format, info, .. } if format.encoding.is_single_byte() => {
+            tangram_fs::FileContent::Binary { info }
+        }
+        c => c,
+    }
+}
+
 fn fs_err(e: FsError) -> RemoteError {
     RemoteError::Fs(e)
 }
@@ -603,10 +625,23 @@ fn handle(s: &Session, id: u64, req: Request, ctl: &Ctl) -> Response {
         Request::Trash { path } => fs.trash(&path).map(|()| Reply::Unit).map_err(fs_err),
         Request::Remove { path } => fs.remove(&path).map(|()| Reply::Unit).map_err(fs_err),
         Request::FileInfo { path } => fs.file_info(&path).map(Reply::FileInfo).map_err(fs_err),
+        // The request of older clients: they know no single-byte encoding, so such text stays binary for them.
         Request::ReadFile { path, max_bytes } => fs
             .read_file(&path, max_bytes)
+            .map(unicode_only)
             .map(Reply::Content)
             .map_err(fs_err),
+        Request::ReadText {
+            path,
+            max_bytes,
+            encoding,
+            raw,
+        } => match encoding {
+            None => fs.read_file(&path, max_bytes),
+            Some(enc) => fs.read_file_as(&path, max_bytes, enc, raw),
+        }
+        .map(Reply::Content)
+        .map_err(fs_err),
         Request::ReadBytes { path, max_bytes } => fs
             .read_bytes(&path, max_bytes)
             .map(Reply::Bytes)
@@ -679,6 +714,7 @@ fn handle(s: &Session, id: u64, req: Request, ctl: &Ctl) -> Response {
             chunk,
             window,
         } => read_stream(s, id, ctl, &path, max_bytes, chunk, window),
+        Request::ShellStream { stream, window } => shell_stream(s, id, ctl, stream, window),
         Request::WriteOpen { token, path, mode } => {
             if s.writers().contains_key(&token) {
                 return Err(RemoteError::BadRequest(format!(
@@ -810,6 +846,34 @@ fn forward<T, G>(
             Err(RecvTimeoutError::Disconnected) => return Ok(Reply::Done { bytes: 0 }),
         }
     }
+}
+
+/// An output stream of `tt view` the client takes: one chunk per credit (initially `window`); `CANCEL` closes the
+/// `tt` connection (its command ends).
+fn shell_stream(s: &Session, id: u64, ctl: &Ctl, stream: u64, window: u32) -> Response {
+    let Some(mut conn) = s.streams.take(stream) else {
+        return Err(RemoteError::BadRequest(format!("unknown stream {stream}")));
+    };
+    struct Running<'a>(&'a tt::stream::Streams);
+    impl Drop for Running<'_> {
+        fn drop(&mut self) {
+            self.0.done();
+        }
+    }
+    let _running = Running(&s.streams);
+    ctl.add_credit(window.max(1));
+    if !s.item(id, &Item::Started) {
+        conn.close();
+        return Err(RemoteError::Cancelled);
+    }
+    tt::stream::pump(
+        &mut *conn,
+        &|| ctl.is_cancelled(),
+        &|| ctl.take_credit(),
+        &|channel, bytes| s.item(id, &Item::ShellData { channel, bytes }),
+    )
+    .map(Reply::ShellEnd)
+    .map_err(|_| RemoteError::Cancelled)
 }
 
 /// Raw bytes in chunks; one chunk per credit (initially `window`).

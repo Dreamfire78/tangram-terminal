@@ -118,6 +118,7 @@ ssh-helper-update = Andere Version des Hilfsprogramms auf dem entfernten Rechner
 ssh-password-secret = Name eines gespeicherten Geheimnisses mit dem Anmelde-Passwort (das Passwort selbst steht nie in dieser Datei).
 ssh-passphrase-secret = Name eines gespeicherten Geheimnisses mit der Passphrase des Schlüssels.
 ssh-ignore-ssh-config = true: ~/.ssh/config für diese Verbindung ganz ignorieren.
+ssh-group = Gruppe im Verbindungen-Block als Pfad mit „/“ (z. B. „Kunde A/Prod“). Gilt auch für Hosts aus ~/.ssh/config (diese Datei bleibt unverändert).
 
 # Felder von connections.toml: [[rdp]]
 rdp-name = Name der RDP-Verbindung.
@@ -128,6 +129,9 @@ rdp-domain = Windows-Domäne.
 rdp-password-secret = Name eines gespeicherten Geheimnisses mit dem Anmelde-Passwort (das Passwort selbst steht nie in dieser Datei). Ohne Angabe wird ein im Geheimnisspeicher gemerktes Passwort verwendet oder beim Verbinden gefragt.
 rdp-keyboard-layout = Tastaturlayout, das dem Server gemeldet wird: "auto" (Standard: das gerade aktive Layout), "server" (das Layout des Servers), eine Sprache wie "de-DE" oder "en-US" oder eine hexadezimale Layout-Kennung wie "0x0407".
 rdp-clipboard = Text-Zwischenablage mit dem Remote-Desktop teilen: true (Standard) oder false.
+rdp-group = Gruppe im Verbindungen-Block als Pfad mit „/“ (z. B. „Kunde A/Prod“).
+wsl-name = Name der WSL-Distribution.
+wsl-group = Gruppe der Distribution im Verbindungen-Block als Pfad mit „/“ (z. B. „Kunde A/Prod“).
 
 # Andocken beim Verschieben von Blöcken
 window-dock-edge-percent = Andockstreifen eines Blocks

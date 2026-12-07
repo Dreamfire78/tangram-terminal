@@ -630,8 +630,6 @@ fn chip_preview(ui: &mut egui::Ui, pal: &AppPalette) {
         Tone::Local => s::chip_local(),
         Tone::Ssh => s::chip_ssh(),
         Tone::Wsl => s::chip_wsl(),
-        Tone::Files => s::chip_files(),
-        Tone::System => s::chip_system(),
         Tone::Source => s::chip_source(),
         // A key name, formatted per language like all key names.
         Tone::Key => "Ctrl+T"

@@ -43,3 +43,10 @@ concat = {a}{b}
 enc-utf8 = UTF-8
 enc-utf16-le = UTF-16 LE
 enc-utf16-be = UTF-16 BE
+enc-windows-1252 = Windows-1252
+enc-iso-8859-1 = ISO-8859-1
+enc-iso-8859-15 = ISO-8859-15
+
+# Encoding menu of the status bar: read the file again in another encoding.
+status-reopen = Neu öffnen als …
+status-reopen-tip = Liest die Datei in der gewählten Kodierung neu ein (bei ungespeicherten Änderungen wird vorher gefragt).

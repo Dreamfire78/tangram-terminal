@@ -8,6 +8,41 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- Text files in Windows-1252, ISO-8859-1 and ISO-8859-15 open in the editor (local and remote); a file that is
+  neither UTF-8 nor UTF-16 but looks like text opens as Windows-1252 and is saved byte for byte in its encoding.
+  If a character cannot be stored in that encoding, the editor asks whether to save as UTF-8.
+- Editor: "Reopen with encoding …" in the encoding menu of the status bar (UTF-8, Windows-1252, ISO-8859-1/-15,
+  UTF-16).
+- Files that look binary get an "Open anyway" button: they open read-only as text; after "Allow editing" unchanged
+  bytes are kept exactly when saving (NUL shown as ␀).
+- Log blocks show lines in Latin-1/Windows-1252 correctly.
+- File blocks (editor, log, preview): the mouse "back" button goes back to the folder like the ← button.
+- `tt --version` (`-V`) also on remote hosts (prints the helper version).
+- `command | tt view` shows the output of a pipe live in a log block, locally and on remote hosts.
+  `tt view -- command args` runs the command itself and shows stdout and stderr in different colors, each can be
+  switched off; the exit code is shown and `tt` ends with it. The block menu offers "Save as …" for what is shown,
+  and closing the block while the command runs asks first.
+- ☰ menu: "Save workspace as …" keeps all tabs of the active window (with its undocked blocks) under a name; loading
+  opens a new window. "Save tab as …" keeps one tab (the blocks shown in it); loading adds it as a new tab. Saved
+  entries can be renamed, overwritten and deleted. Remote blocks of a loaded workspace or tab connect on click.
+- Connections block: groups with sub-groups (e.g. "Customer A/Prod") for SSH (also hosts from `~/.ssh/config`),
+  WSL and RDP; "Open all" opens every connection of a group in a chosen or new tab and arranges the blocks.
+
+### Changed
+
+- Directory, file, system and process blocks show where they work with the same chip as a terminal block
+  ("Local", "SSH", connection name on hover); the kind chips "Files", "System" and "Editor" are gone.
+
+### Fixed
+
+- Alt shortcuts (e.g. Alt+M, enlarge block) no longer type their letter into the editor or text
+  fields; AltGr characters are unaffected.
+- Windows: full screen from a maximized window no longer leaves a black strip where the taskbar is.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

@@ -13,9 +13,9 @@ use tangram_layout::{BlockId, BlockSpec};
 
 use super::dir::DirView;
 use super::source::SourceHandle;
-use super::{BlockContent, Chip, HeaderToggle, Host, KeyPress, Painted, ViewAction, ui};
+use super::{BlockContent, HeaderToggle, Host, KeyPress, Painted, ViewAction, ui};
 use crate::menu::MenuRow;
-use crate::style::{self, Tone};
+use crate::style;
 use crate::tiles::BlockGeom;
 
 /// The question, then the directory view it opened.
@@ -68,16 +68,6 @@ impl NetAsk {
 }
 
 impl BlockContent for NetAsk {
-    fn chip(&self) -> Option<Chip> {
-        match &self.inner {
-            Some(v) => v.chip(),
-            None => Some(Chip {
-                label: t::blocks::chip_files(),
-                tone: Tone::Files,
-            }),
-        }
-    }
-
     fn title(&self) -> String {
         match &self.inner {
             Some(v) => v.title(),
@@ -231,6 +221,10 @@ impl BlockContent for NetAsk {
 
     fn back_leaves(&self) -> bool {
         self.inner.as_ref().is_some_and(|v| v.back_leaves())
+    }
+
+    fn mouse_back(&self) -> bool {
+        self.inner.as_ref().is_some_and(|v| v.mouse_back())
     }
 
     fn back(&mut self, host: &mut Host) {

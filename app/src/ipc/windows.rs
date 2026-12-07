@@ -1,13 +1,18 @@
 //! Windows transport: a named pipe only the own user can open, in message mode, one
 //! request and one answer per connection, with time limits on both sides.
+//!
+//! An accepted output stream (`tt view`) keeps its pipe instance: the server makes the
+//! next instance before it answers (so the name stays taken) and hands the connected one to the
+//! stream's reader ([`ServerConn`]); at most [`MAX_INSTANCES`] - 1 streams at the same time.
 
 use std::path::Path;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING,
-    ERROR_MORE_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
-    GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
+    ERROR_MORE_DATA, ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+    ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
+    INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -34,8 +39,10 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use super::{
-    IpcError, MAX_MESSAGE, Reply, Request, decode_reply, decode_request, encode, instance_key,
+    Handled, IpcError, MAX_MESSAGE, Reply, Request, decode_reply, decode_request, encode,
+    instance_key,
 };
+use crate::view::log::stream::StreamConn;
 
 /// Time a client has for its request and the server for its answer.
 const IO_LIMIT: Duration = Duration::from_secs(2);
@@ -43,6 +50,12 @@ const IO_LIMIT: Duration = Duration::from_secs(2);
 const BUSY_WAIT_MS: u32 = 2000;
 /// `GetDriveTypeW`: a network drive (`DRIVE_REMOTE`, WindowsProgramming).
 const DRIVE_REMOTE: u32 = 4;
+/// Pipe instances at most: the one waiting for clients and up to 16 output streams.
+const MAX_INSTANCES: u32 = 17;
+/// How long a stream reader waits for data before it looks whether its block was closed.
+const STREAM_TICK: Duration = Duration::from_millis(250);
+/// "No limit" for the writes and reads of a stream client (`INFINITE`): the other side ends it.
+const NO_LIMIT: Duration = Duration::from_millis(u32::MAX as u64);
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -58,6 +71,9 @@ struct Owned(HANDLE);
 
 // SAFETY: a kernel handle may be used from any thread.
 unsafe impl Send for Owned {}
+// SAFETY: concurrent overlapped operations on one handle are allowed, each with its own
+// OVERLAPPED structure and event (`io`).
+unsafe impl Sync for Owned {}
 
 impl Drop for Owned {
     fn drop(&mut self) {
@@ -230,8 +246,98 @@ fn io(h: HANDLE, buf: &mut [u8], write: Option<&[u8]>, limit: Duration) -> Io {
     match err {
         0 => Io::Done(n as usize),
         ERROR_MORE_DATA => Io::TooLarge,
-        ERROR_BROKEN_PIPE => Io::Closed,
+        ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED => Io::Closed,
         _ => Io::Failed,
+    }
+}
+
+/// Reads what is there of a stream, waiting at most `limit`: a message larger than `buf` comes in
+/// pieces (the frames inside are cut anywhere anyway), and data that arrives while the wait is
+/// cancelled is kept. `WouldBlock` after `limit` without data, `Ok(0)` when the other side closed.
+fn read_stream(h: HANDLE, buf: &mut [u8], limit: Duration) -> std::io::Result<usize> {
+    let ev = event().map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+    let mut ov = OVERLAPPED {
+        hEvent: ev.0,
+        ..Default::default()
+    };
+    let mut n = 0u32;
+    // SAFETY: buffer, overlapped structure and event outlive the operation (waited for below).
+    let ok = unsafe { ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, &mut n, &mut ov) };
+    let mut err = if ok != 0 { 0 } else { last_error() };
+    if err == ERROR_IO_PENDING {
+        let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: valid event handle.
+        if unsafe { WaitForSingleObject(ev.0, ms) } != WAIT_OBJECT_0 {
+            // SAFETY: cancels this read; then waits for it, which may still have completed.
+            unsafe { CancelIoEx(h, &ov) };
+        }
+        // SAFETY: waits for the operation (finished or cancelled) with the buffer still alive.
+        err = if unsafe { GetOverlappedResult(h, &ov, &mut n, 1) } != 0 {
+            0
+        } else {
+            last_error()
+        };
+    }
+    match err {
+        0 | ERROR_MORE_DATA => Ok(n as usize),
+        ERROR_OPERATION_ABORTED => Err(std::io::ErrorKind::WouldBlock.into()),
+        ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED => Ok(0),
+        e => Err(std::io::Error::from_raw_os_error(e as i32)),
+    }
+}
+
+/// Writes all of `data` (one message), waiting at most `limit`.
+fn write_stream(h: HANDLE, data: &[u8], limit: Duration) -> std::io::Result<()> {
+    match io(h, &mut [], Some(data), limit) {
+        Io::Done(n) if n == data.len() => Ok(()),
+        Io::Done(_) => Err(std::io::ErrorKind::WriteZero.into()),
+        Io::Closed => Err(std::io::ErrorKind::BrokenPipe.into()),
+        Io::TimedOut => Err(std::io::ErrorKind::TimedOut.into()),
+        Io::TooLarge | Io::Failed => Err(std::io::ErrorKind::Other.into()),
+    }
+}
+
+/// The instance's end of an accepted stream; dropping it closes the pipe (`tt` sees the end).
+struct ServerConn(Owned);
+
+impl StreamConn for ServerConn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        read_stream(self.0.0, buf, STREAM_TICK)
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        write_stream(self.0.0, data, IO_LIMIT)
+    }
+}
+
+/// The `tt` end of an accepted stream: frames out, the acknowledgement or the end in (one
+/// thread each).
+pub(super) struct ClientPipe(std::sync::Arc<Owned>);
+
+impl ClientPipe {
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(Self(std::sync::Arc::clone(&self.0)))
+    }
+}
+
+impl std::io::Read for ClientPipe {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            match read_stream(self.0.0, buf, NO_LIMIT) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                r => return r,
+            }
+        }
+    }
+}
+
+impl std::io::Write for ClientPipe {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        write_stream(self.0.0, buf, NO_LIMIT).map(|()| buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -270,7 +376,7 @@ fn create_pipe(name: &[u16], first: bool, sddl: &str) -> Result<Owned, IpcError>
             name.as_ptr(),
             open,
             PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            1,
+            MAX_INSTANCES,
             size,
             size,
             0,
@@ -293,28 +399,46 @@ fn create_pipe(name: &[u16], first: bool, sddl: &str) -> Result<Owned, IpcError>
 /// Starts the server thread. The pipe exists when this returns `Ok`.
 pub(super) fn serve(
     state_dir: &Path,
-    handler: impl Fn(Request) -> Reply + Send + 'static,
+    handler: impl Fn(Request) -> Handled + Send + 'static,
 ) -> Result<(), IpcError> {
-    let name = pipe_name(state_dir)?;
+    let name = wide(&pipe_name(state_dir)?);
     let sid = TokenUserBuf::own()?.sid_string()?;
     // Protected DACL: generic all for the own user, nobody else (no inherited entries).
-    let pipe = create_pipe(&wide(&name), true, &format!("D:P(A;;GA;;;{sid})"))?;
+    let sddl = format!("D:P(A;;GA;;;{sid})");
+    let mut pipe = create_pipe(&name, true, &sddl)?;
     std::thread::Builder::new()
         .name("tangram-view".to_owned())
         .spawn(move || {
+            let next = || create_pipe(&name, false, &sddl).ok();
             loop {
                 if !accept(&pipe) {
                     std::thread::sleep(Duration::from_millis(200));
                     continue;
                 }
-                serve_one(&pipe, &handler);
-                // SAFETY: valid pipe handle; the same instance waits for the next client, so
-                // the name stays taken.
-                unsafe { DisconnectNamedPipe(pipe.0) };
+                match serve_one(&pipe, &handler, &next) {
+                    Served::Done => {
+                        // SAFETY: valid pipe handle; the same instance waits for the next
+                        // client, so the name stays taken.
+                        unsafe { DisconnectNamedPipe(pipe.0) };
+                    }
+                    Served::Stream(listening, take) => {
+                        let connected = std::mem::replace(&mut pipe, listening);
+                        take(Box::new(ServerConn(connected)));
+                    }
+                }
             }
         })
         .map_err(|e| IpcError::Thread(e.to_string()))?;
     Ok(())
+}
+
+/// How a connection was served.
+enum Served {
+    /// Answered; the instance waits for the next client.
+    Done,
+    /// An accepted stream: the new instance that waits for clients, and what takes the
+    /// connected one.
+    Stream(Owned, super::TakeStream),
 }
 
 /// Waits for a client; `false` on an error.
@@ -344,24 +468,41 @@ fn accept(pipe: &Owned) -> bool {
     }
 }
 
-fn serve_one(pipe: &Owned, handler: &impl Fn(Request) -> Reply) {
+fn serve_one(
+    pipe: &Owned,
+    handler: &impl Fn(Request) -> Handled,
+    next: &dyn Fn() -> Option<Owned>,
+) -> Served {
     let mut buf = vec![0u8; MAX_MESSAGE];
-    let reply = match io(pipe.0, &mut buf, None, IO_LIMIT) {
+    let handled: Handled = match io(pipe.0, &mut buf, None, IO_LIMIT) {
         Io::Done(n) => match decode_request(&buf[..n]) {
             Ok(req) => handler(req),
-            Err(e) => Reply::error(&e),
+            Err(e) => Reply::error(&e).into(),
         },
-        Io::TooLarge => Reply::error(&IpcError::RequestTooLarge),
-        Io::Closed | Io::TimedOut | Io::Failed => return,
+        Io::TooLarge => Reply::error(&IpcError::RequestTooLarge).into(),
+        Io::Closed | Io::TimedOut | Io::Failed => return Served::Done,
+    };
+    let Handled { reply, take } = handled;
+    // A stream keeps this instance: the next one must exist before the answer goes out.
+    let (reply, stream) = match take {
+        Some(take) => match next() {
+            Some(listening) => (reply, Some((listening, take))),
+            None => (Reply::error(&IpcError::TooManyStreams).for_stream(), None),
+        },
+        None => (reply, None),
     };
     let data = encode(&reply);
     if !matches!(io(pipe.0, &mut [], Some(&data), IO_LIMIT), Io::Done(_)) {
-        return;
+        return Served::Done;
+    }
+    if let Some((listening, take)) = stream {
+        return Served::Stream(listening, take);
     }
     // Disconnecting drops unread data: wait (briefly) until the client has read the answer
     // and closed its end.
     let mut rest = [0u8; 16];
     let _ = io(pipe.0, &mut rest, None, IO_LIMIT);
+    Served::Done
 }
 
 /// Why sending did not work.
@@ -373,6 +514,35 @@ pub(super) enum SendError {
 
 /// Sends `req` to the running instance of `state_dir` and returns its answer.
 pub(super) fn send(state_dir: &Path, req: &Request) -> Result<Reply, SendError> {
+    let h = connect(state_dir)?;
+    exchange(&h, req)
+}
+
+/// Sends a `stream` request; on an accepted one the pipe carries the frames afterwards.
+pub(super) fn send_stream(
+    state_dir: &Path,
+    req: &Request,
+) -> Result<(Reply, ClientPipe), SendError> {
+    let h = connect(state_dir)?;
+    let reply = exchange(&h, req)?;
+    Ok((reply, ClientPipe(std::sync::Arc::new(h))))
+}
+
+/// The request out, the answer in.
+fn exchange(h: &Owned, req: &Request) -> Result<Reply, SendError> {
+    let data = encode(req);
+    if !matches!(io(h.0, &mut [], Some(&data), IO_LIMIT * 2), Io::Done(_)) {
+        return Err(SendError::Failed(IpcError::NoAnswerSend));
+    }
+    let mut buf = vec![0u8; MAX_MESSAGE];
+    match io(h.0, &mut buf, None, IO_LIMIT * 2) {
+        Io::Done(n) => decode_reply(&buf[..n]).map_err(SendError::Failed),
+        _ => Err(SendError::Failed(IpcError::NoAnswerReply)),
+    }
+}
+
+/// Opens the pipe of the running instance of `state_dir` and checks its server.
+fn connect(state_dir: &Path) -> Result<Owned, SendError> {
     let name = pipe_name(state_dir).map_err(SendError::Failed)?;
     let wname = wide(&name);
     let mut busy = 0;
@@ -417,15 +587,7 @@ pub(super) fn send(state_dir: &Path, req: &Request) -> Result<Reply, SendError> 
     // The window of the instance may come to the front (focus rules of Windows).
     // SAFETY: plain call.
     unsafe { AllowSetForegroundWindow(server) };
-    let data = encode(req);
-    if !matches!(io(h.0, &mut [], Some(&data), IO_LIMIT * 2), Io::Done(_)) {
-        return Err(SendError::Failed(IpcError::NoAnswerSend));
-    }
-    let mut buf = vec![0u8; MAX_MESSAGE];
-    match io(h.0, &mut buf, None, IO_LIMIT * 2) {
-        Io::Done(n) => decode_reply(&buf[..n]).map_err(SendError::Failed),
-        _ => Err(SendError::Failed(IpcError::NoAnswerReply)),
-    }
+    Ok(h)
 }
 
 /// The server process belongs to the own user; returns its process id.

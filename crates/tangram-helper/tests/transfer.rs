@@ -201,6 +201,7 @@ fn the_end_of_the_session_removes_files_being_written() {
         client_version: "test".into(),
         max_message: 64 << 20,
         keepalive: None,
+        accepts: Vec::new(),
     };
     frame::write_message(&mut c_write, Kind::Hello, 0, &hello.to_bytes(), 1 << 16).unwrap();
     assert_eq!(replies.read().unwrap().kind, Kind::Welcome);

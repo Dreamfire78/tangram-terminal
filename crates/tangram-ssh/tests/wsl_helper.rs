@@ -107,18 +107,21 @@ struct Cleanup<'a> {
     m: &'a SshManager,
     key: &'a ConnectionKey,
     dirs: Vec<String>,
+    /// The trash folder of the tmpfs volume (removed when empty).
+    vol_trash: String,
 }
 
 impl Drop for Cleanup<'_> {
     fn drop(&mut self) {
         // The home trash folders stay only if they hold something else (`rmdir` removes empty ones).
         let trash = format!("{HOME}/.local/share/Trash");
+        let vt = &self.vol_trash;
         let (code, _) = run(
             self.m,
             self.key,
             &format!(
                 "chmod -R u+w {0} 2>/dev/null; rm -rf {0} && {{ rmdir {trash}/files {trash}/info {trash} \
-                 2>/dev/null; true; }}",
+                 {vt}/files {vt}/info {vt} 2>/dev/null; true; }}",
                 self.dirs.join(" ")
             ),
             b"",
@@ -171,6 +174,11 @@ fn linux_helper_serves_files_and_system_data() {
     let tmp = format!("/tmp/{tag}");
     let shm = format!("/dev/shm/{tag}");
     let trash_name = format!("{tag}-trash.txt");
+    // tmpfs is its own volume: its trash is `/dev/shm/.Trash-<uid>` (freedesktop volume trash).
+    let (code, uid) = run(&m, &key, "id -u", b"");
+    assert_eq!(code, Some(0));
+    let vol_trash = format!("/dev/shm/.Trash-{}", uid.trim());
+    let vol_name = format!("{tag}-keep.txt");
     let _cleanup = Cleanup {
         m: &m,
         key: &key,
@@ -180,7 +188,10 @@ fn linux_helper_serves_files_and_system_data() {
             shm.clone(),
             format!("{HOME}/.local/share/Trash/files/{trash_name}"),
             format!("{HOME}/.local/share/Trash/info/{trash_name}.trashinfo"),
+            format!("{vol_trash}/files/{vol_name}"),
+            format!("{vol_trash}/info/{vol_name}.trashinfo"),
         ],
+        vol_trash: vol_trash.clone(),
     };
 
     // Upload (one direction), then check the checksum on the target.
@@ -238,6 +249,82 @@ fn linux_helper_serves_files_and_system_data() {
     assert_eq!(list[0].path, a);
     assert_eq!(list[0].kind, EntryKind::File);
     assert_eq!(list[0].size, 12);
+    // A Windows-1252 file made on the target: detected, edited, saved in the same encoding; reopened in
+    // another encoding; a character Latin-1 lacks is refused without writing.
+    assert!(conn.has("fs.encodings"), "{:?}", welcome.capabilities);
+    let l1 = format!("{tmp}/latin1.txt");
+    let (code, _) = run(
+        &m,
+        &key,
+        &format!("printf 'hinzugef\\374gt \\244 \\200\\r\\nzwei\\r\\n' > {l1}"),
+        b"",
+    );
+    assert_eq!(code, Some(0));
+    let original = fs.read_range(&l1, 0, 1 << 20).unwrap();
+    assert_eq!(original, b"hinzugef\xFCgt \xA4 \x80\r\nzwei\r\n");
+    let FileContent::Text { text, format, info } = fs.read_file(&l1, 1 << 20).unwrap() else {
+        panic!("Latin-1 file is not text");
+    };
+    assert_eq!(format.encoding, tangram_fs::Encoding::Windows1252);
+    assert_eq!(text, "hinzugefügt ¤ €\nzwei\n");
+    let info = fs.write_file(&l1, &text, format, info.modified).unwrap();
+    assert_eq!(
+        fs.read_range(&l1, 0, 1 << 20).unwrap(),
+        original,
+        "unchanged save is byte-exact"
+    );
+    let info = fs
+        .write_file(&l1, &text.replace("zwei", "Maß"), format, info.modified)
+        .unwrap();
+    assert_eq!(
+        fs.read_range(&l1, 0, 1 << 20).unwrap(),
+        b"hinzugef\xFCgt \xA4 \x80\r\nMa\xDF\r\n"
+    );
+    let FileContent::Text { text, format, .. } = fs
+        .read_file_as(&l1, 1 << 20, tangram_fs::Encoding::Iso8859_15, false)
+        .unwrap()
+    else {
+        panic!("reopen gives text");
+    };
+    assert_eq!(format.encoding, tangram_fs::Encoding::Iso8859_15);
+    assert_eq!(text, "hinzugefügt € \u{80}\nMaß\n");
+    let latin1 = TextFormat {
+        encoding: tangram_fs::Encoding::Iso8859_1,
+        ..format
+    };
+    let e = fs
+        .write_file(&l1, "5 €\n", latin1, info.modified)
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::NotText);
+    assert_eq!(
+        fs.read_range(&l1, 0, 1 << 20).unwrap(),
+        b"hinzugef\xFCgt \xA4 \x80\r\nMa\xDF\r\n"
+    );
+    // A file that is not text, opened anyway: NUL/CR as symbols, saved back byte for byte.
+    let (code, _) = run(
+        &m,
+        &key,
+        &format!("printf 'a\\000\\001b\\r\\nc\\rd' > {l1}"),
+        b"",
+    );
+    assert_eq!(code, Some(0));
+    assert!(matches!(
+        fs.read_file(&l1, 1 << 20).unwrap(),
+        FileContent::Binary { .. }
+    ));
+    let FileContent::Text { text, format, info } = fs
+        .read_file_as(&l1, 1 << 20, tangram_fs::Encoding::Windows1252, true)
+        .unwrap()
+    else {
+        panic!("opened anyway");
+    };
+    assert!(format.raw);
+    assert_eq!(text, "a\u{2400}\u{1}b\u{240D}\nc\u{240D}d");
+    fs.write_file(&l1, &text.replace('d', "D"), format, info.modified)
+        .unwrap();
+    assert_eq!(fs.read_range(&l1, 0, 1 << 20).unwrap(), b"a\0\x01b\r\nc\rD");
+    fs.remove(&l1).unwrap();
+
     let b = format!("{tmp}/.b.txt");
     fs.rename(&a, &b).unwrap();
     assert!(fs.stat(&b).unwrap().hidden, "dot file is hidden");
@@ -266,7 +353,7 @@ fn linux_helper_serves_files_and_system_data() {
         "no event for a modified file"
     );
 
-    // Trash (freedesktop home trash): same filesystem moves, tmpfs is refused, no permission fails.
+    // Trash (freedesktop): the home trash on its own volume, another volume (tmpfs) gets its `.Trash-<uid>`, no permission fails.
     let t = format!("{tmp}/{trash_name}");
     fs.write_file(&t, "weg", TextFormat::default(), None)
         .unwrap();
@@ -285,11 +372,24 @@ fn linux_helper_serves_files_and_system_data() {
     };
     assert!(text.contains(&format!("Path={t}\n")), "{text}");
     fs.create_dir(&shm).unwrap();
-    let s = format!("{shm}/keep.txt");
-    fs.write_file(&s, "bleibt", TextFormat::default(), None)
+    let s = format!("{shm}/{vol_name}");
+    fs.write_file(&s, "volume", TextFormat::default(), None)
         .unwrap();
-    assert_eq!(fs.trash(&s).unwrap_err().kind(), ErrorKind::Unsupported);
-    assert!(fs.stat(&s).is_ok(), "file on tmpfs must stay");
+    fs.trash(&s).unwrap();
+    assert_eq!(fs.stat(&s).unwrap_err().kind(), ErrorKind::NotFound);
+    // Not in the home trash (another volume), but in the volume's own `.Trash-<uid>`.
+    assert_eq!(
+        fs.stat(&format!("{HOME}/.local/share/Trash/files/{vol_name}"))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        fs.stat(&format!("{vol_trash}/files/{vol_name}"))
+            .unwrap()
+            .size,
+        6
+    );
     let locked = format!("{tmp}/locked");
     fs.create_dir(&locked).unwrap();
     let l = format!("{locked}/keep.txt");

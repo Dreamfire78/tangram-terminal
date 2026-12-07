@@ -11,7 +11,7 @@ use eframe::egui;
 use tangram_i18n::t;
 use tangram_layout::BlockSpec;
 
-use super::{BlockContent, Chip, Host, KeyPress, Painted};
+use super::{BlockContent, Host, KeyPress, Painted};
 use crate::tiles::BlockGeom;
 
 pub(crate) struct ConnContent {
@@ -28,8 +28,8 @@ impl ConnContent {
 }
 
 impl BlockContent for ConnContent {
-    fn chip(&self) -> Option<Chip> {
-        None
+    fn shows_location(&self) -> bool {
+        false
     }
 
     fn title(&self) -> String {

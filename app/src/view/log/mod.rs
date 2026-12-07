@@ -11,11 +11,16 @@
 //! splits new data into lines with their levels (rules shared with the view) and wakes the UI.
 //! Loading above/below, counting the lines before the window (line numbers) and filtering big
 //! windows run on the file worker threads, so the UI never waits.
+//!
+//! The same view shows the output of a command or a pipe (`tt view`, `stream.rs`): its lines
+//! come from a [`stream::Feed`] instead of a file; nothing is loaded above or below.
 
 pub(crate) mod filter;
 pub(crate) mod model;
 mod paint;
 pub(crate) mod rules;
+mod save;
+pub(crate) mod stream;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -28,6 +33,7 @@ use tangram_config::{LogRule, LogViewConfig, build_regex};
 use tangram_fs::{Appended, FileSystem, FollowEvent, FollowHandle, FollowOptions, Pending};
 use tangram_i18n::{Text, t};
 use tangram_layout::{BlockId, BlockSpec, LogFilter, LogPattern};
+use tangram_proto::pipe::{Channel, StreamEnd};
 
 use super::lineedit::{EditOutcome, LineEdit};
 use super::source::SourceHandle;
@@ -66,6 +72,11 @@ pub(crate) mod item {
     pub const RULES: u32 = 8;
     /// "Öffnen als Text (Editor)".
     pub const AS_EDITOR: u32 = 9;
+    /// Output stream: standard output / standard error on or off.
+    pub const STDOUT: u32 = 10;
+    pub const STDERR: u32 = 11;
+    /// Output stream: "Speichern unter …" (what is shown, as a file).
+    pub const SAVE_AS: u32 = 12;
 }
 
 /// Whether a file opens as a log by default (file patterns of `logview.toml`). The choice of
@@ -176,6 +187,60 @@ struct Find {
     left: usize,
 }
 
+/// The program a command line starts, for the close question: its first word without a folder
+/// (`/usr/bin/make -j8` → `make`); `None` for an empty line.
+pub(crate) fn program_of(title: &str) -> Option<String> {
+    let first = if let Some(rest) = title.strip_prefix('"') {
+        rest.split('"').next().unwrap_or(rest)
+    } else {
+        title.split_whitespace().next().unwrap_or("")
+    };
+    let name = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The output of a command or a pipe shown instead of a file.
+pub(crate) struct StreamState {
+    /// `None`: the stream is gone (a block from before a restart).
+    feed: Option<Arc<stream::Feed>>,
+    /// The command line (`tt view -- befehl`), empty for a pipe.
+    pub title: String,
+    /// Started by `tt view -- befehl` (two channels, an exit code).
+    pub command: bool,
+    /// The SSH connection of a remote shell; `None`: this computer.
+    pub connection: Option<String>,
+    /// Key of the stream while the program runs (`BlockSpec::Stream::live`).
+    live: u64,
+    /// How it ended, once it did.
+    pub end: Option<StreamEnd>,
+    /// Channels switched off (standard output, standard error).
+    pub hidden: [bool; 2],
+}
+
+impl StreamState {
+    /// While the stream is open: the program of the command (`tt view -- befehl`), nothing to
+    /// name for a pipe. `None` once it ended (or for a stream of an earlier session).
+    pub(crate) fn running_command(&self) -> Option<Vec<String>> {
+        if self.end.is_some() || self.feed.as_ref().is_none_or(|f| f.is_closed()) {
+            return None;
+        }
+        Some(if self.command {
+            program_of(&self.title).into_iter().collect()
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+impl Drop for StreamState {
+    fn drop(&mut self) {
+        // The block is gone: the reader drops the connection, `tt` ends its command.
+        if let Some(f) = &self.feed {
+            f.close();
+        }
+    }
+}
+
 pub(crate) struct LogView {
     /// Where the file is.
     src: Arc<SourceHandle>,
@@ -245,11 +310,76 @@ pub(crate) struct LogView {
     pub found: Option<i64>,
     find: Option<Find>,
     pub not_found: bool,
+
+    /// The output of a command or a pipe instead of a file.
+    pub stream: Option<StreamState>,
+    /// "Speichern unter …" on its way (dialog open or file being written).
+    saving: Option<save::Saving>,
+    /// Repaints when the dialog answers or the file is written.
+    saving_wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl LogView {
     /// Opens `spec` (a `BlockSpec::Log`); starts following at once.
     pub fn new(host: &mut Host, src: Arc<SourceHandle>, spec: &BlockSpec) -> Self {
+        let mut v = Self::base(host, src, spec);
+        v.start_follow(host);
+        v
+    }
+
+    /// Shows an output stream (`spec`: a `BlockSpec::Stream`) from `feed`; `None`: the stream is
+    /// gone (restored after a restart), the block says so. `src`: this computer (worker threads
+    /// for filtering).
+    pub fn stream(
+        host: &mut Host,
+        src: Arc<SourceHandle>,
+        spec: &BlockSpec,
+        feed: Option<Arc<stream::Feed>>,
+    ) -> Self {
+        let mut v = Self::base(host, src, spec);
+        let (title, command, connection, live) = match spec {
+            BlockSpec::Stream {
+                title,
+                command,
+                connection,
+                live,
+                ..
+            } => (title.clone(), *command, connection.clone(), *live),
+            _ => (String::new(), false, None, 0),
+        };
+        v.lines = LogLines::for_stream();
+        v.initial_done = true;
+        v.live = true;
+        let shown = if title.is_empty() {
+            t::log::stream_pipe_title().resolve()
+        } else {
+            title.clone()
+        };
+        v.name = match &connection {
+            Some(c) => t::log::stream_on(Text::data(c.as_str()), Text::data(shown)).resolve(),
+            None => shown,
+        };
+        let gone = feed.is_none();
+        if let Some(f) = &feed {
+            f.set_rules(v.rules.clone());
+        }
+        v.stream = Some(StreamState {
+            feed,
+            title,
+            command,
+            connection,
+            live,
+            end: None,
+            hidden: [false; 2],
+        });
+        if gone {
+            v.lines.push_marker(Marker::StreamGone);
+        }
+        v.apply_filter();
+        v
+    }
+
+    fn base(host: &mut Host, src: Arc<SourceHandle>, spec: &BlockSpec) -> Self {
         let (path, follow, wrap, f, zoom) = match spec {
             BlockSpec::Log {
                 path,
@@ -259,6 +389,15 @@ impl LogView {
                 zoom_percent,
                 ..
             } => (path.clone(), *follow, *wrap, filter.clone(), *zoom_percent),
+            BlockSpec::Stream {
+                wrap, zoom_percent, ..
+            } => (
+                String::new(),
+                true,
+                *wrap,
+                LogFilter::default(),
+                *zoom_percent,
+            ),
             _ => (
                 String::new(),
                 true,
@@ -320,11 +459,73 @@ impl LogView {
             found: None,
             find: None,
             not_found: false,
+            stream: None,
+            saving: None,
+            saving_wake: None,
             path,
         };
         v.apply_filter();
-        v.start_follow(host);
         v
+    }
+
+    /// Lines of the output stream that came since the last frame.
+    fn take_stream(&mut self) {
+        let Some(feed) = self.stream.as_ref().and_then(|s| s.feed.clone()) else {
+            return;
+        };
+        let taken = feed.take();
+        if taken.skipped > 0 {
+            self.lines.push_marker(Marker::StreamSkipped(taken.skipped));
+        }
+        if !taken.lines.is_empty() {
+            let rules = self.rules.clone();
+            // Never kept back for a paused view: the stream cannot be read again.
+            let n = self.lines.append(taken.lines, &rules, None);
+            if !self.live {
+                self.unseen += n;
+            }
+        }
+        if let Some(end) = taken.end
+            && let Some(s) = &mut self.stream
+        {
+            s.end = Some(end);
+            self.lines.push_marker(Marker::StreamEnd(end));
+        }
+    }
+
+    /// "Speichern unter …": asks where to save what the block shows now (one save at a time).
+    fn ask_save(&mut self, host: &mut Host) {
+        let Some(s) = &self.stream else {
+            return;
+        };
+        if self.saving.is_some() {
+            return;
+        }
+        let program = if s.command {
+            program_of(&s.title)
+        } else {
+            None
+        };
+        let name = save::file_name(program.as_deref());
+        self.lines.refresh();
+        let text = self.lines.shown_text();
+        let waker = host.app.waker.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waker());
+        self.error = None;
+        self.saving = Some(save::start(text, name, wake.clone()));
+        self.saving_wake = Some(wake);
+    }
+
+    /// Standard output (`Channel::Out`) or standard error on or off.
+    pub(super) fn toggle_channel(&mut self, c: Channel) {
+        if let Some(s) = &mut self.stream {
+            let i = match c {
+                Channel::Out => 0,
+                Channel::Err => 1,
+            };
+            s.hidden[i] = !s.hidden[i];
+            self.apply_filter();
+        }
     }
 
     /// The filter as stored in the session.
@@ -413,6 +614,17 @@ impl LogView {
     /// Picks up finished jobs and new data; returns when to look again.
     fn poll(&mut self) -> Option<Duration> {
         let mut wait = None;
+        self.take_stream();
+        if let Some(w) = self.saving_wake.clone() {
+            match save::poll(&mut self.saving, &w) {
+                Ok(true) => {}
+                Ok(false) => self.saving_wake = None,
+                Err(e) => {
+                    self.error = Some(e);
+                    self.saving_wake = None;
+                }
+            }
+        }
         if let Some(job) = &self.follow_job {
             match job.try_take() {
                 Some(Ok((h, rx))) => {
@@ -593,7 +805,7 @@ impl LogView {
     /// Loads lines above the window if there are some and nothing is loading. Returns whether
     /// a load started.
     pub(super) fn load_above(&mut self) -> bool {
-        if self.above_job.is_some() {
+        if self.above_job.is_some() || self.stream.is_some() {
             return false;
         }
         let Some((g, from, to)) = self.lines.above_range() else {
@@ -616,7 +828,7 @@ impl LogView {
 
     /// Loads lines below the window if some were dropped. Returns whether a load started.
     pub(super) fn load_below(&mut self) -> bool {
-        if self.below_job.is_some() || self.tail_job.is_some() {
+        if self.below_job.is_some() || self.tail_job.is_some() || self.stream.is_some() {
             return false;
         }
         let Some((g, from)) = self.lines.below_from() else {
@@ -647,7 +859,7 @@ impl LogView {
         self.scroll_dir = 0;
         self.unseen = 0;
         self.sel = None;
-        if self.lines.bottom_cut && self.tail_job.is_none() {
+        if self.lines.bottom_cut && self.tail_job.is_none() && self.stream.is_none() {
             let path = self.path.clone();
             let rules = self.rules.clone();
             self.below_job = None;
@@ -675,6 +887,9 @@ impl LogView {
         self.rules = Arc::new(RuleSet::new(&self.rule_defs));
         if let Ok(mut r) = self.shared_rules.lock() {
             *r = self.rules.clone();
+        }
+        if let Some(f) = self.stream.as_ref().and_then(|s| s.feed.as_ref()) {
+            f.set_rules(self.rules.clone());
         }
         if self.recompute_job.is_some() {
             self.rules_dirty = true;
@@ -713,7 +928,11 @@ impl LogView {
             LogFilter::default()
         };
         match Filter::new(&spec) {
-            Ok(f) => {
+            Ok(mut f) => {
+                // The channel switches are in the tool line: they apply with the bar closed too.
+                if let Some(s) = &self.stream {
+                    f.hidden_channels = s.hidden;
+                }
                 self.errors = FilterErrors::default();
                 if let Some(snap) = self.lines.set_filter(f) {
                     let rules = with_rules || self.rules_dirty;
@@ -1065,6 +1284,9 @@ impl LogView {
                 }
             }
             item::COPY_PATH => Self::copy_text(host, self.path.clone()),
+            item::SAVE_AS => self.ask_save(host),
+            item::STDOUT => self.toggle_channel(Channel::Out),
+            item::STDERR => self.toggle_channel(Channel::Err),
             item::COPY_LINES => self.copy_lines(host),
             item::SELECT_ALL => self.select_all(),
             item::TO_END => self.go_to_end(),
@@ -1134,6 +1356,26 @@ impl LogView {
 
 impl BlockContent for LogView {
     fn chip(&self) -> Option<Chip> {
+        if let Some(s) = &self.stream {
+            return Some(match s.end {
+                None if s.feed.is_some() => Chip {
+                    label: t::log::chip_stream_running(),
+                    tone: Tone::Ok,
+                },
+                Some(StreamEnd::Exit(0) | StreamEnd::Eof) => Chip {
+                    label: t::log::chip_stream_ended(),
+                    tone: Tone::Neutral,
+                },
+                Some(StreamEnd::Exit(c)) => Chip {
+                    label: t::log::chip_stream_exit(Text::data(c.to_string())),
+                    tone: Tone::Err,
+                },
+                _ => Chip {
+                    label: t::log::chip_stream_ended(),
+                    tone: Tone::Warn,
+                },
+            });
+        }
         Some(if self.live {
             Chip {
                 label: t::log::chip_following(),
@@ -1147,15 +1389,135 @@ impl BlockContent for LogView {
         })
     }
 
+    fn remote_name(&self) -> Option<String> {
+        self.stream.as_ref().and_then(|s| s.connection.clone())
+    }
+
+    fn running_command(&self) -> Option<Vec<String>> {
+        self.stream.as_ref().and_then(StreamState::running_command)
+    }
+
     fn title(&self) -> String {
         self.name.clone()
     }
 
     fn tooltip(&self) -> String {
-        self.path.clone()
+        match &self.stream {
+            Some(s) if s.command => {
+                t::log::tip_stream_command(Text::data(s.title.as_str())).resolve()
+            }
+            Some(_) => t::log::tip_stream_pipe().resolve(),
+            None => self.path.clone(),
+        }
     }
 
     fn menu(&self, block: BlockId) -> Vec<MenuRow> {
+        let mut rows = self.menu_rows(block);
+        if let Some(s) = &self.stream {
+            // A stream has no file: no path to copy, nothing to open as text.
+            rows.retain(|r| {
+                !matches!(
+                    r.cmd,
+                    Some(MenuCmd::View(_, item::COPY_PATH | item::AS_EDITOR))
+                )
+            });
+            rows.push(Self::row(
+                t::log::menu_save_as(),
+                "floppy-disk",
+                block,
+                item::SAVE_AS,
+                Text::data(""),
+            ));
+            if s.command {
+                rows.push(Self::row(
+                    t::log::tip_stdout(),
+                    if s.hidden[0] { "eye-slash" } else { "eye" },
+                    block,
+                    item::STDOUT,
+                    Text::data(""),
+                ));
+                rows.push(Self::row(
+                    t::log::tip_stderr(),
+                    if s.hidden[1] { "eye-slash" } else { "eye" },
+                    block,
+                    item::STDERR,
+                    Text::data(""),
+                ));
+            }
+        }
+        rows
+    }
+
+    fn menu_item(&mut self, host: &mut Host, it: u32) {
+        self.run_item(host, it);
+    }
+
+    fn paint(
+        &mut self,
+        host: &mut Host,
+        ui: &egui::Ui,
+        g: &BlockGeom,
+        active: bool,
+        now: Instant,
+    ) -> Painted {
+        self.paint_view(host, ui, g, active, now)
+    }
+
+    fn key(&mut self, host: &mut Host, k: &KeyPress) -> bool {
+        self.key_view(host, k)
+    }
+
+    fn text(&mut self, _host: &mut Host, text: &str) {
+        self.insert_text(text);
+    }
+
+    fn mouse_back(&self) -> bool {
+        true
+    }
+
+    fn spec(&self) -> Option<BlockSpec> {
+        if let Some(s) = &self.stream {
+            return Some(BlockSpec::Stream {
+                title: s.title.clone(),
+                command: s.command,
+                connection: s.connection.clone(),
+                wrap: self.wrap,
+                zoom_percent: self.zoom,
+                live: s.live,
+            });
+        }
+        Some(BlockSpec::Log {
+            path: self.path.clone(),
+            follow: self.live,
+            wrap: self.wrap,
+            filter: self.filter_spec(),
+            source: self.src.source().clone(),
+            below: None,
+            zoom_percent: self.zoom,
+        })
+    }
+
+    fn zoom_percent(&self) -> Option<u16> {
+        Some(self.zoom)
+    }
+
+    fn set_zoom(&mut self, old: u16, new: u16) {
+        self.rescale(f32::from(new) / f32::from(old.max(1)));
+        self.zoom = new;
+    }
+
+    fn rescale(&mut self, ratio: f32) {
+        self.top_off *= ratio;
+        self.hscroll *= ratio;
+    }
+
+    fn close(&mut self, host: &mut Host) {
+        self.close_view(host);
+    }
+}
+
+impl LogView {
+    fn menu_rows(&self, block: BlockId) -> Vec<MenuRow> {
         vec![
             if self.live {
                 Self::row(
@@ -1220,11 +1582,7 @@ impl BlockContent for LogView {
         ]
     }
 
-    fn menu_item(&mut self, host: &mut Host, it: u32) {
-        self.run_item(host, it);
-    }
-
-    fn paint(
+    fn paint_view(
         &mut self,
         host: &mut Host,
         ui: &egui::Ui,
@@ -1249,7 +1607,7 @@ impl BlockContent for LogView {
         Painted { wait }
     }
 
-    fn key(&mut self, host: &mut Host, k: &KeyPress) -> bool {
+    fn key_view(&mut self, host: &mut Host, k: &KeyPress) -> bool {
         // AltGr characters (Ctrl+Alt on Windows) are text in a field.
         if self.focus.is_some()
             && k.mods.ctrl
@@ -1269,37 +1627,10 @@ impl BlockContent for LogView {
         self.key_list(host, k)
     }
 
-    fn text(&mut self, _host: &mut Host, text: &str) {
-        self.insert_text(text);
-    }
-
-    fn spec(&self) -> Option<BlockSpec> {
-        Some(BlockSpec::Log {
-            path: self.path.clone(),
-            follow: self.live,
-            wrap: self.wrap,
-            filter: self.filter_spec(),
-            source: self.src.source().clone(),
-            below: None,
-            zoom_percent: self.zoom,
-        })
-    }
-
-    fn zoom_percent(&self) -> Option<u16> {
-        Some(self.zoom)
-    }
-
-    fn set_zoom(&mut self, old: u16, new: u16) {
-        self.rescale(f32::from(new) / f32::from(old.max(1)));
-        self.zoom = new;
-    }
-
-    fn rescale(&mut self, ratio: f32) {
-        self.top_off *= ratio;
-        self.hscroll *= ratio;
-    }
-
-    fn close(&mut self, _host: &mut Host) {
+    fn close_view(&mut self, _host: &mut Host) {
+        if let Some(f) = self.stream.as_ref().and_then(|s| s.feed.as_ref()) {
+            f.close();
+        }
         // Dropping the handle ends following (and with it the forwarding thread).
         self.follow = None;
         self.events = None;
@@ -1317,6 +1648,41 @@ impl BlockContent for LogView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_close_question_names_the_program_of_a_command() {
+        assert_eq!(program_of("ping -t localhost").as_deref(), Some("ping"));
+        assert_eq!(program_of("/usr/bin/make -j8").as_deref(), Some("make"));
+        assert_eq!(
+            program_of(r#""C:\Program Files\Git\bin\bash.exe" -c "echo a""#).as_deref(),
+            Some("bash.exe")
+        );
+        assert_eq!(program_of(""), None);
+    }
+
+    #[test]
+    fn closing_asks_only_while_the_stream_is_open() {
+        let feed = stream::Feed::new(Arc::new(RuleSet::new(&[])), Arc::new(|| {}));
+        let mut s = StreamState {
+            feed: Some(Arc::clone(&feed)),
+            title: "ping -t localhost".into(),
+            command: true,
+            connection: None,
+            live: 1,
+            end: None,
+            hidden: [false; 2],
+        };
+        assert_eq!(s.running_command(), Some(vec!["ping".to_owned()]));
+        // A pipe names no program.
+        s.command = false;
+        assert_eq!(s.running_command(), Some(Vec::new()));
+        // Ended, or a stream of an earlier session: nothing runs.
+        s.end = Some(StreamEnd::Eof);
+        assert_eq!(s.running_command(), None);
+        s.end = None;
+        s.feed = None;
+        assert_eq!(s.running_command(), None);
+    }
 
     #[test]
     fn loads_follow_the_scroll_direction() {

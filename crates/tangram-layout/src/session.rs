@@ -129,7 +129,7 @@ pub struct Session {
     #[serde(default = "current_version")]
     pub version: u32,
     #[serde(default = "first_id")]
-    next_id: u64,
+    pub(crate) next_id: u64,
     #[serde(default)]
     pub windows: Vec<Window>,
     /// What each block is. Serialised as a list of `{id, spec}` so that it works in every

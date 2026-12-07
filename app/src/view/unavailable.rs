@@ -10,8 +10,8 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
 use tangram_layout::BlockSpec;
 
-use super::{BlockContent, Chip, Host, KeyPress, Painted, ui};
-use crate::style::{self, Tone};
+use super::{BlockContent, Host, KeyPress, Painted, ui};
+use crate::style;
 use crate::tiles::BlockGeom;
 
 /// What the block says.
@@ -39,17 +39,8 @@ impl Unavailable {
 }
 
 impl BlockContent for Unavailable {
-    fn chip(&self) -> Option<Chip> {
-        Some(match self.spec {
-            BlockSpec::System { .. } | BlockSpec::Processes { .. } => Chip {
-                label: t::blocks::chip_system(),
-                tone: Tone::System,
-            },
-            _ => Chip {
-                label: t::blocks::chip_files(),
-                tone: Tone::Files,
-            },
-        })
+    fn shows_location(&self) -> bool {
+        false
     }
 
     fn title(&self) -> String {

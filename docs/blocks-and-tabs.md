@@ -31,6 +31,14 @@ you decide how the space is shared.
 The layout of all windows, tabs and blocks is restored at the next start. Quitting from the app menu keeps all windows;
 closing windows one by one keeps only the last one.
 
+## Saving workspaces and tabs
+
+The app menu (☰) has **Save workspace as …** and **Save tab as …**. A workspace holds all tabs of the active window
+with their blocks (undocked blocks of that window included); a saved tab holds the blocks shown in that tab. Both keep
+connections and working folders, but not the content of terminals. Loading a workspace opens it in a new window;
+loading a tab adds it to the active window. *Manage workspaces and tabs …* renames, overwrites and deletes saved
+entries. Remote blocks of a loaded workspace or tab connect when you click them.
+
 ## Undock and dock
 
 The header button **Undock** turns a block into a window of its own (the block keeps running). **Dock** puts it back
@@ -77,5 +85,10 @@ Linux this feature does not exist; use `sudo` or `su` in the shell.
   copy, upload and download. Works on this machine and, with the helper, on SSH servers.
 - **System**: CPU, memory, network and disk charts. **Processes**: process list with the option to end a process.
 - **Editor**: syntax highlighting, search and replace, warning for unsaved changes. Markdown preview, image view,
-  CSV table view and a log view that follows a file.
-- **Connections**: overview and management of SSH and RDP connections (see [SSH](ssh.md) and [RDP](rdp.md)).
+  CSV table view and a log view that follows a file. Text files in UTF-8, UTF-16, Windows-1252, ISO-8859-1 and
+  ISO-8859-15 are saved in their own encoding; a text file that is neither UTF-8 nor UTF-16 opens as Windows-1252, and
+  *Reopen with encoding …* in the status bar picks another one. A file that looks binary can be opened read-only
+  with **Open anyway**; after *Allow editing* unchanged bytes are kept exactly. The mouse back button returns to the
+  folder.
+- **Connections**: overview and management of SSH, WSL and RDP connections, sorted into groups (see [SSH](ssh.md)
+  and [RDP](rdp.md)).

@@ -120,6 +120,8 @@ pub(crate) struct WinState {
     pub status_button: Option<Rect>,
     /// The "About" dialog is shown.
     pub about: bool,
+    /// The dialogs of saved workspaces and tabs (`saved.rs`).
+    pub saved: crate::saved::SavedUi,
     /// The "About" dialog was drawn once (the key that opened it must not close it).
     pub about_seen: bool,
     /// The parsed third-party notices of the "About" dialog (built when first needed, dropped on close).
@@ -201,6 +203,7 @@ impl WinState {
             status_popup: false,
             status_button: None,
             about: false,
+            saved: Default::default(),
             about_seen: false,
             about_doc: None,
             fullscreen_toggle: false,
@@ -484,6 +487,7 @@ impl TangramApp {
             && self.win.menu.is_none()
             && !self.win.status_popup
             && !self.win.about
+            && !self.win.saved.is_open()
             && !self.paste_ask_open()
         {
             self.handle_mouse(&ctx, &geoms, &m, now);
@@ -619,6 +623,7 @@ impl TangramApp {
         }
         self.about_dialog(&ctx);
         self.confirm_dialog(&ctx);
+        self.saved_dialogs(&ctx, area, &m, ppp);
         self.icon_pick_dialog(&ctx);
         self.disconnect_dialog(&ctx);
         self.durable_dialogs(&ctx);

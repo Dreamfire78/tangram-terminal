@@ -14,12 +14,12 @@ use super::disks::{self, ListState};
 use super::format;
 use crate::menu::{Mark, MenuCmd, MenuRow};
 use crate::palette::{AppColor, Tok};
-use crate::style::{self, Tone};
+use crate::style;
 use crate::tiles::BlockGeom;
 use crate::view::lineedit::text_width;
 use crate::view::source::SourceHandle;
 use crate::view::ui::{self, font};
-use crate::view::{BlockContent, Chip, Host, KeyPress, Painted, ViewAction};
+use crate::view::{BlockContent, Host, KeyPress, Painted, ViewAction};
 
 /// All curves in the order of the legend.
 const ALL: [SysCurve; 9] = [
@@ -397,14 +397,6 @@ impl SystemView {
 const ITEM_CURVES: u32 = 1000;
 
 impl BlockContent for SystemView {
-    fn chip(&self) -> Option<Chip> {
-        Some(Chip {
-            // `Chip` holds a `&'static str`; fixed catalog text.
-            label: t::sys::chip(),
-            tone: Tone::System,
-        })
-    }
-
     fn title(&self) -> String {
         t::sys::title_system().resolve()
     }

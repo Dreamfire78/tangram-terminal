@@ -24,6 +24,7 @@
 
 mod arrange;
 mod detach;
+mod fragment;
 mod geom;
 mod ids;
 mod layout;
@@ -35,6 +36,7 @@ mod window;
 pub use arrange::{
     BlockClass, STRIP_DEFAULT_SHARE, STRIP_MAX_SHARE, STRIP_MIN_HEIGHT, STRIP_MIN_WIDTH, arrange,
 };
+pub use fragment::Imported;
 pub use geom::{Point, Rect, Size};
 pub use ids::{BlockId, TabId, WindowId};
 pub use layout::{

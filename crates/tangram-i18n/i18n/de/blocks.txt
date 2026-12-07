@@ -3,8 +3,6 @@ conn-title = Verbindungen
 conn-tooltip = Verbindungen: Übersicht und Verwaltung
 
 # Chips of the waiting and unavailable blocks.
-chip-files = Dateien
-chip-system = System
 
 # Network question (netask.rs).
 target-server = dem Server „{server}“

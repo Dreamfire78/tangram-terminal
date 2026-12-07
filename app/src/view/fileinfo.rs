@@ -13,9 +13,9 @@ use super::dir::model::Row;
 use super::dir::platform;
 use super::ui::{self, font};
 use super::zscale::sc;
-use super::{BlockContent, Chip, Host, KeyPress, Painted, ViewAction};
+use super::{BlockContent, Host, KeyPress, Painted, ViewAction};
 use crate::menu::{MenuCmd, MenuRow};
-use crate::style::{self, Tone};
+use crate::style;
 use crate::tiles::BlockGeom;
 
 /// Entries of the block menu.
@@ -30,6 +30,10 @@ pub(crate) struct FileInfoView {
     /// The file is on this machine: programs and Explorer are offered (not for a remote
     /// machine).
     local: bool,
+    /// "Open anyway" (as text) is offered: only in a file view, which can show the editor.
+    open_as_text: bool,
+    /// "Open anyway" was clicked; taken by the file view.
+    open_as_text_clicked: bool,
 }
 
 impl FileInfoView {
@@ -38,7 +42,20 @@ impl FileInfoView {
             row,
             error: None,
             local,
+            open_as_text: false,
+            open_as_text_clicked: false,
         }
+    }
+
+    /// Offers "Open anyway": the file view opens it in the editor as text.
+    pub fn offer_open_as_text(mut self) -> Self {
+        self.open_as_text = true;
+        self
+    }
+
+    /// Whether "Open anyway" was clicked since the last call.
+    pub fn take_open_as_text(&mut self) -> bool {
+        std::mem::take(&mut self.open_as_text_clicked)
     }
 
     fn open(&mut self) {
@@ -55,13 +72,6 @@ impl FileInfoView {
 }
 
 impl BlockContent for FileInfoView {
-    fn chip(&self) -> Option<Chip> {
-        Some(Chip {
-            label: t::dir::chip(),
-            tone: Tone::Files,
-        })
-    }
-
     fn title(&self) -> String {
         self.row.entry.name.clone()
     }
@@ -175,6 +185,32 @@ impl BlockContent for FileInfoView {
             y += h + sc(4.0);
         }
         y += sc(14.0);
+        if self.open_as_text {
+            let label = t::files::ask_open_anyway();
+            let bw = ui::button_width(&p, &label);
+            let r = Rect::from_min_size(pos2(body.center().x - bw / 2.0, y), vec2(bw, sc(30.0)));
+            if ui::button(
+                ui,
+                &p,
+                r,
+                Id::unique(("fileinfo-text", g.id)),
+                &label,
+                false,
+                false,
+                true,
+            ) {
+                self.open_as_text_clicked = true;
+            }
+            // Wrapped to the block width: a narrow block must not clip the hint.
+            let tip = p.layout_t(t::files::raw_open_tip(), font(12.0), ui::MUTED.c(), w);
+            let tip_h = tip.size().y;
+            p.galley(
+                pos2(body.center().x - tip.size().x / 2.0, r.max.y + sc(4.0)),
+                tip,
+                ui::MUTED.c(),
+            );
+            y += sc(30.0) + sc(4.0) + tip_h + sc(14.0);
+        }
         if self.local {
             let label = t::dir::menu_open_default();
             let bw = ui::button_width(&p, &label);
@@ -202,6 +238,10 @@ impl BlockContent for FileInfoView {
             );
         }
         Painted::default()
+    }
+
+    fn mouse_back(&self) -> bool {
+        true
     }
 
     fn key(&mut self, host: &mut Host, k: &KeyPress) -> bool {

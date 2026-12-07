@@ -16,8 +16,8 @@ use tangram_layout::BlockSpec;
 use super::remote::{LinkState, UserNeed};
 use super::run_as_app::RunAsAct;
 use super::source::SourceHandle;
-use super::{BlockContent, Chip, Host, KeyPress, Painted, ViewAction, ui};
-use crate::style::{self, Tone};
+use super::{BlockContent, Host, KeyPress, Painted, ViewAction, ui};
+use crate::style;
 use crate::tiles::BlockGeom;
 
 /// How often the text is drawn again while something is under way (the link wakes the window
@@ -131,19 +131,6 @@ impl RemoteWait {
 }
 
 impl BlockContent for RemoteWait {
-    fn chip(&self) -> Option<Chip> {
-        Some(match self.spec {
-            BlockSpec::System { .. } | BlockSpec::Processes { .. } => Chip {
-                label: t::blocks::chip_system(),
-                tone: Tone::System,
-            },
-            _ => Chip {
-                label: t::blocks::chip_files(),
-                tone: Tone::Files,
-            },
-        })
-    }
-
     fn title(&self) -> String {
         crate::closing::kind_label(&self.spec).resolve()
     }

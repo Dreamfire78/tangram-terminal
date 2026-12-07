@@ -49,8 +49,6 @@ chip-info = Info
 chip-local = local
 chip-ssh = SSH
 chip-wsl = WSL
-chip-files = Files
-chip-system = System
 chip-source = ssh/config
 hex-hint-alpha = #rrggbbaa
 

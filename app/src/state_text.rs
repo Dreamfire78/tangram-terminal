@@ -17,6 +17,7 @@ pub(crate) fn error_text(e: &StateError) -> Text {
                 IoAction::RenameTo => t::state::io_rename(source, path),
                 IoAction::Create => t::state::io_create(source, path),
                 IoAction::Read => t::state::io_read(source, path),
+                IoAction::Remove => t::state::io_remove(source, path),
             }
         }
         StateError::Serialize(e) => t::state::serialize(e),

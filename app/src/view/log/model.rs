@@ -16,6 +16,7 @@ use std::sync::Arc;
 use tangram_i18n::{Text, t};
 
 use tangram_config::LogLevel;
+use tangram_proto::pipe::{Channel, StreamEnd};
 
 use super::filter::{self, Filter, SLOTS};
 use super::rules::RuleSet;
@@ -38,6 +39,12 @@ pub(crate) const SYNC_FILTER_LINES: usize = 20_000;
 pub(crate) enum Marker {
     Truncated,
     Rotated,
+    /// An output stream ended (end of the input, exit code, signal, connection lost).
+    StreamEnd(StreamEnd),
+    /// Lines of an output stream left out: the view was not drawn while too much came.
+    StreamSkipped(u64),
+    /// An output stream from before a restart: nothing comes any more.
+    StreamGone,
 }
 
 impl Marker {
@@ -45,6 +52,16 @@ impl Marker {
         match self {
             Self::Truncated => t::log::marker_truncated(),
             Self::Rotated => t::log::marker_rotated(),
+            Self::StreamEnd(StreamEnd::Eof) => t::log::marker_stream_eof(),
+            Self::StreamEnd(StreamEnd::Exit(code)) => {
+                t::log::marker_stream_exit(Text::data(code.to_string()))
+            }
+            Self::StreamEnd(StreamEnd::Signal(s)) => {
+                t::log::marker_stream_signal(Text::data(s.to_string()))
+            }
+            Self::StreamEnd(StreamEnd::Lost) => t::log::marker_stream_lost(),
+            Self::StreamSkipped(n) => t::log::marker_stream_skipped(super::paint::group(n)),
+            Self::StreamGone => t::log::marker_stream_gone(),
         }
     }
 }
@@ -66,6 +83,8 @@ pub(crate) struct NewLine {
     pub end: u64,
     /// Ends with a line break (the last line of a growing file may not yet).
     pub complete: bool,
+    /// Output channel of a stream line (`None`: a file).
+    pub channel: Option<Channel>,
 }
 
 /// A line in memory.
@@ -79,6 +98,7 @@ pub(crate) struct Line {
     pub start: u64,
     pub end: u64,
     pub complete: bool,
+    pub channel: Option<Channel>,
     /// Index in its generation relative to the generation's base (see `LogLines::number`).
     num: i64,
     /// Passes the filter (without context).
@@ -192,13 +212,31 @@ fn make_line(body: &str, start: u64, end: u64, complete: bool, rules: &RuleSet) 
         start,
         end,
         complete,
+        channel: None,
     }
 }
+
+/// A line of an output stream: `index` is its place in the stream (both channels counted), its
+/// text cut to [`MAX_LINE_BYTES`].
+pub(crate) fn stream_line(text: &str, index: u64, channel: Channel, rules: &RuleSet) -> NewLine {
+    let text = cut(text);
+    NewLine {
+        level: rules.own_level(&text),
+        text,
+        start: index,
+        end: index + 1,
+        complete: true,
+        channel: Some(channel),
+    }
+}
+
+/// A line in a [`Snapshot`]: text, level, marker, output channel.
+pub(crate) type SnapLine = (Arc<str>, Option<LogLevel>, bool, Option<Channel>);
 
 /// Copy of the lines for a worker thread (filter or rules changed).
 pub(crate) struct Snapshot {
     pub first_seq: i64,
-    pub lines: Vec<(Arc<str>, Option<LogLevel>, bool)>,
+    pub lines: Vec<SnapLine>,
 }
 
 /// Result of recomputing a snapshot: level and hit per line.
@@ -218,7 +256,7 @@ pub(crate) fn recompute(
     let lines = snap
         .lines
         .iter()
-        .map(|(text, level, marker)| {
+        .map(|(text, level, marker, channel)| {
             if *marker {
                 return (None, true);
             }
@@ -226,7 +264,7 @@ pub(crate) fn recompute(
                 Some(r) => r.own_level(text),
                 None => *level,
             };
-            (level, filter.matches(text, level, false))
+            (level, filter.passes(text, level, *channel, false))
         })
         .collect();
     Recomputed {
@@ -256,6 +294,9 @@ pub(crate) struct LogLines {
     dirty: bool,
     /// Memory bound ([`MAX_LINES`]; smaller in tests).
     max_lines: usize,
+    /// Output stream: the line number is the line's `start` (its index in the stream), so that
+    /// markers and left-out lines do not change the numbers.
+    numbered_by_start: bool,
 }
 
 impl Default for LogLines {
@@ -279,7 +320,19 @@ impl LogLines {
             visible: None,
             dirty: false,
             max_lines: MAX_LINES,
+            numbered_by_start: false,
         }
+    }
+
+    /// The window of an output stream: lines numbered by their index in the stream (`start`),
+    /// line 1 is index 0.
+    pub fn for_stream() -> Self {
+        let mut l = Self {
+            numbered_by_start: true,
+            ..Self::new()
+        };
+        l.reset(Vec::new(), 0);
+        l
     }
 
     /// A window with another memory bound (tests).
@@ -409,7 +462,7 @@ impl LogLines {
 
     fn line_from(&self, nl: NewLine, generation: u32, num: i64) -> Line {
         let level = nl.level;
-        let hit = self.filter.matches(&nl.text, level, false);
+        let hit = self.filter.passes(&nl.text, level, nl.channel, false);
         Line {
             text: nl.text,
             marker: None,
@@ -418,6 +471,7 @@ impl LogLines {
             start: nl.start,
             end: nl.end,
             complete: nl.complete,
+            channel: nl.channel,
             num,
             hit,
             hit_gen: self.filter_gen,
@@ -490,7 +544,9 @@ impl LogLines {
                 last.level = rules.own_level(&last.text);
                 last.end = nl.end;
                 last.complete = nl.complete;
-                last.hit = self.filter.matches(&last.text, last.level, false);
+                last.hit = self
+                    .filter
+                    .passes(&last.text, last.level, last.channel, false);
                 last.hit_gen = self.filter_gen;
                 self.slot_add(&last, 1);
                 self.lines.push_back(last);
@@ -499,11 +555,14 @@ impl LogLines {
             if nl.start < win_end {
                 continue;
             }
-            let num = self
-                .lines
-                .back()
-                .filter(|l| l.generation == generation && l.marker.is_none())
-                .map_or(0, |l| l.num + 1);
+            let num = if self.numbered_by_start {
+                i64::try_from(nl.start).unwrap_or(i64::MAX)
+            } else {
+                self.lines
+                    .back()
+                    .filter(|l| l.generation == generation && l.marker.is_none())
+                    .map_or(0, |l| l.num + 1)
+            };
             let line = self.line_from(nl, generation, num);
             self.slot_add(&line, 1);
             self.lines.push_back(line);
@@ -646,6 +705,30 @@ impl LogLines {
             start: 0,
             end: 0,
             complete: true,
+            channel: None,
+            num: -1,
+            hit: true,
+            hit_gen: self.filter_gen,
+        };
+        self.lines.push_back(line);
+        self.dirty = true;
+        if self.lines.len() > self.max_lines {
+            self.drop_top(1);
+        }
+    }
+
+    /// A marker line at the end of the current generation (an output stream ended, lines were
+    /// left out).
+    pub fn push_marker(&mut self, marker: Marker) {
+        let line = Line {
+            text: Arc::from(marker.text().resolve()),
+            marker: Some(marker),
+            level: None,
+            generation: self.generation,
+            start: 0,
+            end: 0,
+            complete: true,
+            channel: None,
             num: -1,
             hit: true,
             hit_gen: self.filter_gen,
@@ -670,7 +753,7 @@ impl LogLines {
             let f = self.filter.clone();
             let g = self.filter_gen;
             for l in &mut self.lines {
-                l.hit = f.matches(&l.text, l.level, l.marker.is_some());
+                l.hit = f.passes(&l.text, l.level, l.channel, l.marker.is_some());
                 l.hit_gen = g;
             }
             self.dirty = true;
@@ -685,7 +768,7 @@ impl LogLines {
             lines: self
                 .lines
                 .iter()
-                .map(|l| (l.text.clone(), l.level, l.marker.is_some()))
+                .map(|l| (l.text.clone(), l.level, l.marker.is_some(), l.channel))
                 .collect(),
         }
     }
@@ -739,13 +822,28 @@ impl LogLines {
             }
             if l.hit_gen != g {
                 l.level = rules.own_level(&l.text);
-                l.hit = f.matches(&l.text, l.level, false);
+                l.hit = f.passes(&l.text, l.level, l.channel, false);
                 l.hit_gen = g;
             }
             counts[filter::slot(l.level)] += 1;
         }
         self.counts = counts;
         self.dirty = true;
+    }
+
+    /// Texts of all shown lines, one per line (`\n` after each), without the markers: what
+    /// "Speichern unter" writes (switched-off channels and the filter as shown).
+    pub fn shown_text(&self) -> String {
+        let mut out = String::new();
+        let mut i = 0;
+        while let Some(seq) = self.shown(i) {
+            if let Some(l) = self.get(seq).filter(|l| l.marker.is_none()) {
+                out.push_str(&l.text);
+                out.push('\n');
+            }
+            i += 1;
+        }
+        out
     }
 
     /// Texts of the shown lines between two sequence numbers (inclusive), for copying.

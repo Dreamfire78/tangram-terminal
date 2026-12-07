@@ -25,9 +25,8 @@ use tangram_layout::{BlockId, BlockSpec, DirSort};
 
 use super::lineedit::{EditOutcome, LineEdit};
 use super::source::SourceHandle;
-use super::{BlockContent, Chip, Host, KeyPress, Painted, ViewAction};
+use super::{BlockContent, Host, KeyPress, Painted, ViewAction};
 use crate::menu::{MenuCmd, MenuRow};
-use crate::style::Tone;
 use crate::tiles::BlockGeom;
 use model::{DirModel, Row};
 
@@ -1257,13 +1256,6 @@ pub(crate) fn name_problem(name: &str, posix_target: bool) -> Option<Text> {
 }
 
 impl BlockContent for DirView {
-    fn chip(&self) -> Option<Chip> {
-        Some(Chip {
-            label: t::dir::chip(),
-            tone: Tone::Files,
-        })
-    }
-
     fn title(&self) -> String {
         let p = self.model.path();
         self.model
@@ -1389,13 +1381,13 @@ impl BlockContent for DirView {
 
 /// Step in the folder history asked for by a mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HistoryStep {
+pub(crate) enum HistoryStep {
     Back,
     Forward,
 }
 
 /// The side buttons of the mouse: "back" (`Extra1`) and "forward" (`Extra2`).
-fn history_step(button: egui::PointerButton) -> Option<HistoryStep> {
+pub(crate) fn history_step(button: egui::PointerButton) -> Option<HistoryStep> {
     match button {
         egui::PointerButton::Extra1 => Some(HistoryStep::Back),
         egui::PointerButton::Extra2 => Some(HistoryStep::Forward),

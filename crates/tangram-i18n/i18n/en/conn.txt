@@ -203,3 +203,18 @@ err-secret-missing = The secret “{name}” does not exist (any more).
 err-not-saved = Not saved: {error}
 err-saved-password-failed = The connection was saved, but the password was not: {error}
 err-saved-pin-failed = The connection was saved, but the fingerprint was left behind: {error}
+
+# Groups of connections.
+label-group = Group
+ph-group = No group (levels separated by /, e.g. Customer A/Prod)
+btn-open-all = Open all
+menu-open-all = Open all
+menu-fold = Fold
+menu-unfold = Unfold
+
+confirm-open-group[one] = Open the {n} connection of the group “{group}” (including subgroups)?\n“{cancel}” opens nothing.
+confirm-open-group[other] = Open the {n} connections of the group “{group}” (including subgroups) at once?\n“{cancel}” opens nothing.
+group-choice-title[one] = Open {n} connection in which tab? ({enter} chooses, {esc} cancels)
+group-choice-title[other] = Open {n} connections in which tab? ({enter} chooses, {esc} cancels)
+tab-new = New tab
+info-group-empty = The group has no connections.

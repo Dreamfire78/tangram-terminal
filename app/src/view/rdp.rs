@@ -293,6 +293,10 @@ enum Click {
 }
 
 impl BlockContent for RdpView {
+    fn shows_location(&self) -> bool {
+        false
+    }
+
     fn chip(&self) -> Option<Chip> {
         // An insecurely encrypted session says so in the header for as long as it runs.
         Some(if self.legacy {

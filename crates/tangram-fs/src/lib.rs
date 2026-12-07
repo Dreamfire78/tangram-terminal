@@ -5,6 +5,7 @@
 //! operating system.
 
 mod error;
+mod legacy;
 mod local;
 pub mod localtime;
 #[cfg(unix)]
@@ -32,8 +33,13 @@ pub use sort::{SortKey, SortOptions, compare_entries, natural_cmp, sort_entries}
 pub use stream::{CHUNK, CommitOptions, FileReader, FileWriter, WriteOptions};
 pub use style::{PathCrumb, PathStyle};
 pub use sys::FileId;
-pub use tail::{Appended, Chunk, FollowEvent, FollowHandle, FollowOptions};
-pub use text::{Decoded, decode, encode};
+pub use tail::{
+    Appended, Chunk, FollowEvent, FollowHandle, FollowOptions, decode_narrow as decode_log_text,
+};
+pub use text::{
+    Decoded, RAW_CR, RAW_NUL, Unencodable, decode, decode_as, decode_raw, encode,
+    first_unencodable, looks_like_single_byte_text, unencodable,
+};
 #[cfg(unix)]
 pub use trash_unix::trash_available;
 pub use types::{
@@ -83,8 +89,22 @@ pub trait FileSystem: Send + Sync {
 
     /// Size and flags without reading the content (to decide before loading).
     fn file_info(&self, path: &str) -> Result<FileInfo>;
-    /// Read a file for the editor. `TooLarge` if bigger than `max_bytes`.
+    /// Read a file for the editor, detecting the encoding ([`decode`]). `TooLarge` if bigger than `max_bytes`.
     fn read_file(&self, path: &str, max_bytes: u64) -> Result<FileContent>;
+    /// Read a file for the editor in a given encoding ("Reopen with encoding", [`decode_as`]; with `raw` a file
+    /// that is not text, opened anyway: [`decode_raw`]). `NotText` if the bytes are not valid in it (UTF-8/UTF-16
+    /// only), `TooLarge` as `read_file`. The default answers `Unsupported` (implementations without it, e.g. an
+    /// older remote helper).
+    fn read_file_as(
+        &self,
+        path: &str,
+        max_bytes: u64,
+        encoding: Encoding,
+        raw: bool,
+    ) -> Result<FileContent> {
+        let _ = (max_bytes, encoding, raw);
+        Err(FsError::new(ErrorKind::Unsupported, path, "read_file_as"))
+    }
     /// The raw bytes of a file (pictures). `TooLarge` if bigger than `max_bytes`. The default
     /// answers `Unsupported` (implementations without it).
     fn read_bytes(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>> {

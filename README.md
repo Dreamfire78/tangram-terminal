@@ -46,15 +46,19 @@ fits together into one workplace. You split, move, resize and undock them as the
 ## Features in detail
 
 - **Tiled blocks and tabs.** Split, resize, move by drag and drop, magnify, undock into their own window, and arrange
-  automatically. The layout survives a restart. Several windows and tabs with colors and icons.
+  automatically. The layout survives a restart. Several windows and tabs with colors and icons. Save a whole
+  workspace (all tabs of a window) or a single tab under a name and open it again later.
 - **Terminals** on ConPTY (Windows) or a Unix pseudo-terminal (Linux): scrollback, search, selection and clipboard, Unicode and box drawing, configurable shells
   (PowerShell, Command Prompt, Git Bash, WSL and your own on Windows; your login shell and the shells of
   `/etc/shells` on Linux), color schemes, key bindings, paste protection and typing
   into all terminals of a tab at once (Multiexec).
-- **SSH** with password, key or agent, a connection manager, `~/.ssh/config` support, jump hosts and host key checks.
+- **SSH** with password, key or agent, a connection manager with nested groups ("Open all" opens a whole group in
+  one tab), `~/.ssh/config` support, jump hosts and host key checks.
 - **Remote helper** (installed on request, per host): remote directory, system and process views, file transfer in
   both directions, the `tt view` / `tt edit` command in remote shells, and **durable sessions** that survive a lost
   connection or a restart.
+- **`command | tt view`** shows the output of a command live in a log block, locally and on SSH hosts;
+  `tt view -- command` shows stdout and stderr in different colors.
 - **Shells as administrator** (Windows): start any local shell elevated after a UAC prompt, marked by a red
   chip, while Tangram Terminal itself keeps running without admin rights.
 - **Linux desktop**: Wayland and X11, passwords in the Secret Service of your desktop, the file dialog of your
@@ -65,7 +69,8 @@ fits together into one workplace. You split, move, resize and undock them as the
   conflict handling.
 - **Editor and viewers**: syntax highlighting, search and replace, Markdown preview, image view, CSV table view and
   a **log view** that follows a file, with a level filter, show/hide patterns and color rules. All of them also work
-  on files of SSH hosts (with the helper); the editor saves back to the server.
+  on files of SSH hosts (with the helper); the editor saves back to the server. Besides UTF-8 and UTF-16 it reads
+  and writes Windows-1252 and ISO-8859-1/-15 text files in their own encoding.
 - **System block** with CPU, memory, network and disk charts and a process list, locally and on remote hosts.
 - **Settings dialog**, German and English interface, themes and fonts.
 

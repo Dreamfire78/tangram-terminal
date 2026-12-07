@@ -119,6 +119,17 @@ impl FileSystem for HelperFs {
         self.remote(path)?.read_file(path, max_bytes)
     }
 
+    fn read_file_as(
+        &self,
+        path: &str,
+        max_bytes: u64,
+        encoding: tangram_fs::Encoding,
+        raw: bool,
+    ) -> tangram_fs::Result<FileContent> {
+        self.remote(path)?
+            .read_file_as(path, max_bytes, encoding, raw)
+    }
+
     fn read_bytes(&self, path: &str, max_bytes: u64) -> tangram_fs::Result<Vec<u8>> {
         self.remote(path)?.read_bytes(path, max_bytes)
     }

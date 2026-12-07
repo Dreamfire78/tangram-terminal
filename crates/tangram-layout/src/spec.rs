@@ -172,6 +172,29 @@ pub enum BlockSpec {
         #[serde(default)]
         connection: String,
     },
+    /// The output of `befehl | tt view` or `tt view -- befehl` in a log view. The data itself is never
+    /// stored: a block restored from a session shows that its stream is gone.
+    Stream {
+        /// The command line as typed (`tt view -- …`); empty for a pipe.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
+        /// `tt view -- befehl` (standard output and standard error apart, exit code); else a pipe.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        command: bool,
+        /// The SSH connection the stream came from (its name); `None`: this machine. Only for showing: the block
+        /// reads no files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connection: Option<String>,
+        /// Long lines wrap.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wrap: bool,
+        /// Font zoom of this block in percent.
+        #[serde(default = "default_zoom", skip_serializing_if = "is_default_zoom")]
+        zoom_percent: u16,
+        /// While the program runs: the waiting stream this block takes (never stored; 0 after loading).
+        #[serde(skip)]
+        live: u64,
+    },
     /// A block kind this version does not know.
     #[serde(other)]
     Unknown,
@@ -740,6 +763,18 @@ impl BlockSpec {
         }
     }
 
+    /// The block of an output stream of `tt view` (`live`: the waiting stream it takes).
+    pub fn stream(title: String, command: bool, connection: Option<String>, live: u64) -> Self {
+        Self::Stream {
+            title,
+            command,
+            connection,
+            wrap: false,
+            zoom_percent: DEFAULT_ZOOM_PERCENT,
+            live,
+        }
+    }
+
     /// The connections block with the default zoom.
     pub fn connections() -> Self {
         Self::Connections {
@@ -765,9 +800,11 @@ impl BlockSpec {
             | Self::Processes { source, .. }
             | Self::Log { source, .. }
             | Self::File { source, .. } => Some(source),
-            Self::Terminal { .. } | Self::Connections { .. } | Self::Rdp { .. } | Self::Unknown => {
-                None
-            }
+            Self::Terminal { .. }
+            | Self::Connections { .. }
+            | Self::Rdp { .. }
+            | Self::Stream { .. }
+            | Self::Unknown => None,
         }
     }
 
@@ -785,8 +822,11 @@ impl BlockSpec {
             | Self::Processes { source, .. }
             | Self::Log { source, .. }
             | Self::File { source, .. } => *source = new,
-            Self::Terminal { .. } | Self::Connections { .. } | Self::Rdp { .. } | Self::Unknown => {
-            }
+            Self::Terminal { .. }
+            | Self::Connections { .. }
+            | Self::Rdp { .. }
+            | Self::Stream { .. }
+            | Self::Unknown => {}
         }
         self
     }
@@ -1477,5 +1517,30 @@ mod tests {
         }
         let t = BlockSpec::terminal("cmd");
         assert_eq!(t.clone().with_source(other), t);
+    }
+
+    #[test]
+    fn stream_blocks_store_no_live_stream() {
+        let s = BlockSpec::stream("make -j8".into(), true, Some("web".into()), 7);
+        let j = serde_json::to_string(&s).unwrap();
+        assert_eq!(
+            j,
+            r#"{"type":"stream","title":"make -j8","command":true,"connection":"web"}"#
+        );
+        // Loaded again: the same block without its stream.
+        let back: BlockSpec = serde_json::from_str(&j).unwrap();
+        assert_eq!(
+            back,
+            BlockSpec::stream("make -j8".into(), true, Some("web".into()), 0)
+        );
+        // A pipe on this machine: only the kind.
+        let pipe = BlockSpec::stream(String::new(), false, None, 3);
+        assert_eq!(
+            serde_json::to_string(&pipe).unwrap(),
+            r#"{"type":"stream"}"#
+        );
+        // No source: nothing is read from a file system; `with_source` changes nothing.
+        assert_eq!(s.source(), None);
+        assert_eq!(s.clone().with_source(Source::unavailable()), s);
     }
 }

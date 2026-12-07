@@ -74,6 +74,7 @@ mod render;
 mod rootwin;
 mod run_as_term;
 mod run_as_ui;
+mod saved;
 mod search;
 mod secrets;
 mod sesstree;
@@ -86,6 +87,7 @@ mod shellrc;
 mod sidebar;
 mod state_text;
 mod statusbar;
+mod streams;
 mod style;
 mod sysevents;
 mod syskeys;
@@ -204,6 +206,7 @@ fn main() {
         .collect();
     let open = match ipc::parse_args(&args) {
         ipc::Cli::Send { op, path } => std::process::exit(ipc::client::run(op, &path)),
+        ipc::Cli::Stream { command } => std::process::exit(ipc::stream_client::run(command)),
         ipc::Cli::Help => {
             ipc::client::print(&ipc::help().resolve());
             std::process::exit(ipc::client::EXIT_OK)

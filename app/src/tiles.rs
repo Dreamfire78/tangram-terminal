@@ -407,10 +407,10 @@ impl TangramApp {
         let link = view.and_then(|v| v.link_state(waiting));
         let title_text: String = match (view, &content) {
             (Some(v), _) => v.header_title().to_owned(),
-            (None, Some(c)) => c.0.clone(),
+            (None, Some(c)) => c.title.clone(),
             (None, None) => String::new(),
         };
-        let can_back = content.as_ref().is_some_and(|c| c.3);
+        let can_back = content.as_ref().is_some_and(|c| c.can_back);
         let magnified = self.tab().is_some_and(|t| t.magnified == Some(id));
         let window_maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         let close = (
@@ -559,6 +559,10 @@ impl TangramApp {
         let status = match link {
             _ if view.is_some_and(|v| v.net_ask.is_some()) => Some((t::block::asks(), Tone::Warn)),
             _ if admin_status.is_some() => admin_status,
+            // A loaded block that connects after a click or Enter.
+            _ if view.is_some_and(|v| v.connect_on_click) => {
+                Some((t::saved::not_connected(), Tone::Neutral))
+            }
             _ if view.is_some_and(|v| v.waiting_for_enter) => {
                 Some((t::block::waits_for_enter(), Tone::Neutral))
             }
@@ -574,23 +578,27 @@ impl TangramApp {
         };
         let mut chips: Vec<(Text, Tone)> = Vec::new();
         if let Some(v) = view {
-            let tone = match v.kind() {
-                crate::block::BlockKind::Local => Tone::Local,
-                crate::block::BlockKind::Wsl => Tone::Wsl,
-                crate::block::BlockKind::Ssh => Tone::Ssh,
-            };
-            chips.push((v.kind().label(), tone));
+            chips.push((v.kind().label(), v.kind().tone()));
             // The shell runs as administrator: red, like no other chip.
             if v.admin.is_some() {
                 chips.push(crate::admin::chip());
             }
         }
+        // A view block (directory, files, system, processes) shows where it works, like a terminal.
+        let location_index =
+            content
+                .as_ref()
+                .and_then(|c| c.location.as_ref())
+                .map(|(kind, name)| {
+                    chips.push((kind.label(), kind.tone()));
+                    (chips.len() - 1, name.clone())
+                });
         // The shell runs as a durable session on the target.
         let durable_index = self.durable_chip(id).then(|| {
             chips.push((t::block::durable(), Tone::Ok));
             chips.len() - 1
         });
-        if let Some(chip) = content.as_ref().and_then(|c| c.2.clone()) {
+        if let Some(chip) = content.as_ref().and_then(|c| c.chip.clone()) {
             chips.push((chip.label, chip.tone));
         }
         // The user a remote block works as; a click opens the user list.
@@ -730,6 +738,16 @@ impl TangramApp {
         for &(i, left) in &placed {
             let (text, tone) = &chips[i];
             style::paint_chip(&painter, left, rect.center().y, text, *tone);
+            // The location chip of a view block names the connection (hover only: the header
+            // keeps dragging from it).
+            if let Some((_, Some(name))) = &location_index
+                && location_index.as_ref().is_some_and(|l| l.0 == i)
+            {
+                let w = style::chip_width(&painter, text);
+                let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
+                ui.interact(r, Id::unique(("hdr-loc", id)), Sense::hover())
+                    .on_hover_t(Text::data(name.clone()));
+            }
             // Clickable for remote views and SSH terminals (a new terminal block as the chosen user).
             let menu = match click_of(i) {
                 Some(ChipClick::Durable) => Some(ChipMenu::Durable),
@@ -778,7 +796,9 @@ impl TangramApp {
             .on_hover_t(Text::data(if view.is_some() {
                 title_text.clone()
             } else {
-                content.as_ref().map_or_else(String::new, |c| c.1.clone())
+                content
+                    .as_ref()
+                    .map_or_else(String::new, |c| c.tooltip.clone())
             }));
         // The title widget lies above the header one: it takes the right click there.
         if title_resp.secondary_clicked()
@@ -905,7 +925,9 @@ impl TangramApp {
         // An admin block before its UAC prompt (restored, or the prompt was declined): a click into it starts the
         // prompt (applied after painting, like Enter).
         let admin_waits = view.admin_needs_rights();
-        if admin_waits
+        // Likewise a loaded block that connects only after a click (`saved.rs`).
+        let click_waits = admin_waits || view.connect_on_click;
+        if click_waits
             && ui
                 .interact(g.body, Id::unique(("admin-start", g.id)), Sense::click())
                 .clicked()
@@ -927,7 +949,7 @@ impl TangramApp {
             }
             // An admin block before its UAC prompt is no error.
             if let Some(e) = &view.error {
-                let color = if admin_waits {
+                let color = if click_waits {
                     HEADER_TEXT.c()
                 } else {
                     Tok(AppColor::ErrorText).c()

@@ -53,6 +53,7 @@ shell-not-found = Shell profile "{name}" not found, using the first profile (ava
 # connections.toml
 ssh-entry-no-name = [[ssh]] entry {index} has no name
 rdp-entry-no-name = [[rdp]] entry {index} has no name
+wsl-entry-no-name = [[wsl]] entry {index} has no name
 rdp-keyboard-layout = [[rdp]] "{name}": keyboard_layout: {error}
 unknown-keyboard-layout = Unknown keyboard layout "{layout}" (allowed: auto, server, a language such as de-DE or a hexadecimal layout ID such as 0x0407)
 

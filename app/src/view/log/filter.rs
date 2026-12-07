@@ -5,6 +5,7 @@ use regex::Regex;
 use tangram_config::{LogLevel, build_regex};
 use tangram_i18n::{Text, t};
 use tangram_layout::{LogFilter, LogPattern};
+use tangram_proto::pipe::Channel;
 
 /// Filter slots: the four levels and "no level".
 pub(crate) const SLOTS: usize = 5;
@@ -53,6 +54,8 @@ pub(crate) struct Filter {
     pub show: Option<Regex>,
     pub hide: Option<Regex>,
     pub context: usize,
+    /// Output channels switched off (output stream of a command: standard output, standard error).
+    pub hidden_channels: [bool; 2],
 }
 
 /// Errors of the two pattern fields (shown at the field; the filter keeps its old state).
@@ -92,12 +95,36 @@ impl Filter {
             show,
             hide,
             context: usize::from(spec.context.min(MAX_CONTEXT)),
+            hidden_channels: [false; 2],
         })
     }
 
     /// Whether the filter hides anything at all.
     pub fn is_active(&self) -> bool {
-        self.hidden.iter().any(|h| *h) || self.show.is_some() || self.hide.is_some()
+        self.hidden.iter().any(|h| *h)
+            || self.hidden_channels.iter().any(|h| *h)
+            || self.show.is_some()
+            || self.hide.is_some()
+    }
+
+    /// Whether a line of an output channel passes (before context): its channel is shown and
+    /// [`matches`](Self::matches). Markers always pass.
+    pub fn passes(
+        &self,
+        text: &str,
+        level: Option<LogLevel>,
+        channel: Option<Channel>,
+        marker: bool,
+    ) -> bool {
+        if marker {
+            return true;
+        }
+        let shown = match channel {
+            Some(Channel::Out) => !self.hidden_channels[0],
+            Some(Channel::Err) => !self.hidden_channels[1],
+            None => true,
+        };
+        shown && self.matches(text, level, false)
     }
 
     /// Whether a line passes (before context). Markers always pass.
@@ -165,6 +192,19 @@ mod tests {
         assert!(f.matches("x", Some(LogLevel::Error), false));
         assert!(!f.matches("x", Some(LogLevel::Debug), false));
         assert!(!f.matches("x", None, false));
+    }
+
+    #[test]
+    fn output_channels_can_be_switched_off() {
+        let mut f = Filter::new(&LogFilter::default()).unwrap();
+        assert!(!f.is_active());
+        f.hidden_channels = [false, true];
+        assert!(f.is_active());
+        assert!(f.passes("a", None, Some(Channel::Out), false));
+        assert!(!f.passes("b", None, Some(Channel::Err), false));
+        // Lines of a file have no channel; markers always show.
+        assert!(f.passes("c", None, None, false));
+        assert!(f.passes("end", None, Some(Channel::Err), true));
     }
 
     #[test]

@@ -69,6 +69,7 @@ impl Choice {
             | BlockSpec::System { .. }
             | BlockSpec::Processes { .. }
             | BlockSpec::Log { .. }
+            | BlockSpec::Stream { .. }
             | BlockSpec::File { .. }
             | BlockSpec::Unknown => None,
         }
@@ -219,6 +220,9 @@ pub struct Item {
     pub name: Text,
     /// Small text on the right (profile ID, source of an SSH host, ...).
     pub detail: Text,
+    /// The group of the connection in the connections block (a path like `Customer A/Prod`; empty: none). Shown
+    /// next to the detail and searched like it.
+    pub folder: String,
 }
 
 /// All entries: local shells, WSL distributions, SSH hosts and RDP targets.
@@ -236,6 +240,7 @@ pub fn items(
             admin: p.admin && crate::admin::supported(),
             name: Text::data(p.name.clone()),
             detail: Text::data(p.id.clone()),
+            folder: String::new(),
         })
         .collect();
     out.extend(wsl.iter().map(|d| Item {
@@ -248,6 +253,7 @@ pub fn items(
         } else {
             Text::data(String::new())
         },
+        folder: String::new(),
     }));
     out.extend(
         entries
@@ -266,6 +272,7 @@ pub fn items(
                     ConnectionSource::SshConfigWithOverrides => t::picker::detail_ssh_config_own(),
                     _ => t::picker::detail_own(),
                 },
+                folder: e.group.clone(),
             }),
     );
     out.extend(rdp_items(rdp));
@@ -285,6 +292,7 @@ pub fn admin_items(shells: &[ShellProfile]) -> Vec<Item> {
             name: t::admin::picker_entry(Text::data(p.name.clone())),
             // The red chip stands where the ID would (the ID still filters).
             detail: Text::data(String::new()),
+            folder: String::new(),
         })
         .collect()
 }
@@ -301,12 +309,30 @@ pub fn rdp_items(rdp: &[OwnRdp]) -> Vec<Item> {
                 Some(h) => Text::data(crate::prompt::rdp_target(h, r.port_or_default())),
                 None => t::picker::detail_no_host(),
             },
+            folder: r
+                .group
+                .as_deref()
+                .map(tangram_config::normalize_group)
+                .unwrap_or_default(),
         })
         .collect()
 }
 
-/// Indices of the entries matching `filter`: every word must occur in the name, the detail or
-/// the group (ignoring case). The order of the list is kept.
+/// Sets the group of the WSL distributions (the SSH and RDP entries carry theirs already).
+pub fn with_wsl_folders(
+    mut items: Vec<Item>,
+    connections: &tangram_config::Connections,
+) -> Vec<Item> {
+    for it in &mut items {
+        if let Choice::Wsl(name) = &it.choice {
+            it.folder = connections.wsl_group(name);
+        }
+    }
+    items
+}
+
+/// Indices of the entries matching `filter`: every word must occur in the name, the detail, the group of
+/// connections (`folder`) or the kind of entry (ignoring case). The order of the list is kept.
 pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
     items
@@ -323,11 +349,12 @@ pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
             };
             // The words of the current language (names and titles resolve when searched).
             let hay = format!(
-                "{} {} {} {}",
+                "{} {} {} {} {}",
                 it.name.resolve(),
                 id,
                 it.detail.resolve(),
-                it.group.title().resolve()
+                it.group.title().resolve(),
+                it.folder
             )
             .to_lowercase();
             words.iter().all(|w| hay.contains(w.as_str()))
@@ -357,6 +384,7 @@ pub fn typed_item(items: &[Item], filter: &str) -> Option<Item> {
         admin: false,
         name: Text::data(t.to_owned()),
         detail: t::picker::detail_connect(),
+        folder: String::new(),
     })
 }
 
@@ -390,6 +418,7 @@ pub fn typed_rdp_item(filter: &str) -> Option<Item> {
         admin: false,
         name: t::picker::connect_rdp(),
         detail: Text::data(detail),
+        folder: String::new(),
     })
 }
 
@@ -731,17 +760,31 @@ impl ConnPicker {
                 let chip = style::paint_chip_right(p, right, r.center().y, &text, tone);
                 right = chip.min.x - 8.0;
             }
-            p.with_clip_rect(Rect::from_min_max(
-                pos2(r.min.x + 52.0, r.min.y),
-                pos2(right, r.max.y),
-            ))
-            .text_t(
-                pos2(right, r.center().y),
-                Align2::RIGHT_CENTER,
-                &item.detail,
-                small.clone(),
+            let detail_g = p.layout_no_wrap_t(item.detail.clone(), small.clone(), DIM.c());
+            let clip = Rect::from_min_max(pos2(r.min.x + 52.0, r.min.y), pos2(right, r.max.y));
+            p.with_clip_rect(clip).galley(
+                pos2(
+                    right - detail_g.size().x,
+                    r.center().y - detail_g.size().y / 2.0,
+                ),
+                detail_g.clone(),
                 DIM.c(),
             );
+            // The group of the connection before the detail ("Customer A/Prod").
+            if !item.folder.is_empty() {
+                let g = p.layout_no_wrap_data(&item.folder, small.clone(), DIM.c());
+                let gap = if item.detail.resolve().is_empty() {
+                    0.0
+                } else {
+                    12.0
+                };
+                let x = right - detail_g.size().x - gap - g.size().x;
+                p.with_clip_rect(clip).galley(
+                    pos2(x, r.center().y - g.size().y / 2.0),
+                    g,
+                    style::accent(),
+                );
+            }
             if resp.clicked() {
                 outcome = PickerOutcome::Choose(item.choice.clone());
             }
@@ -819,18 +862,21 @@ mod tests {
                 name: "server1".into(),
                 source: ConnectionSource::SshConfig,
                 kind: ConnectionKind::Ssh,
+                group: String::new(),
             },
             ConnectionEntry {
                 id: "u@build:2222".into(),
                 name: "u@build:2222".into(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Ssh,
+                group: String::new(),
             },
             ConnectionEntry {
                 id: "desk".into(),
                 name: "desk".into(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Rdp,
+                group: String::new(),
             },
         ];
         items(&profiles(), &wsl, &ssh, &rdp_entries())

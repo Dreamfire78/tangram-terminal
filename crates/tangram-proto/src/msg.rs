@@ -7,8 +7,8 @@ use crate::wire::{DecodeError, DecodeResult, Decoder, Encoder, Wire};
 use std::fmt;
 use std::time::Duration;
 use tangram_fs::{
-    Appended, Chunk, Entry, FileContent, FileInfo, FollowEvent, FollowOptions, FsError, FsEvent,
-    TextFormat,
+    Appended, Chunk, Encoding, Entry, FileContent, FileInfo, FollowEvent, FollowOptions, FsError,
+    FsEvent, TextFormat,
 };
 use tangram_sys::{DiskUsage, ProcessInfo, Signal, SysError, SystemSample, TreeReport};
 
@@ -25,6 +25,8 @@ pub mod caps {
     pub const FS_READ_STREAM: &str = "fs.read_stream";
     /// Writing a file in pieces through a temporary file (`WRITE_OPEN` ... `WRITE_COMMIT`).
     pub const FS_WRITE_STREAM: &str = "fs.write_stream";
+    /// Text in single-byte encodings (Windows-1252, ISO-8859-1/15): `READ_TEXT` and these encodings in `WRITE_FILE`.
+    pub const FS_ENCODINGS: &str = "fs.encodings";
     pub const SYS: &str = "sys";
     pub const SYS_SUBSCRIBE: &str = "sys.subscribe";
     /// Disk usage (`DISKS`). The disk I/O fields at the end of a sample need no capability (absent = empty).
@@ -36,6 +38,10 @@ pub mod caps {
     /// The helper took the client's keepalive from `HELLO`: it ends when nothing arrives from the client
     /// for the announced idle limit (a silently dropped connection).
     pub const KEEPALIVE: &str = "keepalive";
+    /// Output streams of `tt view` (`befehl | tt view`, `tt view -- befehl`): the helper announces them with a
+    /// `ShellEvent::Stream` and serves `SHELL_STREAM`. Also a capability of the **program** (in `HELLO`): only then
+    /// does the helper offer streams to `tt` (an older program would drop the event).
+    pub const SHELL_STREAM: &str = "shell.stream";
 }
 
 /// The client's promise in `HELLO`: it sends something (at least a `PING`) every `interval`, so the helper
@@ -60,6 +66,9 @@ pub struct Hello {
     /// Appended later: the client's keepalive; absent from older clients (and older
     /// helpers ignore it).
     pub keepalive: Option<HelloKeepalive>,
+    /// Appended later (after the keepalive): what the **client** can take from the helper, e.g.
+    /// [`caps::SHELL_STREAM`]. Absent from older clients (empty); older helpers ignore it.
+    pub accepts: Vec<String>,
 }
 
 fn millis(d: Duration) -> u64 {
@@ -78,6 +87,7 @@ impl Wire for Hello {
             .map_or((0, 0), |k| (millis(k.interval), millis(k.idle_limit)));
         e.u64(i);
         e.u64(l);
+        e.list(&self.accepts, |e, a| e.str(a));
     }
     fn decode(d: &mut Decoder<'_>) -> DecodeResult<Self> {
         let min_version = d.u16()?;
@@ -94,12 +104,18 @@ impl Wire for Hello {
         } else {
             None
         };
+        let accepts = if d.remaining() > 0 {
+            d.list(Decoder::str)?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             min_version,
             max_version,
             client_version,
             max_message,
             keepalive,
+            accepts,
         })
     }
 }
@@ -246,6 +262,8 @@ pub mod op {
     pub const WRITE_CHUNK: u16 = 0x24;
     pub const WRITE_COMMIT: u16 = 0x25;
     pub const WRITE_ABORT: u16 = 0x26;
+    /// A text file with detection of single-byte encodings or in a given encoding (capability `fs.encodings`).
+    pub const READ_TEXT: u16 = 0x27;
     pub const SAMPLE: u16 = 0x40;
     pub const PROCESSES: u16 = 0x41;
     pub const TERMINATE: u16 = 0x42;
@@ -264,6 +282,8 @@ pub mod op {
     pub const SESSION_STATUS: u16 = 0x86;
     /// A password for the session's own process, written only while it reads one.
     pub const SESSION_SECRET: u16 = 0x87;
+    /// The output stream of a `tt view` in a shell of this connection (capability `shell.stream`).
+    pub const SHELL_STREAM: u16 = 0xA0;
 }
 
 /// A request from the client. Stream requests (`Watch`, `Follow`, `ReadStream`, `Subscribe`) answer with
@@ -304,6 +324,8 @@ pub enum Request {
         path: String,
         max_bytes: u64,
     },
+    /// `format.raw` travels as a `bool` at the end of the message (only with `fs.encodings`; an older helper
+    /// would ignore it).
     WriteFile {
         path: String,
         text: String,
@@ -324,6 +346,15 @@ pub enum Request {
         path: String,
         offset: u64,
         max_len: u64,
+    },
+    /// Like `ReadFile`, but may answer with a single-byte encoding: `None` detects (Windows-1252 for text that
+    /// is neither UTF-8 nor UTF-16), `Some` reads in that encoding (`NotText` if the bytes are not valid in it).
+    /// `raw` (only with `Some`): a file that is not text, opened anyway (`tangram_fs::decode_raw`).
+    ReadText {
+        path: String,
+        max_bytes: u64,
+        encoding: Option<Encoding>,
+        raw: bool,
     },
     Watch {
         path: String,
@@ -411,6 +442,13 @@ pub enum Request {
         secret: crate::session::SecretBytes,
         wait_ms: u32,
     },
+    /// `SHELL_STREAM`: take the stream `stream` the helper announced (`ShellEvent::Stream`). A stream with credits
+    /// (`window` at first, one `CREDIT` per further chunk): `Item::Started`, `Item::ShellData`s, then
+    /// `Reply::ShellEnd`. `CANCEL` closes the stream (the `tt` process ends, its command too).
+    ShellStream {
+        stream: u64,
+        window: u32,
+    },
 }
 
 impl Request {
@@ -431,6 +469,7 @@ impl Request {
             Request::ReadTail { .. } => op::READ_TAIL,
             Request::ReadAppended { .. } => op::READ_APPENDED,
             Request::ReadRange { .. } => op::READ_RANGE,
+            Request::ReadText { .. } => op::READ_TEXT,
             Request::Watch { .. } => op::WATCH,
             Request::Follow { .. } => op::FOLLOW,
             Request::ReadStream { .. } => op::READ_STREAM,
@@ -452,6 +491,7 @@ impl Request {
             Request::SessionClose { .. } => op::SESSION_CLOSE,
             Request::SessionStatus => op::SESSION_STATUS,
             Request::SessionSecret { .. } => op::SESSION_SECRET,
+            Request::ShellStream { .. } => op::SHELL_STREAM,
         }
     }
 
@@ -464,6 +504,7 @@ impl Request {
                 | Request::ReadStream { .. }
                 | Request::Subscribe { .. }
                 | Request::SessionAttach(_)
+                | Request::ShellStream { .. }
         )
     }
 
@@ -513,6 +554,7 @@ impl Wire for Request {
                 e.str(text);
                 format.encode(e);
                 e.opt_time(*expected_modified);
+                e.bool(format.raw);
             }
             Request::ReadTail {
                 path,
@@ -540,6 +582,17 @@ impl Wire for Request {
                 e.str(path);
                 e.u64(*offset);
                 e.u64(*max_len);
+            }
+            Request::ReadText {
+                path,
+                max_bytes,
+                encoding,
+                raw,
+            } => {
+                e.str(path);
+                e.u64(*max_bytes);
+                e.opt(encoding.as_ref(), |e, x| x.encode(e));
+                e.bool(*raw);
             }
             Request::Follow {
                 path,
@@ -617,6 +670,10 @@ impl Wire for Request {
                 e.bytes(secret.expose());
                 e.u32(*wait_ms);
             }
+            Request::ShellStream { stream, window } => {
+                e.u64(*stream);
+                e.u32(*window);
+            }
         }
     }
 
@@ -644,12 +701,19 @@ impl Wire for Request {
                 path: d.str()?,
                 max_bytes: d.u64()?,
             },
-            op::WRITE_FILE => Request::WriteFile {
-                path: d.str()?,
-                text: d.str()?,
-                format: TextFormat::decode(d)?,
-                expected_modified: d.opt_time()?,
-            },
+            op::WRITE_FILE => {
+                let (path, text) = (d.str()?, d.str()?);
+                let mut format = TextFormat::decode(d)?;
+                let expected_modified = d.opt_time()?;
+                // Absent from older clients.
+                format.raw = d.remaining() > 0 && d.bool()?;
+                Request::WriteFile {
+                    path,
+                    text,
+                    format,
+                    expected_modified,
+                }
+            }
             op::READ_TAIL => Request::ReadTail {
                 path: d.str()?,
                 max_lines: d.u64()?,
@@ -664,6 +728,12 @@ impl Wire for Request {
                 path: d.str()?,
                 offset: d.u64()?,
                 max_len: d.u64()?,
+            },
+            op::READ_TEXT => Request::ReadText {
+                path: d.str()?,
+                max_bytes: d.u64()?,
+                encoding: d.opt(Encoding::decode)?,
+                raw: d.remaining() > 0 && d.bool()?,
             },
             op::WATCH => Request::Watch { path: d.str()? },
             op::FOLLOW => Request::Follow {
@@ -728,6 +798,10 @@ impl Wire for Request {
                 secret: crate::session::SecretBytes::new(d.bytes()?),
                 wait_ms: d.u32()?,
             },
+            op::SHELL_STREAM => Request::ShellStream {
+                stream: d.u64()?,
+                window: d.u32()?,
+            },
             other => {
                 return Err(DecodeError::UnknownTag {
                     what: "op",
@@ -766,6 +840,8 @@ pub enum Reply {
     SessionStatus(Option<DaemonStatus>),
     /// `DISKS`.
     Disks(Vec<DiskUsage>),
+    /// End of a `SHELL_STREAM` stream: how the `tt` side ended.
+    ShellEnd(crate::pipe::StreamEnd),
 }
 
 impl Reply {
@@ -788,6 +864,7 @@ impl Reply {
             Reply::SessionEnd(_) => "session end",
             Reply::SessionStatus(_) => "session status",
             Reply::Disks(_) => "disks",
+            Reply::ShellEnd(_) => "shell end",
         }
     }
 }
@@ -861,6 +938,10 @@ impl Wire for Reply {
                 // Elements are nested parts so a later version can append fields to each disk.
                 e.list(v, |e, x| e.nested(|e| x.encode(e)));
             }
+            Reply::ShellEnd(end) => {
+                e.u8(17);
+                end.encode(e);
+            }
         }
     }
     fn decode(d: &mut Decoder<'_>) -> DecodeResult<Self> {
@@ -882,6 +963,7 @@ impl Wire for Reply {
             14 => Reply::SessionEnd(EndReason::decode(d)?),
             15 => Reply::SessionStatus(d.opt(DaemonStatus::decode)?),
             16 => Reply::Disks(d.list(|d| d.nested(DiskUsage::decode))?),
+            17 => Reply::ShellEnd(crate::pipe::StreamEnd::decode(d)?),
             t => {
                 return Err(DecodeError::UnknownTag {
                     what: "reply",
@@ -912,6 +994,11 @@ pub enum Item {
     SessionExited {
         code: Option<i32>,
         signal: Option<String>,
+    },
+    /// Output of a `SHELL_STREAM` stream (one chunk, raw bytes).
+    ShellData {
+        channel: crate::pipe::Channel,
+        bytes: Vec<u8>,
     },
 }
 
@@ -949,6 +1036,11 @@ impl Wire for Item {
                 e.opt(code.as_ref(), |e, c| e.i32(*c));
                 e.opt_str(signal.as_deref());
             }
+            Item::ShellData { channel, bytes } => {
+                e.u8(8);
+                e.u8(channel.code());
+                e.bytes(bytes);
+            }
         }
     }
     fn decode(d: &mut Decoder<'_>) -> DecodeResult<Self> {
@@ -967,6 +1059,16 @@ impl Wire for Item {
                 code: d.opt(Decoder::i32)?,
                 signal: d.opt_str()?,
             },
+            8 => {
+                let c = d.u8()?;
+                Item::ShellData {
+                    channel: crate::pipe::Channel::from_code(c).ok_or(DecodeError::UnknownTag {
+                        what: "stream channel",
+                        tag: c.into(),
+                    })?,
+                    bytes: d.bytes()?,
+                }
+            }
             t => {
                 return Err(DecodeError::UnknownTag {
                     what: "item",
@@ -1252,6 +1354,12 @@ mod tests {
                 offset: 7,
                 max_len: 8,
             },
+            Request::ReadText {
+                path: p(),
+                max_bytes: 10,
+                encoding: Some(tangram_fs::Encoding::Iso8859_15),
+                raw: true,
+            },
             Request::Watch { path: p() },
             Request::follow(&p(), FollowOptions::default()),
             Request::ReadStream {
@@ -1331,6 +1439,10 @@ mod tests {
                     .to_vec(),
                 ),
                 wait_ms: 5000,
+            },
+            Request::ShellStream {
+                stream: u64::MAX,
+                window: 8,
             },
         ]
     }
@@ -1470,6 +1582,22 @@ mod tests {
             assert!(codes.insert(r.op()), "duplicate op {:#x}", r.op());
             roundtrip(&r);
         }
+        roundtrip(&Request::ReadText {
+            path: "/x".into(),
+            max_bytes: 9,
+            encoding: None,
+            raw: false,
+        });
+        roundtrip(&Request::WriteFile {
+            path: "/x".into(),
+            text: "\u{2400}".into(),
+            format: TextFormat {
+                encoding: tangram_fs::Encoding::Windows1252,
+                raw: true,
+                ..TextFormat::default()
+            },
+            expected_modified: None,
+        });
     }
 
     #[test]
@@ -1572,11 +1700,13 @@ mod tests {
                 interval: Duration::from_millis(1500),
                 idle_limit: Duration::from_secs(9),
             }),
+            accepts: Vec::new(),
         };
         let bytes = new.to_bytes();
         // An older client ends after `max_message`: no keepalive, the helper waits for the end of input.
         let mut old = bytes.clone();
-        old.truncate(old.len() - 2 * 2);
+        // Two varints of two bytes each, then the empty list `accepts` (one byte).
+        old.truncate(old.len() - 2 * 2 - 1);
         let o = Hello::from_bytes(&old).unwrap();
         assert_eq!(o.keepalive, None);
         assert_eq!(o.max_message, 1 << 28);
@@ -1602,6 +1732,28 @@ mod tests {
         assert_eq!(Hello::from_bytes(&none.to_bytes()).unwrap().keepalive, None);
     }
 
+    /// `accepts` after the keepalive: absent in older clients, ignored by older helpers.
+    #[test]
+    fn hello_accepts_is_compatible() {
+        let new = Hello {
+            min_version: 1,
+            max_version: 2,
+            client_version: "0.2.0".into(),
+            max_message: 1 << 28,
+            keepalive: None,
+            accepts: vec![caps::SHELL_STREAM.into()],
+        };
+        let bytes = new.to_bytes();
+        assert_eq!(Hello::from_bytes(&bytes).unwrap(), new);
+        let mut old = new.clone();
+        old.accepts.clear();
+        let mut older = old.to_bytes();
+        older.pop();
+        let o = Hello::from_bytes(&older).unwrap();
+        assert!(o.accepts.is_empty());
+        assert_eq!(o.keepalive, None);
+    }
+
     #[test]
     fn handshake_messages_and_negotiation() {
         roundtrip(&Hello {
@@ -1610,6 +1762,7 @@ mod tests {
             client_version: "0.1.0".into(),
             max_message: 1 << 28,
             keepalive: None,
+            accepts: Vec::new(),
         });
         roundtrip(&Hello {
             min_version: 1,
@@ -1620,6 +1773,7 @@ mod tests {
                 interval: Duration::from_secs(15),
                 idle_limit: Duration::from_secs(180),
             }),
+            accepts: vec!["x".into()],
         });
         roundtrip(&Welcome {
             version: 1,

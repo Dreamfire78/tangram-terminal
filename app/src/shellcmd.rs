@@ -32,7 +32,11 @@ pub(crate) fn spec_for_shell(
         path,
         is_dir,
         size,
-    } = event;
+    } = event
+    else {
+        // Output streams have no path (`TangramApp::open_remote_stream`).
+        return Err(t::app::shell_bad_path(connection, ""));
+    };
     if path.is_empty() || path.len() > MAX_PATH || path.contains('\0') || !path.starts_with('/') {
         return Err(t::app::shell_bad_path(connection, path));
     }
@@ -64,6 +68,15 @@ pub(crate) fn spec_for_shell(
 impl TangramApp {
     /// A command of a shell of connection `key` (from [`tangram_remote::Helpers::drain_events`]).
     pub(crate) fn open_from_shell(&mut self, key: &ConnectionKey, event: &ShellEvent) {
+        if let ShellEvent::Stream {
+            stream,
+            kind,
+            title,
+        } = event
+        {
+            self.open_remote_stream(key, *stream, *kind, title.clone());
+            return;
+        }
         let name = self.helper_name(key);
         let cfg = &self.config.log_view;
         let spec = spec_for_shell(&name, event, &|n, s| {

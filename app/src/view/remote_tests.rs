@@ -335,6 +335,15 @@ impl FileSystem for ProxyFs {
     fn read_file(&self, path: &str, max: u64) -> tangram_fs::Result<FileContent> {
         self.fs(path)?.read_file(path, max)
     }
+    fn read_file_as(
+        &self,
+        path: &str,
+        max: u64,
+        enc: tangram_fs::Encoding,
+        raw: bool,
+    ) -> tangram_fs::Result<FileContent> {
+        self.fs(path)?.read_file_as(path, max, enc, raw)
+    }
     fn read_bytes(&self, path: &str, max: u64) -> tangram_fs::Result<Vec<u8>> {
         self.fs(path)?.read_bytes(path, max)
     }

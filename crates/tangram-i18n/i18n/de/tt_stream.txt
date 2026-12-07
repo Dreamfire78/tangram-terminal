@@ -1,0 +1,12 @@
+# Datenströme von `tt view`: `befehl | tt view` und `tt view -- befehl …`. Ausgegeben von `tt` (dem `tt` des
+# Helfers auf dem entfernten Rechner und dem lokalen `tt` von Tangram Terminal) in der Sprache seiner Shell.
+
+usage-missing-command = tt view --: Befehl fehlt.
+no-streams = Das mit diesem Helfer verbundene Tangram Terminal nimmt keine Datenströme an (ältere Version); bitte Tangram Terminal aktualisieren.
+too-many-streams = Zu viele Datenströme gleichzeitig; bitte einen ihrer Blöcke schließen.
+helper-too-old = Der Helfer auf diesem Rechner kennt keine Datenströme (ältere Version); bitte neu verbinden, damit Tangram Terminal ihn aktualisiert.
+instance-too-old = Das laufende Tangram Terminal nimmt keine Datenströme an (ältere Version): {detail}
+no-instance = Tangram Terminal läuft nicht; bitte zuerst starten und die Ausgabe dann erneut senden.
+closed = tt: Die Ansicht wurde geschlossen; der Datenstrom ist beendet.
+not-started = tt: „{command}“ lässt sich nicht starten: {detail}
+send-failed = tt: Die Ausgabe ließ sich nicht senden: {detail}

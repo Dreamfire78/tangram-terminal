@@ -14,21 +14,25 @@ use super::source::{Provider, Waker};
 use crate::remote::Remote;
 
 /// The provider of a remote source; `None` for sources that are not remote (this version
-/// cannot provide them). Connects the SSH connection without prompts if it is not up (like a
-/// restored SSH terminal: a password is only asked for after "Verbinden"); never blocks.
+/// cannot provide them). With `connect`, connects the SSH connection without prompts if it is not up
+/// (like a restored SSH terminal: a password is only asked for after "Verbinden"); without (a block of a
+/// loaded workspace) it waits for "Verbinden". Never blocks.
 pub(crate) fn provider(
     source: &Source,
     remote: &mut Remote,
     config: &Config,
     ssh_dir: Option<&PathBuf>,
     waker: &Waker,
+    connect: bool,
 ) -> Option<Box<dyn Provider>> {
     let name = source.remote_connection()?;
     let run_as = source.run_as().map(run_as_of);
     Some(
         match link_for(name, run_as, remote, config, ssh_dir, waker) {
             Ok(link) => {
-                link.connect(false);
+                if connect {
+                    link.connect(false);
+                }
                 Box::new(HubProvider::new(link))
             }
             Err(why) => Box::new(FailedProvider::new(FailedLink::new(name, why))),

@@ -1,5 +1,7 @@
 //! `tt view <pfad>` / `tt edit <datei>` / `tt help`: the command
 //! line, the messages to the running instance and the checks of the paths.
+//! `befehl | tt view` and `tt view -- befehl …` send an output stream: after the
+//! accepted request the connection carries frames of `tangram_proto::pipe` ([`Op::Stream`]).
 //!
 //! - [`parse_args`] decides in `main` (before anything else) whether this process is a client
 //!   (`view`/`edit`: [`client::run`]), shows the help, is a GUI that opens a path at start
@@ -20,6 +22,9 @@
 pub(crate) mod client;
 mod error;
 mod links;
+#[cfg(windows)]
+mod resolve;
+pub(crate) mod stream_client;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(unix, path = "unix.rs")]
 mod transport;
@@ -31,6 +36,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tangram_layout::{BlockSpec, FileView, OpenFile};
+use tangram_proto::pipe::StreamKind;
+
+use crate::view::log::stream::StreamConn;
 
 pub(crate) use error::{IpcError, Usage, help};
 
@@ -56,6 +64,9 @@ pub(crate) enum Op {
     Activate,
     /// The program was started again: a new window of the running instance.
     NewWindow,
+    /// An output stream of `tt view` (`stream` in the request); the connection stays open for
+    /// its frames. An older instance refuses the unknown operation.
+    Stream,
 }
 
 impl Op {
@@ -65,6 +76,7 @@ impl Op {
             Op::Edit => "edit",
             Op::Activate => "activate",
             Op::NewWindow => "new-window",
+            Op::Stream => "stream",
         }
     }
 
@@ -83,6 +95,30 @@ pub(crate) struct Request {
     /// out for `activate` and `new-window`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
+    /// What a `stream` request sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<StreamInfo>,
+}
+
+impl Request {
+    pub fn new(op: Op, path: String) -> Self {
+        Self {
+            v: VERSION,
+            op,
+            path,
+            stream: None,
+        }
+    }
+}
+
+/// The output stream of a `stream` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StreamInfo {
+    /// Started by `tt view -- befehl` (two channels, an exit code); else a pipe.
+    pub command: bool,
+    /// The command line, empty for a pipe.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
 }
 
 /// The answer of the server.
@@ -91,6 +127,10 @@ pub(crate) struct Reply {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Set in every answer to a `stream` request: an instance without it is older and does not
+    /// know streams.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stream: bool,
 }
 
 impl Reply {
@@ -98,6 +138,7 @@ impl Reply {
         Self {
             ok: true,
             error: None,
+            stream: false,
         }
     }
 
@@ -106,7 +147,32 @@ impl Reply {
         Self {
             ok: false,
             error: Some(e.text().resolve()),
+            stream: false,
         }
+    }
+
+    /// The same answer to a `stream` request.
+    pub fn for_stream(self) -> Self {
+        Self {
+            stream: true,
+            ..self
+        }
+    }
+}
+
+/// What takes the connection of an accepted stream once the answer is out.
+pub(crate) type TakeStream = Box<dyn FnOnce(Box<dyn StreamConn>) + Send>;
+
+/// What the server does after its checks: the answer, and for an accepted stream what takes
+/// the connection.
+pub(crate) struct Handled {
+    pub reply: Reply,
+    pub take: Option<TakeStream>,
+}
+
+impl From<Reply> for Handled {
+    fn from(reply: Reply) -> Self {
+        Self { reply, take: None }
     }
 }
 
@@ -148,6 +214,8 @@ pub(crate) enum Cli {
     Gui { open: Option<(Op, String)> },
     /// `tt view|edit <path>`: send to the running instance (path as typed).
     Send { op: Op, path: String },
+    /// `befehl | tt view` (`None`) or `tt view -- befehl …`: an output stream.
+    Stream { command: Option<Vec<String>> },
     /// `tt`, `tt help`, `tt -h`, `tt --help`: [`HELP`], exit code 0.
     Help,
     /// `--version`, `-V`, also `tt --version`: the version text, exit code 0.
@@ -166,7 +234,13 @@ fn is_help(arg: &str) -> bool {
 
 /// Parses the arguments (without the program name). Without [`TT_SWITCH`], anything else than
 /// `view`/`edit`/`help` and the internal start switches starts the program as before.
+/// `view` without a path reads standard input if it is a pipe or a file.
 pub(crate) fn parse_args(args: &[String]) -> Cli {
+    parse_args_piped(args, &client::stdin_is_piped)
+}
+
+/// [`parse_args`] with the check of standard input given (asked only for `view` without a path).
+pub(crate) fn parse_args_piped(args: &[String], piped: &dyn Fn() -> bool) -> Cli {
     let tt = args.first().is_some_and(|a| a == TT_SWITCH);
     let args = if tt { &args[1..] } else { args };
     let op = match args.first().map(String::as_str) {
@@ -192,6 +266,11 @@ pub(crate) fn parse_args(args: &[String]) -> Cli {
     };
     match &args[1..] {
         [h] if is_help(h) => Cli::Usage(Usage::Short),
+        [dash] if dash == "--" && op == Op::View => Cli::Usage(Usage::MissingCommand),
+        [dash, cmd @ ..] if dash == "--" && op == Op::View => Cli::Stream {
+            command: Some(cmd.to_vec()),
+        },
+        [] if op == Op::View && piped() => Cli::Stream { command: None },
         [p] if !p.trim().is_empty() => Cli::Send {
             op,
             path: p.clone(),
@@ -448,7 +527,7 @@ pub(crate) fn check_request(
 }
 
 /// What the UI does for a request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// A new block for a checked path.
     Open(OpenRequest),
@@ -456,6 +535,48 @@ pub(crate) enum Command {
     Activate,
     /// A new main window.
     NewWindow,
+    /// An output stream of `tt view`: its connection, after the accepted request.
+    Stream(LocalStream),
+}
+
+/// An accepted output stream of a local `tt`.
+pub(crate) struct LocalStream {
+    pub conn: Box<dyn StreamConn>,
+    pub kind: StreamKind,
+    pub title: String,
+}
+
+impl std::fmt::Debug for LocalStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalStream")
+            .field("kind", &self.kind)
+            .field("title", &self.title)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for LocalStream {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.title == other.title
+    }
+}
+
+impl Eq for LocalStream {}
+
+/// The checks of a `stream` request: what it sends, a title without control characters.
+pub(crate) fn check_stream(req: &Request) -> Result<(StreamKind, String), IpcError> {
+    let Some(info) = &req.stream else {
+        return Err(IpcError::InvalidRequest("stream".into()));
+    };
+    if !req.path.is_empty() {
+        return Err(IpcError::NoPathExpected(req.op.name()));
+    }
+    let kind = if info.command {
+        StreamKind::Command
+    } else {
+        StreamKind::Pipe
+    };
+    Ok((kind, tangram_proto::pipe::clean_title(&info.title)))
 }
 
 /// The server's checks of a request: paths as [`check_request`]; `activate`/`new-window`
@@ -471,6 +592,8 @@ pub(crate) fn command_for(
         Op::View | Op::Edit => check_request(req, probe).map(Command::Open),
         Op::Activate => Ok(Command::Activate),
         Op::NewWindow => Ok(Command::NewWindow),
+        // Needs the connection: the server handles it (`Server::start`).
+        Op::Stream => Err(IpcError::InvalidRequest("stream".into())),
     }
 }
 
@@ -489,7 +612,7 @@ pub(crate) fn spec_for(r: &OpenRequest, is_log: &dyn Fn(&str, u64) -> bool) -> B
     match r.op {
         Op::Edit => file.view = FileView::Editor,
         Op::View if is_log(&name, r.size) => return BlockSpec::log(r.path.clone()),
-        Op::View | Op::Activate | Op::NewWindow => {}
+        Op::View | Op::Activate | Op::NewWindow | Op::Stream => {}
     }
     BlockSpec::file(file)
 }
@@ -536,19 +659,37 @@ impl Server {
     /// `Err`: no server (e.g. another instance has the pipe); the text is for a notice.
     pub fn start(
         state_dir: &Path,
-        wake: impl Fn() + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, tangram_i18n::Text> {
         let (tx, rx) = mpsc::channel();
+        let wake = std::sync::Arc::new(wake);
         transport::serve(state_dir, move |req| {
+            if req.op == Op::Stream {
+                return match check_stream(&req) {
+                    Ok((kind, title)) => {
+                        let (tx, wake) = (tx.clone(), wake.clone());
+                        Handled {
+                            reply: Reply::ok().for_stream(),
+                            take: Some(Box::new(move |conn| {
+                                let s = LocalStream { conn, kind, title };
+                                if tx.send(Command::Stream(s)).is_ok() {
+                                    wake();
+                                }
+                            })),
+                        }
+                    }
+                    Err(e) => Reply::error(&e).for_stream().into(),
+                };
+            }
             match command_for(&req, &probe_limited) {
                 Ok(c) => {
                     if tx.send(c).is_err() {
-                        return Reply::error(&IpcError::ShuttingDown);
+                        return Reply::error(&IpcError::ShuttingDown).into();
                     }
                     wake();
-                    Reply::ok()
+                    Reply::ok().into()
                 }
-                Err(e) => Reply::error(&e),
+                Err(e) => Reply::error(&e).into(),
             }
         })
         .map_err(|e| e.text())?;
@@ -562,11 +703,7 @@ impl Server {
 
 /// Checks a path given at start (`--open-view`), like the server does.
 pub(crate) fn check_start_path(op: Op, path: &str) -> Result<OpenRequest, IpcError> {
-    let req = Request {
-        v: VERSION,
-        op,
-        path: path.to_owned(),
-    };
+    let req = Request::new(op, path.to_owned());
     check_request(&req, &probe_limited)
 }
 

@@ -1,9 +1,10 @@
 //! Unix side of `tt` in remote shells: the socket server inside the helper, the `tt` client, the
 //! `bin/tt` link and the shell launcher that puts `~/.tangram/bin` on `PATH`.
 
+use super::stream::{StreamRequest, Streams, offer_stream};
 use super::{
     Cli, IO_TIMEOUT, Limiter, Reply, Request, TtError, decode_reply, encode_reply, handle_request,
-    help_text, parse_args, read_message, resolve, write_message,
+    help_text, parse_args_piped, read_message, resolve, version_text, write_message,
 };
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -119,7 +120,7 @@ fn peer_uid(s: &UnixStream) -> io::Result<u32> {
 }
 
 /// Both ends check that the other one runs as the same user.
-fn check_peer(s: &UnixStream) -> io::Result<()> {
+pub(crate) fn check_peer(s: &UnixStream) -> io::Result<()> {
     let uid = peer_uid(s)?;
     if uid == euid() {
         Ok(())
@@ -147,22 +148,33 @@ pub struct Listener {
     /// connection and not up to a tick later.
     wake: Option<UnixStream>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Output streams of `tt view` offered to or taken by the program.
+    streams: Arc<Streams>,
 }
 
 impl Listener {
     /// Starts listening if `$HOME` and the folder are fine; any problem is reported on stderr (diagnostics only)
     /// and means "no `tt`", never an error of the helper session. `emit` hands a checked event to the program
-    /// (`false`: the program is gone).
+    /// (`false`: the program is gone). `accepts_streams`: the program takes output streams (`shell.stream`).
     pub fn start(
         fs: Arc<dyn FileSystem>,
         emit: impl Fn(Vec<u8>) -> bool + Send + 'static,
+        accepts_streams: bool,
+        streams: Arc<Streams>,
     ) -> Option<Self> {
         let home = home_dir()?;
         let path = socket_path(&home)?;
         match Self::bind(&path) {
             Ok(listener) => {
                 ensure_link();
-                Some(Self::run(path, listener, fs, emit))
+                Some(Self::run(
+                    path,
+                    listener,
+                    fs,
+                    emit,
+                    accepts_streams,
+                    streams,
+                ))
             }
             Err(e) => {
                 eprintln!("tangram-helper: tt socket not available: {e}");
@@ -204,8 +216,11 @@ impl Listener {
         listener: UnixListener,
         fs: Arc<dyn FileSystem>,
         emit: impl Fn(Vec<u8>) -> bool + Send + 'static,
+        accepts_streams: bool,
+        streams: Arc<Streams>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let my_streams = Arc::clone(&streams);
         let ino = Arc::new(AtomicU64::new(
             std::fs::symlink_metadata(&path).map_or(0, |m| m.ino()),
         ));
@@ -220,9 +235,18 @@ impl Listener {
                 while !flag.load(Ordering::Acquire) {
                     if readable(&listener, woken.as_ref(), TICK_MS) {
                         while let Ok((conn, _)) = listener.accept() {
-                            let _ = serve_one(conn, &*fs, &mut limiter, &emit);
+                            let _ = serve_one(
+                                conn,
+                                &*fs,
+                                &mut limiter,
+                                &emit,
+                                &my_streams,
+                                accepts_streams,
+                            );
                         }
                     }
+                    // Offers the program did not take in time end (their `tt` says so).
+                    my_streams.expire(std::time::Instant::now());
                     // Stopping: never bind the name again that `drop` is about to remove.
                     if flag.load(Ordering::Acquire) {
                         break;
@@ -247,7 +271,13 @@ impl Listener {
             ino,
             wake,
             thread,
+            streams,
         }
+    }
+
+    /// The output streams of this session (the program takes them with `SHELL_STREAM`).
+    pub fn streams(&self) -> Arc<Streams> {
+        Arc::clone(&self.streams)
     }
 
     /// Where the socket is.
@@ -296,18 +326,38 @@ fn readable(l: &UnixListener, wake: Option<&UnixStream>, ms: i32) -> bool {
     n > 0 && pfds[0].revents != 0
 }
 
-/// One client: check the peer, read one request (with a time limit), answer once.
+/// One client: check the peer, read one request (with a time limit), answer once. A stream request keeps the
+/// connection: it waits in `streams` for the program.
 fn serve_one(
     mut conn: UnixStream,
     fs: &dyn FileSystem,
     limiter: &mut Limiter,
     emit: &dyn Fn(Vec<u8>) -> bool,
+    streams: &Streams,
+    accepts_streams: bool,
 ) -> io::Result<()> {
     check_peer(&conn)?;
     conn.set_read_timeout(Some(Duration::from_secs(2)))?;
     conn.set_write_timeout(Some(Duration::from_secs(2)))?;
     let reply: Reply = match read_message(&mut conn) {
-        Ok(bytes) => handle_request(fs, limiter, &bytes, emit),
+        Ok(bytes) => match StreamRequest::from_bytes(&bytes) {
+            Some(Ok(req)) => {
+                if limiter.allow(std::time::Instant::now()) {
+                    // The answer goes out on a second handle: the offered connection may already be read.
+                    let answer = conn.try_clone()?;
+                    let offered = super::stream::unix::conn(conn)?;
+                    let r = offer_stream(streams, accepts_streams, &req, offered, emit);
+                    conn = answer;
+                    r
+                } else {
+                    Err(TtError::TooMany)
+                }
+            }
+            Some(Err(e)) => Err(TtError::BadRequest {
+                detail: e.to_string(),
+            }),
+            None => handle_request(fs, limiter, &bytes, emit),
+        },
         Err(e) => Err(TtError::RequestUnreadable {
             detail: e.to_string(),
         }),
@@ -316,8 +366,18 @@ fn serve_one(
 }
 
 /// The helper's side in `serve`: listen and pass events as `EVENT` messages (ID 0) into the session's outbox.
-pub fn listen(fs: Arc<dyn FileSystem>, outbox: Outbox) -> Option<Listener> {
-    Listener::start(fs, move |payload| outbox.send(Kind::Event, 0, payload))
+pub fn listen(
+    fs: Arc<dyn FileSystem>,
+    outbox: Outbox,
+    accepts_streams: bool,
+    streams: Arc<Streams>,
+) -> Option<Listener> {
+    Listener::start(
+        fs,
+        move |payload| outbox.send(Kind::Event, 0, payload),
+        accepts_streams,
+        streams,
+    )
 }
 
 // ----- the link `~/.tangram/bin/tt` ------------------------------------------------------------------------
@@ -372,15 +432,27 @@ fn hostname() -> Option<String> {
 /// `tangram-helper tt …` / `tt …`: exit code 0 opened or help, 1 error, 2 wrong use.
 pub fn run_tt(args: &[String]) -> ExitCode {
     use_shell_language();
-    match parse_args(args) {
+    let piped = !super::stream::unix::stdin_is_terminal();
+    match parse_args_piped(args, piped) {
         Cli::Help => {
             println!("{}", help_text(hostname().as_deref()));
+            ExitCode::SUCCESS
+        }
+        Cli::Version => {
+            println!("{}", version_text());
             ExitCode::SUCCESS
         }
         Cli::Usage(usage) => {
             eprintln!("{}", usage.text());
             ExitCode::from(2)
         }
+        Cli::Stream { command } => match home_dir().and_then(|h| socket_path(&h)) {
+            Some(socket) => super::stream::unix::run(&socket, command),
+            None => {
+                eprintln!("tt: {}", TtError::NoHome.text().resolve());
+                ExitCode::FAILURE
+            }
+        },
         Cli::Open { mode, path } => match open(mode, &path) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -941,6 +1013,8 @@ mod tests {
             Listener::bind(&path).unwrap(),
             Arc::new(LocalFs::new()),
             move |b| tx.send(b).is_ok(),
+            true,
+            Arc::new(Streams::new()),
         );
         let mode = std::fs::metadata(l.path()).unwrap().mode() & 0o777;
         assert_eq!(mode, 0o600, "socket is private");
@@ -1010,6 +1084,8 @@ mod tests {
             Listener::bind(&path).unwrap(),
             Arc::new(LocalFs::new()),
             move |b| tx2.send(b).is_ok(),
+            true,
+            Arc::new(Streams::new()),
         );
         let req = Request {
             mode: OpenMode::View,
@@ -1058,6 +1134,8 @@ mod tests {
                 Listener::bind(&path).unwrap(),
                 Arc::new(LocalFs::new()),
                 |_| true,
+                true,
+                Arc::new(Streams::new()),
             );
             // The thread is waiting in `poll` now.
             std::thread::sleep(Duration::from_millis(50));

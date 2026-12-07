@@ -5,6 +5,7 @@ io-write = Schreiben von {path} fehlgeschlagen: {detail}
 io-rename = Umbenennen nach {path} fehlgeschlagen: {detail}
 io-create = Anlegen von {path} fehlgeschlagen: {detail}
 io-read = Lesen von {path} fehlgeschlagen: {detail}
+io-remove = Löschen von {path} fehlgeschlagen: {detail}
 serialize = Die Sitzung konnte nicht serialisiert werden: {detail}
 in-use = Der Zustandsordner ist bereits in Benutzung (andere Instanz); es wird nichts gespeichert.
 

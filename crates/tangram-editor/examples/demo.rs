@@ -554,13 +554,22 @@ fn utf16(b: &[u8], f: fn([u8; 2]) -> u16) -> (String, bool) {
 }
 
 fn write_file(path: &Path, snap: &TextSnapshot) -> std::io::Result<()> {
+    if matches!(
+        snap.encoding(),
+        Encoding::Windows1252 | Encoding::Iso8859_1 | Encoding::Iso8859_15
+    ) {
+        // The app writes these through tangram-fs; the demo only knows UTF-8/UTF-16.
+        return Err(std::io::Error::other(
+            "single-byte encodings are not supported here",
+        ));
+    }
     let mut w = BufWriter::new(std::fs::File::create(path)?);
     let mut result = Ok(());
     match snap.encoding() {
         Encoding::Utf8Bom => w.write_all(&[0xEF, 0xBB, 0xBF])?,
         Encoding::Utf16Le => w.write_all(&[0xFF, 0xFE])?,
         Encoding::Utf16Be => w.write_all(&[0xFE, 0xFF])?,
-        Encoding::Utf8 | Encoding::Utf16LeNoBom | Encoding::Utf16BeNoBom => {}
+        _ => {}
     }
     let enc = snap.encoding();
     snap.for_each_chunk(|s| {
@@ -568,7 +577,11 @@ fn write_file(path: &Path, snap: &TextSnapshot) -> std::io::Result<()> {
             return;
         }
         result = match enc {
-            Encoding::Utf8 | Encoding::Utf8Bom => w.write_all(s.as_bytes()),
+            Encoding::Utf8
+            | Encoding::Utf8Bom
+            | Encoding::Windows1252
+            | Encoding::Iso8859_1
+            | Encoding::Iso8859_15 => w.write_all(s.as_bytes()),
             Encoding::Utf16Le | Encoding::Utf16LeNoBom => {
                 let b: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
                 w.write_all(&b)

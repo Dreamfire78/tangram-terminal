@@ -53,6 +53,7 @@ shell-not-found = Shell-Profil „{name}“ nicht gefunden, das erste Profil wir
 # connections.toml
 ssh-entry-no-name = Der {index}. [[ssh]]-Eintrag hat keinen Namen
 rdp-entry-no-name = Der {index}. [[rdp]]-Eintrag hat keinen Namen
+wsl-entry-no-name = Der {index}. [[wsl]]-Eintrag hat keinen Namen
 rdp-keyboard-layout = [[rdp]] „{name}“: keyboard_layout: {error}
 unknown-keyboard-layout = Unbekanntes Tastaturlayout „{layout}“ (erlaubt: auto, server, eine Sprache wie de-DE oder eine hexadezimale Layout-Kennung wie 0x0407)
 

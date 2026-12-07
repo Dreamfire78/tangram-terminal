@@ -27,13 +27,16 @@ pub(crate) enum OpenWhat {
         key: ConnectionKey,
         id: String,
     },
+    /// One block per target: all connections of a group (`group`, its path) at once.
+    Group { group: String, targets: Vec<Target> },
 }
 
 /// One tab of the choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TabDest {
     pub window: WindowId,
-    pub tab: TabId,
+    /// The tab; `None`: a new tab of the window (only the choice of a group offers it).
+    pub tab: Option<TabId>,
     /// The name of the window's active tab: the window is named like its title bar ("Window “Build”").
     pub window_tab: Option<String>,
     /// The window's number, only when two windows would read the same ("Window 2 “Tab 1”").
@@ -76,13 +79,48 @@ fn tab_name(name: &str, index: usize) -> String {
 /// The tabs a block can go to: every tab that holds blocks in every normal (not detached) window, windows and
 /// tabs in their order.
 pub(crate) fn tab_dests(session: &Session) -> Vec<TabDest> {
+    dests(session, None)
+}
+
+/// The choice for opening a group: the tabs of window `win` that hold blocks, and "Neuer Tab" last. Empty if
+/// `win` is no normal window.
+pub(crate) fn group_dests(session: &Session, win: WindowId) -> Vec<TabDest> {
+    let mut out = dests(session, Some(win));
+    if let Some(first) = out.first().cloned() {
+        out.push(TabDest {
+            tab: None,
+            tab_label: String::new(),
+            active: false,
+            ..first
+        });
+    } else if let Some(d) = window_dest(session, win) {
+        out.push(d);
+    }
+    out
+}
+
+/// The "new tab" entry of a window that has no tab holding blocks (so no entry to copy the names from).
+fn window_dest(session: &Session, win: WindowId) -> Option<TabDest> {
     let windows: Vec<&tangram_layout::Window> = session
         .windows
         .iter()
         .filter(|w| !w.is_detached())
         .collect();
-    // A window is named like its title bar: by its active tab.
-    let base: Vec<Option<String>> = windows
+    let n = windows.iter().position(|w| w.id == win)?;
+    let base = window_bases(&windows);
+    Some(TabDest {
+        window: win,
+        tab: None,
+        window_tab: base[n].clone(),
+        window_number: (base.iter().filter(|b| **b == base[n]).count() > 1).then_some(n + 1),
+        tab_label: String::new(),
+        active: false,
+    })
+}
+
+/// Each window named like its title bar: by its active tab.
+fn window_bases(windows: &[&tangram_layout::Window]) -> Vec<Option<String>> {
+    windows
         .iter()
         .map(|w| {
             w.tabs
@@ -91,9 +129,22 @@ pub(crate) fn tab_dests(session: &Session) -> Vec<TabDest> {
                 .find(|(_, t)| Some(t.id) == w.active_tab)
                 .map(|(i, t)| tab_name(&t.name, i))
         })
+        .collect()
+}
+
+/// The tabs that hold blocks in the normal windows (only in `only`, if set).
+fn dests(session: &Session, only: Option<WindowId>) -> Vec<TabDest> {
+    let windows: Vec<&tangram_layout::Window> = session
+        .windows
+        .iter()
+        .filter(|w| !w.is_detached())
         .collect();
+    let base = window_bases(&windows);
     let mut out = Vec::new();
     for (n, w) in windows.iter().enumerate() {
+        if only.is_some_and(|o| o != w.id) {
+            continue;
+        }
         let window_number = (base.iter().filter(|b| **b == base[n]).count() > 1).then_some(n + 1);
         for (k, t) in w.tabs.iter().enumerate() {
             if !t.holds_blocks() {
@@ -101,7 +152,7 @@ pub(crate) fn tab_dests(session: &Session) -> Vec<TabDest> {
             }
             out.push(TabDest {
                 window: w.id,
-                tab: t.id,
+                tab: Some(t.id),
                 window_tab: base[n].clone(),
                 window_number,
                 tab_label: tab_name(&t.name, k),
@@ -138,6 +189,18 @@ impl TabChoice {
     /// The choice starts on the first active tab.
     pub fn new(what: OpenWhat, tabs: Vec<TabDest>) -> Self {
         let cursor = tabs.iter().position(|t| t.active).unwrap_or(0);
+        Self {
+            what,
+            tabs,
+            cursor,
+            first: 0,
+        }
+    }
+
+    /// The choice of a group starts on "Neuer Tab" (the last entry): the existing blocks of a tab stay as they are
+    /// unless the user picks that tab (the blocks of the tab are arranged anew).
+    pub fn new_group(what: OpenWhat, tabs: Vec<TabDest>) -> Self {
+        let cursor = tabs.len().saturating_sub(1);
         Self {
             what,
             tabs,
@@ -211,7 +274,10 @@ mod tests {
             ]
         );
         assert!(d.iter().all(|t| t.window != detached));
-        assert_eq!(d.iter().map(|t| t.tab).collect::<Vec<_>>(), tabs);
+        assert_eq!(
+            d.iter().map(|t| t.tab).collect::<Vec<_>>(),
+            tabs.iter().copied().map(Some).collect::<Vec<_>>()
+        );
         assert_eq!(
             d.iter().map(|t| t.active).collect::<Vec<_>>(),
             vec![false, true, true]
@@ -234,13 +300,39 @@ mod tests {
     }
 
     #[test]
+    fn the_choice_of_a_group_offers_the_tabs_of_one_window_and_a_new_tab() {
+        let (s, tabs, _) = session_with_tabs();
+        let win = s.window_of_tab(tabs[1]).unwrap();
+        let d = group_dests(&s, win);
+        assert_eq!(d.len(), 3, "two tabs of the first window and a new tab");
+        assert_eq!(d[0].tab, Some(tabs[0]));
+        assert_eq!(d[1].tab, Some(tabs[1]));
+        assert_eq!(d[2].tab, None);
+        assert!(d.iter().all(|t| t.window == win));
+        let c = TabChoice::new_group(
+            OpenWhat::Group {
+                group: "A".into(),
+                targets: vec![],
+            },
+            d,
+        );
+        assert_eq!(c.cursor, 2, "starts on the new tab");
+        // A window with only a settings tab still offers a new tab.
+        let mut s = Session::new();
+        let w = s.new_window(None, BlockSpec::connections());
+        s.open_settings_tab(w.window, "Einstellungen").unwrap();
+        let only_new = group_dests(&Session::new(), w.window);
+        assert!(only_new.is_empty(), "an unknown window offers nothing");
+    }
+
+    #[test]
     fn the_settings_tab_is_no_destination() {
         let mut s = Session::new();
         let w = s.new_window(None, BlockSpec::connections());
         s.open_settings_tab(w.window, "Einstellungen").unwrap();
         let d = tab_dests(&s);
         assert_eq!(d.len(), 1);
-        assert_eq!(d[0].tab, w.tab);
+        assert_eq!(d[0].tab, Some(w.tab));
         assert!(!d[0].active);
         assert_eq!(d[0].text(), "Fenster „Einstellungen“ – Tab 1");
     }

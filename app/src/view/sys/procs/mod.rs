@@ -15,11 +15,10 @@ use tangram_sys::{ErrorKind, Pending, ProcessInfo, Signal, SysError};
 
 use self::model::ProcModel;
 use crate::menu::{DisabledReason, MenuCmd, MenuRow};
-use crate::style::Tone;
 use crate::tiles::BlockGeom;
 use crate::view::lineedit::{EditOutcome, LineEdit};
 use crate::view::source::SourceHandle;
-use crate::view::{BlockContent, Chip, Host, KeyPress, Painted, ViewAction};
+use crate::view::{BlockContent, Host, KeyPress, Painted, ViewAction};
 
 /// Time between two snapshots of the process list.
 const POLL: Duration = Duration::from_secs(2);
@@ -472,14 +471,6 @@ pub(super) fn error_text(e: &SysError) -> Text {
 }
 
 impl BlockContent for ProcView {
-    fn chip(&self) -> Option<Chip> {
-        Some(Chip {
-            // `Chip` holds a `&'static str`; fixed catalog text.
-            label: t::sys::chip(),
-            tone: Tone::System,
-        })
-    }
-
     fn title(&self) -> String {
         t::sys::title_processes().resolve()
     }

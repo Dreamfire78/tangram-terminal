@@ -1059,6 +1059,8 @@ impl Inner {
                     me.shell_event(&event_key, payload);
                 }
             })),
+            // The program takes the output streams of `tt view`; an older helper ignores this.
+            accepts: vec![tangram_proto::caps::SHELL_STREAM.to_owned()],
             ..self.opts.client_options()
         };
         let res = Connection::connect_with(reader, writer, opts, &ChannelCtl(Arc::clone(&ch)));

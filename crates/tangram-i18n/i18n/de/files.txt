@@ -58,6 +58,18 @@ ask-back = Zurück
 ask-unsaved = „{name}“ hat ungespeicherte Änderungen.
 ask-conflict = „{name}“ wurde seit dem Laden außerhalb geändert. Mit dem eigenen Stand überschreiben?
 ask-large = „{name}“ ist {size} groß. Große Dateien brauchen viel Arbeitsspeicher.
+# A character the encoding of the file cannot hold.
+ask-save-utf8 = Als UTF-8 speichern
+ask-unencodable = „{name}“ enthält das Zeichen „{ch}“ (Zeile {line}), das in {encoding} nicht gespeichert werden kann. Stattdessen als UTF-8 speichern?
+# "Reopen with encoding" did not work; the file was read with the detected encoding.
+reopen-invalid = Die Datei ist kein gültiges {encoding}; sie wurde mit der erkannten Kodierung geöffnet.
+reopen-failed = Die Datei kann nicht als {encoding} gelesen werden: {why} Sie wurde mit der erkannten Kodierung geöffnet.
+helper-old-encoding = Das Hilfsprogramm auf dem Zielrechner ist zu alt für diese Kodierung. Bitte aktualisieren: beim nächsten Verbinden die Aktualisierung annehmen (Verbindungseinstellungen).
+# A file that is not text, opened anyway.
+raw-open-tip = Öffnet sie als Text (Windows-1252), zunächst schreibgeschützt.
+raw-hint = Keine Textdatei: als Text geöffnet, schreibgeschützt. ␀ steht für ein NUL-Byte, ␍ für ein CR-Byte; unveränderte Bytes bleiben erhalten.
+raw-allow-edit = Bearbeiten erlauben
+raw-typed-marks = Der Text enthält mehr ␀- oder ␍-Zeichen, als die Datei NUL- oder CR-Bytes hatte (eingegeben oder eingefügt). Sie würden als solche Bytes gespeichert; bitte zuerst entfernen. Es wurde nichts gespeichert.
 
 # Search and filter bar.
 close-tip = Schließen (Esc)

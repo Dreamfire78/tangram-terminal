@@ -8,7 +8,7 @@ use std::io::Write;
 use tangram_config::SecondStart;
 
 use super::transport::{self, SendError};
-use super::{IpcError, Op, Request, Usage, VERSION, check_request, probe_limited, resolve};
+use super::{IpcError, Op, Request, Usage, check_request, probe_limited, resolve};
 
 pub(crate) const EXIT_OK: i32 = 0;
 pub(crate) const EXIT_ERROR: i32 = 1;
@@ -66,11 +66,7 @@ pub(crate) fn run(op: Op, arg: &str) -> i32 {
             return EXIT_ERROR;
         }
     };
-    let req = Request {
-        v: VERSION,
-        op,
-        path,
-    };
+    let req = Request::new(op, path);
     // The same checks as the server, so that mistakes show here even without an instance (with
     // the time limit: an unreachable server does not hang the shell).
     if let Err(e) = check_request(&req, &probe_limited) {
@@ -109,11 +105,7 @@ pub(crate) fn second_start_request(mode: SecondStart) -> Option<Request> {
         SecondStart::NewWindow => Op::NewWindow,
         SecondStart::ReadOnly => return None,
     };
-    Some(Request {
-        v: VERSION,
-        op,
-        path: String::new(),
-    })
+    Some(Request::new(op, String::new()))
 }
 
 /// `window.second_start` from `settings.toml`, without creating anything; a missing or broken
@@ -146,11 +138,7 @@ pub(crate) fn second_start() -> bool {
 /// (the path is checked again there).
 /// `Ok(true)`: delivered (this process can end), `Ok(false)`: no instance runs.
 pub(crate) fn hand_over(op: Op, path: &str) -> Result<bool, IpcError> {
-    let req = Request {
-        v: VERSION,
-        op,
-        path: path.to_owned(),
-    };
+    let req = Request::new(op, path.to_owned());
     match transport::send(&super::state_dir(), &req) {
         Ok(r) if r.ok => Ok(true),
         Ok(r) => Err(IpcError::Os(r.error.unwrap_or_default())),
@@ -166,7 +154,7 @@ fn start_instance(op: Op, path: &str) -> Result<(), IpcError> {
     let flag = match op {
         Op::View => "--open-view",
         Op::Edit => "--open-edit",
-        Op::Activate | Op::NewWindow => return Err(IpcError::NoPath),
+        Op::Activate | Op::NewWindow | Op::Stream => return Err(IpcError::NoPath),
     };
     let mut cmd = std::process::Command::new(&exe);
     cmd.arg(flag)
@@ -182,6 +170,17 @@ fn start_instance(op: Op, path: &str) -> Result<(), IpcError> {
     cmd.spawn()
         .map(|_| ())
         .map_err(|e| IpcError::Os(e.to_string()))
+}
+
+/// The calling console for messages, before this process opens any handle (see [`run`]).
+pub(crate) fn prepare_console() {
+    console::prepare();
+}
+
+/// Whether standard input is a pipe or a file (`befehl | tt view`, `tt view < datei`), not a
+/// console or nothing.
+pub(crate) fn stdin_is_piped() -> bool {
+    console::stdin_is_piped()
 }
 
 /// Whether the calling console is needed for output: as soon as the standard output or error
@@ -230,6 +229,13 @@ mod console {
         usable(std_handle(STD_ERROR_HANDLE))
     }
 
+    pub(super) fn stdin_is_piped() -> bool {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE};
+        let h = std_handle(STD_INPUT_HANDLE);
+        // SAFETY: plain query; `h` is only inspected.
+        valid(h) && matches!(unsafe { GetFileType(h) }, FILE_TYPE_PIPE | FILE_TYPE_DISK)
+    }
+
     /// A GUI program has no usable standard handles unless the caller redirected them; for the
     /// missing ones the console of the calling shell is used. Attaching may replace handles the
     /// caller gave (redirection, pipe), so those are put back afterwards.
@@ -274,6 +280,11 @@ mod console {
 mod console {
     pub(super) fn has_stderr() -> bool {
         true
+    }
+
+    pub(super) fn stdin_is_piped() -> bool {
+        use std::io::IsTerminal;
+        !std::io::stdin().is_terminal()
     }
 
     pub(super) fn prepare() {}

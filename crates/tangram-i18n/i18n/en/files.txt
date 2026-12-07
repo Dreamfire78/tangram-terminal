@@ -58,6 +58,18 @@ ask-back = Back
 ask-unsaved = “{name}” has unsaved changes.
 ask-conflict = “{name}” was changed outside since it was loaded. Overwrite it with your version?
 ask-large = “{name}” is {size}. Large files need a lot of memory.
+# A character the encoding of the file cannot hold.
+ask-save-utf8 = Save as UTF-8
+ask-unencodable = “{name}” contains the character “{ch}” (line {line}), which {encoding} cannot hold. Save the file as UTF-8 instead?
+# "Reopen with encoding" did not work; the file was read with the detected encoding.
+reopen-invalid = The file is not valid {encoding}; it was opened with the detected encoding.
+reopen-failed = The file cannot be read as {encoding}: {why} It was opened with the detected encoding.
+helper-old-encoding = The helper on the target computer is too old for this encoding. Please update: accept the update the next time you connect (connection settings).
+# A file that is not text, opened anyway.
+raw-open-tip = Opens it as text (Windows-1252), read-only at first.
+raw-hint = Not a text file: opened as text, read-only. ␀ stands for a NUL byte, ␍ for a CR byte; unchanged bytes stay as they are.
+raw-allow-edit = Allow editing
+raw-typed-marks = The text has more ␀ or ␍ symbols than the file had NUL or CR bytes (typed or pasted). They would be saved as such bytes; remove them first. Nothing was saved.
 
 # Search and filter bar.
 close-tip = Close (Esc)

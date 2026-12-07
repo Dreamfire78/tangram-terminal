@@ -15,6 +15,7 @@ use super::rules::LogColor;
 use super::{Field, LogView, PatternField};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText};
+use tangram_proto::pipe::Channel;
 
 use crate::palette::{AppColor, Tok};
 use crate::style;
@@ -208,6 +209,32 @@ fn toolbar(v: &mut LogView, host: &mut Host, ui: &egui::Ui, p: &egui::Painter, b
         v.wrap = !v.wrap;
         v.hscroll = 0.0;
     }
+    // Output of a command: standard output and standard error on or off.
+    let command = v.stream.as_ref().filter(|s| s.command).map(|s| s.hidden);
+    if let Some(hidden) = command {
+        let w = sc(46.0);
+        for (i, channel) in [(1, Channel::Err), (0, Channel::Out)] {
+            let r = Rect::from_min_size(pos2(x - w, cy - sc(10.0)), vec2(w, sc(20.0)));
+            let (label, tip, id) = if i == 0 {
+                (t::log::toggle_stdout(), t::log::tip_stdout(), "log-stdout")
+            } else {
+                (t::log::toggle_stderr(), t::log::tip_stderr(), "log-stderr")
+            };
+            if toggle(
+                ui,
+                p,
+                r,
+                Id::unique((id, block)),
+                &label.resolve(),
+                !hidden[i],
+                &tip,
+            ) {
+                v.toggle_channel(channel);
+            }
+            x -= w + sc(4.0);
+        }
+        x -= sc(6.0);
+    }
     let n = v.lines.len();
     let status = if v.lines.is_empty() {
         Text::data("")
@@ -233,10 +260,16 @@ fn toolbar(v: &mut LogView, host: &mut Host, ui: &egui::Ui, p: &egui::Painter, b
         pos2(x - if sw > 0.0 { sw + sc(10.0) } else { 0.0 }, bar.max.y),
     );
     if path_clip.width() > 20.0 {
+        // A stream has no path: its command line, or what it is.
+        let shown = if v.stream.is_some() {
+            Text::data(v.name.as_str())
+        } else {
+            Text::data(v.path.as_str())
+        };
         p.with_clip_rect(path_clip.intersect(p.clip_rect())).text_t(
             pos2(path_clip.min.x, cy),
             Align2::LEFT_CENTER,
-            Text::data(v.path.as_str()),
+            shown,
             font(12.5),
             ui::DIM.c(),
         );
@@ -680,8 +713,14 @@ fn line_job(v: &LogView, l: &Line, fonts: &Fonts, wrap: Option<f32>, dim: bool) 
     }
     let text: &str = &l.text;
     let st = v.rules.style(text);
+    // Standard error of a command in the error colour, unless a rule colours the line.
+    let plain = if l.channel == Some(Channel::Err) {
+        AppColor::ErrorText
+    } else {
+        AppColor::Text
+    };
     let base = st.line.unwrap_or(super::rules::Style {
-        color: LogColor::Palette(AppColor::Text),
+        color: LogColor::Palette(plain),
         bold: false,
     });
     // Search matches only while the bar with the search field is open.

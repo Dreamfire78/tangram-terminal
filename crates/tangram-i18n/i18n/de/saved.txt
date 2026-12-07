@@ -1,0 +1,59 @@
+# Gespeicherte Workspaces und Tabs (app/src/saved.rs).
+
+# Einträge im App-Menü (☰).
+save-workspace = Workspace speichern unter …
+save-tab = Tab speichern unter …
+workspaces = Workspaces
+tabs = Gespeicherte Tabs
+manage = Workspaces und Tabs verwalten …
+# Grau: der aktive Tab ist der Einstellungs-Tab.
+settings-tab-not-saved = Der Einstellungs-Tab kann nicht gespeichert werden.
+
+# Dialog „… speichern unter“.
+save-workspace-title = Workspace speichern
+save-workspace-text = Speichert alle Tabs dieses Fensters mit ihren Blöcken, Verbindungen und Arbeitsordnern, aber ohne Terminalinhalt. Laden öffnet ein neues Fenster.
+save-tab-title = Tab speichern
+save-tab-text = Speichert den Tab „{tab}“ mit seinen Blöcken, Verbindungen und Arbeitsordnern, aber ohne Terminalinhalt. Laden fügt ihn als neuen Tab in das aktive Fenster ein.
+name = Name:
+save = Speichern
+name-empty = Bitte einen Namen eingeben.
+saved-workspace = Workspace „{name}“ gespeichert.
+saved-tab = Tab „{name}“ gespeichert.
+nothing-to-save = Dieses Fenster hat keinen Tab, der gespeichert werden kann.
+
+# Rückfragen.
+overwrite = Überschreiben
+overwrite-workspace = Es gibt schon einen Workspace „{name}“. Überschreiben?
+overwrite-tab = Es gibt schon einen gespeicherten Tab „{name}“. Überschreiben?
+replace-workspace = Workspace „{name}“ mit den Tabs dieses Fensters überschreiben?
+replace-tab = Gespeicherten Tab „{name}“ mit dem aktiven Tab „{tab}“ überschreiben?
+delete-workspace = Workspace „{name}“ löschen? Das lässt sich nicht rückgängig machen.
+delete-tab = Gespeicherten Tab „{name}“ löschen? Das lässt sich nicht rückgängig machen.
+rename-onto-workspace = Es gibt schon einen Workspace „{name}“. Ihn durch „{old}“ ersetzen?
+rename-onto-tab = Es gibt schon einen gespeicherten Tab „{name}“. Ihn durch „{old}“ ersetzen?
+replace = Ersetzen
+
+# Dialog „verwalten“.
+manage-title = Workspaces und Tabs
+none = Noch nichts gespeichert.
+load = Laden
+load-workspace-tip = In einem neuen Fenster öffnen
+load-tab-tip = Als neuen Tab in dieses Fenster einfügen
+rename = Umbenennen
+replace-workspace-tip = Mit den Tabs dieses Fensters überschreiben
+replace-tab-tip = Mit dem aktiven Tab überschreiben
+delete = Löschen
+ok = OK
+close = Schließen
+
+# Fehler und Hinweise.
+unreadable = Die Datei {file} kann nicht gelesen werden: {why}
+not-found = „{name}“ gibt es nicht mehr.
+newer = „{name}“ stammt von einer neueren Programmversion; manche Angaben werden womöglich nicht übernommen.
+empty = „{name}“ enthält keine Blöcke, die geladen werden können.
+skipped[one] = {n} gespeicherte Datei kann nicht gelesen werden und wird nicht angezeigt: {files}
+skipped[other] = {n} gespeicherte Dateien können nicht gelesen werden und werden nicht angezeigt: {files}
+
+# Ein geladener SSH- oder WSL-Block vor dem Verbinden.
+not-connected = Nicht verbunden
+connect-hint = Nicht verbunden. Zum Verbinden in den Block klicken oder Enter drücken.

@@ -25,6 +25,7 @@ use tangram_i18n::{Text, t};
 use tangram_proto::shell::{MAX_PATH, OpenMode, ShellEvent};
 use tangram_proto::wire::{DecodeResult, Decoder, Encoder, Wire};
 
+pub mod stream;
 #[cfg(unix)]
 pub mod unix;
 
@@ -42,8 +43,12 @@ pub const IO_TIMEOUT: Duration = Duration::from_secs(4);
 pub enum Cli {
     /// [`help_text`], exit code 0.
     Help,
+    /// `tt --version`, `tt -V`: [`version_text`], exit code 0.
+    Version,
     /// Open a path (as typed).
     Open { mode: OpenMode, path: String },
+    /// `befehl | tt view` (`command` `None`) or `tt view -- befehl …`: an output stream ([`stream`]).
+    Stream { command: Option<Vec<String>> },
     /// Wrong use: [`Usage::text`], exit code 2.
     Usage(Usage),
 }
@@ -59,6 +64,8 @@ pub enum Usage {
     MissingPath { mode: OpenMode },
     /// More than one path.
     OnePath { mode: OpenMode },
+    /// `tt view --` without a command.
+    MissingCommand,
 }
 
 impl Usage {
@@ -71,6 +78,7 @@ impl Usage {
             }
             Usage::MissingPath { mode } => Some(t::tt::usage_missing_path(mode_name(*mode))),
             Usage::OnePath { mode } => Some(t::tt::usage_one_path(mode_name(*mode))),
+            Usage::MissingCommand => Some(t::tt_stream::usage_missing_command()),
         };
         let usage = t::tt::usage().resolve();
         match line {
@@ -99,11 +107,22 @@ pub fn help_text(host: Option<&str>) -> String {
     t::tt::help(host).resolve()
 }
 
-/// Parses the arguments after `tt` (without the program name).
+/// The line of `tt --version`: the version of this helper (the program's version it was built with).
+pub fn version_text() -> String {
+    t::tt::version(Text::data(env!("CARGO_PKG_VERSION"))).resolve()
+}
+
+/// Parses the arguments after `tt` (without the program name), standard input being a terminal.
 pub fn parse_args(args: &[String]) -> Cli {
+    parse_args_piped(args, false)
+}
+
+/// Parses the arguments after `tt`; `piped`: standard input is not a terminal (`befehl | tt view`).
+pub fn parse_args_piped(args: &[String], piped: bool) -> Cli {
     let mode = match args.first().map(String::as_str) {
         None => return Cli::Help,
         Some(h) if is_help(h) => return Cli::Help,
+        Some("--version" | "-V") => return Cli::Version,
         Some("view") => OpenMode::View,
         Some("edit") => OpenMode::Edit,
         Some(other) => {
@@ -113,6 +132,11 @@ pub fn parse_args(args: &[String]) -> Cli {
         }
     };
     match &args[1..] {
+        [] if piped && mode == OpenMode::View => Cli::Stream { command: None },
+        [dd] if dd == "--" && mode == OpenMode::View => Cli::Usage(Usage::MissingCommand),
+        [dd, rest @ ..] if dd == "--" && mode == OpenMode::View => Cli::Stream {
+            command: Some(rest.to_vec()),
+        },
         [h] if is_help(h) => Cli::Usage(Usage::Hint),
         [p] if !p.trim().is_empty() => Cli::Open {
             mode,
@@ -193,6 +217,12 @@ pub enum TtError {
     Gone,
     /// The request could not be read from the socket (code 10).
     RequestUnreadable { detail: String },
+    /// The program connected to the helper does not take output streams (an older version; code 11).
+    NoStreams,
+    /// Too many output streams at the same time (code 12).
+    TooManyStreams,
+    /// The helper does not know output streams (it answered a stream request as a bad request). Local.
+    HelperTooOld,
     /// An older helper's own words (sent before codes existed, German), shown as they are.
     Legacy(String),
     /// A code this `tt` does not know (a newer helper): its fallback text, shown as it is.
@@ -213,6 +243,8 @@ impl TtError {
             TtError::IsDir { .. } => 8,
             TtError::Gone => 9,
             TtError::RequestUnreadable { .. } => 10,
+            TtError::NoStreams => 11,
+            TtError::TooManyStreams => 12,
             TtError::Unknown { code, .. } => *code,
             _ => return None,
         })
@@ -252,6 +284,8 @@ impl TtError {
             8 => p.next().map(|path| TtError::IsDir { path }),
             9 => Some(TtError::Gone),
             10 => p.next().map(|detail| TtError::RequestUnreadable { detail }),
+            11 => Some(TtError::NoStreams),
+            12 => Some(TtError::TooManyStreams),
             // No code: the text is all there is.
             0 => return TtError::Legacy(text),
             _ => None,
@@ -285,6 +319,9 @@ impl TtError {
             TtError::IsDir { path } => t::tt::is_dir(d(path)),
             TtError::Gone => t::tt::gone(),
             TtError::RequestUnreadable { detail } => t::tt::request_unreadable(d(detail)),
+            TtError::NoStreams => t::tt_stream::no_streams(),
+            TtError::TooManyStreams => t::tt_stream::too_many_streams(),
+            TtError::HelperTooOld => t::tt_stream::helper_too_old(),
             TtError::Legacy(text) => d(text),
             TtError::Unknown { text, .. } => t::tt::unknown(d(text)),
         }
@@ -330,6 +367,11 @@ impl fmt::Display for TtError {
             ),
             TtError::Gone => f.write_str("Tangram Terminal is no longer connected to the helper"),
             TtError::RequestUnreadable { detail } => write!(f, "request not readable: {detail}"),
+            TtError::NoStreams => f.write_str(
+                "the program connected to this helper does not take output streams (older version)",
+            ),
+            TtError::TooManyStreams => f.write_str("too many output streams at the same time"),
+            TtError::HelperTooOld => f.write_str("the helper does not know output streams"),
             TtError::Legacy(text) | TtError::Unknown { text, .. } => f.write_str(text),
         }
     }
@@ -547,6 +589,25 @@ mod tests {
     }
 
     #[test]
+    fn version_switches() {
+        assert_eq!(parse_args(&args(&["--version"])), Cli::Version);
+        assert_eq!(parse_args(&args(&["-V"])), Cli::Version);
+        // Only as the first argument, and `view --version` is a path.
+        assert_eq!(
+            parse_args(&args(&["view", "--version"])),
+            Cli::Open {
+                mode: OpenMode::View,
+                path: "--version".into()
+            }
+        );
+        with_language(Lang::En, || {
+            let v = version_text();
+            assert!(v.ends_with(env!("CARGO_PKG_VERSION")), "{v}");
+            assert!(v.starts_with("Tangram Terminal helper"), "{v}");
+        });
+    }
+
+    #[test]
     fn command_line_matches_the_local_tt() {
         assert_eq!(parse_args(&[]), Cli::Help);
         for h in ["help", "-h", "--help"] {
@@ -592,8 +653,48 @@ mod tests {
         assert!(with_language(Lang::En, || u.text()).starts_with("tt edit: exactly one path"));
         assert_eq!(
             with_language(Lang::En, || Usage::Hint.text()),
-            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\nMore: tt help"
+            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\nMore: tt help"
         );
+    }
+
+    #[test]
+    fn output_streams_need_a_pipe_or_a_command() {
+        // `befehl | tt view`: no path, standard input is not a terminal.
+        assert_eq!(
+            parse_args_piped(&args(&["view"]), true),
+            Cli::Stream { command: None }
+        );
+        assert!(matches!(
+            parse_args_piped(&args(&["view"]), false),
+            Cli::Usage(Usage::MissingPath { .. })
+        ));
+        // A path still wins over the pipe.
+        assert!(matches!(
+            parse_args_piped(&args(&["view", "x.log"]), true),
+            Cli::Open { .. }
+        ));
+        assert_eq!(
+            parse_args_piped(
+                &args(&["view", "--", "sh", "-c", "echo a; echo b >&2"]),
+                false
+            ),
+            Cli::Stream {
+                command: Some(args(&["sh", "-c", "echo a; echo b >&2"]))
+            }
+        );
+        assert_eq!(
+            parse_args(&args(&["view", "--"])),
+            Cli::Usage(Usage::MissingCommand)
+        );
+        // Only `view` streams.
+        assert!(matches!(
+            parse_args_piped(&args(&["edit"]), true),
+            Cli::Usage(_)
+        ));
+        assert!(matches!(
+            parse_args(&args(&["edit", "--", "ls"])),
+            Cli::Usage(_)
+        ));
     }
 
     #[test]
@@ -611,7 +712,7 @@ mod tests {
                 .lines()
                 .filter(|l| l.starts_with("  tt ") && l.len() > 21 && l.contains("   "))
                 .collect();
-            assert_eq!(rows.len(), 3, "{text}");
+            assert_eq!(rows.len(), 4, "{text}");
             for l in rows {
                 let b = l.as_bytes();
                 assert!(b[19] == b' ' && b[20] != b' ', "{l:?}");

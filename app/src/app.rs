@@ -163,6 +163,8 @@ pub struct TangramApp {
     pub(crate) ipc: Option<crate::ipc::Server>,
     /// Network paths whose directory block asks before it opens (`opening.rs`).
     pub(crate) net_questions: Vec<String>,
+    /// Output streams of `tt view` waiting for their block (`streams.rs`).
+    pub(crate) streams: crate::streams::PendingStreams,
     /// Answers to the network-folder question of a terminal block, used by the next
     /// `spawn_block` of that block.
     pub(crate) net_start: std::collections::HashMap<BlockId, crate::block::StartChoice>,
@@ -179,6 +181,8 @@ pub struct TangramApp {
     pub(crate) paste_ask: Option<crate::pasteguard::PasteAsk>,
     /// Multiexec per tab; only in memory, off after a restart.
     pub(crate) multiexec: crate::multiexec::Multiexec,
+    /// Saved workspaces and tabs, and the loaded blocks that wait to connect.
+    pub(crate) saved: crate::saved::Saved,
 }
 
 pub(crate) fn to_layout(r: Rect) -> tangram_layout::Rect {
@@ -235,6 +239,7 @@ impl TangramApp {
             };
 
         let (persist, restored) = Persist::open(&config.paths.state_dir, &config.settings);
+        let cfg_dir = config.paths.config_dir.clone();
         let sources = crate::view::source::Sources::new(waker.clone());
         let mut app = Self {
             persist,
@@ -280,6 +285,7 @@ impl TangramApp {
             sources,
             ipc: None,
             net_questions: Vec::new(),
+            streams: crate::streams::PendingStreams::default(),
             net_start: std::collections::HashMap::new(),
             durable_asks: crate::durable_ask::Asks::new(),
             durable_restart: Vec::new(),
@@ -287,6 +293,7 @@ impl TangramApp {
             file_drag: None,
             paste_ask: None,
             multiexec: Default::default(),
+            saved: crate::saved::Saved::open(&cfg_dir),
         };
         crate::view::zscale::set_global(app.zoom);
         for n in notices {
@@ -303,6 +310,9 @@ impl TangramApp {
         }
         for n in &restored.notices {
             app.notify(NoticeSource::State, false, n.clone());
+        }
+        if let Some(n) = app.saved.unreadable_notice() {
+            app.notify(NoticeSource::State, false, n);
         }
 
         // `tangram view`: only the instance that saves the state takes requests
@@ -353,16 +363,31 @@ impl TangramApp {
         for (wid, bounds) in windows {
             let (size, pos, maximized) =
                 persist::window_placement(bounds.as_ref(), default_size, persist::point_on_screen);
-            let blocks = self.estimated_block_sizes(wid, size);
-            for (id, term) in blocks {
-                let history = persist::history(texts.remove(&id), &separator);
-                // SSH blocks connect in the background without asking.
-                self.spawn_block_with(id, term, history.as_ref(), PromptPolicy::NoPrompts);
-            }
-            let mut ws = WinState::new(wid, size, pos);
-            ws.initial_maximized = maximized;
-            self.windows.insert(wid, ws);
+            self.show_session_window(wid, size, pos, maximized, |id| {
+                persist::history(texts.remove(&id), &separator)
+            });
         }
+    }
+
+    /// Starts the blocks of session window `wid` (all tabs, without prompts: SSH blocks connect in the
+    /// background without asking, admin and command blocks wait) with `history` above them, and shows the
+    /// window with inner size `size` at `pos`.
+    pub(crate) fn show_session_window(
+        &mut self,
+        wid: WindowId,
+        size: egui::Vec2,
+        pos: Option<egui::Pos2>,
+        maximized: bool,
+        mut history: impl FnMut(BlockId) -> Option<History>,
+    ) {
+        let blocks = self.estimated_block_sizes(wid, size);
+        for (id, term) in blocks {
+            let h = history(id);
+            self.spawn_block_with(id, term, h.as_ref(), PromptPolicy::NoPrompts);
+        }
+        let mut ws = WinState::new(wid, size, pos);
+        ws.initial_maximized = maximized;
+        self.windows.insert(wid, ws);
     }
 
     /// Rough terminal sizes for all blocks of a window of `size` points (all tabs), before any
@@ -775,6 +800,8 @@ impl TangramApp {
         history: Option<&History>,
         policy: PromptPolicy,
     ) {
+        // A block of a loaded workspace or tab: SSH and WSL wait for a click or Enter (once).
+        let deferred = self.saved.defer.remove(&id);
         if matches!(
             self.session.spec(id),
             Some(
@@ -784,17 +811,26 @@ impl TangramApp {
                     | BlockSpec::System { .. }
                     | BlockSpec::Processes { .. }
                     | BlockSpec::Log { .. }
+                    | BlockSpec::Stream { .. }
                     | BlockSpec::File { .. }
             )
         ) {
             // No terminal: the block shows a view (`view/`), e.g. the connections.
             self.blocks.remove(&id);
+            // Deferred: a remote source does not connect before "Verbinden".
+            self.saved.no_connect = deferred;
             self.create_view(id);
+            self.saved.no_connect = false;
             self.reanchor_dialogs();
             return;
         }
         // A terminal (again): views of an earlier kind go.
         self.drop_view(id);
+        if deferred && let Some(view) = self.waiting_to_connect(id) {
+            self.blocks.insert(id, view);
+            self.reanchor_dialogs();
+            return;
+        }
         let (profile_id, connection, cwd, run, durable, run_as, admin) = match self.session.spec(id)
         {
             Some(BlockSpec::Terminal {
@@ -1364,11 +1400,14 @@ impl TangramApp {
 
     fn picker_items(&self) -> Vec<pick::Item> {
         // The WSL list is read now (registry, fast), never at program start.
-        let mut items = pick::items(
-            &self.config.shells,
-            &tangram_config::list_wsl_distributions(),
-            &self.config.connections.entries(),
-            self.config.connections.rdp(),
+        let mut items = pick::with_wsl_folders(
+            pick::items(
+                &self.config.shells,
+                &tangram_config::list_wsl_distributions(),
+                &self.config.connections.entries(),
+                self.config.connections.rdp(),
+            ),
+            &self.config.connections,
         );
         // "… als Administrator" after the local shells (Windows only).
         if crate::admin::supported() {
@@ -1454,7 +1493,8 @@ impl TangramApp {
         for (id, choice) in answered {
             self.answer_net_start(id, choice, m, ppp, area);
         }
-        // A click into an admin block that waits for its UAC prompt: starts it, like Enter.
+        // A click into an admin block that waits for its UAC prompt, or into a loaded block that waits to
+        // connect: starts it, like Enter.
         let clicked: Vec<BlockId> = self
             .blocks
             .iter_mut()
@@ -1464,7 +1504,7 @@ impl TangramApp {
             if self
                 .blocks
                 .get(&id)
-                .is_some_and(BlockView::admin_needs_rights)
+                .is_some_and(|b| b.admin_needs_rights() || b.connect_on_click)
             {
                 self.restart_block(id, m, ppp, area);
             }
@@ -2028,6 +2068,14 @@ impl TangramApp {
                 activity: closing::activity_of(view, connection),
             });
         }
+        // The output of `tt view` while its command runs (or the pipe is open): the same question.
+        for (b, programs) in self.running_commands(blocks) {
+            out.push(closing::TermEntry {
+                block: b,
+                title: self.block_title(b),
+                activity: closing::TermActivity::Running(programs),
+            });
+        }
         out
     }
 
@@ -2039,8 +2087,8 @@ impl TangramApp {
                 continue;
             };
             for b in win.tabs.iter().flat_map(|t| t.blocks()) {
-                // A file block says which view it shows (editor, table, ...) in its chip.
-                let chip = self.view_header(b).and_then(|h| h.2).map(|c| c.label);
+                // A file block says which view it shows (editor, table, ...).
+                let chip = self.view_header(b).and_then(|h| h.kind_label);
                 let kind = match self.session.spec(b) {
                     Some(s @ tangram_layout::BlockSpec::File { .. }) => {
                         chip.unwrap_or_else(|| closing::kind_label(s))
@@ -2115,6 +2163,10 @@ impl TangramApp {
             }
             MenuCmd::About => {
                 self.win.about = true;
+                return;
+            }
+            MenuCmd::Saved(c) => {
+                self.run_saved(c, area, m, ppp);
                 return;
             }
             MenuCmd::View(block, item) => {

@@ -1,0 +1,59 @@
+# Saved workspaces and tabs (app/src/saved.rs).
+
+# Entries of the app menu (☰).
+save-workspace = Save workspace as …
+save-tab = Save tab as …
+workspaces = Workspaces
+tabs = Saved tabs
+manage = Manage workspaces and tabs …
+# Greyed out: the active tab is the settings tab.
+settings-tab-not-saved = The settings tab cannot be saved.
+
+# Dialog "… save as".
+save-workspace-title = Save workspace
+save-workspace-text = Saves all tabs of this window with their blocks, connections and working folders, but without terminal content. Loading opens a new window.
+save-tab-title = Save tab
+save-tab-text = Saves the tab "{tab}" with its blocks, connections and working folders, but without terminal content. Loading adds it as a new tab to the active window.
+name = Name:
+save = Save
+name-empty = Please enter a name.
+saved-workspace = Workspace "{name}" saved.
+saved-tab = Tab "{name}" saved.
+nothing-to-save = This window has no tab that can be saved.
+
+# Questions.
+overwrite = Overwrite
+overwrite-workspace = A workspace named "{name}" already exists. Overwrite it?
+overwrite-tab = A saved tab named "{name}" already exists. Overwrite it?
+replace-workspace = Overwrite workspace "{name}" with the tabs of this window?
+replace-tab = Overwrite saved tab "{name}" with the active tab "{tab}"?
+delete-workspace = Delete workspace "{name}"? This cannot be undone.
+delete-tab = Delete saved tab "{name}"? This cannot be undone.
+rename-onto-workspace = A workspace named "{name}" already exists. Replace it with "{old}"?
+rename-onto-tab = A saved tab named "{name}" already exists. Replace it with "{old}"?
+replace = Replace
+
+# Dialog "manage".
+manage-title = Workspaces and tabs
+none = Nothing saved yet.
+load = Load
+load-workspace-tip = Open in a new window
+load-tab-tip = Add as a new tab to this window
+rename = Rename
+replace-workspace-tip = Overwrite with the tabs of this window
+replace-tab-tip = Overwrite with the active tab
+delete = Delete
+ok = OK
+close = Close
+
+# Errors and hints.
+unreadable = The file {file} cannot be read: {why}
+not-found = "{name}" no longer exists.
+newer = "{name}" comes from a newer program version; some settings may not be taken over.
+empty = "{name}" holds no blocks that can be loaded.
+skipped[one] = {n} saved file cannot be read and is not shown: {files}
+skipped[other] = {n} saved files cannot be read and are not shown: {files}
+
+# A loaded SSH or WSL block before it connects.
+not-connected = Not connected
+connect-hint = Not connected. Click into the block or press Enter to connect.

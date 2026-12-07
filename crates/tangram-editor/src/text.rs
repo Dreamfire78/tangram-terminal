@@ -53,6 +53,12 @@ pub enum Encoding {
     Utf16LeNoBom,
     /// UTF-16 BE without a BOM (detected by heuristic when loading).
     Utf16BeNoBom,
+    /// Windows-1252 (Western European); the guess for text that is neither UTF-8 nor UTF-16.
+    Windows1252,
+    /// ISO-8859-1 (Latin-1).
+    Iso8859_1,
+    /// ISO-8859-15 (Latin-9, with the euro sign).
+    Iso8859_15,
 }
 
 impl Encoding {
@@ -65,16 +71,33 @@ impl Encoding {
             Self::Utf16Be => t::editor::enc_utf16_be(),
             Self::Utf16LeNoBom => t::editor::enc_utf16_le_nobom(),
             Self::Utf16BeNoBom => t::editor::enc_utf16_be_nobom(),
+            Self::Windows1252 => t::editor::enc_windows_1252(),
+            Self::Iso8859_1 => t::editor::enc_iso_8859_1(),
+            Self::Iso8859_15 => t::editor::enc_iso_8859_15(),
         }
     }
 
-    pub const ALL: [Self; 6] = [
+    /// Encodings to save in (menu of the status bar).
+    pub const ALL: [Self; 9] = [
         Self::Utf8,
         Self::Utf8Bom,
         Self::Utf16Le,
         Self::Utf16Be,
         Self::Utf16LeNoBom,
         Self::Utf16BeNoBom,
+        Self::Windows1252,
+        Self::Iso8859_1,
+        Self::Iso8859_15,
+    ];
+
+    /// Encodings to read the file again in ("Reopen with encoding"): a BOM in the file stays with UTF-8/UTF-16.
+    pub const REOPEN: [Self; 6] = [
+        Self::Utf8,
+        Self::Windows1252,
+        Self::Iso8859_1,
+        Self::Iso8859_15,
+        Self::Utf16Le,
+        Self::Utf16Be,
     ];
 }
 

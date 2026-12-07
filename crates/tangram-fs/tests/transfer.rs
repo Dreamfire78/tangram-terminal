@@ -409,6 +409,15 @@ impl FileSystem for Slow {
     fn read_file(&self, path: &str, max: u64) -> tangram_fs::Result<FileContent> {
         self.inner.read_file(path, max)
     }
+    fn read_file_as(
+        &self,
+        path: &str,
+        max: u64,
+        enc: tangram_fs::Encoding,
+        raw: bool,
+    ) -> tangram_fs::Result<FileContent> {
+        self.inner.read_file_as(path, max, enc, raw)
+    }
     fn open_read(&self, path: &str) -> tangram_fs::Result<Box<dyn FileReader>> {
         Ok(Box::new(SlowReader(self.inner.open_read(path)?)))
     }

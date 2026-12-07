@@ -5360,7 +5360,7 @@ dependencies = [
 
 [[package]]
 name = "tangram"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "egui-winit",
@@ -5407,7 +5407,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-admin"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "tangram-pty",
@@ -5417,7 +5417,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-clipboard"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "raw-window-handle",
@@ -5426,7 +5426,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-config"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "regex",
@@ -5440,7 +5440,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-editor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "regex",
@@ -5455,7 +5455,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-fs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "notify",
@@ -5465,7 +5465,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-helper"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "tangram-fs",
@@ -5477,14 +5477,14 @@ dependencies = [
 
 [[package]]
 name = "tangram-i18n"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "tangram-i18n-egui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "egui",
  "tangram-i18n",
@@ -5492,7 +5492,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-layout"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5500,7 +5500,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tangram-fs",
  "tangram-sys",
@@ -5509,7 +5509,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-pty"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "portable-pty",
@@ -5518,7 +5518,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-rdp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "image",
@@ -5547,7 +5547,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-remote"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "sha2",
@@ -5563,7 +5563,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-secrets"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "secret-service",
  "tokio",
@@ -5574,7 +5574,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-ssh"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "data-encoding",
  "futures",
@@ -5595,8 +5595,9 @@ dependencies = [
 
 [[package]]
 name = "tangram-state"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "serde",
  "serde_json",
  "tangram-layout",
  "tangram-testutil",
@@ -5604,7 +5605,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-sys"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "sysinfo",
@@ -5613,7 +5614,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-term"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "alacritty_terminal",
  "tangram-i18n",
@@ -5622,7 +5623,7 @@ dependencies = [
 
 [[package]]
 name = "tangram-testutil"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tempfile",
 ]

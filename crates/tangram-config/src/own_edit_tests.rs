@@ -542,3 +542,76 @@ fn remembering_a_typed_rdp_target_adds_once_and_keeps_comments() {
     let own = OwnConnections::load(&paths.connections_file()).unwrap();
     assert_eq!(own.rdp[1].host.as_deref(), Some("new.example.org"));
 }
+
+#[test]
+fn groups_live_in_the_own_file_for_ssh_config_hosts_wsl_and_rdp() {
+    use crate::resolve::{ConnectionKind, Connections, all_connections};
+    let (d, paths) = setup("own-groups", USER_FILE);
+    let home = d.0.join("home");
+    let cfg = home.join(".ssh").join("config");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    let ssh_config = "Host web\n HostName web.example.org\n";
+    std::fs::write(&cfg, ssh_config).unwrap();
+    let loc = crate::ssh_config::SshLocations::with_home(home);
+
+    // An old file without any group loads as before: nobody is in a group.
+    let c = Connections::load(&paths, &loc);
+    let all = all_connections(&[], &[], &c);
+    assert!(all.iter().all(|e| e.group.is_empty()));
+
+    // A host of ~/.ssh/config gets its group as an override; ~/.ssh/config stays as it is.
+    upsert_ssh(
+        &paths,
+        OwnSsh {
+            name: "web".into(),
+            group: Some(" Kunde A / Prod/ ".into()),
+            ..OwnSsh::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), ssh_config);
+    upsert_rdp(
+        &paths,
+        OwnRdp {
+            name: "pc".into(),
+            host: Some("pc.example.org".into()),
+            group: Some("Kunde A".into()),
+            ..OwnRdp::default()
+        },
+    )
+    .unwrap();
+    set_wsl_group(&paths, "Ubuntu", Some("Kunde A/Dev")).unwrap();
+    // The comments of the user's file are still there.
+    assert!(read(&paths).contains("# my connections"));
+
+    let c = Connections::load(&paths, &loc);
+    let wsl = [crate::wsl::WslDistribution::new("Ubuntu", true)];
+    let all = all_connections(&[], &wsl, &c);
+    let group = |id: &str, kind: ConnectionKind| {
+        all.iter()
+            .find(|e| e.id == id && e.kind == kind)
+            .map(|e| e.group.clone())
+    };
+    assert_eq!(
+        group("web", ConnectionKind::Ssh).as_deref(),
+        Some("Kunde A/Prod")
+    );
+    assert_eq!(group("pc", ConnectionKind::Rdp).as_deref(), Some("Kunde A"));
+    assert_eq!(
+        group("Ubuntu", ConnectionKind::Wsl).as_deref(),
+        Some("Kunde A/Dev")
+    );
+    assert_eq!(group("build", ConnectionKind::Ssh).as_deref(), Some(""));
+
+    // Removing the group removes the WSL entry again.
+    set_wsl_group(&paths, "ubuntu", None).unwrap();
+    assert!(!read(&paths).contains("[[wsl]]"));
+}
+
+#[test]
+fn group_paths_are_normalised() {
+    use crate::resolve::normalize_group;
+    assert_eq!(normalize_group(" A / B//C "), "A/B/C");
+    assert_eq!(normalize_group("/ /"), "");
+    assert_eq!(normalize_group(""), "");
+}

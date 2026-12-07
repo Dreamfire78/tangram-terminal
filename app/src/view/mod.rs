@@ -85,6 +85,20 @@ pub(crate) struct Chip {
     pub tone: Tone,
 }
 
+/// Header data of a view block (see `Host::view_header`).
+pub(crate) struct HeaderInfo {
+    pub title: String,
+    pub tooltip: String,
+    /// A status chip of the view.
+    pub chip: Option<Chip>,
+    /// "Back" in the title does something.
+    pub can_back: bool,
+    /// Kind and connection name (SSH) of the location chip; `None`: no place.
+    pub location: Option<(crate::block::BlockKind, Option<String>)>,
+    /// What the view shows, for the question when closing.
+    pub kind_label: Option<Text>,
+}
+
 /// A key press for the view with the keyboard focus, with what the app shortcuts need.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct KeyPress {
@@ -147,8 +161,30 @@ pub(crate) struct Painted {
 
 /// A view of a block that is not a terminal (see the module docs).
 pub(crate) trait BlockContent {
-    /// The kind chip in the block title (`None`: no chip).
-    fn chip(&self) -> Option<Chip>;
+    /// A status chip in the block title (`None`: no chip). The place of the block is not
+    /// part of it: that chip comes from [`Self::shows_location`].
+    fn chip(&self) -> Option<Chip> {
+        None
+    }
+    /// Whether the block has a place (local, SSH) and shows it as a chip in the title, like a
+    /// terminal block. Views that belong to no place (RDP, connections, unavailable) say no.
+    fn shows_location(&self) -> bool {
+        true
+    }
+    /// The SSH connection the view shows data of although the block has no remote source (the
+    /// output of `tt view` in a remote shell); `None`: the block's own place.
+    fn remote_name(&self) -> Option<String> {
+        None
+    }
+    /// A command still runs for this view (the output of `tt view`): closing asks first, like a
+    /// terminal with a running program. `Some(names)`: the programs to name (empty: "a command").
+    fn running_command(&self) -> Option<Vec<String>> {
+        None
+    }
+    /// Name of what the view shows, for the question when closing (`None`: from the block's spec).
+    fn kind_label(&self) -> Option<Text> {
+        None
+    }
     /// Title in the block header (e.g. the folder name).
     fn title(&self) -> String;
     /// Tooltip of the title (e.g. the full path).
@@ -183,6 +219,11 @@ pub(crate) trait BlockContent {
     /// "Back" would only leave this view (to the one below). For the bottom view of a block
     /// (e.g. a file opened with `tangram view`) there is nothing to go back to.
     fn back_leaves(&self) -> bool {
+        false
+    }
+    /// Whether the "back" side button of the mouse over the block does what the back button in
+    /// the title does (file views; the folder view steps through its own history instead).
+    fn mouse_back(&self) -> bool {
         false
     }
     /// One step back inside this view.
@@ -248,6 +289,19 @@ impl ViewStack {
         let g = src.generation();
         self.remote = Some((src, g));
         self.waiting = waiting;
+    }
+
+    /// Where the block works, for the location chip: SSH with the connection name for a remote
+    /// block, otherwise this machine; `None` if the top view has no place (RDP, connections, ...).
+    pub fn location(&self) -> Option<(crate::block::BlockKind, Option<String>)> {
+        use crate::block::BlockKind;
+        let top = self.top();
+        top.shows_location()
+            .then(|| match (self.remote(), top.remote_name()) {
+                (Some(s), _) => (BlockKind::Ssh, s.host().map(str::to_owned)),
+                (None, Some(name)) => (BlockKind::Ssh, Some(name)),
+                (None, None) => (BlockKind::Local, None),
+            })
     }
 
     /// The views are a placeholder waiting for the helper.
@@ -405,6 +459,9 @@ mod tests {
         fn spec(&self) -> Option<BlockSpec> {
             self.spec.clone()
         }
+        fn remote_name(&self) -> Option<String> {
+            self.name.strip_prefix("output on ").map(str::to_owned)
+        }
     }
 
     fn fake(name: &'static str, back: bool) -> Box<dyn BlockContent> {
@@ -518,14 +575,29 @@ mod tests {
     }
 
     #[test]
+    fn output_of_a_remote_shell_shows_its_connection() {
+        let s = ViewStack::new(fake("output on web", false));
+        assert!(s.remote().is_none());
+        assert_eq!(
+            s.location(),
+            Some((crate::block::BlockKind::Ssh, Some("web".to_owned())))
+        );
+    }
+
+    #[test]
     fn a_remote_stack_notices_a_reconnect() {
         use remote::{HelperLink, LinkState, tests::poll_until};
         let (src, link) = remote::tests::remote_handle();
         let mut s = ViewStack::new(fake("dir", false));
         assert!(s.remote().is_none() && !s.reconnected());
+        assert_eq!(s.location(), Some((crate::block::BlockKind::Local, None)));
         s.set_remote(src.clone(), false);
         assert!(!s.waiting());
         assert_eq!(s.remote().and_then(|r| r.host()), Some("web"));
+        assert_eq!(
+            s.location(),
+            Some((crate::block::BlockKind::Ssh, Some("web".to_owned())))
+        );
         assert!(!s.reconnected(), "made with the current connection");
         link.kill();
         poll_until(&*link, |st| *st == LinkState::Ready);
