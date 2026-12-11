@@ -52,8 +52,8 @@ fits together into one workplace. You split, move, resize and undock them as the
   (PowerShell, Command Prompt, Git Bash, WSL and your own on Windows; your login shell and the shells of
   `/etc/shells` on Linux), color schemes, key bindings, paste protection and typing
   into all terminals of a tab at once (Multiexec).
-- **SSH** with password, key or agent, a connection manager with nested groups ("Open all" opens a whole group in
-  one tab), `~/.ssh/config` support, jump hosts and host key checks.
+- **SSH** with password, key or agent, a connection manager with tags (`#prod` filters, "Open all" opens every
+  connection with a tag), `~/.ssh/config` support, jump hosts and host key checks.
 - **Remote helper** (installed on request, per host): remote directory, system and process views, file transfer in
   both directions, the `tt view` / `tt edit` command in remote shells, and **durable sessions** that survive a lost
   connection or a restart.
@@ -70,8 +70,10 @@ fits together into one workplace. You split, move, resize and undock them as the
 - **Editor and viewers**: syntax highlighting, search and replace, Markdown preview, image view, CSV table view and
   a **log view** that follows a file, with a level filter, show/hide patterns and color rules. All of them also work
   on files of SSH hosts (with the helper); the editor saves back to the server. Besides UTF-8 and UTF-16 it reads
-  and writes Windows-1252 and ISO-8859-1/-15 text files in their own encoding.
-- **System block** with CPU, memory, network and disk charts and a process list, locally and on remote hosts.
+  and writes Windows-1252 and ISO-8859-1/-15 text files in their own encoding. A file block holds several files as
+  tabs, and changed files can reload automatically.
+- **System block** with CPU, memory, network and disk charts (total, one device or all devices) and a process list,
+  locally and on remote hosts; `tt monitor` and `tt procs` open them from a shell.
 - **Settings dialog**, German and English interface, themes and fonts.
 
 ## Screenshots

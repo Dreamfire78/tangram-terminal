@@ -119,13 +119,16 @@ Linux this feature does not exist; use `sudo` or `su` in the shell.
 
 - **Directory**: sorting, history, create, rename and delete, folders with progress and conflict handling for
   copy, upload and download. Works on this machine and, with the helper, on SSH servers.
-- **System**: CPU, memory, network and disk charts. **Processes**: process list with the option to end a process.
+- **System**: CPU, memory, network and disk charts. The disk I/O chart (and the network chart with more than one
+  interface) can show the total, one device or all devices at once; the list shows each device's current value, the
+  legend appears when the mouse is over the chart. **Processes**: process list with the option to end a process.
 - **Editor**: syntax highlighting, search and replace, warning for unsaved changes. Markdown preview, image view,
   CSV table view and a log view that follows a file. Text files in UTF-8, UTF-16, Windows-1252, ISO-8859-1 and
   ISO-8859-15 are saved in their own encoding; a text file that is neither UTF-8 nor UTF-16 opens as Windows-1252, and
   *Reopen with encoding …* in the status bar picks another one. A file that looks binary can be opened read-only
   with **Open anyway**; after *Allow editing* unchanged bytes are kept exactly. The mouse back button returns to the
-  folder.
+  folder. When a file changes on disk, a bar offers *Reload*, *Keep* and **Reload automatically**; while automatic
+  reload is on, a small ⟳ icon in the corner (or the block menu) turns it off. Unsaved changes are never discarded.
 - **File tabs**: a file block of its own (not a file opened inside a directory block) can hold several files, in any
   of the views above. As soon as it holds two or more, a tab bar appears above the file; a tab shows the file name
   (with ● for unsaved changes), its tooltip the full path. Click a tab to show it; its × or a middle click closes it

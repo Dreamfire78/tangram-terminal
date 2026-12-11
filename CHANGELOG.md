@@ -8,6 +8,8 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Added
 
 - Several tabs can be selected with Ctrl+click. The tab menu can distribute the blocks of the selected tabs onto one
