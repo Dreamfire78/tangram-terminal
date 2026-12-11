@@ -46,6 +46,8 @@ pub(crate) fn allowed_in_detached(action: Action) -> bool {
             | Action::Menu
             | Action::Multiexec
             | Action::ArrangeBlocks
+            | Action::DistributeBlocks
+            | Action::MergeTabs
             | Action::ChooseShell
     )
 }
@@ -251,7 +253,7 @@ impl TangramApp {
 
     /// The active tab of the most recently focused normal window (where a block whose origin
     /// tab is gone docks).
-    fn fallback_tab(&self) -> Option<TabId> {
+    pub(crate) fn fallback_tab(&self) -> Option<TabId> {
         let mut wins: Vec<&WinState> = self
             .windows
             .values()
@@ -472,7 +474,8 @@ impl TangramApp {
                 let pos = place_at_pointer(screen, grab, ppp);
                 self.tab_to_new_window(ctx, tab, Some(pos), d.size);
             }
-            DragKind::Files(_) => {}
+            // Released outside all windows, a file tab stays in its block (`dnd.rs`).
+            DragKind::Files(_) | DragKind::FileTab(..) => {}
         }
         ctx.request_repaint_of(ViewportId::ROOT);
     }
@@ -552,6 +555,8 @@ mod tests {
             Action::ChooseShell,
             Action::Multiexec,
             Action::ArrangeBlocks,
+            Action::DistributeBlocks,
+            Action::MergeTabs,
         ] {
             assert!(!allowed_in_detached(a), "{a:?}");
         }

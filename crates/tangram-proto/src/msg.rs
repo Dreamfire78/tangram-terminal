@@ -42,6 +42,10 @@ pub mod caps {
     /// `ShellEvent::Stream` and serves `SHELL_STREAM`. Also a capability of the **program** (in `HELLO`): only then
     /// does the helper offer streams to `tt` (an older program would drop the event).
     pub const SHELL_STREAM: &str = "shell.stream";
+    /// `tt monitor` / `tt procs` / `tt edit` of a new file: the helper announces them with
+    /// `ShellEvent::Panel` / `ShellEvent::OpenNew`. A capability of the **program** (in `HELLO`): only then does
+    /// the helper accept these commands (an older program would drop the events, and `tt` would say "ok").
+    pub const SHELL_PANELS: &str = "shell.panels";
 }
 
 /// The client's promise in `HELLO`: it sends something (at least a `PING`) every `interval`, so the helper

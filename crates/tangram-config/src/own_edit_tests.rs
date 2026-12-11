@@ -544,9 +544,9 @@ fn remembering_a_typed_rdp_target_adds_once_and_keeps_comments() {
 }
 
 #[test]
-fn groups_live_in_the_own_file_for_ssh_config_hosts_wsl_and_rdp() {
+fn tags_live_in_the_own_file_for_ssh_config_hosts_wsl_and_rdp() {
     use crate::resolve::{ConnectionKind, Connections, all_connections};
-    let (d, paths) = setup("own-groups", USER_FILE);
+    let (d, paths) = setup("own-tags", USER_FILE);
     let home = d.0.join("home");
     let cfg = home.join(".ssh").join("config");
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
@@ -554,17 +554,17 @@ fn groups_live_in_the_own_file_for_ssh_config_hosts_wsl_and_rdp() {
     std::fs::write(&cfg, ssh_config).unwrap();
     let loc = crate::ssh_config::SshLocations::with_home(home);
 
-    // An old file without any group loads as before: nobody is in a group.
+    // An old file without any tag loads as before: nobody has a tag.
     let c = Connections::load(&paths, &loc);
     let all = all_connections(&[], &[], &c);
-    assert!(all.iter().all(|e| e.group.is_empty()));
+    assert!(all.iter().all(|e| e.tags.is_empty()));
 
-    // A host of ~/.ssh/config gets its group as an override; ~/.ssh/config stays as it is.
+    // A host of ~/.ssh/config gets its tags as an override; ~/.ssh/config stays as it is.
     upsert_ssh(
         &paths,
         OwnSsh {
             name: "web".into(),
-            group: Some(" Kunde A / Prod/ ".into()),
+            tags: vec!["kundeA".into(), "prod".into()],
             ..OwnSsh::default()
         },
     )
@@ -575,43 +575,136 @@ fn groups_live_in_the_own_file_for_ssh_config_hosts_wsl_and_rdp() {
         OwnRdp {
             name: "pc".into(),
             host: Some("pc.example.org".into()),
-            group: Some("Kunde A".into()),
+            tags: vec!["kundeA".into()],
             ..OwnRdp::default()
         },
     )
     .unwrap();
-    set_wsl_group(&paths, "Ubuntu", Some("Kunde A/Dev")).unwrap();
+    set_wsl_options(&paths, "Ubuntu", &["dev".to_owned()], None).unwrap();
     // The comments of the user's file are still there.
     assert!(read(&paths).contains("# my connections"));
+    assert!(read(&paths).contains("tags = [\"kundeA\", \"prod\"]"));
 
     let c = Connections::load(&paths, &loc);
     let wsl = [crate::wsl::WslDistribution::new("Ubuntu", true)];
     let all = all_connections(&[], &wsl, &c);
-    let group = |id: &str, kind: ConnectionKind| {
+    let tags = |id: &str, kind: ConnectionKind| {
         all.iter()
             .find(|e| e.id == id && e.kind == kind)
-            .map(|e| e.group.clone())
+            .map(|e| e.tags.clone())
     };
     assert_eq!(
-        group("web", ConnectionKind::Ssh).as_deref(),
-        Some("Kunde A/Prod")
+        tags("web", ConnectionKind::Ssh),
+        Some(vec!["kundeA".to_owned(), "prod".to_owned()])
     );
-    assert_eq!(group("pc", ConnectionKind::Rdp).as_deref(), Some("Kunde A"));
     assert_eq!(
-        group("Ubuntu", ConnectionKind::Wsl).as_deref(),
-        Some("Kunde A/Dev")
+        tags("pc", ConnectionKind::Rdp),
+        Some(vec!["kundeA".to_owned()])
     );
-    assert_eq!(group("build", ConnectionKind::Ssh).as_deref(), Some(""));
+    assert_eq!(
+        tags("Ubuntu", ConnectionKind::Wsl),
+        Some(vec!["dev".to_owned()])
+    );
+    assert_eq!(tags("build", ConnectionKind::Ssh), Some(Vec::new()));
 
-    // Removing the group removes the WSL entry again.
-    set_wsl_group(&paths, "ubuntu", None).unwrap();
+    // Removing the tags removes the WSL entry again.
+    set_wsl_options(&paths, "ubuntu", &[], None).unwrap();
     assert!(!read(&paths).contains("[[wsl]]"));
 }
 
 #[test]
-fn group_paths_are_normalised() {
-    use crate::resolve::normalize_group;
-    assert_eq!(normalize_group(" A / B//C "), "A/B/C");
-    assert_eq!(normalize_group("/ /"), "");
-    assert_eq!(normalize_group(""), "");
+fn a_group_of_an_older_version_is_ignored_but_kept() {
+    use crate::resolve::{Connections, all_connections};
+    let file = "[[ssh]]\nname = \"a\"\nhost = \"a.example.org\"\ngroup = \"Kunde A/Prod\"\n\n\
+                [[rdp]]\nname = \"pc\"\nhost = \"pc\"\ngroup = \"Büro\"\n\n\
+                [[wsl]]\nname = \"Ubuntu\"\ngroup = \"X/Y\"\n";
+    let (d, paths) = setup("own-legacy-group", file);
+    let loc = crate::ssh_config::SshLocations::with_home(d.0.join("home"));
+    let c = Connections::load(&paths, &loc);
+    let wsl = [crate::wsl::WslDistribution::new("Ubuntu", true)];
+    assert!(
+        all_connections(&[], &wsl, &c)
+            .iter()
+            .all(|e| e.tags.is_empty())
+    );
+    // Writing tags keeps the group key of every kind of entry.
+    let mut a = c.own.find_ssh("a").unwrap().clone();
+    a.tags = vec!["prod".into()];
+    upsert_ssh(&paths, a).unwrap();
+    let mut pc = c.own.rdp[0].clone();
+    pc.tags = vec!["office".into()];
+    upsert_rdp(&paths, pc).unwrap();
+    set_wsl_options(&paths, "Ubuntu", &["dev".to_owned()], None).unwrap();
+    let t = read(&paths);
+    for g in ["Kunde A/Prod", "Büro", "X/Y"] {
+        assert!(t.contains(&format!("group = \"{g}\"")), "{t}");
+    }
+    assert_eq!(t.matches("tags = ").count(), 3, "{t}");
+    // Without tags and options a WSL entry that still holds a group stays.
+    set_wsl_options(&paths, "Ubuntu", &[], None).unwrap();
+    let t = read(&paths);
+    assert!(
+        t.contains("[[wsl]]") && t.contains("group = \"X/Y\"") && !t.contains("dev"),
+        "{t}"
+    );
+}
+
+#[test]
+fn open_in_tab_is_written_only_when_set_and_read_back() {
+    let (_d, paths) = setup("open-in-tab", USER_FILE);
+    // Not set: nothing new in the file.
+    upsert_ssh(&paths, ssh("db")).unwrap();
+    assert!(!read(&paths).contains("open_in_tab"));
+    upsert_ssh(
+        &paths,
+        OwnSsh {
+            open_in_tab: Some(OpenInTab::Tab),
+            ..ssh("db")
+        },
+    )
+    .unwrap();
+    upsert_rdp(
+        &paths,
+        OwnRdp {
+            name: "pc".into(),
+            host: Some("pc.example.org".into()),
+            open_in_tab: Some(OpenInTab::Beside),
+            ..OwnRdp::default()
+        },
+    )
+    .unwrap();
+    set_wsl_options(&paths, "Ubuntu", &[], Some(OpenInTab::Tab)).unwrap();
+    let t = read(&paths);
+    assert!(t.contains("open_in_tab = \"tab\""), "{t}");
+    assert!(t.contains("open_in_tab = \"beside\""), "{t}");
+    let own = OwnConnections::load(&paths.connections_file()).unwrap();
+    let c = crate::Connections {
+        ssh_config: Default::default(),
+        own,
+        locations: None,
+        own_known_hosts: None,
+        warnings: Vec::new(),
+    };
+    assert_eq!(c.ssh_open_in_tab("DB"), Some(OpenInTab::Tab));
+    assert_eq!(c.ssh_open_in_tab("build"), None);
+    assert_eq!(c.rdp_open_in_tab("pc"), Some(OpenInTab::Beside));
+    assert_eq!(c.wsl_open_in_tab("ubuntu"), Some(OpenInTab::Tab));
+    assert_eq!(c.wsl_open_in_tab("Debian"), None);
+    // A WSL entry keeps its tags when the option goes away; without both it is removed.
+    let ab = ["A".to_owned(), "B".to_owned()];
+    set_wsl_options(&paths, "Ubuntu", &ab, Some(OpenInTab::Tab)).unwrap();
+    set_wsl_options(&paths, "Ubuntu", &ab, None).unwrap();
+    let t = read(&paths);
+    assert!(t.contains("tags = [\"A\", \"B\"]"), "{t}");
+    assert_eq!(t.matches("open_in_tab").count(), 2, "{t}");
+    set_wsl_options(&paths, "Ubuntu", &[], None).unwrap();
+    assert!(!read(&paths).contains("[[wsl]]"));
+    // The rule: the connection's own setting wins, both ways.
+    assert!(OpenInTab::effective(None, true));
+    assert!(!OpenInTab::effective(None, false));
+    assert!(OpenInTab::effective(Some(OpenInTab::Tab), false));
+    assert!(!OpenInTab::effective(Some(OpenInTab::Beside), true));
+    // An unknown value is refused like the other strict errors.
+    let bad = "[[ssh]]\nname = \"a\"\nopen_in_tab = \"x\"\n";
+    assert!(OwnConnections::parse(bad, std::path::Path::new("c.toml")).is_err());
 }

@@ -125,6 +125,9 @@ pub struct Editor {
     pub show_status_bar: bool,
     /// Ctrl+wheel and Ctrl+Plus/Minus/0 change the zoom (turn off when the host zooms).
     pub handle_zoom: bool,
+    /// Keys that belong to the host (e.g. the keys that move between blocks): the editor ignores
+    /// them completely, as if they were not typed. Asked for every key press.
+    pub reserved_key: Option<fn(Key, Modifiers) -> bool>,
     /// The encoding menu offers "Reopen with encoding" ([EditorEvent::ReopenRequested]); only for a host that
     /// can read the file again.
     pub offer_reopen: bool,
@@ -189,6 +192,7 @@ impl Editor {
             suppress_text: false,
             show_status_bar: true,
             handle_zoom: true,
+            reserved_key: None,
             offer_reopen: false,
             field_fn: None,
         }
@@ -1000,6 +1004,10 @@ impl Editor {
                 modifiers,
                 ..
             } => {
+                if self.reserved_key.is_some_and(|f| f(*key, *modifiers)) {
+                    // A key of the host (block navigation): not ours, no word selection, no scrolling.
+                    return;
+                }
                 self.suppress_text = false;
                 if modifiers.ctrl
                     && modifiers.alt
@@ -1297,6 +1305,25 @@ mod tests {
         // Typing, a click or an explicit request takes it back.
         e.reclaim_focus();
         assert!(!e.is_released() && e.want_focus && e.regain);
+    }
+
+    #[test]
+    fn reserved_keys_of_the_host_do_nothing_in_the_editor() {
+        let cs = Modifiers::COMMAND | Modifiers::SHIFT;
+        let mut e = ed("one two three\nsecond\n");
+        // Without a reservation Ctrl+Shift+Right selects a word.
+        press(&mut e, Key::ArrowRight, cs);
+        assert!(!e.selection().is_empty());
+        let mut e = ed("one two three\nsecond\n");
+        e.reserved_key = Some(|k, m| m.shift && matches!(k, Key::ArrowRight | Key::ArrowDown));
+        press(&mut e, Key::ArrowRight, cs);
+        press(&mut e, Key::ArrowDown, cs);
+        assert!(e.selection().is_empty(), "no selection");
+        assert_eq!(e.cursor(), (0, 0));
+        // Keys that are not reserved still work (Ctrl+Shift+Left: word selection).
+        press(&mut e, Key::ArrowRight, CTRL);
+        press(&mut e, Key::ArrowLeft, cs);
+        assert!(!e.selection().is_empty());
     }
 
     #[test]

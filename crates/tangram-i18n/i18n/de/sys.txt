@@ -52,8 +52,10 @@ measure-failed = Die Messung konnte nicht starten ({reason}).
 
 # Disk selector of the I/O graph.
 io-total = Summe
-io-total-all = Summe aller Datenträger
-io-choose-tip = Datenträger für die Kurven wählen
+io-all = Alle
+dev-entry = {device}: {value}
+dev-missing = {name} (nicht verfügbar)
+io-choose-tip = Gerät für die Kurven wählen
 io-selector = {label} ▾
 disk-model = {name} – {model}
 

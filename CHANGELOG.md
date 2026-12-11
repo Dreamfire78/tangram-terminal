@@ -8,6 +8,53 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+### Added
+
+- Several tabs can be selected with Ctrl+click. The tab menu can distribute the blocks of the selected tabs onto one
+  tab per connection (local blocks and the connections block go to "Local") or merge the selected tabs into one;
+  emptied tabs close and the blocks are arranged automatically. Both are also bindable actions.
+- The connections block has a button that distributes all blocks of its window onto one tab per connection and docks
+  detached blocks back in.
+- New setting "Always open new blocks in tabs" and a per-connection option (SSH, RDP, WSL): new blocks open in the tab
+  that already holds their connection (asking if there are several) or in a new tab named after it; splitting still
+  splits.
+- File blocks hold several files as tabs (editor, Markdown, table, image, log). A tab can be dragged or moved via its
+  menu into a block of its own or into another file block of the same connection; unsaved changes and undo stay.
+- "Edit in new block" in the directory menu, and `tt edit`/`tt view`, put files as tabs into the most recently used
+  file block of the same connection, or open a new file block.
+- `tt monitor` opens the System block, `tt procs` / `tt ps` the Processes block (in a remote shell: of that host).
+  `tt edit <file>` of a file that does not exist yet opens an empty editor; the file is created when you save.
+- The tab context menu has "Save tab as …" for the right-clicked tab.
+- A whole file block can be docked into another file block of the same connection as tabs (drag onto its centre or
+  "Add as tab to" in the block menu); files dragged from a directory block open as tabs there.
+- In a file block with several tabs, Alt+W closes the active tab; the block closes with its last tab.
+- New setting "Always edit and view in a new block" (on by default): Open, Edit and "Open as log" in a directory
+  block put the file as a tab into the file block of the connection; "Open in the same block" is the counterpart in
+  the context menu. Turned off, the directory menu offers "View in new block" and "Edit in new block".
+- The output of `command | tt view` and `tt view -- command` opens as a tab of the file block of the connection
+  instead of a block of its own; closing a tab whose command runs asks first.
+- The disk I/O chart of the system block (and the network chart with more than one interface) can show the total,
+  one device or all devices at once; the list shows each device's current value, the legend appears on hover.
+- File views can reload automatically when the file changes ("Reload automatically" in the bar; a small icon or
+  the block menu turns it off). Unsaved changes are never discarded.
+
+### Changed
+
+- Connections carry tags instead of groups: the Manage list has one foldable section per tag with "Open all", and
+  `#tag` filters the list and the connection picker (Alt+G), which offers "Open all n matches". Existing groups are
+  no longer shown but stay in `connections.toml`.
+
+### Fixed
+
+- `tt view` of a Markdown file that is already open in the editor showed the editor again. The same file in another
+  view now opens as a second tab; the same file in the same view is only shown.
+- A click or wheel turn on a menu or popup that lies over a block no longer also focuses or reaches that block.
+- A click on the block menu, app menu or connections popup no longer moves the cursor of an editor below it.
+- The mouse pointer over menus and popups is an arrow, not the text cursor of the view below.
+- The keys for moving between blocks (default Ctrl+Shift+arrows) also work in the editor and text fields, following
+  the current key map; with the default map Ctrl+Shift+Left/Right no longer selects words there.
+- While a reconnect attempt runs, the block shows "reconnecting …" instead of a countdown stuck at 1.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

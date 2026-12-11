@@ -214,14 +214,9 @@ fn row_tooltip(row: &OpenRow) -> Text {
 /// space in a text field). In the list Space stays text (the search of "Verwalten").
 pub(crate) fn conn_handles_key(key: egui::Key, mods: egui::Modifiers, modal: bool) -> bool {
     use egui::Key as K;
-    // Ctrl+Shift+Arrow is the block navigation everywhere: the view never takes it, so the
-    // keyboard cannot get stuck in the block.
-    let block_nav = mods.ctrl
-        && mods.shift
-        && matches!(
-            key,
-            K::ArrowLeft | K::ArrowRight | K::ArrowUp | K::ArrowDown
-        );
+    // The keys bound to the block navigation (factory: Ctrl+Shift+Arrow) are never the view's, so
+    // the keyboard cannot get stuck in the block.
+    let block_nav = crate::keys::is_nav_key(key, None, mods);
     !mods.alt
         && !block_nav
         && (matches!(
@@ -850,26 +845,23 @@ fn paint_list(
                 ui.interact(hit, Id::unique(("conn-fold", id, idx)), Sense::CLICK),
             )
         });
-        // A group of "Verwalten" folds with a click on its triangle.
-        let group_hit = match mrows.get(idx) {
-            Some(MRow::Group { path, depth, .. }) => {
-                let hit = Rect::from_min_size(
-                    pos2(r.min.x + sc(GROUP_INDENT) * *depth as f32, r.min.y),
-                    vec2(sc(FOLD_W) + sc(10.0), r.height()),
-                )
-                .intersect(list);
+        // A tag section of "Verwalten" folds with a click on its triangle.
+        let tag_hit = match mrows.get(idx) {
+            Some(MRow::Tag { name, .. }) => {
+                let hit = Rect::from_min_size(r.min, vec2(sc(FOLD_W) + sc(10.0), r.height()))
+                    .intersect(list);
                 Some((
-                    path.clone(),
+                    name.clone(),
                     ui.interact(hit, Id::unique(("conn-gfold", id, idx)), Sense::CLICK),
                 ))
             }
             _ => None,
         };
-        let group_folded_now = group_hit.as_ref().is_some_and(|(_, h)| h.clicked());
-        if let Some((path, _)) = &group_hit
+        let group_folded_now = tag_hit.as_ref().is_some_and(|(_, h)| h.clicked());
+        if let Some((name, _)) = &tag_hit
             && group_folded_now
         {
-            view.toggle_group(path);
+            view.toggle_tag(name);
         }
         let folded_now = group_folded_now || fold_hit.as_ref().is_some_and(|(_, h)| h.clicked());
         if let Some((k, _)) = fold_hit
@@ -947,15 +939,14 @@ fn paint_list(
                         }
                     }
                 }
-                Some(MRow::Group {
-                    path,
-                    depth,
+                Some(MRow::Tag {
+                    name,
                     count,
                     folded,
                 }) => {
-                    paint_group_row(&lp, r, path, *depth, *count, *folded);
+                    paint_tag_row(&lp, r, name, *count, *folded);
                     if double && !group_folded_now {
-                        view.toggle_group(path);
+                        view.toggle_tag(name);
                     }
                     let mut act = None;
                     resp.context_menu(|ui| {
@@ -969,7 +960,7 @@ fn paint_list(
                             t::conn::menu_fold()
                         };
                         if ui.button_t(fold).clicked() {
-                            act = Some(BtnAct::ToggleGroup);
+                            act = Some(BtnAct::ToggleTag);
                             ui.close();
                         }
                     });
@@ -1251,21 +1242,13 @@ fn paint_session_row(p: &egui::Painter, r: Rect, s: &crate::connview::SessionRow
         })
 }
 
-/// How far each level of a group moves the rows to the right.
+/// How far the rows below a tag section move to the right.
 const GROUP_INDENT: f32 = 16.0;
 
-/// A group row: the fold triangle, the name of the group (its last level) and the number of connections in it
-/// and below it.
-fn paint_group_row(
-    p: &egui::Painter,
-    r: Rect,
-    path: &str,
-    depth: usize,
-    count: usize,
-    folded: bool,
-) {
+/// A tag section row: the fold triangle, the name of the tag and the number of connections in it.
+fn paint_tag_row(p: &egui::Painter, r: Rect, name: &str, count: usize, folded: bool) {
     let cy = r.center().y;
-    let x0 = r.min.x + sc(GROUP_INDENT) * depth as f32;
+    let x0 = r.min.x;
     let c = pos2(x0 + sc(FOLD_W) / 2.0 + sc(4.0), cy);
     let pts = if folded {
         vec![
@@ -1281,7 +1264,6 @@ fn paint_group_row(
         ]
     };
     p.add(egui::Shape::convex_polygon(pts, DIM_TEXT.c(), Stroke::NONE));
-    let name = crate::connview::group_name(path);
     let title = p.layout_no_wrap_data(name, font(14.0), HEADER_TEXT.c());
     let tx = x0 + sc(FOLD_W) + sc(10.0);
     let tw = title.size().x;
@@ -1293,6 +1275,28 @@ fn paint_group_row(
         font(12.0),
         MUTED.c(),
     );
+}
+
+/// Paints the tags as small chips right to left, the right edge at `right`, never further left than `min_x`
+/// (what does not fit is left out). Returns the left edge of what was painted (`right` if nothing).
+pub(crate) fn paint_tag_chips(
+    p: &egui::Painter,
+    right: f32,
+    cy: f32,
+    tags: &[String],
+    min_x: f32,
+) -> f32 {
+    let mut x = right;
+    for tag in tags.iter().rev() {
+        let text = Text::data(tag.clone());
+        let w = style::chip_width(p, &text);
+        if x - w < min_x {
+            break;
+        }
+        let rect = style::paint_chip(p, x - w, cy, &text, Tone::Neutral);
+        x = rect.min.x - sc(4.0);
+    }
+    x
 }
 
 fn paint_manage_row(p: &egui::Painter, r: Rect, item: &ManageItem, depth: usize) {
@@ -1319,8 +1323,16 @@ fn paint_manage_row(p: &egui::Painter, r: Rect, item: &ManageItem, depth: usize)
         &chip_text(item.entry.source),
         Tone::Source,
     );
+    // The tags as chips left of it.
+    let tags_left = paint_tag_chips(
+        p,
+        chip.min.x - sc(6.0),
+        cy,
+        &item.entry.tags,
+        left + tw + sc(12.0),
+    );
     let detail_x = (left + tw + sc(12.0)).max(r.min.x + r.width() * 0.30);
-    let clip = Rect::from_min_max(pos2(detail_x, r.min.y), pos2(chip.min.x - sc(8.0), r.max.y));
+    let clip = Rect::from_min_max(pos2(detail_x, r.min.y), pos2(tags_left - sc(8.0), r.max.y));
     p.with_clip_rect(clip.intersect(r)).text_t(
         pos2(detail_x, cy),
         Align2::LEFT_CENTER,
@@ -1331,7 +1343,7 @@ fn paint_manage_row(p: &egui::Painter, r: Rect, item: &ManageItem, depth: usize)
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Extra height under the group field for the suggested groups.
+/// Extra height under the tags field for the suggested tags.
 const FORM_SUGGEST_H: f32 = 22.0;
 
 /// New scroll offset of the form rows: `row` (top, bottom) is brought into view, the result stays
@@ -1391,8 +1403,8 @@ fn paint_form(
     let rows_bottom = btn_y - err_h - sc(6.0);
     let view_h = (rows_bottom - y).max(sc(FORM_ROW_H));
 
-    // The groups to suggest below the group field (a click on one takes it over).
-    let suggestions = form.group_suggestions();
+    // The tags to suggest below the tags field (a click on one takes it over).
+    let suggestions = form.tag_suggestions();
     // Row heights (a field with an error is taller); scroll so the focused row is visible.
     let heights: Vec<f32> = form
         .fields
@@ -1400,7 +1412,7 @@ fn paint_form(
         .map(|f| {
             sc(FORM_ROW_H)
                 + if f.error.is_some() { 16.0 } else { 0.0 }
-                + if f.id == crate::connview::FieldId::Group && !suggestions.is_empty() {
+                + if f.id == crate::connview::FieldId::Tags && !suggestions.is_empty() {
                     sc(FORM_SUGGEST_H)
                 } else {
                     0.0
@@ -1572,7 +1584,7 @@ fn paint_form(
                         MUTED.c(),
                     );
                 }
-                if f.id == crate::connview::FieldId::Group && !suggestions.is_empty() {
+                if f.id == crate::connview::FieldId::Tags && !suggestions.is_empty() {
                     let cy = fy + sc(FORM_ROW_H) + sc(FORM_SUGGEST_H) / 2.0 - sc(4.0);
                     let mut x = field_x;
                     let mut picked = None;
@@ -1585,7 +1597,7 @@ fn paint_form(
                         let rect = style::paint_chip(&rp, x, cy, &text, Tone::Source);
                         let hit = wui.interact(
                             rect,
-                            Id::unique(("conn-group-suggest", id, k)),
+                            Id::unique(("conn-tag-suggest", id, k)),
                             Sense::CLICK,
                         );
                         if hit.clicked() {
@@ -1594,7 +1606,7 @@ fn paint_form(
                         x = rect.max.x + sc(6.0);
                     }
                     if let Some(g) = picked {
-                        f.value = g;
+                        f.value = tangram_config::complete_tag(&f.value, &g);
                         f.error = None;
                     }
                 }
@@ -1758,10 +1770,38 @@ fn paint_tab_choice(
     view: &mut ConnView,
     out: &mut Painted,
 ) {
-    use crate::picker::{HEADER_ROW_H, ROW_H};
     let Some(c) = view.tab_choice.as_mut() else {
         return;
     };
+    match paint_choice(ui, p, body, id, c) {
+        ChoicePainted::Chosen(t) => {
+            if let Some(cmd) = view.tab_chosen(t) {
+                out.cmds.push(cmd);
+            }
+        }
+        ChoicePainted::Cancelled => view.tab_choice = None,
+        ChoicePainted::Open => {}
+    }
+}
+
+/// What the painted choice of a tab did this frame.
+pub(crate) enum ChoicePainted {
+    Open,
+    Chosen(TabDest),
+    /// A click beside the list.
+    Cancelled,
+}
+
+/// The list of the choice of a tab over `body` (see [`paint_tab_choice`]); also used by the question in which
+/// tab a new block opens (`opening.rs`).
+pub(crate) fn paint_choice(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    body: Rect,
+    id: BlockId,
+    c: &mut crate::tabchoice::TabChoice,
+) -> ChoicePainted {
+    use crate::picker::{HEADER_ROW_H, ROW_H};
     p.rect_filled(body, 0.0, Tok(AppColor::DimOverlay));
     let backdrop = ui.interact(body, Id::unique(("conn-tabs-modal", id)), Sense::CLICK);
     // Rows: a header before each window, then its tabs.
@@ -1801,8 +1841,8 @@ fn paint_tab_choice(
         pos2(rect.min.x + sc(14.0), rect.min.y + sc(6.0) + ROW_H / 2.0),
         Align2::LEFT_CENTER,
         match &c.what {
-            OpenWhat::Group { targets, .. } => {
-                t::conn::group_choice_title(targets.len(), Key::Enter.label(), Key::Escape.label())
+            OpenWhat::All { targets } => {
+                t::conn::many_choice_title(targets.len(), Key::Enter.label(), Key::Escape.label())
             }
             _ => t::conn::tab_choice_title(Key::Enter.label(), Key::Escape.label()),
         },
@@ -1884,17 +1924,17 @@ fn paint_tab_choice(
         y += h;
     }
     if let Some(t) = chosen {
-        if let Some(cmd) = view.tab_chosen(t) {
-            out.cmds.push(cmd);
-        }
-    } else if backdrop.clicked() && !on_row {
+        return ChoicePainted::Chosen(t);
+    }
+    if backdrop.clicked() && !on_row {
         let inside = ui
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|pos| rect.contains(pos));
         if !inside {
-            view.tab_choice = None;
+            return ChoicePainted::Cancelled;
         }
     }
+    ChoicePainted::Open
 }
 
 // ----- the app side -----------------------------------------------------------------------------
@@ -1989,6 +2029,9 @@ impl TangramApp {
         let mut open = self.open_rows();
         // The durable sessions below each connection (asked in the background, never blocks).
         self.add_session_tree(&mut open);
+        // "Verbindungen auf Tabs verteilen": in the block and the status bar popup, not in the settings.
+        let spread =
+            id != SETTINGS_CONN && self.can_spread_connections((id != POPUP_CONN).then_some(id));
         let mut manage = manage_items(
             &self.config.shells,
             view.wsl.as_deref().unwrap_or(&[]),
@@ -2039,6 +2082,7 @@ impl TangramApp {
             secret_names: &secret_names,
             rdp_known_hosts: &rdp_known_hosts,
             rdp_one_shot_passwords: &rdp_one_shot_passwords,
+            spread,
         };
         view.clamp(&cx);
         let r = f(&mut view, &cx);
@@ -2248,6 +2292,8 @@ impl TangramApp {
         );
         p.rect_filled(rect, shape, BG);
         p.rect_stroke(rect, shape, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        // The views below get no pointer input through the popup.
+        crate::menu::shield_pointer(ui, rect);
         let painted = self.with_conn(POPUP_CONN, |view, cx| {
             paint(ui, rect, POPUP_CONN, view, cx, true, now, false)
         })?;
@@ -2329,12 +2375,9 @@ impl TangramApp {
 
     /// Opens a new block with the connection of `target` in the active tab and focuses it.
     pub(crate) fn open_target_block(&mut self, target: &Target, area: Rect, m: &Metrics, ppp: f32) {
-        if let Target::Rdp(name) = target {
-            // Opened by "Verbinden": the block connects at once (a restored one waits).
-            self.rdp.autoconnect.insert(name.clone());
-        }
+        let follow = self.rdp_opening(&OpenWhat::Target(target.clone()));
         let spec = target.spec();
-        self.open_spec_in(self.win.id, spec, area, m, ppp);
+        self.open_spec_in(self.win.id, spec, follow, area, m, ppp);
     }
 
     /// The spec of a block that shows `what`. A session attaches as the user it runs as.
@@ -2345,15 +2388,20 @@ impl TangramApp {
                 crate::durable_ui::attach_spec(name.clone(), id.clone(), self.session_user(key, id))
             }
             // A group opens one block per target (`open_group_in`), never through one spec.
-            OpenWhat::Group { .. } => BlockSpec::Unknown,
+            OpenWhat::All { .. } => BlockSpec::Unknown,
+            OpenWhat::Spec(spec) => (**spec).clone(),
         }
     }
 
-    /// An RDP block opened from the connections block connects at once (a restored one waits).
-    fn rdp_opening(&mut self, what: &OpenWhat) {
+    /// An RDP block opened from the connections block connects at once (a restored one waits). The mark is part of
+    /// the returned follow-up: it goes away when the block does not open.
+    fn rdp_opening(&mut self, what: &OpenWhat) -> crate::opentabs::Follow {
+        let mut follow = crate::opentabs::Follow::default();
         if let OpenWhat::Target(Target::Rdp(name)) = what {
             self.rdp.autoconnect.insert(name.clone());
+            follow.rdp_mark = Some(name.clone());
         }
+        follow
     }
 
     /// "In neuem Block öffnen" (button, Enter, double click, a session of the tree) in connections block `block`:
@@ -2367,7 +2415,6 @@ impl TangramApp {
         m: &Metrics,
         ppp: f32,
     ) {
-        self.rdp_opening(&what);
         let win = block
             .filter(|b| *b != POPUP_CONN && *b != SETTINGS_CONN)
             .and_then(|b| self.session.locate_block(b))
@@ -2388,22 +2435,38 @@ impl TangramApp {
             return;
         }
         // No tab to choose from (only a settings tab is open): a new tab, as the other ways of opening do.
-        self.open_spec_in(win, self.spec_of(&what), area, m, ppp);
+        let follow = self.rdp_opening(&what);
+        self.open_spec_in(win, self.spec_of(&what), follow, area, m, ppp);
     }
 
     /// Opens `spec` in window `win`: its active tab, or its last tab with blocks, or a new tab; a detached window
     /// sends it to the tab its block came from (`opening`). Never without a word: a failure is a notice.
-    fn open_spec_in(&mut self, win: WindowId, spec: BlockSpec, area: Rect, m: &Metrics, ppp: f32) {
+    fn open_spec_in(
+        &mut self,
+        win: WindowId,
+        spec: BlockSpec,
+        follow: crate::opentabs::Follow,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) {
+        let job = crate::opentabs::OpenJob { spec, follow };
         if win != self.win.id || self.window_is_detached(win) {
             if let Some(ws) = self.windows.get_mut(&win).filter(|_| win != self.win.id) {
-                ws.pending_open.push(spec);
+                ws.pending_open.push(job);
                 ws.bring_to_front = true;
                 (self.waker)();
             } else {
-                self.open_beside(spec, area, m, ppp);
+                self.open_beside_job(job, area, m, ppp);
             }
             return;
         }
+        // Where blocks open in tabs the block goes to the tab of its connection.
+        let crate::opentabs::OpenJob { spec, follow } =
+            match self.open_by_tab_rule(job, area, m, ppp) {
+                crate::opentabs::ByRule::Done(_) => return,
+                crate::opentabs::ByRule::NotApplied(job) => *job,
+            };
         let recent = self.recent_windows();
         let last = |w: WindowId| self.win_state(w).and_then(|s| s.last_blocks_tab);
         let tab = crate::opening::target(&self.session, win, &last, &recent).and_then(|t| t.tab);
@@ -2427,13 +2490,17 @@ impl TangramApp {
                     let _ = t.focus(id);
                 }
                 self.win.scroll_to_active = true;
+                self.apply_follow(id, &follow);
             }
-            Err(e) => self.notify(
-                NoticeSource::Connection,
-                true,
-                // The error of the layout is English text for logs: shown as data.
-                t::conn::open_failed(Text::data(e.to_string())),
-            ),
+            Err(e) => {
+                self.notify(
+                    NoticeSource::Connection,
+                    true,
+                    // The error of the layout is English text for logs: shown as data.
+                    t::conn::open_failed(Text::data(e.to_string())),
+                );
+                self.drop_follow(&follow);
+            }
         }
     }
 
@@ -2457,15 +2524,16 @@ impl TangramApp {
         self.rdp_opening(what);
         let spec = self.spec_of(what);
         if let Some(ws) = self.win_state_mut(dest.window) {
-            ws.pending_open.push(spec);
+            // The user chose the tab: no "open in tabs" for this block.
+            ws.pending_place.push(spec);
             ws.bring_to_front = true;
             ws.scroll_to_active = true;
         }
         (self.waker)();
     }
 
-    /// "Alle öffnen" on a group: asks in which tab of the window the blocks go (or "Neuer Tab").
-    fn ask_group_tab(&mut self, block: Option<BlockId>, group: String, targets: Vec<Target>) {
+    /// "Alle öffnen" on a tag: asks in which tab of the window the blocks go (or "Neuer Tab").
+    fn ask_group_tab(&mut self, block: Option<BlockId>, targets: Vec<Target>) {
         // The popup stays open: it shows the choice of the tab (`open_group_in` closes it afterwards).
         let win = block
             .filter(|b| *b != POPUP_CONN && *b != SETTINGS_CONN)
@@ -2484,16 +2552,16 @@ impl TangramApp {
         }
         if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
             v.tab_choice = Some(crate::tabchoice::TabChoice::new_group(
-                OpenWhat::Group { group, targets },
+                OpenWhat::All { targets },
                 tabs,
             ));
             v.info = None;
         }
     }
 
-    /// The tab was chosen for the connections of a group: one block per target there (a new tab for
+    /// The tab was chosen for many connections at once: one block per target there (a new tab for
     /// `dest.tab == None`), then the blocks of the tab are arranged automatically.
-    fn open_group_in(
+    pub(crate) fn open_group_in(
         &mut self,
         block: Option<BlockId>,
         targets: &[Target],
@@ -2570,15 +2638,16 @@ impl TangramApp {
         (self.waker)();
     }
 
-    /// Writes the group of WSL distribution `name` (empty: none) into `connections.toml`.
-    fn save_wsl_group(
+    /// Writes the tags and `open_in_tab` of WSL distribution `name` into `connections.toml`.
+    fn save_wsl_options(
         &mut self,
         block: Option<BlockId>,
         name: &str,
-        group: &str,
+        tags: &[String],
+        open_in_tab: Option<tangram_config::OpenInTab>,
         ctx: &egui::Context,
     ) {
-        match tangram_config::set_wsl_group(&self.config.paths, name, Some(group)) {
+        match tangram_config::set_wsl_options(&self.config.paths, name, tags, open_in_tab) {
             Ok(()) => {
                 if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
                     v.form = None;
@@ -2617,9 +2686,14 @@ impl TangramApp {
             }
             return;
         }
-        if let Ok(id) =
-            self.session
-                .add_block_balanced(tab, BlockSpec::connections(), to_layout(area), GAP)
+        // A new connections block belongs to this machine: where blocks open in tabs it follows the rule.
+        let spec = match self.open_by_tab_rule(BlockSpec::connections().into(), area, m, ppp) {
+            crate::opentabs::ByRule::Done(_) => return,
+            crate::opentabs::ByRule::NotApplied(job) => job.spec,
+        };
+        if let Ok(id) = self
+            .session
+            .add_block_balanced(tab, spec, to_layout(area), GAP)
         {
             let size = self.size_of_block(id, area, m, ppp);
             self.spawn_block(id, size);
@@ -2703,6 +2777,13 @@ impl TangramApp {
             }
             ConnCmd::Disconnect(_) => {}
             ConnCmd::CancelBackground(k) => self.cancel_background(&k),
+            ConnCmd::Spread => {
+                if block == Some(POPUP_CONN) {
+                    self.close_status_popup();
+                }
+                let from = block.filter(|b| *b != POPUP_CONN && *b != SETTINGS_CONN);
+                self.spread_connections(ctx, from, area);
+            }
             ConnCmd::DisconnectAll => {
                 // RDP sessions end without a question: the Windows session stays on the server.
                 let rdp: Vec<BlockId> = self.rdp.blocks.keys().copied().collect();
@@ -2777,7 +2858,7 @@ impl TangramApp {
                 }
             }
             ConnCmd::OpenIn {
-                what: OpenWhat::Group { targets, .. },
+                what: OpenWhat::All { targets },
                 dest,
             } => {
                 self.open_group_in(block, &targets, &dest, area, m, ppp);
@@ -2792,10 +2873,14 @@ impl TangramApp {
                 }
             }
             ConnCmd::OpenIn { what, dest } => self.open_in_tab(block, &what, &dest),
-            ConnCmd::OpenGroup { group, targets } => {
-                self.ask_group_tab(block, group, targets);
+            ConnCmd::OpenAll { targets } => {
+                self.ask_group_tab(block, targets);
             }
-            ConnCmd::SaveWsl { name, group } => self.save_wsl_group(block, &name, &group, ctx),
+            ConnCmd::SaveWsl {
+                name,
+                tags,
+                open_in_tab,
+            } => self.save_wsl_options(block, &name, &tags, open_in_tab, ctx),
             ConnCmd::SessionEnd { key, id, .. } => self.end_session_on_target(key, id),
             ConnCmd::RemoveHelper { name, key } => {
                 self.begin_helper_removal(block, name, key, |app, t| {

@@ -20,18 +20,24 @@ identity_file = "~/.ssh/id_ed25519"
 proxy_jump = "jump1"
 ```
 
-### Groups
+### Tags
 
-Give a connection a `group` to sort it into a folder of the Connections block. Levels are separated by `/`, for
-example `group = "Customer A/Prod"`. The field exists for `[[ssh]]` and `[[rdp]]` entries and for WSL distributions
-(`[[wsl]]` with `name` and `group`); for hosts from `~/.ssh/config` the group is stored in `connections.toml`, your
-`~/.ssh/config` stays unchanged. The connection form has a *Group* field with the groups you already use.
+Give a connection any number of `tags` to find it quickly and open related connections together, for example
+`tags = ["customerA", "prod"]`. The field exists for `[[ssh]]` and `[[rdp]]` entries and for WSL distributions
+(`[[wsl]]` with `name` and `tags`); for hosts from `~/.ssh/config` the tags are stored in `connections.toml`, your
+`~/.ssh/config` stays unchanged. The connection form has a *Tags* field (separate tags with spaces or commas) that
+suggests the tags you already use. A `group` entry written by an older version is ignored but kept in the file.
 
-In the Connections block groups can be expanded and collapsed, show how many connections they hold, and the search
-finds group names as well. **Open all** (button or context menu of a group) opens every connection of the group and
-its subgroups: Tangram asks in which tab (a tab of the active window or a new tab), opens one block per connection
-and arranges the blocks. With more than eight connections it asks first. The `Alt+G` picker shows the group next to
-each connection.
+Each connection can decide where its new blocks open (*Open new blocks* in the connection form, `open_in_tab = "tab"`
+or `"beside"`; without it the setting *Always open new blocks in tabs* applies, see *Blocks and tabs*).
+
+In the Connections block *Manage* has one expandable section per tag (a connection with several tags is in each of
+them) and shows how many connections each holds; connections without a tag come first. **Open all** (button or
+context menu of a tag section) opens every connection with that tag: Tangram asks in which tab (a tab of the active
+window or a new tab), opens one block per connection and arranges the blocks. With more than eight connections it asks
+first. In the search of *Manage* and in the `Alt+G` picker a word starting with `#` filters by tag (`#pr` matches `prod`;
+several `#tags` match connections that have any of them; other words must match as well). In the picker the first entry
+is then **Open all n matches**. Tags show as small chips next to each connection.
 
 Authentication works with a password, a key (with passphrase) or the SSH agent. Passwords and passphrases are asked
 for when needed; you can let the program remember them in the Windows Credential Manager or, on Linux, the Secret Service of your desktop ("Remember password") or
@@ -66,8 +72,11 @@ widget and pick the connection), transfer files and folders in both directions w
 and use the `tt` command in the remote shells:
 
 ```
-tt view <path>    open a folder or file in a new block next to the active one
-tt edit <file>    open a file in the editor
+tt view <path>    open a folder in a new block, a file as a tab of a file block of this connection (or a new block)
+tt edit <file>    open a file in the editor, the same way; a file that does not exist yet (its folder must)
+                  opens as an empty editor and is created when you save
+tt monitor        open the System block (of this host, on a server)
+tt procs          open the Processes block (also: tt ps)
 ```
 
 The block shows the files of the remote host, not of your computer. `tt` works only in shells that Tangram Terminal
@@ -76,13 +85,15 @@ started itself.
 `tt` also shows the output of commands, in local shells as well as on the server:
 
 ```
-ls -la | tt view                      follow the output of a pipe live in a log block
+ls -la | tt view                      follow the output of a pipe live in a log view
 tt view -- make test                  run a command; stdout and stderr in different colors
 tt --version                          show the version (on a server: the version of the helper)
 ```
 
-With `tt view -- command` the log block has a switch each for stdout and stderr, shows the exit code at the end,
-and `tt` ends with that exit code. Closing the block while the command runs asks first and then stops it.
+The output opens as a tab in the file block of the connection (the one you used last, otherwise a new file block),
+like a file with `tt view`. With `tt view -- command` the log view has a switch each for stdout and stderr, shows the
+exit code at the end, and `tt` ends with that exit code. Closing the tab or block while the command runs asks first
+and then stops it.
 *Save as …* in the block menu writes what is shown to a file. The command gets no input; interactive programs do not
 work this way.
 

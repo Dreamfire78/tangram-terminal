@@ -7,7 +7,7 @@ use std::time::Instant;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText};
-use tangram_layout::{BlockSpec, DiskSort, SysCurve};
+use tangram_layout::{BlockSpec, DeviceChoice, DiskSort, SysCurve};
 use tangram_sys::{DiskData, Subscription, SystemSample};
 
 use super::disks::{self, ListState};
@@ -113,12 +113,29 @@ fn color(c: SysCurve) -> Color32 {
     }
 }
 
-/// The stored disk choice as far as the latest sample has that disk; otherwise (also with no
-/// sample) the sum. The stored choice itself is kept, so it comes back with the disk.
-fn effective_io(choice: Option<&str>, last: Option<&SystemSample>) -> Option<String> {
-    let name = choice?;
-    last.filter(|s| s.disk_io.iter().any(|d| d.name == name))
-        .map(|_| name.to_owned())
+/// Device colours of the "all" mode, taken from the palette (light and dark) and used in turn.
+fn device_color(i: usize) -> Color32 {
+    const PALETTE: [AppColor; 8] = [
+        AppColor::ChipLocalText,
+        AppColor::ChipOkText,
+        AppColor::ChipWarnText,
+        AppColor::ChipFilesText,
+        AppColor::ChipSshText,
+        AppColor::ChipErrText,
+        AppColor::ChipWslText,
+        AppColor::ChipNeutralText,
+    ];
+    Tok(PALETTE[i % PALETTE.len()]).c()
+}
+
+/// The choice that is drawn: a network choice other than the sum needs more than one interface
+/// (the stored choice itself is kept). A stored device that is gone stays chosen; its curve is empty.
+fn effective_choice(panel: Panel, choice: &DeviceChoice, device_count: usize) -> DeviceChoice {
+    if panel == Panel::Net && device_count < 2 {
+        DeviceChoice::Total
+    } else {
+        choice.clone()
+    }
 }
 
 /// Read and write rate of the disk I/O choice `io` (a disk name; `None`: all disks together).
@@ -131,6 +148,53 @@ fn io_rates(s: &SystemSample, io: Option<&str>) -> (f64, f64) {
             .iter()
             .find(|d| d.name == name)
             .map_or((0.0, 0.0), |d| (d.read_per_sec, d.write_per_sec)),
+    }
+}
+
+/// Received and sent rate of the network choice `io` (an interface name; `None`: all together).
+fn net_rates(s: &SystemSample, io: Option<&str>) -> (f64, f64) {
+    match io {
+        None => (s.net_rx_per_sec, s.net_tx_per_sec),
+        Some(name) => s
+            .interfaces
+            .iter()
+            .find(|d| d.name == name)
+            .map_or((0.0, 0.0), |d| (d.rx_per_sec, d.tx_per_sec)),
+    }
+}
+
+/// Rate of one device (`None`: all together) in a rate graph: the sum of the shown curves of the
+/// graph. This is the value of a device's curve in the "all" mode and in the choice list.
+fn device_rate(curves: &[SysCurve], s: &SystemSample, dev: Option<&str>) -> f64 {
+    let mut total = 0.0;
+    let (nr, nt) = net_rates(s, dev);
+    let (dr, dw) = io_rates(s, dev);
+    for (c, v) in [
+        (SysCurve::NetRx, nr),
+        (SysCurve::NetTx, nt),
+        (SysCurve::DiskRead, dr),
+        (SysCurve::DiskWrite, dw),
+    ] {
+        if curves.contains(&c) {
+            total += v;
+        }
+    }
+    total
+}
+
+/// The devices of a rate graph in the latest sample: name and model (disks only).
+fn devices_of(panel: Panel, s: &SystemSample) -> Vec<(String, String)> {
+    match panel {
+        Panel::Net => s
+            .interfaces
+            .iter()
+            .map(|d| (d.name.clone(), String::new()))
+            .collect(),
+        _ => s
+            .disk_io
+            .iter()
+            .map(|d| (d.name.clone(), d.model.clone()))
+            .collect(),
     }
 }
 
@@ -149,8 +213,8 @@ fn level(c: SysCurve, s: &SystemSample, scale: f64, io: Option<&str>) -> f64 {
         SysCurve::CpuCores => 0.0,
         SysCurve::Memory => share(s.mem_used, s.mem_total),
         SysCurve::Swap => share(s.swap_used, s.swap_total),
-        SysCurve::NetRx => s.net_rx_per_sec / scale,
-        SysCurve::NetTx => s.net_tx_per_sec / scale,
+        SysCurve::NetRx => net_rates(s, io).0 / scale,
+        SysCurve::NetTx => net_rates(s, io).1 / scale,
         SysCurve::DiskRead => io_rates(s, io).0 / scale,
         SysCurve::DiskWrite => io_rates(s, io).1 / scale,
         SysCurve::Disks | SysCurve::Unknown => 0.0,
@@ -169,8 +233,8 @@ fn value_text(c: SysCurve, s: &SystemSample, io: Option<&str>) -> Text {
         SysCurve::Memory => format::used_of_total(s.mem_used, s.mem_total),
         SysCurve::Swap if s.swap_total == 0 => t::sys::dash(),
         SysCurve::Swap => format::used_of_total(s.swap_used, s.swap_total),
-        SysCurve::NetRx => format::rate(s.net_rx_per_sec),
-        SysCurve::NetTx => format::rate(s.net_tx_per_sec),
+        SysCurve::NetRx => format::rate(net_rates(s, io).0),
+        SysCurve::NetTx => format::rate(net_rates(s, io).1),
         SysCurve::DiskRead => format::rate(io_rates(s, io).0),
         SysCurve::DiskWrite => format::rate(io_rates(s, io).1),
         SysCurve::Disks | SysCurve::Unknown => Text::data(""),
@@ -187,26 +251,8 @@ fn main_text(curves: &[SysCurve], s: &SystemSample, io: Option<&str>) -> Text {
         SysCurve::Cpu | SysCurve::Memory => format::percent(level_percent(c, s)),
         SysCurve::Swap if s.swap_total == 0 => t::sys::dash(),
         SysCurve::Swap => format::percent(level_percent(c, s)),
-        SysCurve::NetRx | SysCurve::NetTx => {
-            let mut total = 0.0;
-            if curves.contains(&SysCurve::NetRx) {
-                total += s.net_rx_per_sec;
-            }
-            if curves.contains(&SysCurve::NetTx) {
-                total += s.net_tx_per_sec;
-            }
-            format::rate(total)
-        }
-        SysCurve::DiskRead | SysCurve::DiskWrite => {
-            let (r, w) = io_rates(s, io);
-            let mut total = 0.0;
-            if curves.contains(&SysCurve::DiskRead) {
-                total += r;
-            }
-            if curves.contains(&SysCurve::DiskWrite) {
-                total += w;
-            }
-            format::rate(total)
+        SysCurve::NetRx | SysCurve::NetTx | SysCurve::DiskRead | SysCurve::DiskWrite => {
+            format::rate(device_rate(curves, s, io))
         }
         _ => value_text(c, s, io),
     }
@@ -280,8 +326,9 @@ pub(crate) struct SystemView {
     curves: Vec<SysCurve>,
     /// Sort order of the disk list.
     disk_sort: DiskSort,
-    /// The disk the I/O graph shows (its name); `None`: all together.
-    disk_io: Option<String>,
+    /// The disk(s) the I/O graph shows, and the interface(s) of the network graph.
+    disk_io: DeviceChoice,
+    net_if: DeviceChoice,
     disk_list: ListState,
     /// Block zoom in percent.
     zoom: u16,
@@ -296,11 +343,12 @@ pub(crate) struct SystemView {
 
 impl SystemView {
     pub fn new(src: Arc<SourceHandle>, spec: &BlockSpec) -> Self {
-        let (curves, disk_sort, disk_io, zoom) = match spec {
+        let (curves, disk_sort, disk_io, net_if, zoom) = match spec {
             BlockSpec::System {
                 curves,
                 disk_sort,
                 disk_io,
+                net_if,
                 zoom_percent,
                 ..
             } => (
@@ -311,12 +359,14 @@ impl SystemView {
                     .collect(),
                 *disk_sort,
                 disk_io.clone(),
+                net_if.clone(),
                 *zoom_percent,
             ),
             _ => (
                 SysCurve::DEFAULT.to_vec(),
                 DiskSort::default(),
-                None,
+                DeviceChoice::Total,
+                DeviceChoice::Total,
                 tangram_layout::DEFAULT_ZOOM_PERCENT,
             ),
         };
@@ -331,6 +381,7 @@ impl SystemView {
             curves,
             disk_sort,
             disk_io,
+            net_if,
             disk_list: ListState::default(),
             zoom,
             body: Rect::ZERO,
@@ -492,7 +543,6 @@ impl BlockContent for SystemView {
             }
             return Painted::default();
         }
-        let io_eff = effective_io(self.disk_io.as_deref(), hist.last());
         let cells = grid(plots, panels.len(), 8.0);
         let cap = self.src.sampler().config().history.max(2);
         let step = self.src.sampler().config().interval.as_secs_f64();
@@ -538,15 +588,14 @@ impl BlockContent for SystemView {
                 .copied()
                 .filter(|c| self.on(*c) && panel_of(*c) == Some(*pn))
                 .collect();
-            let choices: Vec<(String, String)> = hist
-                .last()
-                .map(|s| {
-                    s.disk_io
-                        .iter()
-                        .map(|d| (d.name.clone(), d.model.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let choices: Vec<(String, String)> =
+                hist.last().map(|s| devices_of(*pn, s)).unwrap_or_default();
+            let stored = if *pn == Panel::Net {
+                &self.net_if
+            } else {
+                &self.disk_io
+            };
+            let choice = effective_choice(*pn, stored, choices.len());
             let spec = PlotSpec {
                 panel: *pn,
                 curves: &curves,
@@ -554,12 +603,16 @@ impl BlockContent for SystemView {
                 cap,
                 step,
                 id: Id::unique(("sys-plot", host.block, i)),
-                io: io_eff.as_deref(),
+                choice: &choice,
                 choices: &choices,
                 z,
             };
-            if let Some(choice) = paint_panel(ui, &p, cell, &spec) {
-                self.disk_io = choice;
+            if let Some(new) = paint_panel(ui, &p, cell, &spec) {
+                if *pn == Panel::Net {
+                    self.net_if = new;
+                } else {
+                    self.disk_io = new;
+                }
             }
         }
         Painted::default()
@@ -577,6 +630,7 @@ impl BlockContent for SystemView {
             source: self.src.source().clone(),
             disk_sort: self.disk_sort,
             disk_io: self.disk_io.clone(),
+            net_if: self.net_if.clone(),
             zoom_percent: self.zoom,
         })
     }
@@ -625,43 +679,58 @@ struct PlotSpec<'a> {
     /// Seconds between two samples.
     step: f64,
     id: Id,
-    /// The disk of the I/O graph (`None`: all).
-    io: Option<&'a str>,
-    /// Disks to choose from (name, model).
+    /// The device choice of the graph (disk or network interface; only the rate graphs use it).
+    choice: &'a DeviceChoice,
+    /// Devices to choose from (name, model).
     choices: &'a [(String, String)],
     /// Zoom as a factor (global zoom times block zoom).
     z: f32,
 }
 
-/// Upper limit of the network or disk axis for the visible part of the history.
-fn net_scale(curves: &[SysCurve], hist: &[SystemSample], io: Option<&str>) -> f64 {
+/// Upper limit of the network or disk axis for the visible part of the history. With `all`
+/// (one curve per device) the busiest device sets the limit.
+fn net_scale(curves: &[SysCurve], hist: &[SystemSample], io: Option<&str>, all: bool) -> f64 {
     let mut max = 0.0f64;
     for s in hist {
-        if curves.contains(&SysCurve::NetRx) {
-            max = max.max(s.net_rx_per_sec);
+        if all {
+            let panel = curves.first().and_then(|c| panel_of(*c));
+            if let Some(panel) = panel {
+                for (name, _) in devices_of(panel, s) {
+                    max = max.max(device_rate(curves, s, Some(&name)));
+                }
+            }
+            continue;
         }
-        if curves.contains(&SysCurve::NetTx) {
-            max = max.max(s.net_tx_per_sec);
-        }
-        let (r, w) = io_rates(s, io);
-        if curves.contains(&SysCurve::DiskRead) {
-            max = max.max(r);
-        }
-        if curves.contains(&SysCurve::DiskWrite) {
-            max = max.max(w);
+        let (nr, nt) = net_rates(s, io);
+        let (dr, dw) = io_rates(s, io);
+        for (c, v) in [
+            (SysCurve::NetRx, nr),
+            (SysCurve::NetTx, nt),
+            (SysCurve::DiskRead, dr),
+            (SysCurve::DiskWrite, dw),
+        ] {
+            if curves.contains(&c) {
+                max = max.max(v);
+            }
         }
     }
     format::nice_max(max.max(10.0 * 1024.0))
 }
 
-/// Draws a graph; returns the new disk choice when the user picked one in the header
-/// (`Some(None)`: all disks together).
-fn paint_panel(
-    ui: &egui::Ui,
-    p: &egui::Painter,
-    cell: Rect,
-    s: &PlotSpec,
-) -> Option<Option<String>> {
+impl PlotSpec<'_> {
+    /// The single device of the choice (`None`: the sum, or all devices).
+    fn io(&self) -> Option<&str> {
+        self.choice.name()
+    }
+
+    /// One curve per device.
+    fn all(&self) -> bool {
+        *self.choice == DeviceChoice::All && matches!(self.panel, Panel::Net | Panel::DiskIo)
+    }
+}
+
+/// Draws a graph; returns the new device choice when the user picked one in the header.
+fn paint_panel(ui: &egui::Ui, p: &egui::Painter, cell: Rect, s: &PlotSpec) -> Option<DeviceChoice> {
     let mut picked = None;
     let frame = style::round(style::RADIUS_SM);
     p.rect_filled(cell, frame, ui::PANEL.c().gamma_multiply(0.6));
@@ -674,7 +743,7 @@ fn paint_panel(
     let cp = p.with_clip_rect(cell);
     let rate_axis = matches!(s.panel, Panel::Net | Panel::DiskIo);
     let scale = if rate_axis {
-        net_scale(s.curves, s.hist, s.io)
+        net_scale(s.curves, s.hist, s.io(), s.all())
     } else {
         1.0
     };
@@ -701,7 +770,9 @@ fn paint_panel(
             font(11.0 * s.z),
             ui::MUTED.c(),
         );
-        if s.panel == Panel::DiskIo {
+        if matches!(s.panel, Panel::DiskIo | Panel::Net)
+            && (s.panel == Panel::DiskIo || s.choices.len() > 1)
+        {
             let title_w = text_width(&cp, &s.panel.title().resolve(), &font(11.5 * s.z));
             let x0 = cell.min.x + 7.0 + title_w + 8.0;
             let x1 = cell.max.x - 6.0 - label_w - 8.0;
@@ -737,7 +808,25 @@ fn paint_panel(
     let dx = plot.width() / (s.cap as f32 - 1.0);
     let x_of = |i: usize| plot.max.x - (n - 1 - i) as f32 * dx;
     let y_of = |v: f64| plot.max.y - plot.height() * v as f32;
+    if s.all() {
+        for (k, (name, _)) in s.choices.iter().enumerate() {
+            let col = device_color(k);
+            let pts: Vec<Pos2> = s
+                .hist
+                .iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    let v = device_rate(s.curves, h, Some(name)) / scale;
+                    pos2(x_of(i), y_of(v.clamp(0.0, 1.0)))
+                })
+                .collect();
+            pp.add(Shape::line(pts, Stroke::new(1.6, col)));
+        }
+    }
     for c in s.curves {
+        if s.all() {
+            break;
+        }
         let col = color(*c);
         if *c == SysCurve::CpuCores {
             let cores = s.hist.iter().map(|h| h.cpu_cores.len()).max().unwrap_or(0);
@@ -759,7 +848,7 @@ fn paint_panel(
             .hist
             .iter()
             .enumerate()
-            .map(|(i, h)| pos2(x_of(i), y_of(level(*c, h, scale, s.io))))
+            .map(|(i, h)| pos2(x_of(i), y_of(level(*c, h, scale, s.io()))))
             .collect();
         if pts.len() >= 2 {
             // Area under the curve: one quad per step (convex pieces).
@@ -780,7 +869,7 @@ fn paint_panel(
         pp.add(Shape::line(pts, Stroke::new(1.6, col)));
     }
     if let (Some(_), Some(last)) = (s.curves.first(), s.hist.last()) {
-        let text = main_text(s.curves, last, s.io);
+        let text = main_text(s.curves, last, s.io());
         if let Some(size) = big_value_size(
             plot.width(),
             plot.height(),
@@ -800,55 +889,79 @@ fn paint_panel(
     picked
 }
 
-/// The small selector of the I/O graph in its header: "Summe" or one disk; a click opens the
-/// list. Returns a new choice. Nothing is drawn when `room` is too small.
-fn io_selector(
-    ui: &egui::Ui,
-    p: &egui::Painter,
-    s: &PlotSpec,
-    room: Rect,
-) -> Option<Option<String>> {
+/// The small selector of a rate graph in its header: "Total", one device or "All"; a click opens
+/// the list with the current value of each device. Returns a new choice. Nothing is drawn when
+/// `room` is too small; without devices (older helper) it is shown disabled.
+fn io_selector(ui: &egui::Ui, p: &egui::Painter, s: &PlotSpec, room: Rect) -> Option<DeviceChoice> {
     let f = font(11.0 * s.z);
-    // A choice that is not (or no longer) there is shown as the sum.
-    let current = s.io.filter(|n| s.choices.iter().any(|(c, _)| c == n));
-    let label = current.map_or_else(t::sys::io_total, |name| Text::data(name.to_owned()));
+    let known = |n: &str| s.choices.iter().any(|(c, _)| c == n);
+    let label = match s.choice {
+        DeviceChoice::Total => t::sys::io_total(),
+        DeviceChoice::All => t::sys::io_all(),
+        DeviceChoice::One(n) if known(n) => Text::data(n.clone()),
+        DeviceChoice::One(n) => t::sys::dev_missing(Text::data(n.clone())),
+    };
     let text = t::sys::io_selector(label);
     if room.width() < 40.0 {
         return None;
     }
+    let enabled = !s.choices.is_empty();
     let w = (text_width(p, &text.resolve(), &f) + 12.0).min(room.width());
     let r = Rect::from_min_size(room.min, vec2(w, room.height()));
-    let resp = ui.interact(r, s.id.with("io-sel"), Sense::click());
-    let bg = if resp.hovered() {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui.interact(r, s.id.with("io-sel"), sense);
+    let bg = if enabled && resp.hovered() {
         ui::HOVER.c()
     } else {
         ui::LINE.c().gamma_multiply(0.35)
     };
+    let fg = if enabled { ui::TEXT.c() } else { ui::MUTED.c() };
     p.rect_filled(r, style::round(style::RADIUS_SM), bg);
     p.with_clip_rect(r)
-        .text_t(r.center(), Align2::CENTER_CENTER, &text, f, ui::TEXT.c());
+        .text_t(r.center(), Align2::CENTER_CENTER, &text, f, fg);
+    if !enabled {
+        return None;
+    }
     let resp = resp.on_hover_t(t::sys::io_choose_tip());
+    // Current values of the list (the latest sample; the list is redrawn every frame).
+    let last = s.hist.last();
+    let value =
+        |dev: Option<&str>| format::rate(last.map_or(0.0, |h| device_rate(s.curves, h, dev)));
     let mut picked = None;
     egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(140.0);
-        if ui
-            .selectable_label_t(current.is_none(), t::sys::io_total_all())
-            .clicked()
-        {
-            picked = Some(None);
-            ui.close();
-        }
+        ui.set_min_width(300.0);
+        let entries = [
+            (
+                DeviceChoice::Total,
+                t::sys::dev_entry(t::sys::io_total(), value(None)),
+            ),
+            (
+                DeviceChoice::All,
+                t::sys::dev_entry(t::sys::io_all(), value(None)),
+            ),
+        ];
+        let mut rows: Vec<(DeviceChoice, Text)> = Vec::new();
+        let [total, all] = entries;
+        rows.push(total);
         for (name, model) in s.choices {
-            let text = if model.is_empty() {
+            let device = if model.is_empty() {
                 Text::data(name.clone())
             } else {
-                t::sys::disk_model(Text::data(model.clone()), Text::data(name.clone()))
+                t::sys::disk_model(Text::data(name.clone()), Text::data(model.clone()))
             };
-            if ui
-                .selectable_label_t(current == Some(name.as_str()), text)
-                .clicked()
-            {
-                picked = Some(Some(name.clone()));
+            rows.push((
+                DeviceChoice::One(name.clone()),
+                t::sys::dev_entry(device, value(Some(name))),
+            ));
+        }
+        rows.push(all);
+        for (choice, text) in rows {
+            if ui.selectable_label_t(*s.choice == choice, text).clicked() {
+                picked = Some(choice);
                 ui.close();
             }
         }
@@ -888,19 +1001,41 @@ fn hover(
     );
     let ago = ((n - 1 - i) as f64 * s.step).round() as u64;
     let mut lines: Vec<(Color32, Text)> = vec![(ui::DIM.c(), format::ago(ago))];
+    if s.all() {
+        // The legend of the "all" mode: colour, device and value at the hovered moment. It only
+        // shows up here, so the graph keeps its room; what does not fit below is cut off.
+        for (k, (name, _)) in s.choices.iter().enumerate() {
+            let col = device_color(k);
+            let v = device_rate(s.curves, h, Some(name));
+            pp.circle_filled(pos2(x, y_of((v / scale).clamp(0.0, 1.0))), 3.0, col);
+            lines.push((
+                col,
+                t::sys::hover_line(Text::data(name.clone()), format::rate(v)),
+            ));
+        }
+    }
     for c in s.curves {
+        if s.all() {
+            break;
+        }
         if *c != SysCurve::CpuCores {
-            pp.circle_filled(pos2(x, y_of(level(*c, h, scale, s.io))), 3.0, color(*c));
+            pp.circle_filled(pos2(x, y_of(level(*c, h, scale, s.io()))), 3.0, color(*c));
         }
         lines.push((
             color(*c),
-            t::sys::hover_line(label(*c), tooltip_text(*c, h, s.io)),
+            t::sys::hover_line(label(*c), tooltip_text(*c, h, s.io())),
         ));
     }
-    let galleys: Vec<_> = lines
+    let mut galleys: Vec<_> = lines
         .iter()
         .map(|(c, line)| (p.layout_no_wrap_t(line, font(12.0 * s.z), *c), *c))
         .collect();
+    // What does not fit into the cell (many devices) is cut off at the bottom.
+    let mut used = 8.0;
+    galleys.retain(|(g, _)| {
+        used += g.size().y + 2.0;
+        used <= cell.height() - 4.0
+    });
     let w = galleys
         .iter()
         .map(|(g, _)| g.size().x)
@@ -1102,12 +1237,15 @@ mod tests {
     fn network_axis_follows_the_visible_curves() {
         let h = [sample(3.0 * 1024.0 * 1024.0, 10.0), sample(1.0, 1.0)];
         assert_eq!(
-            net_scale(&[SysCurve::NetRx, SysCurve::NetTx], &h, None),
+            net_scale(&[SysCurve::NetRx, SysCurve::NetTx], &h, None, false),
             5.0 * 1024.0 * 1024.0
         );
         // Only "send" shown: the axis is not stretched by the received data.
-        assert_eq!(net_scale(&[SysCurve::NetTx], &h, None), 10.0 * 1024.0);
-        assert_eq!(net_scale(&[], &[], None), 10.0 * 1024.0);
+        assert_eq!(
+            net_scale(&[SysCurve::NetTx], &h, None, false),
+            10.0 * 1024.0
+        );
+        assert_eq!(net_scale(&[], &[], None, false), 10.0 * 1024.0);
     }
 
     fn disk_sample() -> SystemSample {
@@ -1146,17 +1284,119 @@ mod tests {
         // Axis of the chosen disk only.
         let h = [s];
         let both = [SysCurve::DiskRead, SysCurve::DiskWrite];
-        assert_eq!(net_scale(&both, &h, Some("sda")), 10.0 * 1024.0);
-        assert_eq!(net_scale(&[SysCurve::DiskRead], &h, None), 10.0 * 1024.0);
+        assert_eq!(net_scale(&both, &h, Some("sda"), false), 10.0 * 1024.0);
+        assert_eq!(
+            net_scale(&[SysCurve::DiskRead], &h, None, false),
+            10.0 * 1024.0
+        );
+    }
+
+    fn net_sample() -> SystemSample {
+        use tangram_sys::NetInterface;
+        let nic = |n: &str, rx, tx| NetInterface {
+            name: n.to_owned(),
+            rx_per_sec: rx,
+            tx_per_sec: tx,
+            rx_total: 0,
+            tx_total: 0,
+        };
+        SystemSample {
+            net_rx_per_sec: 300_000.0,
+            net_tx_per_sec: 50_000.0,
+            interfaces: vec![
+                nic("eth0", 100_000.0, 50_000.0),
+                nic("eth1", 200_000.0, 0.0),
+            ],
+            ..disk_sample()
+        }
     }
 
     #[test]
-    fn a_missing_disk_falls_back_to_the_sum() {
+    fn device_choice_is_kept_but_a_single_nic_hides_it() {
+        let c = DeviceChoice::One("sda".to_owned());
+        // A disk choice always counts; the stored choice of a missing device stays (empty curve).
+        assert_eq!(effective_choice(Panel::DiskIo, &c, 0), c);
+        assert_eq!(
+            effective_choice(Panel::DiskIo, &DeviceChoice::All, 2),
+            DeviceChoice::All
+        );
+        // The network choice only with more than one interface.
+        assert_eq!(effective_choice(Panel::Net, &c, 1), DeviceChoice::Total);
+        assert_eq!(
+            effective_choice(Panel::Net, &DeviceChoice::All, 2),
+            DeviceChoice::All
+        );
+    }
+
+    #[test]
+    fn missing_device_is_idle() {
         let s = disk_sample();
-        assert_eq!(effective_io(Some("sda"), Some(&s)), Some("sda".to_owned()));
-        assert_eq!(effective_io(Some("gone"), Some(&s)), None);
-        assert_eq!(effective_io(Some("sda"), None), None);
-        assert_eq!(effective_io(None, Some(&s)), None);
+        let io = [SysCurve::DiskRead, SysCurve::DiskWrite];
+        assert_eq!(level(SysCurve::DiskRead, &s, 1000.0, Some("gone")), 0.0);
+        assert_eq!(device_rate(&io, &s, Some("gone")), 0.0);
+    }
+
+    #[test]
+    fn device_rate_sums_the_shown_curves() {
+        let s = net_sample();
+        let net = [SysCurve::NetRx, SysCurve::NetTx];
+        assert_eq!(device_rate(&net, &s, None), 350_000.0);
+        assert_eq!(device_rate(&net, &s, Some("eth0")), 150_000.0);
+        assert_eq!(device_rate(&[SysCurve::NetRx], &s, Some("eth1")), 200_000.0);
+        assert_eq!(device_rate(&[SysCurve::NetTx], &s, Some("eth1")), 0.0);
+        let io = [SysCurve::DiskRead, SysCurve::DiskWrite];
+        assert_eq!(device_rate(&io, &s, Some("sdb")), 1952.0);
+        // The graphs do not mix: a disk graph ignores the network curves.
+        assert_eq!(device_rate(&[SysCurve::DiskWrite], &s, None), 1000.0);
+        // Total = sum of the devices.
+        let sum: f64 = s
+            .interfaces
+            .iter()
+            .map(|d| device_rate(&net, &s, Some(&d.name)))
+            .sum();
+        assert_eq!(sum, device_rate(&net, &s, None));
+    }
+
+    #[test]
+    fn network_choice_shows_one_interface() {
+        let s = net_sample();
+        assert_eq!(value_text(SysCurve::NetRx, &s, Some("eth1")), "195 kB/s");
+        assert_eq!(level(SysCurve::NetRx, &s, 400_000.0, Some("eth1")), 0.5);
+        let net = [SysCurve::NetRx, SysCurve::NetTx];
+        assert_eq!(main_text(&net, &s, Some("eth0")), "146 kB/s");
+        assert_eq!(main_text(&net, &s, None), "341 kB/s");
+    }
+
+    #[test]
+    fn all_mode_axis_follows_the_busiest_device() {
+        let h = [net_sample()];
+        let net = [SysCurve::NetRx, SysCurve::NetTx];
+        // Busiest interface: eth1 with 200 kB/s -> nice max above it; the total (350 kB/s) is not used.
+        let all = net_scale(&net, &h, None, true);
+        let total = net_scale(&net, &h, None, false);
+        assert!(all >= 200_000.0 && all < total, "{all} < {total}");
+    }
+
+    #[test]
+    fn devices_come_from_the_latest_sample() {
+        let s = net_sample();
+        let names = |p| {
+            devices_of(p, &s)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Panel::Net), ["eth0", "eth1"]);
+        assert_eq!(names(Panel::DiskIo), ["sda", "sdb"]);
+    }
+
+    #[test]
+    fn device_colours_are_distinct_and_cycle() {
+        let c: Vec<_> = (0..8).map(device_color).collect();
+        for (i, a) in c.iter().enumerate() {
+            assert!(c[i + 1..].iter().all(|b| a != b), "colour {i} repeats");
+        }
+        assert_eq!(device_color(8), device_color(0));
     }
 
     #[test]

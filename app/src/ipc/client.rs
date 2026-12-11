@@ -50,6 +50,9 @@ pub(crate) fn run(op: Op, arg: &str) -> i32 {
     // Before this process opens any handle: a stale standard handle value from the caller
     // could otherwise match the pipe or a file opened here.
     console::prepare();
+    if op.is_panel() {
+        return run_panel(op);
+    }
     let cwd = match std::env::current_dir() {
         Ok(d) => d.to_string_lossy().into_owned(),
         Err(e) => {
@@ -84,6 +87,32 @@ pub(crate) fn run(op: Op, arg: &str) -> i32 {
             EXIT_ERROR
         }
         Err(SendError::NoInstance) => match start_instance(op, &req.path) {
+            Ok(()) => EXIT_OK,
+            Err(e) => {
+                fail(&IpcError::CannotStart(Box::new(e)));
+                EXIT_ERROR
+            }
+        },
+        Err(SendError::Failed(e)) => {
+            fail(&e);
+            EXIT_ERROR
+        }
+    }
+}
+
+/// `tt monitor|procs|ps`: no path to resolve or check.
+fn run_panel(op: Op) -> i32 {
+    let req = Request::new(op, String::new());
+    match transport::send(&super::state_dir(), &req) {
+        Ok(r) if r.ok => EXIT_OK,
+        Ok(r) => {
+            match r.error {
+                Some(text) => say(&format!("tt: {text}")),
+                None => fail(&IpcError::NoDescription),
+            }
+            EXIT_ERROR
+        }
+        Err(SendError::NoInstance) => match start_instance(op, "") {
             Ok(()) => EXIT_OK,
             Err(e) => {
                 fail(&IpcError::CannotStart(Box::new(e)));
@@ -154,12 +183,16 @@ fn start_instance(op: Op, path: &str) -> Result<(), IpcError> {
     let flag = match op {
         Op::View => "--open-view",
         Op::Edit => "--open-edit",
+        Op::System => "--open-monitor",
+        Op::Processes => "--open-procs",
         Op::Activate | Op::NewWindow | Op::Stream => return Err(IpcError::NoPath),
     };
     let mut cmd = std::process::Command::new(&exe);
-    cmd.arg(flag)
-        .arg(path)
-        .stdin(std::process::Stdio::null())
+    cmd.arg(flag);
+    if !path.is_empty() {
+        cmd.arg(path);
+    }
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     // Not in the caller's folder (it would stay in use while the program runs).

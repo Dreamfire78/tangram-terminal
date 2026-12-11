@@ -62,6 +62,11 @@ pub(crate) enum MenuCmd {
     Switch(&'static str, bool),
     /// Saving and loading workspaces and tabs (`saved.rs`).
     Saved(crate::saved::SavedCmd),
+    /// An entry of the context menu of a file tab (block, tab serial, what to do; `filetabs.rs`).
+    FileTab(tangram_layout::BlockId, u64, crate::filetabs::FileTabOp),
+    /// "Als Tab zu ▸ …" in the block menu of a file block: all its files become tabs of the
+    /// other file block (from, into; `filetabs.rs`).
+    DockFileBlock(tangram_layout::BlockId, tangram_layout::BlockId),
     /// A greyed-out row that does nothing; the reason is its tooltip. Built with
     /// [`MenuRow::disabled`]; never reported as a chosen command.
     Disabled(DisabledReason),
@@ -168,6 +173,17 @@ impl MenuRow {
 const HEADING_H: f32 = 22.0;
 
 /// Height of a row: entry, section heading or separator.
+/// Registers a widget over `rect` that takes presses and drags, so that widgets painted earlier on
+/// the same layer (the views below a menu or popup) get no pointer input there. Call it before the
+/// widgets of the menu itself, which then still win over it (later on the layer = on top).
+pub(crate) fn shield_pointer(ui: &egui::Ui, rect: Rect) {
+    ui.interact(
+        rect,
+        Id::unique(("pointer-shield", rect.min.x.to_bits(), rect.min.y.to_bits())),
+        Sense::click_and_drag(),
+    );
+}
+
 fn row_h(r: &MenuRow) -> f32 {
     match (&r.cmd, r.label.is_none()) {
         (Some(_), _) => ROW_H,
@@ -372,6 +388,10 @@ impl Menu {
         let font = FontId::new(13.0, FontFamily::Proportional);
         let small = FontId::new(12.0, FontFamily::Proportional);
         let mut outcome = MenuOutcome::None;
+        // The menu is painted on the same egui layer as the views (editor, log, ...) below it, so
+        // their widgets would take the pointer through it (cursor jump in the editor). A widget
+        // over the whole menu, registered before the rows, takes press and drag first.
+        shield_pointer(ui, rect);
         // Scrolling: mouse wheel over the menu, scroll bar, keyboard highlight kept in view.
         if max_scroll > 0.0 {
             let hovered = ui.input(|i| i.pointer.hover_pos().is_some_and(|pos| rect.contains(pos)));
@@ -625,6 +645,53 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use tangram_i18n::Lang;
+
+    /// A view widget that takes drags (like an editor) under a menu area: with the shield, a press
+    /// on the menu does not reach it; without it (and outside the menu) it does.
+    #[test]
+    fn menu_shield_keeps_presses_from_the_view_below() {
+        let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+        let menu = Rect::from_min_size(pos2(100.0, 100.0), vec2(120.0, 120.0));
+        let (view_id, row_id) = (Id::unique("view"), Id::unique("row"));
+        let run = |shield: bool, at: egui::Pos2| -> (bool, bool) {
+            let ctx = egui::Context::default();
+            let frame = |events: Vec<egui::Event>| {
+                let mut down = (false, false);
+                let raw = egui::RawInput {
+                    events,
+                    screen_rect: Some(view),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let below = ui.interact(view, view_id, Sense::click_and_drag());
+                    if shield {
+                        shield_pointer(ui, menu);
+                    }
+                    let row = ui.interact(menu, row_id, Sense::CLICK);
+                    down = (
+                        below.is_pointer_button_down_on(),
+                        row.is_pointer_button_down_on(),
+                    );
+                });
+                out.textures_delta.clear();
+                down
+            };
+            frame(vec![]);
+            frame(vec![egui::Event::PointerMoved(at)]);
+            frame(vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }]);
+            frame(vec![])
+        };
+        let inside = pos2(150.0, 150.0);
+        let outside = pos2(300.0, 300.0);
+        assert_eq!(run(true, inside), (false, true), "menu row gets it");
+        assert_eq!(run(true, outside), (true, false), "outside: the view");
+        assert!(run(false, inside).0, "without the shield the view took it");
+    }
 
     /// The German label of a row ("" for a separator).
     fn de(r: &MenuRow) -> String {

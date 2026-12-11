@@ -3,8 +3,9 @@
 
 use super::stream::{StreamRequest, Streams, offer_stream};
 use super::{
-    Cli, IO_TIMEOUT, Limiter, Reply, Request, TtError, decode_reply, encode_reply, handle_request,
-    help_text, parse_args_piped, read_message, resolve, version_text, write_message,
+    Cli, IO_TIMEOUT, Limiter, PanelRequest, Reply, Request, TtError, decode_reply, encode_reply,
+    handle_request, help_text, parse_args_piped, read_message, resolve, version_text,
+    write_message,
 };
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -20,7 +21,7 @@ use std::time::Duration;
 use tangram_fs::{FileSystem, LocalFs};
 use tangram_i18n::{Text, t};
 use tangram_proto::frame::{Kind, Outbox};
-use tangram_proto::shell::OpenMode;
+use tangram_proto::shell::{OpenMode, PanelKind};
 
 /// Longest socket path we bind (`sun_path` holds 108 bytes including the NUL; keep some distance).
 const SUN_PATH_MAX: usize = 100;
@@ -160,6 +161,7 @@ impl Listener {
         fs: Arc<dyn FileSystem>,
         emit: impl Fn(Vec<u8>) -> bool + Send + 'static,
         accepts_streams: bool,
+        accepts_panels: bool,
         streams: Arc<Streams>,
     ) -> Option<Self> {
         let home = home_dir()?;
@@ -173,6 +175,7 @@ impl Listener {
                     fs,
                     emit,
                     accepts_streams,
+                    accepts_panels,
                     streams,
                 ))
             }
@@ -217,6 +220,7 @@ impl Listener {
         fs: Arc<dyn FileSystem>,
         emit: impl Fn(Vec<u8>) -> bool + Send + 'static,
         accepts_streams: bool,
+        accepts_panels: bool,
         streams: Arc<Streams>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -242,6 +246,7 @@ impl Listener {
                                 &emit,
                                 &my_streams,
                                 accepts_streams,
+                                accepts_panels,
                             );
                         }
                     }
@@ -335,6 +340,7 @@ fn serve_one(
     emit: &dyn Fn(Vec<u8>) -> bool,
     streams: &Streams,
     accepts_streams: bool,
+    accepts_panels: bool,
 ) -> io::Result<()> {
     check_peer(&conn)?;
     conn.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -356,7 +362,7 @@ fn serve_one(
             Some(Err(e)) => Err(TtError::BadRequest {
                 detail: e.to_string(),
             }),
-            None => handle_request(fs, limiter, &bytes, emit),
+            None => handle_request(fs, limiter, &bytes, emit, accepts_panels),
         },
         Err(e) => Err(TtError::RequestUnreadable {
             detail: e.to_string(),
@@ -370,12 +376,14 @@ pub fn listen(
     fs: Arc<dyn FileSystem>,
     outbox: Outbox,
     accepts_streams: bool,
+    accepts_panels: bool,
     streams: Arc<Streams>,
 ) -> Option<Listener> {
     Listener::start(
         fs,
         move |payload| outbox.send(Kind::Event, 0, payload),
         accepts_streams,
+        accepts_panels,
         streams,
     )
 }
@@ -453,6 +461,13 @@ pub fn run_tt(args: &[String]) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Cli::Panel(kind) => match send_panel(kind) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("tt: {}", e.text().resolve());
+                ExitCode::FAILURE
+            }
+        },
         Cli::Open { mode, path } => match open(mode, &path) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -470,16 +485,36 @@ fn open(mode: OpenMode, arg: &str) -> Result<(), TtError> {
     let cwd = cwd.to_string_lossy().into_owned();
     let home = std::env::var("HOME").ok();
     let path = resolve(arg, &cwd, home.as_deref())?;
-    // Fast, local answer for typos; the helper looks again.
-    super::check_target(&LocalFs::new(), mode, &path)?;
+    // Fast, local answer for typos; the helper looks again. A file `edit` may create is fine.
+    if mode == OpenMode::Edit {
+        super::check_edit_target(&LocalFs::new(), &path)?;
+    } else {
+        super::check_target(&LocalFs::new(), mode, &path)?;
+    }
     let socket = home_dir()
         .and_then(|h| socket_path(&h))
         .ok_or(TtError::NoHome)?;
     roundtrip(&socket, &Request { mode, path })?
 }
 
+/// `tt monitor|procs|ps`.
+fn send_panel(kind: PanelKind) -> Result<(), TtError> {
+    let socket = home_dir()
+        .and_then(|h| socket_path(&h))
+        .ok_or(TtError::NoHome)?;
+    match roundtrip_bytes(&socket, &PanelRequest { kind }.to_bytes())? {
+        // An older helper does not know the mode byte.
+        Err(TtError::BadRequest { .. } | TtError::Legacy(_)) => Err(TtError::HelperLacksCommand),
+        other => other,
+    }
+}
+
 fn roundtrip(socket: &Path, req: &Request) -> Result<Reply, TtError> {
     use tangram_proto::wire::Wire;
+    roundtrip_bytes(socket, &req.to_bytes())
+}
+
+fn roundtrip_bytes(socket: &Path, request: &[u8]) -> Result<Reply, TtError> {
     let mut conn = UnixStream::connect(socket).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => TtError::NotConnected,
         _ => TtError::NoSocket {
@@ -494,7 +529,7 @@ fn roundtrip(socket: &Path, req: &Request) -> Result<Reply, TtError> {
         .map_err(|e| TtError::NoSocket {
             detail: e.to_string(),
         })?;
-    write_message(&mut conn, &req.to_bytes()).map_err(|e| TtError::SendFailed {
+    write_message(&mut conn, request).map_err(|e| TtError::SendFailed {
         detail: e.to_string(),
     })?;
     let bytes = read_message(&mut conn).map_err(|e| match e.kind() {
@@ -1014,6 +1049,7 @@ mod tests {
             Arc::new(LocalFs::new()),
             move |b| tx.send(b).is_ok(),
             true,
+            true,
             Arc::new(Streams::new()),
         );
         let mode = std::fs::metadata(l.path()).unwrap().mode() & 0o777;
@@ -1085,6 +1121,7 @@ mod tests {
             Arc::new(LocalFs::new()),
             move |b| tx2.send(b).is_ok(),
             true,
+            true,
             Arc::new(Streams::new()),
         );
         let req = Request {
@@ -1120,6 +1157,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// `tt monitor` and `tt edit` of a new file over a real socket, with and without a program that knows them.
+    #[test]
+    fn panels_and_new_files_over_the_socket() {
+        let home = temp("panel");
+        let work = home.join("work");
+        std::fs::create_dir(&work).unwrap();
+        let path = socket_path(&home).unwrap();
+        secure_dir(path.parent().unwrap().parent().unwrap()).unwrap();
+        secure_dir(path.parent().unwrap()).unwrap();
+        let new = work.join("neu.txt").to_string_lossy().into_owned();
+        let edit = Request {
+            mode: OpenMode::Edit,
+            path: new.clone(),
+        };
+        let panel = PanelRequest {
+            kind: PanelKind::Processes,
+        }
+        .to_bytes();
+        for knows in [true, false] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let l = Listener::run(
+                path.clone(),
+                Listener::bind(&path).unwrap(),
+                Arc::new(LocalFs::new()),
+                move |b| tx.send(b).is_ok(),
+                true,
+                knows,
+                Arc::new(Streams::new()),
+            );
+            let r1 = roundtrip_bytes(&path, &panel).unwrap();
+            let r2 = roundtrip(&path, &edit).unwrap();
+            if knows {
+                assert_eq!(r1, Ok(()));
+                assert_eq!(r2, Ok(()));
+                let a = ShellEvent::from_bytes(&rx.recv().unwrap()).unwrap();
+                let b = ShellEvent::from_bytes(&rx.recv().unwrap()).unwrap();
+                assert_eq!(
+                    a,
+                    ShellEvent::Panel {
+                        kind: PanelKind::Processes
+                    }
+                );
+                assert_eq!(b, ShellEvent::OpenNew { path: new.clone() });
+            } else {
+                assert_eq!(r1, Err(TtError::ProgramTooOld));
+                assert_eq!(r2, Err(TtError::ProgramTooOld));
+                assert!(
+                    rx.try_recv().is_err(),
+                    "nothing is sent to an older program"
+                );
+            }
+            assert!(!work.join("neu.txt").exists(), "nothing is created");
+            drop(l);
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// The helper ends right after its connection; dropping the listener does not wait for the thread's
     /// tick (a helper still running blocks replacing its file in place, `ETXTBSY`).
     #[test]
@@ -1134,6 +1228,7 @@ mod tests {
                 Listener::bind(&path).unwrap(),
                 Arc::new(LocalFs::new()),
                 |_| true,
+                true,
                 true,
                 Arc::new(Streams::new()),
             );

@@ -311,6 +311,63 @@ pub fn term_mods(m: egui::Modifiers) -> term::Modifiers {
 /// AltGr lookup (Ctrl+Alt acts as AltGr on Windows); single implementation shared with the editor.
 pub use tangram_editor::altgr::ctrl_alt_char;
 
+/// The single keystrokes of the current key map that move between blocks or tabs
+/// ([`cfg::is_navigation`]: `block:focus-*`, `tab:next`, `tab:prev`). Text fields and the editor
+/// leave exactly these keys to the app; every other key they use stays theirs. Nothing here
+/// assumes the factory bindings: a rebound navigation frees the old keys for the editor.
+pub fn nav_combos(keymap: &cfg::Keymap) -> Vec<cfg::KeyCombo> {
+    let mut v: Vec<cfg::KeyCombo> = keymap
+        .iter()
+        .filter(|(action, _)| cfg::is_navigation(action))
+        .flat_map(|(_, chords)| chords.iter())
+        .filter_map(|c| match c.steps() {
+            [one] => Some(*one),
+            _ => None,
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Whether `key` with `mods` is one of `nav` (see [`nav_combos`]), as the shortcut lookup
+/// matches it.
+pub fn is_nav_in(
+    nav: &[cfg::KeyCombo],
+    key: egui::Key,
+    physical: Option<egui::Key>,
+    mods: egui::Modifiers,
+) -> bool {
+    let Some(c) = combo(key, physical, mods) else {
+        return false;
+    };
+    nav.contains(&c) || combo_without_shift(c).is_some_and(|c| nav.contains(&c))
+}
+
+fn nav_state() -> &'static std::sync::Mutex<Vec<cfg::KeyCombo>> {
+    static NAV: std::sync::OnceLock<std::sync::Mutex<Vec<cfg::KeyCombo>>> =
+        std::sync::OnceLock::new();
+    NAV.get_or_init(|| std::sync::Mutex::new(nav_combos(&cfg::Keymap::defaults())))
+}
+
+/// Takes over the navigation keys of the key map in use (every frame; cheap). The pure key
+/// decisions of the views ask [`is_nav_key`].
+pub fn set_nav_keymap(keymap: &cfg::Keymap) {
+    let now = nav_combos(keymap);
+    if let Ok(mut cur) = nav_state().lock()
+        && *cur != now
+    {
+        *cur = now;
+    }
+}
+
+/// Whether the key is bound to moving between blocks or tabs in the key map in use.
+pub fn is_nav_key(key: egui::Key, physical: Option<egui::Key>, mods: egui::Modifiers) -> bool {
+    nav_state()
+        .lock()
+        .is_ok_and(|nav| is_nav_in(&nav, key, physical, mods))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,5 +679,52 @@ mod tests {
         assert_eq!(scan_code(E::Num0), Some(0x0B));
         assert_eq!(scan_code(E::IntlBackslash), Some(0x56));
         assert_eq!(scan_code(E::Enter), None);
+    }
+
+    #[test]
+    fn navigation_keys_follow_the_key_map() {
+        let cs = m(true, false, true);
+        let defaults = nav_combos(&cfg::Keymap::defaults());
+        for k in [E::ArrowLeft, E::ArrowRight, E::ArrowUp, E::ArrowDown, E::H] {
+            assert!(is_nav_in(&defaults, k, Some(k), cs), "{k:?}");
+        }
+        // Tab switching is navigation too; word keys and plain arrows are not.
+        assert!(is_nav_in(
+            &defaults,
+            E::ArrowLeft,
+            None,
+            m(true, true, false)
+        ));
+        assert!(!is_nav_in(
+            &defaults,
+            E::ArrowLeft,
+            None,
+            m(true, false, false)
+        ));
+        assert!(!is_nav_in(&defaults, E::C, None, cs));
+        // Navigation moved to Alt+Arrow: Ctrl+Shift+Arrow is free (editor, word selection).
+        let mut o = std::collections::BTreeMap::new();
+        for (a, k) in [
+            ("block:focus-left", "Alt+ArrowLeft"),
+            ("block:focus-right", "Alt+ArrowRight"),
+            ("block:focus-up", "Alt+ArrowUp"),
+            ("block:focus-down", "Alt+ArrowDown"),
+        ] {
+            o.insert(a.to_string(), vec![k.to_string()]);
+        }
+        let (km, _) = cfg::Keymap::with_overrides(&o).unwrap();
+        let moved = nav_combos(&km);
+        assert!(!is_nav_in(&moved, E::ArrowLeft, None, cs));
+        assert!(!is_nav_in(&moved, E::ArrowUp, None, cs));
+        assert!(is_nav_in(&moved, E::ArrowLeft, None, m(false, true, false)));
+        // A disabled navigation frees every key.
+        o.insert("block:focus-left".to_string(), vec![]);
+        let (km, _) = cfg::Keymap::with_overrides(&o).unwrap();
+        assert!(!is_nav_in(
+            &nav_combos(&km),
+            E::ArrowLeft,
+            None,
+            m(false, true, false)
+        ));
     }
 }

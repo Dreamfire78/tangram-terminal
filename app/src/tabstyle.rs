@@ -76,15 +76,25 @@ pub(crate) fn move_sel(sel: usize, len: usize, d_col: i32, d_row: i32) -> usize 
     (sel as i64 + step).clamp(0, len as i64 - 1) as usize
 }
 
-/// The context menu of a tab: "Farbe", "Symbol" and, for a tab with blocks, the Multiexec switch.
-pub(crate) fn context_menu(
-    ui: &mut egui::Ui,
-    tab: TabId,
-    color: Option<[u8; 3]>,
-    multiexec: Option<bool>,
-    can_arrange: bool,
-    cmds: &mut Vec<TabCmd>,
-) {
+/// What the context menu of a tab shows besides colour and symbol.
+pub(crate) struct TabMenu {
+    pub color: Option<[u8; 3]>,
+    /// The Multiexec switch (`None`: not offered).
+    pub multiexec: Option<bool>,
+    /// "Blöcke automatisch anordnen" (a tab with blocks in a normal window).
+    pub can_arrange: bool,
+    /// "Tab speichern unter …" (a tab with blocks, not the settings tab).
+    pub can_save: bool,
+    /// "Blöcke auf Tabs verteilen" for these tabs (`None`: not offered).
+    pub distribute: Option<Vec<TabId>>,
+    /// "Tabs zusammenfassen" for these tabs (`None`: not offered).
+    pub merge: Option<Vec<TabId>>,
+}
+
+/// The context menu of a tab: "Farbe", "Symbol" and, for a tab with blocks, arranging, distributing
+/// and merging, and the Multiexec switch.
+pub(crate) fn context_menu(ui: &mut egui::Ui, tab: TabId, menu: &TabMenu, cmds: &mut Vec<TabCmd>) {
+    let (color, multiexec, can_arrange) = (menu.color, menu.multiexec, menu.can_arrange);
     ui.menu_button_t(t::tabs::color(), |ui| {
         // Low windows: the submenu scrolls instead of being cut off.
         let max_h = (ui.ctx().content_rect().height() - 40.0).max(120.0);
@@ -124,11 +134,27 @@ pub(crate) fn context_menu(
         cmds.push(TabCmd::PickIcon(tab));
         ui.close();
     }
+    if menu.can_save && ui.button_t(t::saved::save_tab()).clicked() {
+        cmds.push(TabCmd::SaveAs(tab));
+        ui.close();
+    }
     // Arranging the blocks and Multiexec of this tab (only tabs with blocks).
     if can_arrange {
         ui.separator();
         if ui.button_t(t::menu::arrange()).clicked() {
             cmds.push(TabCmd::Arrange(tab));
+            ui.close();
+        }
+        if let Some(tabs) = &menu.distribute
+            && ui.button_t(t::tabs::distribute_blocks()).clicked()
+        {
+            cmds.push(TabCmd::Distribute(tabs.clone()));
+            ui.close();
+        }
+        if let Some(tabs) = &menu.merge
+            && ui.button_t(t::tabs::merge_tabs()).clicked()
+        {
+            cmds.push(TabCmd::Merge(tabs.clone()));
             ui.close();
         }
     }

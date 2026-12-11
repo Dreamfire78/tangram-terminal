@@ -1,4 +1,4 @@
-# Der Verbindungen-Block (app/src/connview.rs, connview/rdp_form.rs, connui.rs): Listen, Schaltflächen, Fragen,
+﻿# Der Verbindungen-Block (app/src/connview.rs, connview/rdp_form.rs, connui.rs): Listen, Schaltflächen, Fragen,
 # Formulare für SSH- und RDP-Verbindungen und die Zeile unter der Liste.
 
 concat = {first}{second}
@@ -12,7 +12,7 @@ tab-manage-short = Verwalten
 tab-secrets = Geheimnisse
 hint-keys-long = ←/→ Bereich · {tab} Schaltflächen · {enter} öffnet
 hint-keys-short = ←/→ Bereich · {enter} öffnet
-search-hint = Tippen, um zu suchen (Name, Ziel, Quelle) …
+search-hint = Tippen, um zu suchen (Name, Ziel, Quelle, #Tag) …
 list-empty-open = Keine Verbindung offen. Unter „Verwalten“ lässt sich eine öffnen.
 list-empty-manage = Keine Verbindungen.
 list-nothing-found = Nichts gefunden.
@@ -67,6 +67,8 @@ btn-end = Beenden
 btn-remove-overrides = Abweichungen entfernen
 btn-disconnect = Trennen
 btn-disconnect-all = Alle trennen
+# Alle Blöcke des Fensters (auch abgedockte) auf Tabs verteilen, einen je Verbindung.
+btn-spread = Verbindungen auf Tabs verteilen
 btn-cancel-transfers[one] = Übertragung abbrechen
 btn-cancel-transfers[other] = {n} Übertragungen abbrechen
 btn-cancel-install = Installation abbrechen
@@ -137,6 +139,7 @@ label-passphrase-secret = Passphrase aus Geheimnis
 label-helper = Helfer
 label-helper-update = Helfer aktualisieren
 label-durable = Dauerhafte Sitzungen
+label-open-in-tab = Neue Blöcke öffnen
 label-orphan = Verwaiste Sitzung beenden
 label-domain = Domäne
 label-password = Passwort
@@ -165,6 +168,7 @@ ph-no-secrets-yet = keins (noch keine benannten Geheimnisse angelegt)
 ph-helper-ask = Beim Verbinden fragen
 ph-helper-update = Vor jeder Aktualisierung fragen
 ph-durable-ask = Bei jeder neuen Shell fragen
+ph-open-in-tab = Wie in den Einstellungen
 ph-orphan-day = Nach 1 Tag ohne angehängten Block
 ph-domain = keine
 ph-password-kept = gemerkt – leer lassen, um es zu behalten
@@ -182,6 +186,8 @@ helper-use = Verwenden (installieren/aktualisieren erlaubt)
 helper-never = Nie für diesen entfernten Rechner
 durable-always = Immer dauerhaft
 durable-never = Immer normal
+open-in-tab-tab = In neuem Tab
+open-in-tab-beside = Neben dem aktiven Block
 orphan-never = Nie
 orphan-week = Nach 7 Tagen
 orphan-month = Nach 30 Tagen
@@ -204,17 +210,19 @@ err-not-saved = Nicht gespeichert: {error}
 err-saved-password-failed = Die Verbindung ist gespeichert, aber das Passwort nicht: {error}
 err-saved-pin-failed = Die Verbindung ist gespeichert, aber der Fingerabdruck blieb stehen: {error}
 
-# Gruppen von Verbindungen.
-label-group = Gruppe
-ph-group = Keine Gruppe (Ebenen mit / trennen, z. B. Kunde A/Prod)
+# Tags von Verbindungen.
+label-tags = Tags
+ph-tags = Keine Tags (mit Leerzeichen oder Komma trennen, z. B. kundeA prod)
 btn-open-all = Alle öffnen
 menu-open-all = Alle öffnen
 menu-fold = Zuklappen
 menu-unfold = Aufklappen
 
-confirm-open-group[one] = Die {n} Verbindung der Gruppe „{group}“ (samt Untergruppen) öffnen?\n„{cancel}“ öffnet nichts.
-confirm-open-group[other] = Alle {n} Verbindungen der Gruppe „{group}“ (samt Untergruppen) auf einmal öffnen?\n„{cancel}“ öffnet nichts.
-group-choice-title[one] = {n} Verbindung in welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
-group-choice-title[other] = {n} Verbindungen in welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
+confirm-open-tag[one] = Die {n} Verbindung mit dem Tag „{tag}“ öffnen?\n„{cancel}“ öffnet nichts.
+confirm-open-tag[other] = Alle {n} Verbindungen mit dem Tag „{tag}“ auf einmal öffnen?\n„{cancel}“ öffnet nichts.
+confirm-open-matches[one] = Die {n} gefundene Verbindung öffnen?\n„{cancel}“ öffnet nichts.
+confirm-open-matches[other] = Alle {n} gefundenen Verbindungen auf einmal öffnen?\n„{cancel}“ öffnet nichts.
+many-choice-title[one] = {n} Verbindung in welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
+many-choice-title[other] = {n} Verbindungen in welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
 tab-new = Neuer Tab
-info-group-empty = Die Gruppe enthält keine Verbindungen.
+info-tag-empty = Keine Verbindung hat dieses Tag.

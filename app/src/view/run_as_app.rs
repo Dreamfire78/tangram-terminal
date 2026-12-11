@@ -323,6 +323,8 @@ mod tests {
             file: OpenFile::new("/etc/hosts"),
             below: Some(Box::new(dir.clone())),
             source: Source::remote("web"),
+            tabs: Vec::new(),
+            active: 0,
         };
         let su = RunAs::new("root", Via::Su);
         let s = with_run_as(&file, Some(su.clone())).unwrap();

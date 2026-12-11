@@ -67,6 +67,10 @@ pub enum Action {
     BlockZoomIn,
     BlockZoomOut,
     BlockZoomReset,
+    /// Inner tabs of the focused file block (`block:file-tab-*`): next, previous, close the active one.
+    FileTabNext,
+    FileTabPrev,
+    FileTabClose,
     /// SSH: close the channel of the focused block only (`conn:end-session`).
     EndSession,
     /// SSH: close the connection of the focused block, all its blocks (`conn:disconnect`).
@@ -75,6 +79,10 @@ pub enum Action {
     Multiexec,
     /// Arrange the blocks of the active tab automatically (`tab:arrange`).
     ArrangeBlocks,
+    /// Distribute the blocks of the selected tabs onto new tabs, one per connection (`tab:distribute`).
+    DistributeBlocks,
+    /// Merge the selected tabs into the first of them (`tab:merge`).
+    MergeTabs,
 }
 
 impl Action {
@@ -123,10 +131,15 @@ impl Action {
             "block:zoom-in" => BlockZoomIn,
             "block:zoom-out" => BlockZoomOut,
             "block:zoom-reset" => BlockZoomReset,
+            "block:file-tab-next" => FileTabNext,
+            "block:file-tab-prev" => FileTabPrev,
+            "block:file-tab-close" => FileTabClose,
             "conn:end-session" => EndSession,
             "conn:disconnect" => Disconnect,
             "tab:multiexec" => Multiexec,
             "tab:arrange" => ArrangeBlocks,
+            "tab:distribute" => DistributeBlocks,
+            "tab:merge" => MergeTabs,
             _ => {
                 if let Some(n) = id.strip_prefix("block:focus-") {
                     return parse_digit(n).map(FocusNumber);
@@ -270,9 +283,26 @@ mod tests {
             Action::from_id("block:zoom-reset"),
             Some(Action::BlockZoomReset)
         );
+        assert_eq!(
+            Action::from_id("block:file-tab-next"),
+            Some(Action::FileTabNext)
+        );
+        assert_eq!(
+            Action::from_id("block:file-tab-prev"),
+            Some(Action::FileTabPrev)
+        );
+        assert_eq!(
+            Action::from_id("block:file-tab-close"),
+            Some(Action::FileTabClose)
+        );
         assert_eq!(Action::from_id("conn:disconnect"), Some(Action::Disconnect));
         assert_eq!(Action::from_id("tab:multiexec"), Some(Action::Multiexec));
         assert_eq!(Action::from_id("tab:arrange"), Some(Action::ArrangeBlocks));
+        assert_eq!(
+            Action::from_id("tab:distribute"),
+            Some(Action::DistributeBlocks)
+        );
+        assert_eq!(Action::from_id("tab:merge"), Some(Action::MergeTabs));
         assert_eq!(Action::from_id("nope"), None);
     }
 

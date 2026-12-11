@@ -2,3 +2,9 @@
 copy-one = „{name}“ kopieren
 copy-many[one] = {n} Element kopieren
 copy-many[other] = {n} Elemente kopieren
+# Über einem Datei-Block derselben Verbindung: ein gezogener Datei-Block dockt als Tabs an, gezogene
+# Einträge eines Verzeichnis-Blocks öffnen als Tabs.
+as-tab = Als Tab
+open-one = „{name}“ als Tab öffnen
+open-many[one] = {n} Datei als Tab öffnen
+open-many[other] = {n} Dateien als Tabs öffnen

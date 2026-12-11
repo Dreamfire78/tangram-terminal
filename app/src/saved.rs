@@ -260,11 +260,9 @@ impl TangramApp {
         match cmd {
             SavedCmd::SaveWorkspace => self.open_save_dialog(Target::Window(self.win.id), ""),
             SavedCmd::SaveTab => {
-                let Some(tab) = self.tab().filter(|t| t.kind == TabKind::Blocks) else {
-                    return;
-                };
-                let (id, name) = (tab.id, tab.name.clone());
-                self.open_save_dialog(Target::Tab(id), &name);
+                if let Some(active) = self.tab_id() {
+                    self.save_tab_dialog(active);
+                }
             }
             SavedCmd::Load(kind, n) => {
                 let name = self
@@ -278,6 +276,15 @@ impl TangramApp {
                 }
             }
             SavedCmd::Manage => self.win.saved.manage = Some(Manage::default()),
+        }
+    }
+
+    /// Opens "Tab speichern unter …" for tab `id` (the active tab from the menu, the clicked tab from
+    /// its context menu).
+    pub(crate) fn save_tab_dialog(&mut self, id: TabId) {
+        let found = savable_tab(self.session.tab(id));
+        if let Some((id, name)) = found {
+            self.open_save_dialog(Target::Tab(id), &name);
         }
     }
 
@@ -886,10 +893,26 @@ fn saved_error_text(e: &SavedError) -> Text {
     }
 }
 
+/// The tab to save and its name (`None`: no tab, or the settings tab, which is not saved).
+fn savable_tab(tab: Option<&tangram_layout::Tab>) -> Option<(TabId, String)> {
+    tab.filter(|t| t.kind == TabKind::Blocks)
+        .map(|t| (t.id, t.name.clone()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tangram_layout::Source;
+
+    #[test]
+    fn save_tab_picks_the_given_tab() {
+        let a = tangram_layout::Tab::new(TabId(1), "alpha", tangram_layout::BlockId(1));
+        let mut settings = tangram_layout::Tab::new(TabId(2), "set", tangram_layout::BlockId(2));
+        settings.kind = TabKind::Settings;
+        assert_eq!(savable_tab(Some(&a)), Some((TabId(1), "alpha".to_owned())));
+        assert_eq!(savable_tab(Some(&settings)), None);
+        assert_eq!(savable_tab(None), None);
+    }
 
     fn term(connection: Connection) -> BlockSpec {
         let mut s = BlockSpec::terminal("");

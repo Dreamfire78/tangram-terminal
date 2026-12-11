@@ -379,6 +379,40 @@ impl LogView {
         v
     }
 
+    /// The output stream of a tab of a file block ([`tangram_layout::FileView::Stream`]): takes its
+    /// waiting stream, if it still waits. Filtering runs on this computer's worker threads, also
+    /// in a block of a remote connection (`src` only if this computer has none).
+    pub fn stream_tab(
+        host: &mut Host,
+        src: Arc<SourceHandle>,
+        f: &tangram_layout::OpenFile,
+    ) -> Self {
+        let s = f
+            .stream
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| tangram_layout::StreamTab {
+                title: String::new(),
+                command: false,
+                connection: None,
+                live: 0,
+            });
+        let feed = host.app.take_stream_feed(s.live);
+        let local = host
+            .app
+            .source(&tangram_layout::Source::Local)
+            .unwrap_or(src);
+        let spec = BlockSpec::Stream {
+            title: s.title,
+            command: s.command,
+            connection: s.connection,
+            wrap: f.wrap,
+            zoom_percent: f.zoom_percent,
+            live: s.live,
+        };
+        Self::stream(host, local, &spec, feed)
+    }
+
     fn base(host: &mut Host, src: Arc<SourceHandle>, spec: &BlockSpec) -> Self {
         let (path, follow, wrap, f, zoom) = match spec {
             BlockSpec::Log {
@@ -1608,6 +1642,10 @@ impl LogView {
     }
 
     fn key_view(&mut self, host: &mut Host, k: &KeyPress) -> bool {
+        // The keys bound to the block navigation are never the list's or a field's.
+        if crate::keys::is_nav_key(k.key, k.physical, k.mods) {
+            return false;
+        }
         // AltGr characters (Ctrl+Alt on Windows) are text in a field.
         if self.focus.is_some()
             && k.mods.ctrl

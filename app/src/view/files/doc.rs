@@ -20,6 +20,8 @@ pub(crate) enum Then {
     OpenAs(tangram_layout::FileView),
     /// Read the file again in this encoding ("Reopen with encoding").
     Reopen(tangram_editor::Encoding),
+    /// Close this tab of a file block (its "×", middle click, context menu).
+    CloseTab,
 }
 
 /// A question shown over the view.
@@ -165,6 +167,12 @@ pub(crate) fn compare(known: Option<Stamp>, now: Result<Stamp, ErrorKind>) -> Ou
         (Some(k), Ok(n)) if k != n => Outside::Changed,
         (Some(_), Ok(_)) => Outside::Same,
     }
+}
+
+/// Whether an outside change is taken over without asking: the mode is on, the file still exists and
+/// the view has no unsaved changes of its own (those are never discarded automatically).
+pub(crate) fn auto_reloads(o: Outside, auto: bool, modified: bool) -> bool {
+    auto && !modified && o == Outside::Changed
 }
 
 /// Text of the outside bar and of its "reload" button (none for a deleted file).
@@ -404,6 +412,13 @@ mod tests {
             button(Outside::Changed, true, Lang::En).as_deref(),
             Some("Reload (discard own changes)")
         );
+        assert!(auto_reloads(Outside::Changed, true, false));
+        assert!(
+            !auto_reloads(Outside::Changed, true, true),
+            "own changes stay"
+        );
+        assert!(!auto_reloads(Outside::Changed, false, false));
+        assert!(!auto_reloads(Outside::Deleted, true, false));
         assert!(outside_text(Outside::Deleted, false).is_some_and(|t| t.1.is_none()));
     }
 

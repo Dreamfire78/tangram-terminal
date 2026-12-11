@@ -43,6 +43,9 @@ const TAB_BG: Tok = Tok(AppColor::TabBg);
 const TAB_HOVER: Tok = Tok(AppColor::TabHover);
 /// Active tab: a tint of the accent by default.
 const TAB_ACTIVE: Tok = Tok(AppColor::TabActiveBg);
+/// Tabs picked with Ctrl+click (besides the active tab): the selection colour, with an accent line on top
+/// of every selected tab.
+const TAB_SELECTED: Tok = Tok(AppColor::SelectionBg);
 /// Window buttons: hover and press backgrounds; the close button turns red like the system's.
 const CAPTION_HOVER: Tok = Tok(AppColor::CaptionHover);
 const CAPTION_PRESS: Tok = Tok(AppColor::CaptionPress);
@@ -66,6 +69,14 @@ pub(crate) enum TabCmd {
     Multiexec(TabId),
     /// "Blöcke automatisch anordnen" from the context menu of a tab.
     Arrange(TabId),
+    /// "Tab speichern unter …" from the context menu of this tab (not necessarily the active one).
+    SaveAs(TabId),
+    /// Ctrl+click on a tab: picks it for the selection or takes it out (`tabsel.rs`).
+    ToggleSelect(TabId),
+    /// "Blöcke auf Tabs verteilen" from the context menu: these tabs (the selection or the tab).
+    Distribute(Vec<TabId>),
+    /// "Tabs zusammenfassen" from the context menu: the selected tabs.
+    Merge(Vec<TabId>),
     /// The menu button was clicked (opens or closes the app menu).
     ToggleMenu,
     /// The close button of the window was clicked.
@@ -266,6 +277,25 @@ impl TangramApp {
             .map(|t| self.multiexec.is_on(t.id))
             .collect();
         let active = window.active_tab;
+        self.win.tab_selection.sync(window);
+        let selection = self.win.tab_selection.clone();
+        let multi_sel = selection.is_multi(window);
+        let selected: Vec<bool> = window
+            .tabs
+            .iter()
+            .map(|t| multi_sel && selection.contains(window, t.id))
+            .collect();
+        // What the context menu of each tab offers for the selection.
+        let regroup: Vec<(Vec<TabId>, Option<Vec<TabId>>)> = window
+            .tabs
+            .iter()
+            .map(|t| {
+                let merge = selection
+                    .can_merge(window, t.id)
+                    .then(|| selection.tabs(window));
+                (selection.distribute_targets(window, t.id), merge)
+            })
+            .collect();
         let blocked = self.win.confirm.is_some() || self.paste_ask_open() || self.drag.is_some();
         let (maximized, fullscreen) = ui.ctx().input(|i| {
             let v = i.viewport();
@@ -336,7 +366,9 @@ impl TangramApp {
         );
         let painter = ui.painter_at(clip);
         let font = FontId::new(13.0, FontFamily::Proportional);
-        let primary_pressed = ui.ctx().input(|i| i.pointer.primary_pressed());
+        let (primary_pressed, ctrl) = ui
+            .ctx()
+            .input(|i| (i.pointer.primary_pressed(), i.modifiers.ctrl));
         let mut rects = Vec::with_capacity(tabs.len());
         let mut rename_rect = None;
         for (i, (tab, name)) in tabs.iter().enumerate() {
@@ -361,8 +393,11 @@ impl TangramApp {
             let (tab_color, tab_icon) = styles.get(i).map_or((None, None), |(c, n)| {
                 (c.map(crate::tabstyle::color32), n.as_deref())
             });
+            let is_selected = selected.get(i).copied().unwrap_or(false);
             let mut bg = if is_active {
                 TAB_ACTIVE
+            } else if is_selected {
+                TAB_SELECTED
             } else if hovered {
                 TAB_HOVER
             } else {
@@ -383,6 +418,14 @@ impl TangramApp {
                     Stroke::new(1.0, tab_color.unwrap_or(ACCENT.into())),
                     StrokeKind::Inside,
                 );
+            }
+            if is_selected {
+                // The selection: an accent line along the top edge of every selected tab.
+                let line = Rect::from_min_max(
+                    pos2(shown.min.x + 4.0, shown.min.y + 1.0),
+                    pos2(shown.max.x - 4.0, shown.min.y + 3.0),
+                );
+                painter.rect_filled(line, 1.0, ACCENT);
             }
             if let Some(c) = tab_color {
                 // Colour stripe along the bottom edge, visible when active and inactive.
@@ -418,16 +461,19 @@ impl TangramApp {
                 crate::icons::paint(&painter.with_clip_rect(clip), name, at, 13.0, c);
             }
             if !blocked {
-                resp.context_menu(|ui| {
-                    crate::tabstyle::context_menu(
-                        ui,
-                        *tab,
-                        styles.get(i).and_then(|s| s.0),
-                        multi_state.get(i).copied().flatten(),
-                        multi_state.get(i).is_some_and(|s| s.is_some()),
-                        &mut cmds,
-                    )
-                });
+                let can_arrange = multi_state.get(i).is_some_and(|s| s.is_some());
+                let menu = crate::tabstyle::TabMenu {
+                    color: styles.get(i).and_then(|s| s.0),
+                    multiexec: multi_state.get(i).copied().flatten(),
+                    can_arrange,
+                    can_save: window.tabs[i].kind == tangram_layout::TabKind::Blocks,
+                    distribute: regroup.get(i).filter(|_| can_arrange).map(|r| r.0.clone()),
+                    merge: regroup
+                        .get(i)
+                        .filter(|_| can_arrange)
+                        .and_then(|r| r.1.clone()),
+                };
+                resp.context_menu(|ui| crate::tabstyle::context_menu(ui, *tab, &menu, &mut cmds));
             }
 
             // Close button (hover or active tab).
@@ -488,9 +534,12 @@ impl TangramApp {
                 cmds.push(TabCmd::Close(*tab));
                 continue;
             }
-            if resp.double_clicked() {
+            if resp.double_clicked() && !ctrl {
                 cmds.push(TabCmd::StartRename(*tab));
-            } else if hovered && primary_pressed && !is_active {
+            } else if hovered && primary_pressed && ctrl {
+                cmds.push(TabCmd::ToggleSelect(*tab));
+            } else if hovered && primary_pressed && (!is_active || multi_sel) {
+                // A click without Ctrl ends the selection (also on the active tab).
                 cmds.push(TabCmd::Activate(*tab));
             }
             if resp.drag_started()
@@ -658,8 +707,16 @@ impl TangramApp {
                     if let Some(w) = self.session.window_mut(wid) {
                         let _ = w.activate(t);
                     }
+                    self.win.tab_selection.clear();
                     self.win.scroll_to_active = true;
                 }
+                TabCmd::ToggleSelect(t) => {
+                    if let Some(w) = self.session.window(wid) {
+                        self.win.tab_selection.toggle(w, t);
+                    }
+                }
+                TabCmd::Distribute(tabs) => self.distribute_tabs(&tabs, area),
+                TabCmd::Merge(tabs) => self.merge_tabs(&tabs, area),
                 TabCmd::Close(t) => self.request_close(crate::closing::CloseTarget::Tab(t)),
                 TabCmd::New => self.new_tab(),
                 TabCmd::StartRename(t) => self.start_rename(t),
@@ -677,6 +734,7 @@ impl TangramApp {
                 TabCmd::PickIcon(t) => self.win.icon_pick = Some(crate::tabstyle::IconPick::new(t)),
                 TabCmd::Multiexec(t) => self.toggle_multiexec_of(t),
                 TabCmd::Arrange(t) => self.arrange_tab(t, area),
+                TabCmd::SaveAs(t) => self.save_tab_dialog(t),
                 TabCmd::StartDrag(t, pos) => self.start_drag(crate::dnd::DragKind::Tab(t), pos),
                 TabCmd::ToggleMenu => {
                     self.win.menu = match (&self.win.menu, self.win.menu_block) {

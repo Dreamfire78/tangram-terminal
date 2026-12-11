@@ -57,7 +57,7 @@ fits together into one workplace. You split, move, resize and undock them as the
 - **Remote helper** (installed on request, per host): remote directory, system and process views, file transfer in
   both directions, the `tt view` / `tt edit` command in remote shells, and **durable sessions** that survive a lost
   connection or a restart.
-- **`command | tt view`** shows the output of a command live in a log block, locally and on SSH hosts;
+- **`command | tt view`** shows the output of a command live in a log view, locally and on SSH hosts;
   `tt view -- command` shows stdout and stderr in different colors.
 - **Shells as administrator** (Windows): start any local shell elevated after a UAC prompt, marked by a red
   chip, while Tangram Terminal itself keeps running without admin rights.

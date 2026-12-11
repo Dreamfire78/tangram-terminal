@@ -54,9 +54,14 @@ pub struct OwnSsh {
     pub passphrase_secret: Option<String>,
     /// Ignore `~/.ssh/config` completely for this connection.
     pub ignore_ssh_config: bool,
-    /// Group in the connections block: a path with `/` (`Customer A/Prod`); not set = no group. For a host of
+    /// Tags in the connections block (`tags = ["customerA", "prod"]`); empty = none. For a host of
     /// `~/.ssh/config` this is a deviation like the other fields (the file itself is never changed).
+    pub tags: Vec<String>,
+    /// The group of older versions: ignored, but kept when the entry is written again (so an older version
+    /// still sees its groups).
     pub group: Option<String>,
+    /// Where new blocks of this connection open; not set = as in the settings.
+    pub open_in_tab: Option<OpenInTab>,
 }
 
 /// `durable_orphan` of an SSH connection: how long a detached durable session lives on the target.
@@ -114,6 +119,31 @@ impl HelperUpdate {
     }
 }
 
+/// `open_in_tab` of a connection: where new blocks of this connection open, overriding
+/// `window.new_blocks_in_tabs` for this connection (both ways). Not set: as in the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenInTab {
+    /// In a tab of this connection.
+    Tab,
+    /// Next to the active block.
+    Beside,
+}
+
+impl OpenInTab {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OpenInTab::Tab => "tab",
+            OpenInTab::Beside => "beside",
+        }
+    }
+
+    /// Whether blocks of a connection open in tabs: its own setting, else the global one.
+    pub fn effective(own: Option<OpenInTab>, global: bool) -> bool {
+        own.map_or(global, |o| o == OpenInTab::Tab)
+    }
+}
+
 /// An RDP connection (`[[rdp]]`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -139,19 +169,27 @@ pub struct OwnRdp {
     /// Send the user name before TLS, unencrypted (X.224 cookie `mstshash`; only connection brokers need it);
     /// `None`: off.
     pub send_user_name: Option<bool>,
-    /// Group in the connections block: a path with `/` (`Customer A/Prod`); not set = no group.
+    /// Tags in the connections block; empty = none.
+    pub tags: Vec<String>,
+    /// The group of older versions: ignored, but kept when the entry is written again.
     pub group: Option<String>,
+    /// Where new blocks of this connection open; not set = as in the settings.
+    pub open_in_tab: Option<OpenInTab>,
 }
 
-/// The group of a WSL distribution (`[[wsl]]`): distributions come from the system, so the assignment is all
+/// The tags of a WSL distribution (`[[wsl]]`): distributions come from the system, so the assignment is all
 /// this file knows about them.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OwnWsl {
     /// Name of the distribution.
     pub name: String,
-    /// Group path with `/`.
+    /// Tags in the connections block; empty = none.
+    pub tags: Vec<String>,
+    /// The group of older versions: ignored, but kept when the entry is written again.
     pub group: Option<String>,
+    /// Where new blocks of this distribution open; not set = as in the settings.
+    pub open_in_tab: Option<OpenInTab>,
 }
 
 /// The keyboard layout an RDP connection reports to the server (`keyboard_layout` of `[[rdp]]`).
@@ -423,7 +461,8 @@ static FIELDS: &[ConnectionFieldDef] = &[
         "false",
         s::ssh_ignore_ssh_config,
     ),
-    field("ssh", "group", "\"Customer A/Prod\"", s::ssh_group),
+    field("ssh", "tags", "[\"customerA\", \"prod\"]", s::ssh_tags),
+    field("ssh", "open_in_tab", "\"tab\"", s::ssh_open_in_tab),
     field("rdp", "name", "\"office-pc\"", s::rdp_name),
     field("rdp", "host", "\"pc01.example.org\"", s::rdp_host),
     field("rdp", "port", "3389", s::rdp_port),
@@ -442,9 +481,11 @@ static FIELDS: &[ConnectionFieldDef] = &[
         s::rdp_keyboard_layout,
     ),
     field("rdp", "clipboard", "false", s::rdp_clipboard),
-    field("rdp", "group", "\"Customer A/Prod\"", s::rdp_group),
+    field("rdp", "tags", "[\"customerA\", \"prod\"]", s::rdp_tags),
+    field("rdp", "open_in_tab", "\"beside\"", s::rdp_open_in_tab),
     field("wsl", "name", "\"Ubuntu\"", s::wsl_name),
-    field("wsl", "group", "\"Customer A/Dev\"", s::wsl_group),
+    field("wsl", "tags", "[\"customerA\", \"dev\"]", s::wsl_tags),
+    field("wsl", "open_in_tab", "\"tab\"", s::wsl_open_in_tab),
 ];
 
 /// All fields of `connections.toml` with their descriptions.
@@ -551,7 +592,13 @@ impl OwnConnections {
             if e.ignore_ssh_config {
                 kv(&mut out, "ignore_ssh_config", Some("true".into()));
             }
+            kv(&mut out, "tags", tags_value(&e.tags));
             kv(&mut out, "group", e.group.as_deref().map(q));
+            kv(
+                &mut out,
+                "open_in_tab",
+                e.open_in_tab.map(|o| q(o.as_str())),
+            );
         }
         for e in &self.rdp {
             out.push_str("\n[[rdp]]\n");
@@ -586,7 +633,13 @@ impl OwnConnections {
                 "send_user_name",
                 e.send_user_name.map(|b| b.to_string()),
             );
+            kv(&mut out, "tags", tags_value(&e.tags));
             kv(&mut out, "group", e.group.as_deref().map(q));
+            kv(
+                &mut out,
+                "open_in_tab",
+                e.open_in_tab.map(|o| q(o.as_str())),
+            );
         }
         for e in &self.wsl {
             out.push_str(
@@ -595,7 +648,13 @@ impl OwnConnections {
 ",
             );
             kv(&mut out, "name", Some(q(&e.name)));
+            kv(&mut out, "tags", tags_value(&e.tags));
             kv(&mut out, "group", e.group.as_deref().map(q));
+            kv(
+                &mut out,
+                "open_in_tab",
+                e.open_in_tab.map(|o| q(o.as_str())),
+            );
         }
         out
     }
@@ -777,6 +836,19 @@ fn remove_entries(doc: &mut DocumentMut, key: &str, name: &str) -> Change {
     if changed { Change::Doc } else { Change::None }
 }
 
+/// `["a", "b"]` for the tags (written only when there are some).
+fn tags_item(tags: &[String]) -> Option<Value> {
+    (!tags.is_empty()).then(|| Value::Array(tags.iter().map(|t| Value::from(t.as_str())).collect()))
+}
+
+/// The same as TOML text for [`OwnConnections::to_toml`].
+fn tags_value(tags: &[String]) -> Option<String> {
+    (!tags.is_empty()).then(|| {
+        let list: Vec<String> = tags.iter().map(|t| q(t)).collect();
+        format!("[{}]", list.join(", "))
+    })
+}
+
 fn fill_ssh(t: &mut Table, e: &OwnSsh) {
     let text = |s: &Option<String>| s.as_deref().map(Value::from);
     set_field(t, "name", Some(Value::from(e.name.as_str())));
@@ -809,7 +881,12 @@ fn fill_ssh(t: &mut Table, e: &OwnSsh) {
         "ignore_ssh_config",
         e.ignore_ssh_config.then(|| Value::from(true)),
     );
-    set_field(t, "group", text(&e.group));
+    set_field(t, "tags", tags_item(&e.tags));
+    set_field(
+        t,
+        "open_in_tab",
+        e.open_in_tab.map(|o| Value::from(o.as_str())),
+    );
 }
 
 fn fill_rdp(t: &mut Table, e: &OwnRdp) {
@@ -829,7 +906,12 @@ fn fill_rdp(t: &mut Table, e: &OwnRdp) {
     );
     set_field(t, "legacy_security", e.legacy_security.map(Value::from));
     set_field(t, "send_user_name", e.send_user_name.map(Value::from));
-    set_field(t, "group", text(&e.group));
+    set_field(t, "tags", tags_item(&e.tags));
+    set_field(
+        t,
+        "open_in_tab",
+        e.open_in_tab.map(|o| Value::from(o.as_str())),
+    );
 }
 
 /// Adds an own SSH entry or replaces the one with the same name (case-insensitive). Comments
@@ -894,16 +976,35 @@ fn name_new_entry(t: &mut Table, name: &str) {
     }
 }
 
-/// Sets the group of WSL distribution `name` (`None` or empty: no group). The entry is written only while it holds
-/// a group and removed otherwise, so the file does not collect empty entries.
-pub fn set_wsl_group(paths: &Paths, name: &str, group: Option<&str>) -> Result<(), ConfigIssue> {
-    let group = group.map(str::trim).filter(|g| !g.is_empty());
-    edit(paths, |doc| match group {
-        Some(g) => upsert_entry(doc, "wsl", name, |t| {
+/// Sets the tags (empty: none) and `open_in_tab` of WSL distribution `name`. The entry is written only while it
+/// holds one of them (or a `group` of an older version, which stays) and removed otherwise, so the file does
+/// not collect empty entries.
+pub fn set_wsl_options(
+    paths: &Paths,
+    name: &str,
+    tags: &[String],
+    open_in_tab: Option<OpenInTab>,
+) -> Result<(), ConfigIssue> {
+    edit(paths, |doc| {
+        let has_legacy_group = doc
+            .get("wsl")
+            .and_then(Item::as_array_of_tables)
+            .is_some_and(|l| {
+                l.iter()
+                    .any(|t| name_of(t).eq_ignore_ascii_case(name) && t.contains_key("group"))
+            });
+        if tags.is_empty() && open_in_tab.is_none() && !has_legacy_group {
+            return Ok(remove_entries(doc, "wsl", name));
+        }
+        upsert_entry(doc, "wsl", name, |t| {
             set_field(t, "name", Some(Value::from(name)));
-            set_field(t, "group", Some(Value::from(g)));
-        }),
-        None => Ok(remove_entries(doc, "wsl", name)),
+            set_field(t, "tags", tags_item(tags));
+            set_field(
+                t,
+                "open_in_tab",
+                open_in_tab.map(|o| Value::from(o.as_str())),
+            );
+        })
     })
     .map(|_| ())
 }
@@ -1015,7 +1116,9 @@ mod tests {
                     password_secret: Some("build-pw".into()),
                     passphrase_secret: Some("build-key".into()),
                     ignore_ssh_config: true,
+                    tags: vec!["Kunde A".into(), "prod".into()],
                     group: Some("Kunde A/Prod".into()),
+                    open_in_tab: Some(OpenInTab::Tab),
                 },
                 OwnSsh {
                     name: "min".into(),
@@ -1034,11 +1137,15 @@ mod tests {
                 send_navigation_keys: Some(true),
                 legacy_security: Some(true),
                 send_user_name: Some(true),
+                tags: vec!["büro".into()],
                 group: Some("Büro".into()),
+                open_in_tab: Some(OpenInTab::Beside),
             }],
             wsl: vec![OwnWsl {
                 name: "Ubuntu".into(),
+                tags: vec!["dev".into()],
                 group: Some("Kunde A/Dev".into()),
+                open_in_tab: Some(OpenInTab::Tab),
             }],
         }
     }

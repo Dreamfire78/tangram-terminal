@@ -2,3 +2,9 @@
 copy-one = Copy “{name}”
 copy-many[one] = Copy {n} item
 copy-many[other] = Copy {n} items
+# Over a file block of the same connection: a dragged file block docks as tabs, dragged entries
+# of a directory block open as tabs.
+as-tab = As tab
+open-one = Open “{name}” as a tab
+open-many[one] = Open {n} file as a tab
+open-many[other] = Open {n} files as tabs

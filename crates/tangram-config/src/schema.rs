@@ -328,6 +328,20 @@ static SCHEMA: &[SettingDef] = &[
         description: s::window_second_start_desc,
     },
     SettingDef {
+        key: "window.new_blocks_in_tabs",
+        label: s::window_new_blocks_in_tabs,
+        kind: Kind::Bool,
+        default: DefaultValue::Bool(false),
+        description: s::window_new_blocks_in_tabs_desc,
+    },
+    SettingDef {
+        key: "window.files_in_new_block",
+        label: s::window_files_in_new_block,
+        kind: Kind::Bool,
+        default: DefaultValue::Bool(true),
+        description: s::window_files_in_new_block_desc,
+    },
+    SettingDef {
         key: "window.app_theme",
         label: s::window_app_theme,
         kind: Kind::Text,

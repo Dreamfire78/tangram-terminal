@@ -40,11 +40,15 @@ not-text = Die Datei enthält keinen Text (oder eine nicht unterstützte Kodieru
 view-failed = Die Ansicht konnte nicht aufgebaut werden.
 read-only-save = Die Datei ist schreibgeschützt; Änderungen können nicht gespeichert werden.
 read-only-hint = Schreibgeschützt: Änderungen können nicht gespeichert werden.
+new-file-hint = Neue Datei: wird beim Speichern angelegt.
 bar-hide = Ausblenden
 bar-keep = Behalten
 outside-changed = Datei wurde außerhalb geändert.
 outside-reload-discard = Neu laden (eigene verwerfen)
 outside-reload = Neu laden
+bar-auto-reload = Automatisch neu laden
+menu-auto-reload = Automatisch neu laden
+auto-reload-tip = Automatisch neu laden – klicken zum Abschalten
 outside-deleted = Datei wurde gelöscht. Speichern legt sie neu an.
 
 # Questions over the view.
@@ -126,3 +130,12 @@ pic-help = Strg+Mausrad Zoom · 1 = 100 % · 0 = einpassen
 pic-percent = {pct} %
 
 key-alt-left = Alt+←
+
+# Inner tabs of a file block.
+tab-close-tip = Datei-Tab schließen
+tab-menu-own-block = In eigenen Block verschieben
+tab-menu-move-to = Verschieben nach
+tab-menu-close = Schließen
+tab-menu-close-others = Andere schließen
+# Blockmenü eines Datei-Blocks: Überschrift der anderen Datei-Blöcke derselben Verbindung zum Andocken.
+block-menu-dock-to = Als Tab zu

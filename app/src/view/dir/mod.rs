@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use tangram_fs::{Entry, ErrorKind, FileSystem, FsError, PathStyle, Pending, WatchHandle};
 use tangram_i18n::{Text, t};
-use tangram_layout::{BlockId, BlockSpec, DirSort};
+use tangram_layout::{BlockId, BlockSpec, DirSort, FileView, OpenFile};
 
 use super::lineedit::{EditOutcome, LineEdit};
 use super::source::SourceHandle;
@@ -70,6 +70,42 @@ pub(crate) mod item {
     /// Upload files / a folder into the shown folder (remote blocks).
     pub const DIR_UPLOAD: u32 = 27;
     pub const DIR_UPLOAD_DIR: u32 = 28;
+    /// Open the selected files in a file block of this connection (as tabs).
+    pub const EDIT_IN_BLOCK: u32 = 29;
+    /// "Im selben Block öffnen": the file on top of the folder, as "Öffnen" does with
+    /// `window.files_in_new_block` off.
+    pub const SAME_BLOCK: u32 = 30;
+    /// "In neuem Block ansehen": the selected files by type as tabs of a file block.
+    pub const VIEW_IN_BLOCK: u32 = 31;
+}
+
+/// Whether "Öffnen", "Bearbeiten" and "Als Log öffnen" put files into the file block of the
+/// connection (`window.files_in_new_block`) rather than on top of the folder.
+fn files_in_block(host: &Host) -> bool {
+    host.app.config.settings.window.files_in_new_block
+}
+
+/// `e` as "Öffnen" shows it: in the log view if it matches the log patterns, else in the view
+/// chosen by its type.
+fn by_type(host: &Host, e: &Entry) -> OpenFile {
+    let mut f = OpenFile::new(e.path.clone());
+    if crate::view::log::is_log_file(&e.name, e.size, &host.app.config.log_view) {
+        f.view = FileView::Log;
+    }
+    f
+}
+
+/// The files (not the folders) among `entries` in view `view`.
+fn in_view(entries: &[Entry], view: FileView) -> Vec<OpenFile> {
+    entries
+        .iter()
+        .filter(|e| !e.is_dir_like())
+        .map(|e| {
+            let mut f = OpenFile::new(e.path.clone());
+            f.view = view;
+            f
+        })
+        .collect()
 }
 
 /// A message above the list about the last operation.
@@ -184,6 +220,8 @@ pub(crate) struct DirView {
     src: Arc<SourceHandle>,
     /// Column widths set by dragging the column edges; they last as long as the block.
     widths: paint::ColWidths,
+    /// `window.files_in_new_block` as of the last frame (for the menus, built without the app).
+    files_in_block: bool,
 }
 
 impl DirView {
@@ -215,6 +253,7 @@ impl DirView {
             local: src.is_local(),
             src,
             widths: paint::ColWidths::default(),
+            files_in_block: true,
         };
         v.start_load();
         v
@@ -468,13 +507,26 @@ impl DirView {
 
     // ----- opening ---------------------------------------------------------------------------
 
-    /// Opens an entry: a folder in this view, a file in the same block (view stack).
+    /// Opens an entry: a folder in this view, a file as a tab of the file block of this
+    /// connection (`window.files_in_new_block`) or in the same block (view stack).
     fn open_entry(&mut self, host: &mut Host, e: &Entry) {
         if e.is_dir_like() {
             let path = e.path.clone();
             self.navigate(&path);
+        } else if files_in_block(host) {
+            let file = by_type(host, e);
+            self.to_file_block(host, vec![file]);
         } else {
             self.open_file(host, e);
+        }
+    }
+
+    /// `files` (on this block's machine) as tabs of the file block of this connection, or a new
+    /// file block next to this one (`editblock.rs`).
+    fn to_file_block(&self, host: &mut Host, files: Vec<OpenFile>) {
+        if !files.is_empty() {
+            let source = self.src.source().clone();
+            host.act(ViewAction::OpenInFileBlock { files, source });
         }
     }
 
@@ -713,10 +765,35 @@ impl DirView {
                     self.open_entry(host, &e);
                 }
             }
+            item::EDIT if files_in_block(host) => {
+                let files = in_view(&targets, FileView::Editor);
+                self.to_file_block(host, files);
+            }
             item::EDIT => {
                 if let Some(e) = first.filter(|e| !e.is_dir_like()) {
                     self.edit_file(host, &e);
                 }
+            }
+            item::EDIT_IN_BLOCK => {
+                let files = in_view(&targets, FileView::Editor);
+                self.to_file_block(host, files);
+            }
+            item::VIEW_IN_BLOCK => {
+                let files = targets
+                    .iter()
+                    .filter(|e| !e.is_dir_like())
+                    .map(|e| by_type(host, e))
+                    .collect();
+                self.to_file_block(host, files);
+            }
+            item::SAME_BLOCK => {
+                if let Some(e) = first.filter(|e| !e.is_dir_like()) {
+                    self.open_file(host, &e);
+                }
+            }
+            item::AS_LOG if files_in_block(host) => {
+                let files = in_view(&targets[..targets.len().min(1)], FileView::Log);
+                self.to_file_block(host, files);
             }
             item::AS_LOG => {
                 if let Some(e) = first.filter(|e| !e.is_dir_like()) {
@@ -827,8 +904,34 @@ impl DirView {
             let file = targets.first().is_some_and(|e| !e.is_dir_like());
             if single {
                 v.push(row(t::dir::menu_open(), "folder-open", item::OPEN, "Enter"));
+                // The counterpart of where "Öffnen" and "Bearbeiten" go
+                // (`window.files_in_new_block`).
+                if file && self.files_in_block {
+                    v.push(row(
+                        t::dir::menu_open_same_block(),
+                        "folder-open",
+                        item::SAME_BLOCK,
+                        "",
+                    ));
+                }
                 if file {
                     v.push(row(t::dir::menu_edit(), "pen", item::EDIT, ""));
+                }
+                if file && !self.files_in_block {
+                    v.push(row(
+                        t::dir::menu_view_in_block(),
+                        "eye",
+                        item::VIEW_IN_BLOCK,
+                        "",
+                    ));
+                    v.push(row(
+                        t::dir::menu_edit_in_block(),
+                        "pen",
+                        item::EDIT_IN_BLOCK,
+                        "",
+                    ));
+                }
+                if file {
                     v.push(row(
                         t::dir::menu_open_as_log(),
                         "file-lines",
@@ -847,6 +950,15 @@ impl DirView {
                 }
                 v.push(sep());
                 v.push(row(t::dir::menu_rename(), "i-cursor", item::RENAME, "F2"));
+            } else if targets.iter().any(|e| !e.is_dir_like()) {
+                // A selection of several: all its files become tabs.
+                v.push(row(
+                    t::dir::menu_edit_in_block(),
+                    "pen",
+                    item::EDIT_IN_BLOCK,
+                    "",
+                ));
+                v.push(sep());
             }
             v.push(keyed(
                 t::dir::menu_trash(),
@@ -1034,6 +1146,11 @@ impl DirView {
         use egui::Key;
         let m = k.mods;
         let plain = !m.ctrl && !m.alt;
+        // The keys bound to the block navigation (factory: Ctrl+Shift+Arrow) are never the list's
+        // or the filter field's; they win over Alt+Arrow (folder history) when bound there.
+        if crate::keys::is_nav_key(k.key, k.physical, m) {
+            return false;
+        }
         // The filter field takes text keys; list keys still work on the list.
         if self.filter_focus
             && let Some(f) = &mut self.filter
@@ -1074,7 +1191,6 @@ impl DirView {
             Key::ArrowUp if m.alt && !m.ctrl => self.up(),
             Key::ArrowLeft if m.alt && !m.ctrl => self.go_back(),
             Key::ArrowRight if m.alt && !m.ctrl => self.go_forward(),
-            // Ctrl+Shift+Arrow is the block navigation, never the list's.
             Key::ArrowUp if cursor_arrow(m) => {
                 self.model.move_cursor(-1, m.shift, m.ctrl);
             }
@@ -1297,6 +1413,7 @@ impl BlockContent for DirView {
         active: bool,
         now: Instant,
     ) -> Painted {
+        self.files_in_block = files_in_block(host);
         let wait = self.poll(now);
         self.poll_dialog(host);
         self.take_transfer_results(host);
@@ -1400,10 +1517,10 @@ pub(super) fn sort_column(model: &mut DirModel, key: DirSort) {
     model.sort_by(key);
 }
 
-/// Whether ↑/↓ with `m` move the cursor of the list. Alt+↑ goes up a folder, and Ctrl+Shift+Arrow is
-/// the block navigation, never the list's.
+/// Whether ↑/↓ with `m` move the cursor of the list (the keys of the block navigation never get
+/// here, see `key_list`). Alt+↑ goes up a folder.
 fn cursor_arrow(m: egui::Modifiers) -> bool {
-    !m.alt && !(m.ctrl && m.shift)
+    !m.alt
 }
 
 #[cfg(test)]
@@ -1429,7 +1546,12 @@ mod tests {
         assert!(cursor_arrow(M::SHIFT));
         assert!(cursor_arrow(M::CTRL));
         assert!(!cursor_arrow(M::ALT));
-        assert!(!cursor_arrow(M::CTRL | M::SHIFT));
+        // Ctrl+Shift+Arrow (factory navigation) never reaches the cursor.
+        assert!(crate::keys::is_nav_key(
+            egui::Key::ArrowDown,
+            None,
+            M::CTRL | M::SHIFT
+        ));
     }
 
     /// Picks up the running listing and watch job of `v`.
@@ -1495,6 +1617,96 @@ mod tests {
         v.navigate("/nowhere");
         settle(&mut v);
         assert!(v.error().is_some());
+    }
+
+    /// The commands of the context menu on the entry `name` of `v`.
+    fn entry_items(v: &mut DirView, name: &str) -> Vec<u32> {
+        let i = (0..v.model.len())
+            .find(|i| v.model.row(*i).is_some_and(|r| r.entry.name == name))
+            .unwrap();
+        v.model.click(i, false, false);
+        v.context_rows(BlockId(1), true)
+            .iter()
+            .filter_map(|r| match r.cmd {
+                Some(MenuCmd::View(_, it)) => Some(it),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_offers_the_counterpart_of_where_files_open() {
+        let spec = BlockSpec::directory("").with_source(Source::unavailable());
+        let mut v = DirView::new(FakeFs::handle(), &spec);
+        settle(&mut v);
+        // Default (`window.files_in_new_block` on): "Öffnen" and "Bearbeiten" go to the file
+        // block, "Im selben Block öffnen" is the counterpart.
+        assert!(v.files_in_block);
+        let on = entry_items(&mut v, "notes.md");
+        for it in [item::OPEN, item::SAME_BLOCK, item::EDIT, item::AS_LOG] {
+            assert!(on.contains(&it), "{it}: {on:?}");
+        }
+        assert!(!on.contains(&item::VIEW_IN_BLOCK) && !on.contains(&item::EDIT_IN_BLOCK));
+        // Off: as before, with "In neuem Block ansehen" and "In neuem Block bearbeiten".
+        v.files_in_block = false;
+        let off = entry_items(&mut v, "notes.md");
+        for it in [
+            item::OPEN,
+            item::EDIT,
+            item::VIEW_IN_BLOCK,
+            item::EDIT_IN_BLOCK,
+            item::AS_LOG,
+        ] {
+            assert!(off.contains(&it), "{it}: {off:?}");
+        }
+        assert!(!off.contains(&item::SAME_BLOCK));
+        // Folders: none of these (they open in this view).
+        for flag in [true, false] {
+            v.files_in_block = flag;
+            let dir = entry_items(&mut v, "sub");
+            assert!(dir.contains(&item::OPEN));
+            for it in [
+                item::SAME_BLOCK,
+                item::EDIT,
+                item::VIEW_IN_BLOCK,
+                item::EDIT_IN_BLOCK,
+                item::AS_LOG,
+            ] {
+                assert!(!dir.contains(&it), "{it}: {dir:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_files_go_to_a_file_block_in_the_view_asked_for() {
+        let e = |name: &str, dir: bool| Entry {
+            name: name.to_owned(),
+            path: format!("/t/{name}"),
+            kind: if dir {
+                tangram_fs::EntryKind::Dir
+            } else {
+                tangram_fs::EntryKind::File
+            },
+            size: 0,
+            modified: None,
+            hidden: false,
+            read_only: false,
+            link_target: None,
+            target_is_dir: false,
+            permissions: None,
+        };
+        let files = in_view(
+            &[e("a.txt", false), e("sub", true), e("b.md", false)],
+            FileView::Editor,
+        );
+        let got: Vec<(&str, FileView)> = files.iter().map(|f| (f.path.as_str(), f.view)).collect();
+        assert_eq!(
+            got,
+            [
+                ("/t/a.txt", FileView::Editor),
+                ("/t/b.md", FileView::Editor)
+            ]
+        );
     }
 
     #[test]

@@ -42,7 +42,7 @@ pub(crate) fn open_as_label(v: FileView) -> Text {
         FileView::Table => t::files::menu_open_as_table(),
         FileView::Image => t::files::menu_open_as_image(),
         FileView::Log => t::files::menu_open_as_log(),
-        FileView::Info | FileView::Auto => t::files::chip_file(),
+        FileView::Info | FileView::Stream | FileView::Auto => t::files::chip_file(),
     }
 }
 

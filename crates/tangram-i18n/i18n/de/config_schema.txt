@@ -64,6 +64,10 @@ window-restore-session = Sitzung wiederherstellen
 window-restore-session-desc = Beim Start Fenster, Tabs, Blöcke (Shell, Verzeichnis) und den Text der Terminals vom letzten Mal wiederherstellen. Gespeichert wird immer; wirkt beim nächsten Start.
 window-second-start = Start bei laufendem Tangram Terminal
 window-second-start-desc = Was ein Start (Startmenü, Doppelklick) tut, während Tangram Terminal schon läuft: das zuletzt aktive Fenster nach vorn holen, ein neues Fenster der laufenden Instanz öffnen (wird mitgespeichert) oder eine zweite Instanz starten, die nichts speichert. Wirkt beim nächsten Start.
+window-new-blocks-in-tabs = Neue Blöcke immer in Tabs öffnen
+window-new-blocks-in-tabs-desc = Neue Blöcke (Widgets, Verbindungen, „Neuer Block“, „Hier öffnen“) öffnen im Tab ihrer Verbindung statt neben dem aktiven Block: in einem Tab, der schon Blöcke dieser Verbindung enthält, sonst in einem neuen Tab mit dem Namen der Verbindung („Lokal“ für diesen Rechner). Teilen (Alt+D, Ziehen) teilt weiterhin. Eine Verbindung kann das übersteuern.
+window-files-in-new-block = Bearbeiten und Ansehen immer in neuem Block
+window-files-in-new-block-desc = Öffnen, Bearbeiten und „Als Log öffnen“ im Verzeichnis-Block zeigen die Datei als Tab im Datei-Block ihrer Verbindung (dem zuletzt benutzten; ohne einen in einem neuen Datei-Block daneben) statt im Verzeichnis-Block selbst. Das Kontextmenü bietet zusätzlich „Im selben Block öffnen“. Aus: Dateien öffnen im Verzeichnis-Block („Zurück“ führt zum Ordner), mit „In neuem Block ansehen“ und „In neuem Block bearbeiten“ im Kontextmenü.
 window-app-theme = App-Design
 window-app-theme-desc = Farben der Oberfläche (nicht der Terminals): eingebautes Design („Tangram Dunkel“, „Tangram Hell“) oder Datei app-themes/<Name>.toml.
 window-accent-color = Akzentfarbe
@@ -118,7 +122,8 @@ ssh-helper-update = Andere Version des Hilfsprogramms auf dem entfernten Rechner
 ssh-password-secret = Name eines gespeicherten Geheimnisses mit dem Anmelde-Passwort (das Passwort selbst steht nie in dieser Datei).
 ssh-passphrase-secret = Name eines gespeicherten Geheimnisses mit der Passphrase des Schlüssels.
 ssh-ignore-ssh-config = true: ~/.ssh/config für diese Verbindung ganz ignorieren.
-ssh-group = Gruppe im Verbindungen-Block als Pfad mit „/“ (z. B. „Kunde A/Prod“). Gilt auch für Hosts aus ~/.ssh/config (diese Datei bleibt unverändert).
+ssh-tags = Tags im Verbindungen-Block als Liste (z. B. ["kundeA", "prod"]). Gilt auch für Hosts aus ~/.ssh/config (diese Datei bleibt unverändert).
+ssh-open-in-tab = Wo neue Blöcke dieser Verbindung öffnen: „tab“ (immer in einem Tab dieser Verbindung) oder „beside“ (neben dem aktiven Block). Nicht gesetzt: wie in den Einstellungen (window.new_blocks_in_tabs).
 
 # Felder von connections.toml: [[rdp]]
 rdp-name = Name der RDP-Verbindung.
@@ -129,9 +134,11 @@ rdp-domain = Windows-Domäne.
 rdp-password-secret = Name eines gespeicherten Geheimnisses mit dem Anmelde-Passwort (das Passwort selbst steht nie in dieser Datei). Ohne Angabe wird ein im Geheimnisspeicher gemerktes Passwort verwendet oder beim Verbinden gefragt.
 rdp-keyboard-layout = Tastaturlayout, das dem Server gemeldet wird: "auto" (Standard: das gerade aktive Layout), "server" (das Layout des Servers), eine Sprache wie "de-DE" oder "en-US" oder eine hexadezimale Layout-Kennung wie "0x0407".
 rdp-clipboard = Text-Zwischenablage mit dem Remote-Desktop teilen: true (Standard) oder false.
-rdp-group = Gruppe im Verbindungen-Block als Pfad mit „/“ (z. B. „Kunde A/Prod“).
+rdp-tags = Tags im Verbindungen-Block als Liste (z. B. ["kundeA", "prod"]).
+rdp-open-in-tab = Wo neue Blöcke dieser Verbindung öffnen: „tab“ (immer in einem Tab dieser Verbindung) oder „beside“ (neben dem aktiven Block). Nicht gesetzt: wie in den Einstellungen (window.new_blocks_in_tabs).
 wsl-name = Name der WSL-Distribution.
-wsl-group = Gruppe der Distribution im Verbindungen-Block als Pfad mit „/“ (z. B. „Kunde A/Prod“).
+wsl-tags = Tags der Distribution im Verbindungen-Block als Liste (z. B. ["kundeA", "dev"]).
+wsl-open-in-tab = Wo neue Blöcke dieser Verbindung öffnen: „tab“ (immer in einem Tab dieser Verbindung) oder „beside“ (neben dem aktiven Block). Nicht gesetzt: wie in den Einstellungen (window.new_blocks_in_tabs).
 
 # Andocken beim Verschieben von Blöcken
 window-dock-edge-percent = Andockstreifen eines Blocks

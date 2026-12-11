@@ -34,6 +34,7 @@ mod settings;
 mod settings_edit;
 mod shell;
 mod ssh_config;
+mod tags;
 mod theme;
 mod watch;
 mod widgets;
@@ -59,16 +60,16 @@ pub use logview::{
     save_log_view,
 };
 pub use own::{
-    ConnectionFieldDef, DurableOrphan, HelperUpdate, OwnConnections, OwnRdp, OwnSsh, OwnWsl,
-    RdpKeyboardLayout, connection_fields, ensure_connections_file, example_connections_file,
-    rdp_keyboard_locales, remember_rdp, remember_target, remove_rdp, remove_ssh, set_ssh_durable,
-    set_ssh_helper, set_wsl_group, upsert_rdp, upsert_ssh,
+    ConnectionFieldDef, DurableOrphan, HelperUpdate, OpenInTab, OwnConnections, OwnRdp, OwnSsh,
+    OwnWsl, RdpKeyboardLayout, connection_fields, ensure_connections_file,
+    example_connections_file, rdp_keyboard_locales, remember_rdp, remember_target, remove_rdp,
+    remove_ssh, set_ssh_durable, set_ssh_helper, set_wsl_options, upsert_rdp, upsert_ssh,
 };
 pub use paths::{APP_NAME, HOME_ENV, PORTABLE_MARKER, PRODUCT_NAME, PathMode, Paths, PathsError};
 pub use resolve::{
     ConnectionEntry, ConnectionKind, ConnectionSource, Connections, HostAppSettings, RdpTarget,
-    ResolveError, ResolvedHost, StrictHostKeyChecking, Target, all_connections, normalize_group,
-    parse_rdp_target, parse_target,
+    ResolveError, ResolvedHost, StrictHostKeyChecking, Target, all_connections, parse_rdp_target,
+    parse_target,
 };
 pub use schema::{
     DefaultValue, Kind, SectionDef, SettingDef, find_setting, section_title, sections,
@@ -85,6 +86,7 @@ pub use settings_edit::{
 };
 pub use shell::{ShellProfile, detect_builtin_profiles, merge_profiles};
 pub use ssh_config::{Lookup as SshLookup, SshConfig, SshLocations};
+pub use tags::{TagQuery, complete_tag, known_tags, normalize_tags, tag_suggestions, tags_text};
 pub use theme::{
     Rgb, Theme, ThemeSet, builtin_themes, delete_theme, is_builtin_theme, rename_theme, save_theme,
     validate_theme_name,

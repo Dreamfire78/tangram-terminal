@@ -98,9 +98,12 @@ pub enum BlockSpec {
         /// Sort order of the disk list. Missing: mount point first.
         #[serde(default, skip_serializing_if = "DiskSort::is_default")]
         disk_sort: DiskSort,
-        /// The disk the I/O graph shows (kernel name / `PhysicalDriveN`); missing: the sum of all.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        disk_io: Option<String>,
+        /// The disk the I/O graph shows (kernel name / `PhysicalDriveN`), the sum or all of them; missing: the sum.
+        #[serde(default, skip_serializing_if = "DeviceChoice::is_total")]
+        disk_io: DeviceChoice,
+        /// The same for the network graph (interface name); only offered with more than one interface.
+        #[serde(default, skip_serializing_if = "DeviceChoice::is_total")]
+        net_if: DeviceChoice,
         /// Block zoom in percent; missing: 100.
         #[serde(default = "default_zoom", skip_serializing_if = "is_default_zoom")]
         zoom_percent: u16,
@@ -155,6 +158,11 @@ pub enum BlockSpec {
     },
     /// A file in a file view: editor, Markdown, table, picture. Opened from a
     /// directory block, the directory is kept in `below` (like [`BlockSpec::Log`]).
+    ///
+    /// A file block of its own (`below` is `None`) may show several files in inner tabs
+    /// (`tabs`, `active`); `file` is then the active one, so that an older version shows at
+    /// least that file. Use [`BlockSpec::file_tabs`] and [`BlockSpec::file_block`] instead of the
+    /// fields: they keep the list non-empty and the index in range.
     File {
         #[serde(flatten)]
         file: OpenFile,
@@ -164,6 +172,13 @@ pub enum BlockSpec {
         /// The view below the file in the same block (a directory), if any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         below: Option<Box<BlockSpec>>,
+        /// All files of the block in tab order (also the one in `file`) when there are two or
+        /// more; empty: only `file`. Missing in older files.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tabs: Vec<OpenFile>,
+        /// Index of the active tab in `tabs`. Missing: the first.
+        #[serde(default, skip_serializing_if = "is_zero_usize")]
+        active: usize,
     },
     /// A remote desktop session. Only the connection is stored: a restored block waits
     /// for "Verbinden" (click or Enter) before it connects (`docs/requirements.md` §7).
@@ -254,6 +269,56 @@ impl SysCurve {
 
     fn is_default_set(v: &[SysCurve]) -> bool {
         v == Self::DEFAULT
+    }
+}
+
+/// Which device(s) a rate graph of a "System" block shows. Stored as a plain string (older files stored the disk
+/// name as such): missing = [`Total`](Self::Total), `"*"` = [`All`](Self::All), anything else = one device.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum DeviceChoice {
+    /// One curve: the sum of all devices.
+    #[default]
+    Total,
+    /// One curve for the named device (disk or network interface).
+    One(String),
+    /// One curve per device.
+    All,
+}
+
+impl DeviceChoice {
+    const ALL_MARK: &'static str = "*";
+
+    pub fn is_total(&self) -> bool {
+        *self == DeviceChoice::Total
+    }
+
+    /// The device name of [`One`](Self::One).
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            DeviceChoice::One(n) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+impl From<String> for DeviceChoice {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "" => DeviceChoice::Total,
+            Self::ALL_MARK => DeviceChoice::All,
+            _ => DeviceChoice::One(s),
+        }
+    }
+}
+
+impl From<DeviceChoice> for String {
+    fn from(c: DeviceChoice) -> Self {
+        match c {
+            DeviceChoice::Total => String::new(),
+            DeviceChoice::All => DeviceChoice::ALL_MARK.to_owned(),
+            DeviceChoice::One(n) => n,
+        }
     }
 }
 
@@ -406,6 +471,35 @@ pub struct OpenFile {
     /// Zoom of the view in percent (100 = like the terminals).
     #[serde(default = "default_zoom", skip_serializing_if = "is_default_zoom")]
     pub zoom_percent: u16,
+    /// The file does not exist yet (`tt edit` of a new file): while it is still missing, an empty editor is
+    /// shown and saving creates it. A file that is missing without this mark is an error.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_file: bool,
+    /// "Automatisch neu laden": a change outside reloads the view without asking (never while it has
+    /// unsaved changes of its own).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_reload: bool,
+    /// A tab with the output of `tt view` ([`FileView::Stream`]; `path` is empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<Box<StreamTab>>,
+}
+
+/// The output of `befehl | tt view` or `tt view -- befehl` in a tab of a file block (like
+/// [`BlockSpec::Stream`], whose fields it carries). The data itself is never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamTab {
+    /// The command line as typed (`tt view -- …`); empty for a pipe.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// `tt view -- befehl` (standard output and standard error apart, exit code); else a pipe.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub command: bool,
+    /// The SSH connection the stream came from (its name); `None`: this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    /// While the program runs: the waiting stream the tab takes (never stored; 0 after loading).
+    #[serde(skip)]
+    pub live: u64,
 }
 
 impl OpenFile {
@@ -418,7 +512,24 @@ impl OpenFile {
             top_line: 0,
             wrap: false,
             zoom_percent: DEFAULT_ZOOM_PERCENT,
+            new_file: false,
+            auto_reload: false,
+            stream: None,
         }
+    }
+
+    /// A tab with the output stream of `tt view` (no path).
+    pub fn stream(stream: StreamTab) -> Self {
+        Self {
+            view: FileView::Stream,
+            stream: Some(Box::new(stream)),
+            ..Self::new(String::new())
+        }
+    }
+
+    /// Whether this is the output of `tt view` rather than a file.
+    pub fn is_stream(&self) -> bool {
+        self.view == FileView::Stream
     }
 }
 
@@ -442,6 +553,9 @@ pub enum FileView {
     Log,
     /// "Cannot be shown" with the file details.
     Info,
+    /// The output of `tt view` (a pipe or `tt view -- befehl`) in a tab of a file block: no file,
+    /// [`OpenFile::stream`] says what it was.
+    Stream,
     /// Chosen by file type. Also what an unknown value of a newer version loads as
     /// (`serde(other)` must be the last variant).
     #[default]
@@ -733,7 +847,8 @@ impl BlockSpec {
             curves: SysCurve::default_set(),
             source: Source::Local,
             disk_sort: DiskSort::Mount,
-            disk_io: None,
+            disk_io: DeviceChoice::Total,
+            net_if: DeviceChoice::Total,
             zoom_percent: DEFAULT_ZOOM_PERCENT,
         }
     }
@@ -784,11 +899,46 @@ impl BlockSpec {
 
     /// A file block for `file` on this machine, nothing below.
     pub fn file(file: OpenFile) -> Self {
-        Self::File {
+        Self::file_block(vec![file], 0, Source::Local).unwrap_or(Self::Unknown)
+    }
+
+    /// A file block of its own on `source` with `files` in inner tabs, `active` the shown one
+    /// (clamped). `None` without files.
+    pub fn file_block(files: Vec<OpenFile>, active: usize, source: Source) -> Option<Self> {
+        let active = active.min(files.len().checked_sub(1)?);
+        let file = files.get(active)?.clone();
+        let (tabs, active) = if files.len() > 1 {
+            (files, active)
+        } else {
+            (Vec::new(), 0)
+        };
+        Some(Self::File {
             file,
-            source: Source::Local,
+            source,
             below: None,
+            tabs,
+            active,
+        })
+    }
+
+    /// The files of a file block in tab order and the index of the active one (in range; the
+    /// list is never empty). A file opened in a directory block (`below`) is one file.
+    /// `None` for other kinds.
+    pub fn file_tabs(&self) -> Option<(Vec<OpenFile>, usize)> {
+        let Self::File {
+            file,
+            below,
+            tabs,
+            active,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if below.is_some() || tabs.len() < 2 {
+            return Some((vec![file.clone()], 0));
         }
+        Some((tabs.clone(), (*active).min(tabs.len() - 1)))
     }
 
     /// Where the files or system data of a view block come from (`None`: terminals,
@@ -1085,6 +1235,8 @@ mod tests {
             file: f.clone(),
             source: Source::Local,
             below: Some(Box::new(BlockSpec::directory("C:/t"))),
+            tabs: Vec::new(),
+            active: 0,
         };
         let j = serde_json::to_string(&spec).unwrap();
         assert_eq!(
@@ -1102,6 +1254,8 @@ mod tests {
             file: f.clone(),
             source: Source::Local,
             below: None,
+            tabs: Vec::new(),
+            active: 0,
         };
         let j = serde_json::to_string(&spec).unwrap();
         assert_eq!(
@@ -1117,6 +1271,129 @@ mod tests {
         );
         // A damaged entry without a path is not a file block.
         assert!(serde_json::from_str::<BlockSpec>(r#"{"type":"file"}"#).is_err());
+    }
+
+    #[test]
+    fn auto_reload_is_saved_and_old_states_load() {
+        let mut f = OpenFile::new("/t/a.md");
+        let off = serde_json::to_string(&BlockSpec::file(f.clone())).unwrap();
+        assert!(!off.contains("auto_reload"), "{off}");
+        f.auto_reload = true;
+        let j = serde_json::to_string(&BlockSpec::file(f.clone())).unwrap();
+        assert!(j.contains(r#""auto_reload":true"#), "{j}");
+        let back: BlockSpec = serde_json::from_str(&j).unwrap();
+        assert_eq!(back, BlockSpec::file(f));
+        let old: BlockSpec = serde_json::from_str(&off).unwrap();
+        assert!(matches!(old, BlockSpec::File { file, .. } if !file.auto_reload));
+    }
+
+    #[test]
+    fn file_block_with_tabs_roundtrip_and_old_files() {
+        let mut a = OpenFile::new("/t/a.md");
+        a.cursor = 5;
+        let mut b = OpenFile::new("/t/b.csv");
+        b.view = FileView::Editor;
+        b.cursor = 7;
+        b.top_line = 2;
+        let spec =
+            BlockSpec::file_block(vec![a.clone(), b.clone()], 1, Source::remote("web")).unwrap();
+        let (files, active) = spec.file_tabs().unwrap();
+        assert_eq!(
+            (files.as_slice(), active),
+            ([a.clone(), b.clone()].as_slice(), 1)
+        );
+        let j = serde_json::to_string(&spec).unwrap();
+        // The active file is also stored in the old fields: an older version shows it.
+        assert!(
+            j.starts_with(r#"{"type":"file","path":"/t/b.csv","view":"editor","cursor":7"#),
+            "{j}"
+        );
+        assert!(j.contains(r#""active":1"#), "{j}");
+        let back: BlockSpec = serde_json::from_str(&j).unwrap();
+        assert_eq!(back, spec);
+        assert_eq!(back.file_tabs(), Some((vec![a.clone(), b.clone()], 1)));
+        // What an older version reads (unknown fields ignored): the active file.
+        #[derive(Deserialize)]
+        struct Old {
+            #[serde(flatten)]
+            file: OpenFile,
+        }
+        let old: Old = serde_json::from_str(&j).unwrap();
+        assert_eq!(old.file, b);
+
+        // A state of an older version: one file, one tab.
+        let old = r#"{"type":"file","path":"/t/a.md","cursor":5}"#;
+        let s: BlockSpec = serde_json::from_str(old).unwrap();
+        assert_eq!(s.file_tabs(), Some((vec![a.clone()], 0)));
+        assert_eq!(s, BlockSpec::file(a.clone()));
+        // One file stores no tab list.
+        assert_eq!(serde_json::to_string(&s).unwrap(), old);
+
+        // A damaged index is clamped; an empty list is no file block.
+        let j = r#"{"type":"file","path":"/t/b.csv","tabs":[{"path":"/t/a.md"},{"path":"/t/b.csv"}],"active":9}"#;
+        let s: BlockSpec = serde_json::from_str(j).unwrap();
+        assert_eq!(s.file_tabs().map(|(f, i)| (f.len(), i)), Some((2, 1)));
+        assert!(BlockSpec::file_block(Vec::new(), 0, Source::Local).is_none());
+        let s = BlockSpec::file_block(vec![a.clone(), b.clone()], 7, Source::Local).unwrap();
+        assert_eq!(s.file_tabs().map(|(_, i)| i), Some(1));
+        // A file opened in a directory block is one file, whatever else is stored.
+        let mut d = s.clone();
+        if let BlockSpec::File { below, .. } = &mut d {
+            *below = Some(Box::new(BlockSpec::directory("/t")));
+        }
+        assert_eq!(d.file_tabs(), Some((vec![b.clone()], 0)));
+        assert!(BlockSpec::directory("/t").file_tabs().is_none());
+    }
+
+    #[test]
+    fn stream_tabs_roundtrip_without_their_live_stream() {
+        let ping = OpenFile::stream(StreamTab {
+            title: "ping -t localhost".into(),
+            command: true,
+            connection: Some("web".into()),
+            live: 7,
+        });
+        assert!(ping.is_stream() && ping.path.is_empty());
+        let pipe = OpenFile::stream(StreamTab {
+            title: String::new(),
+            command: false,
+            connection: None,
+            live: 8,
+        });
+        let file = OpenFile::new("/t/a.md");
+        let spec = BlockSpec::file_block(vec![file.clone(), ping, pipe], 1, Source::Local).unwrap();
+        let j = serde_json::to_string(&spec).unwrap();
+        assert!(j.contains(r#""view":"stream""#), "{j}");
+        assert!(!j.contains("live"), "{j}");
+        let back: BlockSpec = serde_json::from_str(&j).unwrap();
+        let (files, active) = back.file_tabs().unwrap();
+        assert_eq!(active, 1);
+        assert_eq!(files[0], file);
+        let s = files[1].stream.as_ref().unwrap();
+        assert_eq!(
+            (s.title.as_str(), s.command, s.connection.as_deref(), s.live),
+            ("ping -t localhost", true, Some("web"), 0)
+        );
+        assert!(files[2].is_stream());
+        assert_eq!(files[2].stream.as_ref().map(|s| s.title.as_str()), Some(""));
+        // An older version reads a view it does not know as "chosen by type".
+        let f: OpenFile = serde_json::from_str(r#"{"path":"","view":"something-new"}"#).unwrap();
+        assert_eq!(f.view, FileView::Auto);
+
+        // A stream block of an earlier version still loads as such.
+        let old = r#"{"type":"stream","title":"ping x","command":true}"#;
+        let s: BlockSpec = serde_json::from_str(old).unwrap();
+        assert!(
+            matches!(
+                s,
+                BlockSpec::Stream {
+                    command: true,
+                    live: 0,
+                    ..
+                }
+            ),
+            "{s:?}"
+        );
     }
 
     #[test]
@@ -1139,7 +1416,8 @@ mod tests {
                 curves,
                 source: Source::Local,
                 disk_sort: DiskSort::Fill,
-                disk_io: Some("sda".to_owned()),
+                disk_io: DeviceChoice::One("sda".to_owned()),
+                net_if: DeviceChoice::All,
                 zoom_percent: 130,
             };
             let j = serde_json::to_string(&s).unwrap();
@@ -1153,9 +1431,19 @@ mod tests {
                 curves: vec![SysCurve::Cpu, SysCurve::Unknown],
                 source: Source::Local,
                 disk_sort: DiskSort::Mount,
-                disk_io: None,
+                disk_io: DeviceChoice::Total,
+                net_if: DeviceChoice::Total,
                 zoom_percent: DEFAULT_ZOOM_PERCENT,
             }
+        );
+        // Older files stored the disk name as such; "*" is "all".
+        let s: BlockSpec =
+            serde_json::from_str(r#"{"type":"system","disk_io":"sda","net_if":"*"}"#).unwrap();
+        assert!(matches!(&s, BlockSpec::System { disk_io, net_if, .. }
+            if *disk_io == DeviceChoice::One("sda".into()) && *net_if == DeviceChoice::All));
+        assert_eq!(
+            serde_json::to_string(&s).unwrap(),
+            r#"{"type":"system","disk_io":"sda","net_if":"*"}"#
         );
     }
 
@@ -1295,6 +1583,8 @@ mod tests {
                 file: OpenFile::new("/home/u/a.md"),
                 source: Source::Local,
                 below: Some(Box::new(BlockSpec::directory("/home/u"))),
+                tabs: Vec::new(),
+                active: 0,
             },
         ]
     }
@@ -1355,6 +1645,7 @@ mod tests {
             file,
             source: Source::Unavailable(kept),
             below: Some(below),
+            ..
         } = &s
         else {
             panic!("{s:?}");

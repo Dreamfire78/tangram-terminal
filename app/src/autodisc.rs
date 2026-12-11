@@ -291,9 +291,14 @@ impl TangramApp {
             .collect();
         // Blocks queued for a window's frame (opened from another window, a chosen tab).
         for ws in std::iter::once(&self.win).chain(self.windows.values()) {
-            for spec in &ws.pending_open {
+            let queued = ws.pending_open.iter().map(|j| &j.spec);
+            for spec in queued.chain(&ws.pending_place) {
                 used.extend(spec_connection(spec).and_then(|n| names.key(n)));
             }
+        }
+        // Blocks that wait for the answer in which tab they open.
+        for spec in self.open_choice_specs() {
+            used.extend(spec_connection(spec).and_then(|n| names.key(n)));
         }
         // Questions and the choice of a tab in the connections blocks and the popup.
         for v in self.conn_views.values() {
@@ -310,7 +315,7 @@ impl TangramApp {
                 Some(OpenWhat::Target(Target::Ssh { name, key })) => {
                     used.extend(key.clone().or_else(|| names.key(name)));
                 }
-                Some(OpenWhat::Group { targets, .. }) => {
+                Some(OpenWhat::All { targets }) => {
                     for t in targets {
                         if let Target::Ssh { name, key } = t {
                             used.extend(key.clone().or_else(|| names.key(name)));

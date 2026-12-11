@@ -413,11 +413,13 @@ impl TangramApp {
         let can_back = content.as_ref().is_some_and(|c| c.can_back);
         let magnified = self.tab().is_some_and(|t| t.magnified == Some(id));
         let window_maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let close = (
-            Icon::Close,
-            self.with_shortcut(t::block::close(), "block:close"),
-            HeaderCmd::Close(id),
-        );
+        // Alt+W closes only the shown tab of a file block with several: not this button's key.
+        let close_tip = if self.has_several_file_tabs(id) {
+            t::block::close()
+        } else {
+            self.with_shortcut(t::block::close(), "block:close")
+        };
+        let close = (Icon::Close, close_tip, HeaderCmd::Close(id));
         // A detached block has its window to itself: no magnify, no splitting.
         let detached = self.in_detached_window();
         let mut buttons: Vec<(Icon, Text, HeaderCmd)> = if detached {
@@ -918,7 +920,8 @@ impl TangramApp {
         if g.body
             .contains(ctx.pointer_hover_pos().unwrap_or(Pos2::ZERO))
         {
-            ctx.set_cursor_icon(CursorIcon::Text);
+            // Decided at the end of the frame (`finish_cursor`): a menu over the block takes the pointer.
+            self.win.text_cursor_wanted = true;
         }
 
         let painter = ui.painter_at(g.body);

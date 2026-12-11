@@ -30,3 +30,7 @@ window = Fenster
 window-numbered = Fenster {n}
 window-named = Fenster „{tab}“
 window-numbered-named = Fenster {n} „{tab}“
+
+# Kontextmenü eines Tabs: mehrere Tabs (Strg+Klick wählt aus).
+distribute-blocks = Blöcke auf Tabs verteilen
+merge-tabs = Tabs zusammenfassen

@@ -429,7 +429,8 @@ where
     #[cfg(unix)]
     let _tt = if opts.shell_commands {
         let accepts = hello.accepts.iter().any(|a| a == caps::SHELL_STREAM);
-        tt::unix::listen(tt_fs, session.outbox.clone(), accepts, streams)
+        let panels = hello.accepts.iter().any(|a| a == caps::SHELL_PANELS);
+        tt::unix::listen(tt_fs, session.outbox.clone(), accepts, panels, streams)
     } else {
         None
     };

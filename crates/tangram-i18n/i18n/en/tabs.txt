@@ -30,3 +30,7 @@ window = Window
 window-numbered = Window {n}
 window-named = Window “{tab}”
 window-numbered-named = Window {n} “{tab}”
+
+# Context menu of a tab: several tabs (Ctrl+click selects).
+distribute-blocks = Distribute blocks onto tabs
+merge-tabs = Merge tabs

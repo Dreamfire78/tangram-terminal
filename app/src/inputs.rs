@@ -381,15 +381,10 @@ pub(crate) fn esc_leaves_field(
 }
 
 /// Whether a key press ends the "fields released" state (the forms may take the keyboard again):
-/// everything except Esc itself and the block navigation Ctrl+Shift+Arrow.
+/// everything except Esc itself and the keys that move between blocks (as bound now; factory:
+/// Ctrl+Shift+Arrow).
 pub(crate) fn key_reclaims_fields(key: Key, mods: Modifiers) -> bool {
-    let block_nav = mods.ctrl
-        && mods.shift
-        && !mods.alt
-        && matches!(
-            key,
-            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
-        );
+    let block_nav = crate::keys::is_nav_key(key, None, mods);
     // The modifier keys alone arrive as key presses of their own (physical keys).
     let modifier = matches!(
         key,
@@ -1131,9 +1126,26 @@ pub(crate) fn popup_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
         .collect()
 }
 
+/// Where egui layers of foreground order (context menus, the hamburger menu, block menus, colour
+/// pickers, any popup) are, as of the last frame: a press, release or wheel there belongs to the
+/// layer, never to a block below. Modal dialogs and tooltips are not asked for here.
+pub(crate) fn foreground_layer_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
+    ctx.memory(|m| {
+        m.layer_ids()
+            .filter(|l| l.order == egui::Order::Foreground && m.areas().visible_last_frame(l))
+            .filter_map(|l| m.area_rect(l.id))
+            .filter(|r| r.is_positive())
+            .collect()
+    })
+}
+
 /// Keys an input field with the keyboard focus uses itself, so they must not run the app's
-/// shortcuts: editing combinations with Ctrl (and Shift), Shift+Insert/Delete, Alt+↑/↓.
+/// shortcuts: editing combinations with Ctrl (and Shift), Shift+Insert/Delete, Alt+↑/↓. Never the
+/// keys bound to moving between blocks or tabs (factory: Ctrl+Shift+Arrow): they leave the field.
 pub(crate) fn field_uses(key: Key, m: Modifiers) -> bool {
+    if crate::keys::is_nav_key(key, None, m) {
+        return false;
+    }
     let ctrl_only = m.ctrl && !m.alt;
     (ctrl_only
         && matches!(
@@ -1160,6 +1172,35 @@ pub(crate) fn field_uses(key: Key, m: Modifiers) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreground_layers_cover_clicks_but_the_base_does_not() {
+        let ctx = egui::Context::default();
+        let (menu_id, base_id) = (Id::unique("menu"), Id::unique("base"));
+        let run = |ctx: &egui::Context| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                egui::Area::new(menu_id)
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(50.0, 50.0))
+                    .show(ui.ctx(), |ui| {
+                        ui.allocate_space(egui::vec2(80.0, 20.0));
+                    });
+                egui::Area::new(base_id)
+                    .order(egui::Order::Middle)
+                    .fixed_pos(egui::pos2(300.0, 300.0))
+                    .show(ui.ctx(), |ui| {
+                        ui.allocate_space(egui::vec2(80.0, 20.0));
+                    });
+            });
+            out.textures_delta.clear();
+        };
+        run(&ctx);
+        run(&ctx);
+        let rects = foreground_layer_rects(&ctx);
+        assert_eq!(rects.len(), 1, "{rects:?}");
+        assert!(rects[0].contains(egui::pos2(55.0, 55.0)));
+        assert!(!rects[0].contains(egui::pos2(305.0, 305.0)));
+    }
 
     fn info(chars: usize, sel: (usize, usize)) -> FieldInfo {
         FieldInfo {
@@ -1380,7 +1421,8 @@ mod tests {
     fn field_keys_stay_away_from_shortcuts() {
         assert!(field_uses(Key::V, Modifiers::CTRL));
         assert!(field_uses(Key::ArrowLeft, Modifiers::CTRL));
-        assert!(field_uses(
+        // Ctrl+Shift+Arrow is the block navigation (factory binding), not the field's.
+        assert!(!field_uses(
             Key::ArrowLeft,
             Modifiers::CTRL | Modifiers::SHIFT
         ));

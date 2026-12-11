@@ -283,6 +283,16 @@ fn bar_texts() {
         ),
         "{t}"
     );
+    // The attempt runs once its time has come: no counter standing at 1, the text says so.
+    for later in [Duration::ZERO, Duration::from_secs(7)] {
+        let t = de(bar_text(&retry, now + Duration::from_millis(3500) + later));
+        assert!(t.contains("Versuch läuft") && !t.contains(" in 1 s"), "{t}");
+        let t = en(bar_text(&retry, now + Duration::from_millis(3500) + later));
+        assert!(t.contains("attempt in progress"), "{t}");
+    }
+    // Just before it: the last second still counts.
+    let t = de(bar_text(&retry, now + Duration::from_millis(3000)));
+    assert!(t.contains("nächster Versuch in 1 s"), "{t}");
     let waits = Phase::Disconnected {
         reason: Why::NeedsInput(tangram_ssh::NeedsInput::Password),
         retry_at: None,

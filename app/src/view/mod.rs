@@ -120,8 +120,18 @@ pub(crate) enum ViewAction {
     Close,
     /// Close the whole block ("Abbrechen" of the network question).
     CloseBlock,
+    /// Close this tab of a file block (after the question about unsaved changes). Taken by
+    /// the tabs of the block (`files::tabs`); elsewhere it does nothing.
+    CloseFileTab,
     /// A button of a block as another user (password, cancel, su, ...).
     RunAs(run_as_app::RunAsAct),
+    /// "In neuem Block bearbeiten" / "ansehen", "Öffnen" with `window.files_in_new_block`: these
+    /// files (on `source`) as tabs of a file block of that connection, or in a new file block
+    /// (`editblock.rs`).
+    OpenInFileBlock {
+        files: Vec<tangram_layout::OpenFile>,
+        source: tangram_layout::Source,
+    },
     /// A new local terminal block with this working directory, next to the block.
     NewTerminal { cwd: String },
     /// Open the window menu with these rows below `at` (context menu). The rows' commands
@@ -260,6 +270,25 @@ pub(crate) trait BlockContent {
     fn file_drop(&self, _pos: egui::Pos2) -> Option<crate::dnd::FileDrop> {
         None
     }
+    /// Names of all documents with unsaved changes (a view with inner tabs has several).
+    fn unsaved_all(&self) -> Vec<String> {
+        self.unsaved().into_iter().collect()
+    }
+    /// The view is a tab of a file block and is to be closed: asks first if it has unsaved
+    /// changes, then queues [`ViewAction::CloseFileTab`].
+    fn close_tab(&mut self, host: &mut Host) {
+        host.act(ViewAction::CloseFileTab);
+    }
+    /// The view is shown (again) after another view was shown in its place (a tab of a file
+    /// block): it takes the keyboard anew if the block has it.
+    fn shown_again(&mut self) {}
+    /// The inner tabs of a file block of its own (`files::tabs`); `None` for all other views.
+    fn file_tabs(&self) -> Option<&files::tabs::FileTabs> {
+        None
+    }
+    fn file_tabs_mut(&mut self) -> Option<&mut files::tabs::FileTabs> {
+        None
+    }
 }
 
 /// The views of one block: the bottom view and the ones opened on top of it.
@@ -344,6 +373,21 @@ impl ViewStack {
         self.root.as_ref()
     }
 
+    /// The inner tabs of a file block of its own (nothing on top of them).
+    pub fn file_tabs(&self) -> Option<&files::tabs::FileTabs> {
+        self.above
+            .is_empty()
+            .then(|| self.root.file_tabs())
+            .flatten()
+    }
+
+    pub fn file_tabs_mut(&mut self) -> Option<&mut files::tabs::FileTabs> {
+        if !self.above.is_empty() {
+            return None;
+        }
+        self.root.file_tabs_mut()
+    }
+
     pub fn push(&mut self, v: Box<dyn BlockContent>) {
         self.above.push(v);
     }
@@ -380,6 +424,8 @@ impl ViewStack {
                 file,
                 source,
                 below: root.map(Box::new),
+                tabs: Vec::new(),
+                active: 0,
             }),
             _ => root,
         }
@@ -507,6 +553,8 @@ mod tests {
                 file: tangram_layout::OpenFile::new("/t/a.md"),
                 source: tangram_layout::Source::unavailable(),
                 below: None,
+                tabs: Vec::new(),
+                active: 0,
             }),
         }));
         match s.spec() {
@@ -514,6 +562,7 @@ mod tests {
                 file,
                 source,
                 below,
+                ..
             }) => {
                 assert_eq!(source, tangram_layout::Source::unavailable());
                 assert_eq!(file.path, "/t/a.md");

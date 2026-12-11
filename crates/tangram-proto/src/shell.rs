@@ -17,6 +17,38 @@ pub mod code {
     pub const OPEN: u16 = 0xA0;
     /// `befehl | tt view` / `tt view -- befehl`: an output stream is waiting.
     pub const STREAM: u16 = 0xA1;
+    /// `tt edit <file>` of a file that does not exist yet (its folder does). Only sent to a program that named
+    /// `shell.panels` in its `HELLO`.
+    pub const OPEN_NEW: u16 = 0xA2;
+    /// `tt monitor` / `tt procs`: open the system or process block of this connection. Only sent to a program that
+    /// named `shell.panels`.
+    pub const PANEL: u16 = 0xA3;
+}
+
+/// Which block `tt monitor` / `tt procs` open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelKind {
+    /// The system block (load, memory, disks, network).
+    System,
+    /// The process block.
+    Processes,
+}
+
+impl PanelKind {
+    pub fn code(self) -> u8 {
+        match self {
+            PanelKind::System => 1,
+            PanelKind::Processes => 2,
+        }
+    }
+
+    pub fn from_code(c: u8) -> Option<Self> {
+        match c {
+            1 => Some(PanelKind::System),
+            2 => Some(PanelKind::Processes),
+            _ => None,
+        }
+    }
 }
 
 /// The longest path a shell command may carry (bytes).
@@ -65,6 +97,11 @@ pub enum ShellEvent {
         kind: crate::pipe::StreamKind,
         title: String,
     },
+    /// Edit `path` (absolute, POSIX, checked by the helper) that does not exist yet while its folder does: an
+    /// empty editor, the file is created when the user saves.
+    OpenNew { path: String },
+    /// Open the system or process block of this connection.
+    Panel { kind: PanelKind },
 }
 
 impl Wire for ShellEvent {
@@ -91,6 +128,14 @@ impl Wire for ShellEvent {
                 e.u64(*stream);
                 e.u8(kind.code());
                 e.str(title);
+            }
+            ShellEvent::OpenNew { path } => {
+                e.u16(code::OPEN_NEW);
+                e.str(path);
+            }
+            ShellEvent::Panel { kind } => {
+                e.u16(code::PANEL);
+                e.u8(kind.code());
             }
         }
     }
@@ -131,6 +176,21 @@ impl Wire for ShellEvent {
                     kind,
                     title,
                 })
+            }
+            code::OPEN_NEW => {
+                let path = d.str()?;
+                if path.len() > MAX_PATH {
+                    return Err(DecodeError::Invalid("path too long"));
+                }
+                Ok(ShellEvent::OpenNew { path })
+            }
+            code::PANEL => {
+                let k = d.u8()?;
+                let kind = PanelKind::from_code(k).ok_or(DecodeError::UnknownTag {
+                    what: "panel kind",
+                    tag: k.into(),
+                })?;
+                Ok(ShellEvent::Panel { kind })
             }
             c => Err(DecodeError::UnknownTag {
                 what: "shell event",
@@ -175,6 +235,26 @@ mod tests {
             stream: 1,
             kind: crate::pipe::StreamKind::Pipe,
             title: "x".repeat(crate::pipe::MAX_TITLE + 1),
+        };
+        assert!(ShellEvent::from_bytes(&long.to_bytes()).is_err());
+    }
+
+    #[test]
+    fn new_file_and_panel_events_roundtrip() {
+        let new = ShellEvent::OpenNew {
+            path: "/tmp/ä/neu.txt".into(),
+        };
+        assert_eq!(ShellEvent::from_bytes(&new.to_bytes()).unwrap(), new);
+        for kind in [PanelKind::System, PanelKind::Processes] {
+            let ev = ShellEvent::Panel { kind };
+            assert_eq!(ShellEvent::from_bytes(&ev.to_bytes()).unwrap(), ev);
+        }
+        let mut e = Encoder::new();
+        e.u16(code::PANEL);
+        e.u8(9);
+        assert!(ShellEvent::from_bytes(&e.into_bytes()).is_err());
+        let long = ShellEvent::OpenNew {
+            path: format!("/{}", "a".repeat(MAX_PATH)),
         };
         assert!(ShellEvent::from_bytes(&long.to_bytes()).is_err());
     }

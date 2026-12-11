@@ -18,6 +18,7 @@ disconnect = Trennen
 hint-cursor = Enter = {button}, Esc = {keep}
 hint-keep = Enter oder Esc = {keep}, Tab = anderer Knopf
 disconnect-hint = Enter = Trennen, Esc = Abbrechen
+open-all-hint = Enter = Alle öffnen, Esc = Abbrechen
 
 # Über-Dialog.
 about-notices = Schriften, Symbole und Lizenzhinweise

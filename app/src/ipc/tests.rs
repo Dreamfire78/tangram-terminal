@@ -370,12 +370,118 @@ fn requests_are_checked_before_the_disk_is_touched() {
             op: Op::Edit,
             path: r"C:\a.txt".into(),
             is_dir: false,
-            size: 10
+            size: 10,
+            is_new: false
         }
     );
     // Network paths are opened.
     let ok = check_request(&req(Op::View, r"\\srv\share\d"), &|_| Probe::Dir).unwrap();
     assert!(ok.is_dir);
+}
+
+#[test]
+fn panel_commands_take_no_arguments() {
+    for (cmd, op) in [
+        ("monitor", Op::System),
+        ("procs", Op::Processes),
+        ("ps", Op::Processes),
+    ] {
+        for tt in [true, false] {
+            let mut a = vec![cmd];
+            if tt {
+                a.insert(0, TT_SWITCH);
+            }
+            assert_eq!(
+                parse_args(&args(&a)),
+                Cli::Send {
+                    op,
+                    path: String::new()
+                },
+                "{a:?}"
+            );
+        }
+        assert!(usage_de(&parse_args(&args(&[cmd, "x"]))).contains("keine Argumente"));
+        assert!(usage_de(&parse_args(&args(&[cmd, "--help"]))).starts_with("Aufruf"));
+    }
+    // Start switches for a program that is not running yet.
+    assert_eq!(
+        parse_args(&args(&["--open-monitor"])),
+        Cli::Gui {
+            open: Some((Op::System, String::new()))
+        }
+    );
+    assert_eq!(
+        parse_args(&args(&["--open-procs"])),
+        Cli::Gui {
+            open: Some((Op::Processes, String::new()))
+        }
+    );
+    // The server needs no path and no disk for them; a path is refused.
+    let never = |_: &str| -> Probe { panic!("no disk access") };
+    assert!(matches!(
+        command_for(&req(Op::System, ""), &never),
+        Ok(Command::Open(OpenRequest { op: Op::System, .. }))
+    ));
+    assert!(command_for(&req(Op::Processes, "/x"), &never).is_err());
+    assert_eq!(
+        check_start_path(Op::Processes, "").map(|r| r.op),
+        Ok(Op::Processes)
+    );
+    let is_log = |_: &str, _: u64| false;
+    let spec = |op| spec_for(&command_open(op), &is_log);
+    assert_eq!(spec(Op::System), BlockSpec::system());
+    assert_eq!(spec(Op::Processes), BlockSpec::processes());
+}
+
+fn command_open(op: Op) -> OpenRequest {
+    match command_for(&req(op, ""), &|_| Probe::Dir) {
+        Ok(Command::Open(r)) => r,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn edit_of_a_new_file_needs_its_folder() {
+    let (folder, file) = if cfg!(windows) {
+        (r"C:\dir", r"C:\dir\neu.txt")
+    } else {
+        ("/dir", "/dir/neu.txt")
+    };
+    let probe = |p: &str| {
+        if p == folder {
+            Probe::Dir
+        } else {
+            Probe::Missing
+        }
+    };
+    let r = check_request(&req(Op::Edit, file), &probe).unwrap();
+    assert!(r.is_new && !r.is_dir && r.size == 0);
+    // The block is an editor on a file marked as new.
+    let is_log = |_: &str, _: u64| false;
+    match spec_for(&r, &is_log) {
+        BlockSpec::File { file: f, .. } => {
+            assert_eq!(f.view, FileView::Editor);
+            assert!(f.new_file);
+        }
+        other => panic!("{other:?}"),
+    }
+    // `view` of a missing file stays an error; so does a file in a folder that is not there.
+    assert!(check_request(&req(Op::View, file), &probe).is_err());
+    let e = check_request(&req(Op::Edit, file), &|_| Probe::Missing).unwrap_err();
+    assert!(matches!(&e, IpcError::Missing(p) if p == folder), "{e:?}");
+    let e = check_request(&req(Op::Edit, file), &|p| {
+        if p == folder {
+            Probe::File(3)
+        } else {
+            Probe::Missing
+        }
+    })
+    .unwrap_err();
+    assert!(matches!(e, IpcError::NotAFolder(_)), "{e:?}");
+    assert!(de(&e.text()).contains("kein Ordner") && en(&e.text()).contains("not a folder"));
+    // An existing file is not new.
+    let r = check_request(&req(Op::Edit, file), &|_| Probe::File(4)).unwrap();
+    assert!(!r.is_new);
 }
 
 #[test]
@@ -454,6 +560,7 @@ fn blocks_for_requests() {
         path: path.into(),
         is_dir,
         size,
+        is_new: false,
     };
     assert_eq!(
         spec_for(&r(Op::View, "/t", true, 0), &is_log),

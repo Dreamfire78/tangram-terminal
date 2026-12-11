@@ -64,6 +64,10 @@ window-restore-session = Restore session
 window-restore-session-desc = At start, restore the windows, tabs, blocks (shell, directory) and the text of the terminals from last time. Always saved; takes effect at the next start.
 window-second-start = Start while Tangram Terminal is running
 window-second-start-desc = What a start (Start menu, double-click) does while Tangram Terminal is already running: bring the last active window to the front, open a new window of the running instance (saved with it) or start a second instance that saves nothing. Takes effect at the next start.
+window-new-blocks-in-tabs = Always open new blocks in tabs
+window-new-blocks-in-tabs-desc = New blocks (widgets, connections, "New block", "Open here") open in the tab of their connection instead of next to the active block: in a tab that already holds blocks of that connection, else in a new tab named after it ("Local" for this machine). Splitting (Alt+D, drag) still splits. A connection can override this.
+window-files-in-new-block = Always edit and view in a new block
+window-files-in-new-block-desc = Opening, editing and "Open as log" in a directory block show the file as a tab in the file block of its connection (the one used last; without one, a new file block next to it) instead of in the directory block itself. The context menu also offers "Open in the same block". Off: files open in the directory block ("Back" leads to the folder), with "View in new block" and "Edit in new block" in the context menu.
 window-app-theme = App theme
 window-app-theme-desc = Colors of the user interface (not of the terminals): built-in theme ("Tangram Dark", "Tangram Light") or file app-themes/<name>.toml.
 window-accent-color = Accent color
@@ -118,7 +122,8 @@ ssh-helper-update = Other version of the helper on the remote host: "auto" = rep
 ssh-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file).
 ssh-passphrase-secret = Name of a stored secret with the passphrase of the key.
 ssh-ignore-ssh-config = true: ignore ~/.ssh/config completely for this connection.
-ssh-group = Group in the connections block, as a path with "/" (for example "Customer A/Prod"). Also for hosts of ~/.ssh/config (that file stays unchanged).
+ssh-tags = Tags in the connections block, as a list (for example ["customerA", "prod"]). Also for hosts of ~/.ssh/config (that file stays unchanged).
+ssh-open-in-tab = Where new blocks of this connection open: "tab" (always in a tab of this connection) or "beside" (next to the active block). Not set: as in the settings (window.new_blocks_in_tabs).
 
 # Fields of connections.toml: [[rdp]]
 rdp-name = Name of the RDP connection.
@@ -129,9 +134,11 @@ rdp-domain = Windows domain.
 rdp-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file). If not set, a password remembered in the secret store is used, or it is asked for when connecting.
 rdp-keyboard-layout = Keyboard layout reported to the server: "auto" (default: the layout active right now), "server" (the layout of the server), a language such as "de-DE" or "en-US" or a hexadecimal layout ID such as "0x0407".
 rdp-clipboard = Share the text clipboard with the remote desktop: true (default) or false.
-rdp-group = Group in the connections block, as a path with "/" (for example "Customer A/Prod").
+rdp-tags = Tags in the connections block, as a list (for example ["customerA", "prod"]).
+rdp-open-in-tab = Where new blocks of this connection open: "tab" (always in a tab of this connection) or "beside" (next to the active block). Not set: as in the settings (window.new_blocks_in_tabs).
 wsl-name = Name of the WSL distribution.
-wsl-group = Group of the distribution in the connections block, as a path with "/" (for example "Customer A/Prod").
+wsl-tags = Tags of the distribution in the connections block, as a list (for example ["customerA", "dev"]).
+wsl-open-in-tab = Where new blocks of this connection open: "tab" (always in a tab of this connection) or "beside" (next to the active block). Not set: as in the settings (window.new_blocks_in_tabs).
 
 # Docking of dragged blocks
 window-dock-edge-percent = Docking strip of a block

@@ -1484,10 +1484,13 @@ pub(crate) fn bar_text(phase: &Phase, now: Instant) -> Option<Text> {
             reason,
             retry_at: Some(at),
             ..
-        } => Some(t::durable::bar_reconnecting(
-            reason.text(),
-            seconds_until(*at, now).max(1),
-        )),
+        } => Some(if *at <= now {
+            // The time of the next attempt has come: it is running (a connection attempt to an
+            // unreachable host lasts until its timeout), so no counter that stands at 1.
+            t::durable::bar_connecting(reason.text())
+        } else {
+            t::durable::bar_reconnecting(reason.text(), seconds_until(*at, now).max(1))
+        }),
         Phase::Disconnected {
             reason,
             retry_at: None,

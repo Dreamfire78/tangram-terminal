@@ -71,6 +71,12 @@ If a connection broker needs the user name before TLS, switch on **Send the user
 (`send_user_name = true`). The name then travels unencrypted. Redirection to another host by a broker is not
 supported.
 
+## Where new blocks open
+
+With *Open new blocks* in the connection form (`open_in_tab = "tab"` or `"beside"`) you decide for this connection
+alone whether new blocks open in a tab of the connection or next to the active block, whatever *Always open new blocks in tabs*
+says in the settings (see *Blocks and tabs*).
+
 ## Limits
 
 The picture and input are supported, as is the text clipboard. There is no file or drive redirection, no audio and no

@@ -1,4 +1,4 @@
-//! Commands from remote shells: `tt view <path>` / `tt edit <file>` in an SSH block
+//! Commands from remote shells: `tt view <path>` / `tt edit <file>` / `tt monitor` / `tt procs` in an SSH block
 //! with the helper arrive as [`HelperEvent::Shell`] of the connection's helper and open a **remote** view next to
 //! the active block.
 //!
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tangram_fs::PathStyle;
 use tangram_layout::{BlockSpec, FileView, OpenFile, Source};
-use tangram_proto::shell::{MAX_PATH, OpenMode, ShellEvent};
+use tangram_proto::shell::{MAX_PATH, OpenMode, PanelKind, ShellEvent};
 use tangram_ssh::ConnectionKey;
 
 use tangram_i18n::{Text, t};
@@ -21,41 +21,62 @@ use crate::app::{NoticeSource, TangramApp};
 /// How long the message about a refused command stays.
 const BRIEF: Duration = Duration::from_secs(8);
 
+/// The absolute POSIX path of an event, checked again (the helper's word is not enough).
+fn checked_path(connection: &str, path: &str) -> Result<String, Text> {
+    if path.is_empty() || path.len() > MAX_PATH || path.contains('\0') || !path.starts_with('/') {
+        return Err(t::app::shell_bad_path(connection, path));
+    }
+    PathStyle::Posix
+        .normalize(path, None, None)
+        .map_err(|_| t::app::shell_bad_path(connection, path))
+}
+
 /// The block for a command from the shell of `connection` (the name of the SSH connection), or why not.
 pub(crate) fn spec_for_shell(
     connection: &str,
     event: &ShellEvent,
     is_log: &dyn Fn(&str, u64) -> bool,
 ) -> Result<BlockSpec, Text> {
-    let ShellEvent::Open {
-        mode,
-        path,
-        is_dir,
-        size,
-    } = event
-    else {
+    let (mode, path, is_dir, size) = match event {
+        ShellEvent::Open {
+            mode,
+            path,
+            is_dir,
+            size,
+        } => (*mode, path, *is_dir, *size),
+        // The system and process block of this connection.
+        ShellEvent::Panel { kind } => {
+            let spec = match kind {
+                PanelKind::System => BlockSpec::system(),
+                PanelKind::Processes => BlockSpec::processes(),
+            };
+            return Ok(spec.with_source(Source::remote(connection.to_owned())));
+        }
+        // A file that does not exist yet: an empty editor, created when saved.
+        ShellEvent::OpenNew { path } => {
+            let path = checked_path(connection, path)?;
+            let mut file = OpenFile::new(path);
+            file.view = FileView::Editor;
+            file.new_file = true;
+            return Ok(BlockSpec::file(file).with_source(Source::remote(connection.to_owned())));
+        }
         // Output streams have no path (`TangramApp::open_remote_stream`).
-        return Err(t::app::shell_bad_path(connection, ""));
+        ShellEvent::Stream { .. } => return Err(t::app::shell_bad_path(connection, "")),
     };
-    if path.is_empty() || path.len() > MAX_PATH || path.contains('\0') || !path.starts_with('/') {
-        return Err(t::app::shell_bad_path(connection, path));
-    }
-    let path = PathStyle::Posix
-        .normalize(path, None, None)
-        .map_err(|_| t::app::shell_bad_path(connection, path))?;
+    let path = checked_path(connection, path)?;
     let source = Source::remote(connection.to_owned());
-    let spec = if *is_dir {
-        if *mode == OpenMode::Edit {
+    let spec = if is_dir {
+        if mode == OpenMode::Edit {
             return Err(t::app::shell_folder_not_editable(path));
         }
         BlockSpec::directory(path)
     } else {
         let name = PathStyle::Posix.file_name(&path).unwrap_or_default();
         match mode {
-            OpenMode::View if is_log(&name, *size) => BlockSpec::log(path),
+            OpenMode::View if is_log(&name, size) => BlockSpec::log(path),
             _ => {
                 let mut file = OpenFile::new(path);
-                if *mode == OpenMode::Edit {
+                if mode == OpenMode::Edit {
                     file.view = FileView::Editor;
                 }
                 BlockSpec::file(file)
@@ -83,7 +104,7 @@ impl TangramApp {
             crate::view::log::is_log_file(n, s, cfg)
         });
         match spec {
-            Ok(spec) => self.queue_spec(spec),
+            Ok(spec) => self.queue_spec_routed(spec),
             Err(text) => self.notify_brief(NoticeSource::Connection, text, BRIEF),
         }
     }
@@ -143,6 +164,40 @@ mod tests {
         let edit =
             spec_for_shell("web", &ev(OpenMode::Edit, "/var/log/x.log", false, 9), &log).unwrap();
         assert!(matches!(&edit, BlockSpec::File { file, .. } if file.view == FileView::Editor));
+    }
+
+    #[test]
+    fn panels_open_on_the_connection_the_event_came_from() {
+        let sys = ShellEvent::Panel {
+            kind: PanelKind::System,
+        };
+        let s = spec_for_shell("web", &sys, &no_log).unwrap();
+        assert!(matches!(s, BlockSpec::System { .. }), "{s:?}");
+        assert_eq!(s.source(), Some(&remote("web")));
+        let procs = ShellEvent::Panel {
+            kind: PanelKind::Processes,
+        };
+        let p = spec_for_shell("db", &procs, &no_log).unwrap();
+        assert!(matches!(p, BlockSpec::Processes { .. }), "{p:?}");
+        assert_eq!(p.source(), Some(&remote("db")));
+    }
+
+    #[test]
+    fn a_new_file_opens_an_empty_editor_marked_as_new() {
+        let ev = ShellEvent::OpenNew {
+            path: "/srv/x/../neu.txt".into(),
+        };
+        let spec = spec_for_shell("web", &ev, &no_log).unwrap();
+        assert!(
+            matches!(&spec, BlockSpec::File { file, .. }
+                if file.path == "/srv/neu.txt" && file.view == FileView::Editor && file.new_file),
+            "{spec:?}"
+        );
+        assert_eq!(spec.source(), Some(&remote("web")));
+        for bad in ["", "relativ", "/a\0b"] {
+            let ev = ShellEvent::OpenNew { path: bad.into() };
+            assert!(spec_for_shell("web", &ev, &no_log).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

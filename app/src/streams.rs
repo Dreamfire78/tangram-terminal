@@ -1,13 +1,17 @@
 //! Output streams of `tt view` between their arrival and their block: a local `tt`
 //! (`ipc`, [`TangramApp::open_local_stream`]) or a remote one through the helper
 //! ([`TangramApp::open_remote_stream`]). Reading starts at once (the command does not wait for
-//! the block); the new log block takes the feed by its key (`BlockSpec::Stream::live`).
+//! the block); its view takes the feed by its key (`StreamTab::live`).
+//!
+//! The stream shows as a tab of the file block of its connection (this machine, or the SSH
+//! connection of a remote shell), routed like `tt view` of a file (`editblock.rs`): the file
+//! block focused last, else a new file block next to the active block.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tangram_layout::BlockSpec;
+use tangram_layout::{BlockSpec, OpenFile, Source, StreamTab};
 use tangram_proto::pipe::StreamKind;
 use tangram_ssh::ConnectionKey;
 
@@ -49,13 +53,30 @@ impl PendingStreams {
     }
 }
 
+/// The file block of one stream tab on the stream's connection (`live`: its waiting feed).
+fn stream_spec(
+    title: String,
+    kind: StreamKind,
+    connection: Option<String>,
+    live: u64,
+) -> Option<BlockSpec> {
+    let source = connection.clone().map_or(Source::Local, Source::remote);
+    let tab = OpenFile::stream(StreamTab {
+        title,
+        command: kind == StreamKind::Command,
+        connection,
+        live,
+    });
+    BlockSpec::file_block(vec![tab], 0, source)
+}
+
 impl TangramApp {
     fn new_feed(&self) -> Arc<Feed> {
         let rules = Arc::new(RuleSet::new(&self.config.log_view.rules));
         Feed::new(rules, Arc::clone(&self.waker))
     }
 
-    /// A block for the stream of `feed` next to the active block.
+    /// A tab for the stream of `feed` in the file block of its connection (see the module docs).
     fn queue_stream(
         &mut self,
         feed: Arc<Feed>,
@@ -64,12 +85,9 @@ impl TangramApp {
         connection: Option<String>,
     ) {
         let live = self.streams.add(feed, Instant::now());
-        self.queue_spec(BlockSpec::stream(
-            title,
-            kind == StreamKind::Command,
-            connection,
-            live,
-        ));
+        if let Some(spec) = stream_spec(title, kind, connection, live) {
+            self.queue_spec_routed(spec);
+        }
     }
 
     /// The feed of a stream block being made; `None`: gone (restored after a restart).
@@ -134,6 +152,24 @@ impl TangramApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streams_go_to_a_file_block_of_their_connection() {
+        let spec =
+            stream_spec("ping x".into(), StreamKind::Command, Some("web".into()), 4).unwrap();
+        assert_eq!(spec.source(), Some(&Source::remote("web")));
+        let (file, source) = crate::editblock::single_file(&spec).unwrap();
+        assert_eq!(source, Source::remote("web"));
+        let s = file.stream.unwrap();
+        assert_eq!(
+            (s.title.as_str(), s.command, s.connection.as_deref(), s.live),
+            ("ping x", true, Some("web"), 4)
+        );
+        let pipe = stream_spec(String::new(), StreamKind::Pipe, None, 5).unwrap();
+        assert_eq!(pipe.source(), Some(&Source::Local));
+        let (file, _) = crate::editblock::single_file(&pipe).unwrap();
+        assert!(file.is_stream() && !file.stream.unwrap().command);
+    }
 
     #[test]
     fn feeds_wait_for_their_block_for_a_while() {

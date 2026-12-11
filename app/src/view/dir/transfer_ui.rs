@@ -260,29 +260,33 @@ impl DirView {
         true
     }
 
-    /// The entries to drag (the row `i` alone if it is not selected).
-    pub(super) fn drag_entries(&mut self, i: usize) -> Vec<String> {
+    /// The entries to drag (the row `i` alone if it is not selected): all paths, and those of
+    /// them that are files (no folders, no links to folders; they can open as tabs).
+    pub(super) fn drag_entries(&mut self, i: usize) -> (Vec<String>, Vec<String>) {
         let name = self.model.row(i).map(|r| r.entry.name.clone());
         if let Some(n) = &name
             && !self.model.is_selected(n)
         {
             self.model.select_only(n);
         }
-        self.model
-            .targets()
-            .into_iter()
+        let targets = self.model.targets();
+        let files = targets
+            .iter()
+            .filter(|e| !e.is_dir_like())
             .map(|e| e.path.clone())
-            .collect()
+            .collect();
+        (targets.into_iter().map(|e| e.path.clone()).collect(), files)
     }
 
     /// Start dragging the entries of row `i` at `pos`.
     pub(super) fn start_drag(&mut self, host: &mut Host, i: usize, pos: Pos2) {
-        let paths = self.drag_entries(i);
+        let (paths, files) = self.drag_entries(i);
         host.app.start_file_drag(
             host.block,
             FileDrag {
                 src: self.src.clone(),
                 paths,
+                files,
             },
             pos,
         );

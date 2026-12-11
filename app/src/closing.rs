@@ -216,7 +216,7 @@ pub(crate) fn kind_label(spec: &BlockSpec) -> Text {
             FileView::Markdown => c::kind_markdown(),
             FileView::Table => c::kind_table(),
             FileView::Image => c::kind_image(),
-            FileView::Log => c::kind_log(),
+            FileView::Log | FileView::Stream => c::kind_log(),
             FileView::Info | FileView::Auto => c::kind_file(),
         },
         BlockSpec::Unknown => c::kind_block(),

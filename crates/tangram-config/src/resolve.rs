@@ -59,17 +59,8 @@ pub struct ConnectionEntry {
     pub name: String,
     pub source: ConnectionSource,
     pub kind: ConnectionKind,
-    /// Group path (`Customer A/Prod`, segments separated by `/`, see [`normalize_group`]); empty: no group.
-    pub group: String,
-}
-
-/// The canonical form of a group path: segments trimmed, empty ones dropped, joined with `/`. Empty: no group.
-pub fn normalize_group(path: &str) -> String {
-    path.split('/')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("/")
+    /// Tags (no spaces, no `#`); empty: none.
+    pub tags: Vec<String>,
 }
 
 /// Why an input could not be resolved. The UI shows [`ResolveError::text`]; `Display` is English (logs).
@@ -343,11 +334,10 @@ impl Connections {
                     ConnectionSource::SshConfig
                 },
                 kind: ConnectionKind::Ssh,
-                group: self
+                tags: self
                     .own
                     .find_ssh(a)
-                    .and_then(|o| o.group.as_deref())
-                    .map(normalize_group)
+                    .map(|o| o.tags.clone())
                     .unwrap_or_default(),
             });
         }
@@ -360,7 +350,7 @@ impl Connections {
                 name: e.name.clone(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Ssh,
-                group: e.group.as_deref().map(normalize_group).unwrap_or_default(),
+                tags: e.tags.clone(),
             });
         }
         for r in &self.own.rdp {
@@ -369,21 +359,43 @@ impl Connections {
                 name: r.name.clone(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Rdp,
-                group: r.group.as_deref().map(normalize_group).unwrap_or_default(),
+                tags: r.tags.clone(),
             });
         }
         out
     }
 
-    /// The group of WSL distribution `name` (case-insensitive); empty: none.
-    pub fn wsl_group(&self, name: &str) -> String {
+    /// The tags of WSL distribution `name` (case-insensitive); empty: none.
+    pub fn wsl_tags(&self, name: &str) -> Vec<String> {
         self.own
             .wsl
             .iter()
             .find(|w| w.name.eq_ignore_ascii_case(name))
-            .and_then(|w| w.group.as_deref())
-            .map(normalize_group)
+            .map(|w| w.tags.clone())
             .unwrap_or_default()
+    }
+
+    /// `open_in_tab` of SSH connection `name` (case-insensitive; also a deviation of a host of `~/.ssh/config`).
+    pub fn ssh_open_in_tab(&self, name: &str) -> Option<crate::own::OpenInTab> {
+        self.own.find_ssh(name).and_then(|e| e.open_in_tab)
+    }
+
+    /// `open_in_tab` of RDP connection `name` (case-insensitive).
+    pub fn rdp_open_in_tab(&self, name: &str) -> Option<crate::own::OpenInTab> {
+        self.own
+            .rdp
+            .iter()
+            .find(|e| e.name.eq_ignore_ascii_case(name))
+            .and_then(|e| e.open_in_tab)
+    }
+
+    /// `open_in_tab` of WSL distribution `name` (case-insensitive).
+    pub fn wsl_open_in_tab(&self, name: &str) -> Option<crate::own::OpenInTab> {
+        self.own
+            .wsl
+            .iter()
+            .find(|e| e.name.eq_ignore_ascii_case(name))
+            .and_then(|e| e.open_in_tab)
     }
 
     /// The RDP entries (stored for M7).
@@ -657,7 +669,7 @@ pub fn all_connections(
             name: s.name.clone(),
             source: ConnectionSource::Local,
             kind: ConnectionKind::Local,
-            group: String::new(),
+            tags: Vec::new(),
         })
         .collect();
     out.extend(wsl.iter().map(|d| ConnectionEntry {
@@ -665,7 +677,7 @@ pub fn all_connections(
         name: d.name.clone(),
         source: ConnectionSource::Wsl,
         kind: ConnectionKind::Wsl,
-        group: connections.wsl_group(&d.name),
+        tags: connections.wsl_tags(&d.name),
     }));
     out.extend(connections.entries());
     out

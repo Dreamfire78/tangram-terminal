@@ -22,7 +22,7 @@ use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 use tangram_fs::{ErrorKind, FileSystem, PathStyle};
 use tangram_i18n::{Text, t};
-use tangram_proto::shell::{MAX_PATH, OpenMode, ShellEvent};
+use tangram_proto::shell::{MAX_PATH, OpenMode, PanelKind, ShellEvent};
 use tangram_proto::wire::{DecodeResult, Decoder, Encoder, Wire};
 
 pub mod stream;
@@ -49,6 +49,8 @@ pub enum Cli {
     Open { mode: OpenMode, path: String },
     /// `befehl | tt view` (`command` `None`) or `tt view -- befehl …`: an output stream ([`stream`]).
     Stream { command: Option<Vec<String>> },
+    /// `tt monitor`, `tt procs`, `tt ps`: open the system or process block of this connection.
+    Panel(PanelKind),
     /// Wrong use: [`Usage::text`], exit code 2.
     Usage(Usage),
 }
@@ -66,6 +68,8 @@ pub enum Usage {
     OnePath { mode: OpenMode },
     /// `tt view --` without a command.
     MissingCommand,
+    /// `tt monitor x`: the command takes no arguments (`command` as typed).
+    NoArguments { command: String },
 }
 
 impl Usage {
@@ -79,6 +83,9 @@ impl Usage {
             Usage::MissingPath { mode } => Some(t::tt::usage_missing_path(mode_name(*mode))),
             Usage::OnePath { mode } => Some(t::tt::usage_one_path(mode_name(*mode))),
             Usage::MissingCommand => Some(t::tt_stream::usage_missing_command()),
+            Usage::NoArguments { command } => {
+                Some(t::tt::usage_no_arguments(Text::data(command.as_str())))
+            }
         };
         let usage = t::tt::usage().resolve();
         match line {
@@ -119,6 +126,20 @@ pub fn parse_args(args: &[String]) -> Cli {
 
 /// Parses the arguments after `tt`; `piped`: standard input is not a terminal (`befehl | tt view`).
 pub fn parse_args_piped(args: &[String], piped: bool) -> Cli {
+    let panel = match args.first().map(String::as_str) {
+        Some("monitor") => Some(PanelKind::System),
+        Some("procs" | "ps") => Some(PanelKind::Processes),
+        _ => None,
+    };
+    if let Some(kind) = panel {
+        return match &args[1..] {
+            [] => Cli::Panel(kind),
+            [h] if is_help(h) => Cli::Usage(Usage::Hint),
+            _ => Cli::Usage(Usage::NoArguments {
+                command: args[0].clone(),
+            }),
+        };
+    }
     let mode = match args.first().map(String::as_str) {
         None => return Cli::Help,
         Some(h) if is_help(h) => return Cli::Help,
@@ -227,6 +248,12 @@ pub enum TtError {
     Legacy(String),
     /// A code this `tt` does not know (a newer helper): its fallback text, shown as it is.
     Unknown { code: u16, text: String },
+    /// The program connected to the helper does not know this command (an older version; code 13).
+    ProgramTooOld,
+    /// The folder of a new file is a file (code 14).
+    NotAFolder { path: String },
+    /// The helper that is running did not understand the command (it is older than this `tt`). Local.
+    HelperLacksCommand,
 }
 
 impl TtError {
@@ -245,6 +272,8 @@ impl TtError {
             TtError::RequestUnreadable { .. } => 10,
             TtError::NoStreams => 11,
             TtError::TooManyStreams => 12,
+            TtError::ProgramTooOld => 13,
+            TtError::NotAFolder { .. } => 14,
             TtError::Unknown { code, .. } => *code,
             _ => return None,
         })
@@ -259,6 +288,7 @@ impl TtError {
             TtError::NotAbsolute { path }
             | TtError::NotFound { path }
             | TtError::Denied { path }
+            | TtError::NotAFolder { path }
             | TtError::IsDir { path } => vec![path],
             TtError::Unreadable { path, detail } => vec![path, detail],
             _ => Vec::new(),
@@ -286,6 +316,8 @@ impl TtError {
             10 => p.next().map(|detail| TtError::RequestUnreadable { detail }),
             11 => Some(TtError::NoStreams),
             12 => Some(TtError::TooManyStreams),
+            13 => Some(TtError::ProgramTooOld),
+            14 => p.next().map(|path| TtError::NotAFolder { path }),
             // No code: the text is all there is.
             0 => return TtError::Legacy(text),
             _ => None,
@@ -322,6 +354,9 @@ impl TtError {
             TtError::NoStreams => t::tt_stream::no_streams(),
             TtError::TooManyStreams => t::tt_stream::too_many_streams(),
             TtError::HelperTooOld => t::tt_stream::helper_too_old(),
+            TtError::ProgramTooOld => t::tt::program_too_old(),
+            TtError::NotAFolder { path } => t::tt::not_a_folder(d(path)),
+            TtError::HelperLacksCommand => t::tt::helper_lacks_command(),
             TtError::Legacy(text) => d(text),
             TtError::Unknown { text, .. } => t::tt::unknown(d(text)),
         }
@@ -372,6 +407,16 @@ impl fmt::Display for TtError {
             ),
             TtError::TooManyStreams => f.write_str("too many output streams at the same time"),
             TtError::HelperTooOld => f.write_str("the helper does not know output streams"),
+            TtError::ProgramTooOld => f.write_str(
+                "the program connected to this helper does not know this command (older version)",
+            ),
+            TtError::NotAFolder { path } => write!(
+                f,
+                "\"{path}\" is not a folder; the new file cannot be created there"
+            ),
+            TtError::HelperLacksCommand => {
+                f.write_str("the running helper does not know this command (older version)")
+            }
             TtError::Legacy(text) | TtError::Unknown { text, .. } => f.write_str(text),
         }
     }
@@ -410,6 +455,50 @@ impl Wire for Request {
             mode,
             path: d.str()?,
         })
+    }
+}
+
+/// Mode byte of a panel request (after the version; 1 and 2 are `view`/`edit`, 3 a stream).
+pub const MODE_PANEL: u8 = 4;
+
+/// The request of `tt monitor|procs|ps`: no path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelRequest {
+    pub kind: PanelKind,
+}
+
+impl PanelRequest {
+    pub fn to_bytes(self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        e.u8(VERSION);
+        e.u8(MODE_PANEL);
+        e.u8(self.kind.code());
+        e.into_bytes()
+    }
+
+    /// `None`: not a panel request.
+    pub fn from_bytes(bytes: &[u8]) -> Option<DecodeResult<Self>> {
+        if bytes.len() < 2 || bytes[1] != MODE_PANEL {
+            return None;
+        }
+        let mut d = Decoder::new(bytes);
+        Some((|| {
+            let v = d.u8()?;
+            if v != VERSION {
+                return Err(tangram_proto::wire::DecodeError::UnknownTag {
+                    what: "tt request version",
+                    tag: v.into(),
+                });
+            }
+            d.u8()?;
+            let k = d.u8()?;
+            let kind =
+                PanelKind::from_code(k).ok_or(tangram_proto::wire::DecodeError::UnknownTag {
+                    what: "panel kind",
+                    tag: k.into(),
+                })?;
+            Ok(Self { kind })
+        })())
     }
 }
 
@@ -494,20 +583,58 @@ pub fn check_target(
     mode: OpenMode,
     path: &str,
 ) -> Result<(bool, u64), TtError> {
+    let entry = fs.stat(path).map_err(|e| stat_error(path, &e))?;
+    let is_dir = entry.is_dir_like();
+    if is_dir && mode == OpenMode::Edit {
+        return Err(TtError::IsDir {
+            path: path.to_owned(),
+        });
+    }
+    Ok((is_dir, if is_dir { 0 } else { entry.size }))
+}
+
+fn stat_error(path: &str, e: &tangram_fs::FsError) -> TtError {
     let path_owned = || path.to_owned();
-    let entry = fs.stat(path).map_err(|e| match e.kind() {
+    match e.kind() {
         ErrorKind::NotFound => TtError::NotFound { path: path_owned() },
         ErrorKind::PermissionDenied => TtError::Denied { path: path_owned() },
         _ => TtError::Unreadable {
             path: path_owned(),
             detail: e.detail().to_owned(),
         },
-    })?;
-    let is_dir = entry.is_dir_like();
-    if is_dir && mode == OpenMode::Edit {
-        return Err(TtError::IsDir { path: path_owned() });
     }
-    Ok((is_dir, if is_dir { 0 } else { entry.size }))
+}
+
+/// What `tt edit` found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditTarget {
+    /// A file that exists.
+    Existing { size: u64 },
+    /// A file that does not exist; its folder does.
+    New,
+}
+
+/// Like [`check_target`] for `edit`, but a file that does not exist is fine if its folder does (it is created
+/// when the user saves). A missing folder is reported with the folder's path; a folder that is a file is an error.
+pub fn check_edit_target(fs: &dyn FileSystem, path: &str) -> Result<EditTarget, TtError> {
+    match check_target(fs, OpenMode::Edit, path) {
+        Ok((_, size)) => Ok(EditTarget::Existing { size }),
+        // "Not a directory" (a file in the middle of the path) is an unreadable path, not a missing one.
+        Err(first @ (TtError::NotFound { .. } | TtError::Unreadable { .. })) => {
+            let missing = matches!(first, TtError::NotFound { .. });
+            let Some(folder) = PathStyle::Posix.parent(path) else {
+                return Err(first);
+            };
+            match fs.stat(&folder) {
+                Ok(entry) if entry.is_dir_like() && missing => Ok(EditTarget::New),
+                Ok(entry) if !entry.is_dir_like() => Err(TtError::NotAFolder { path: folder }),
+                Ok(_) => Err(first),
+                Err(e) if missing => Err(stat_error(&folder, &e)),
+                Err(_) => Err(first),
+            }
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// At most `max` requests per `window`: a program in the shell cannot flood the program with blocks.
@@ -550,7 +677,26 @@ pub fn handle_request(
     limiter: &mut Limiter,
     bytes: &[u8],
     emit: &dyn Fn(Vec<u8>) -> bool,
+    accepts_panels: bool,
 ) -> Reply {
+    if let Some(panel) = PanelRequest::from_bytes(bytes) {
+        let panel = panel.map_err(|e| TtError::BadRequest {
+            detail: e.to_string(),
+        })?;
+        // An older program would drop the event, and `tt` would say "ok".
+        if !accepts_panels {
+            return Err(TtError::ProgramTooOld);
+        }
+        if !limiter.allow(Instant::now()) {
+            return Err(TtError::TooMany);
+        }
+        let event = ShellEvent::Panel { kind: panel.kind };
+        return if emit(event.to_bytes()) {
+            Ok(())
+        } else {
+            Err(TtError::Gone)
+        };
+    }
     let req = Request::from_bytes(bytes).map_err(|e| TtError::BadRequest {
         detail: e.to_string(),
     })?;
@@ -563,12 +709,25 @@ pub fn handle_request(
     if !limiter.allow(Instant::now()) {
         return Err(TtError::TooMany);
     }
-    let (is_dir, size) = check_target(fs, req.mode, &req.path)?;
-    let event = ShellEvent::Open {
-        mode: req.mode,
-        path: req.path,
-        is_dir,
-        size,
+    let event = if req.mode == OpenMode::Edit {
+        match check_edit_target(fs, &req.path)? {
+            EditTarget::Existing { size } => ShellEvent::Open {
+                mode: req.mode,
+                path: req.path,
+                is_dir: false,
+                size,
+            },
+            EditTarget::New if accepts_panels => ShellEvent::OpenNew { path: req.path },
+            EditTarget::New => return Err(TtError::ProgramTooOld),
+        }
+    } else {
+        let (is_dir, size) = check_target(fs, req.mode, &req.path)?;
+        ShellEvent::Open {
+            mode: req.mode,
+            path: req.path,
+            is_dir,
+            size,
+        }
     };
     if emit(event.to_bytes()) {
         Ok(())
@@ -653,7 +812,7 @@ mod tests {
         assert!(with_language(Lang::En, || u.text()).starts_with("tt edit: exactly one path"));
         assert_eq!(
             with_language(Lang::En, || Usage::Hint.text()),
-            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\nMore: tt help"
+            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  tt monitor        open the System block\n  tt procs          open the Processes block (also: tt ps)\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\nMore: tt help"
         );
     }
 
@@ -712,7 +871,7 @@ mod tests {
                 .lines()
                 .filter(|l| l.starts_with("  tt ") && l.len() > 21 && l.contains("   "))
                 .collect();
-            assert_eq!(rows.len(), 4, "{text}");
+            assert_eq!(rows.len(), 6, "{text}");
             for l in rows {
                 let b = l.as_bytes();
                 assert!(b[19] == b' ' && b[20] != b' ', "{l:?}");
@@ -916,7 +1075,7 @@ mod tests {
                 mode,
                 path: path.to_owned(),
             };
-            handle_request(&fs, lim, &r.to_bytes(), &emit)
+            handle_request(&fs, lim, &r.to_bytes(), &emit, true)
         };
         // The test runs on Windows too, where `/…` paths are not absolute for LocalFs; only the checks that do
         // not depend on the host are run through real paths below.
@@ -960,9 +1119,161 @@ mod tests {
             assert!(call(&mut lim, OpenMode::View, bad).is_err(), "{bad:?}");
         }
         assert!(
-            handle_request(&fs, &mut lim, b"\x01\x07x", &emit).is_err(),
+            handle_request(&fs, &mut lim, b"\x01\x07x", &emit, true).is_err(),
             "garbage is refused"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn panel_commands_parse_and_take_no_arguments() {
+        for (cmd, kind) in [
+            ("monitor", PanelKind::System),
+            ("procs", PanelKind::Processes),
+            ("ps", PanelKind::Processes),
+        ] {
+            assert_eq!(parse_args(&args(&[cmd])), Cli::Panel(kind), "{cmd}");
+            assert_eq!(
+                parse_args(&args(&[cmd, "-h"])),
+                Cli::Usage(Usage::Hint),
+                "{cmd}"
+            );
+            let Cli::Usage(u) = parse_args(&args(&[cmd, "x"])) else {
+                panic!("usage error expected");
+            };
+            assert!(
+                with_language(Lang::En, || u.text())
+                    .starts_with(&format!("tt {cmd}: no arguments expected.")),
+            );
+            assert!(
+                with_language(Lang::De, || u.text())
+                    .starts_with(&format!("tt {cmd}: keine Argumente erwartet.")),
+            );
+        }
+        // Not a command of its own after `view`: that is a path.
+        assert!(matches!(
+            parse_args(&args(&["view", "monitor"])),
+            Cli::Open { .. }
+        ));
+    }
+
+    #[test]
+    fn panel_requests_roundtrip_and_open_requests_are_left_alone() {
+        for kind in [PanelKind::System, PanelKind::Processes] {
+            let b = PanelRequest { kind }.to_bytes();
+            assert_eq!(PanelRequest::from_bytes(&b).unwrap().unwrap().kind, kind);
+        }
+        let open = Request {
+            mode: OpenMode::View,
+            path: "/x".into(),
+        };
+        assert!(PanelRequest::from_bytes(&open.to_bytes()).is_none());
+        assert!(
+            PanelRequest::from_bytes(&[VERSION, MODE_PANEL, 9])
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn panels_need_a_program_that_knows_them() {
+        let (dir, fs) = temp_tree("panel");
+        let sent = RefCell::new(Vec::new());
+        let emit = |b: Vec<u8>| {
+            sent.borrow_mut().push(b);
+            true
+        };
+        let mut lim = Limiter::new(100, Duration::from_secs(1));
+        let bytes = PanelRequest {
+            kind: PanelKind::System,
+        }
+        .to_bytes();
+        // An older program would drop the event while `tt` said "ok": the helper refuses instead.
+        assert_eq!(
+            handle_request(&fs, &mut lim, &bytes, &emit, false),
+            Err(TtError::ProgramTooOld)
+        );
+        assert!(sent.borrow().is_empty());
+        assert_eq!(handle_request(&fs, &mut lim, &bytes, &emit, true), Ok(()));
+        assert_eq!(
+            ShellEvent::from_bytes(&sent.borrow()[0]).unwrap(),
+            ShellEvent::Panel {
+                kind: PanelKind::System
+            }
+        );
+        assert_eq!(
+            handle_request(
+                &fs,
+                &mut Limiter::new(1, Duration::from_secs(60)),
+                &bytes,
+                &|_| false,
+                true
+            ),
+            Err(TtError::Gone)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn edit_of_a_new_file_needs_an_existing_folder() {
+        if !cfg!(unix) {
+            return;
+        }
+        let (dir, fs) = temp_tree("newfile");
+        let sent = RefCell::new(Vec::new());
+        let emit = |b: Vec<u8>| {
+            sent.borrow_mut().push(b);
+            true
+        };
+        let mut lim = Limiter::new(100, Duration::from_secs(1));
+        let mut call = |mode, path: &str, panels| {
+            let r = Request {
+                mode,
+                path: path.to_owned(),
+            };
+            handle_request(&fs, &mut lim, &r.to_bytes(), &emit, panels)
+        };
+        let new = norm(&dir.join("sub").join("neu.txt"));
+        assert_eq!(call(OpenMode::Edit, &new, true), Ok(()));
+        assert_eq!(
+            ShellEvent::from_bytes(&sent.borrow()[0]).unwrap(),
+            ShellEvent::OpenNew { path: new.clone() }
+        );
+        assert!(!std::path::Path::new(&new).exists(), "nothing is created");
+        // An older program would drop the event.
+        assert_eq!(
+            call(OpenMode::Edit, &new, false),
+            Err(TtError::ProgramTooOld)
+        );
+        // An existing file stays an ordinary open event.
+        assert_eq!(
+            call(OpenMode::Edit, &norm(&dir.join("f.txt")), true),
+            Ok(())
+        );
+        assert!(matches!(
+            ShellEvent::from_bytes(&sent.borrow()[1]).unwrap(),
+            ShellEvent::Open { size: 5, .. }
+        ));
+        // The folder must exist (named in the error) and must be a folder.
+        let nofolder = norm(&dir.join("nichtda").join("x.txt"));
+        assert_eq!(
+            call(OpenMode::Edit, &nofolder, true),
+            Err(TtError::NotFound {
+                path: norm(&dir.join("nichtda"))
+            })
+        );
+        assert_eq!(
+            call(OpenMode::Edit, &norm(&dir.join("f.txt").join("x")), true),
+            Err(TtError::NotAFolder {
+                path: norm(&dir.join("f.txt"))
+            })
+        );
+        // `view` of a missing file stays an error.
+        assert!(matches!(
+            call(OpenMode::View, &new, true),
+            Err(TtError::NotFound { .. })
+        ));
+        assert_eq!(sent.borrow().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -976,9 +1287,9 @@ mod tests {
         let mut lim = Limiter::new(1, Duration::from_secs(60));
         if cfg!(unix) {
             let gone = |_b: Vec<u8>| false;
-            let e = handle_request(&fs, &mut lim, &req.to_bytes(), &gone).unwrap_err();
+            let e = handle_request(&fs, &mut lim, &req.to_bytes(), &gone, true).unwrap_err();
             assert_eq!(e, TtError::Gone);
-            let e = handle_request(&fs, &mut lim, &req.to_bytes(), &gone).unwrap_err();
+            let e = handle_request(&fs, &mut lim, &req.to_bytes(), &gone, true).unwrap_err();
             assert_eq!(e, TtError::TooMany);
         }
         let _ = std::fs::remove_dir_all(&dir);

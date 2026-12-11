@@ -14,10 +14,10 @@ use tangram_config::{
 use tangram_i18n::{Text, t};
 use tangram_ssh::{ConnState, ConnectionKey};
 
-mod groups;
 mod rdp_form;
+mod tags;
 
-pub(crate) use groups::{MRow, OPEN_ALL_ASK_ABOVE, group_name};
+pub(crate) use tags::{MRow, OPEN_ALL_ASK_ABOVE, fold_key};
 
 use crate::picker::Choice;
 use crate::tabchoice::{ChoiceKey, OpenWhat, TabChoice, TabDest};
@@ -539,27 +539,10 @@ pub(crate) fn mark_remembered(
     }
 }
 
-/// Indices of the items matching `filter`: every word must occur in the name, the detail or the
-/// chip text (ignoring case).
+/// Indices of the items matching `filter`: a `#word` is a tag prefix (several: any of them); every other word
+/// must occur in the name, the detail, the chip text or a tag (ignoring case).
 pub(crate) fn filter_manage(items: &[ManageItem], filter: &str) -> Vec<usize> {
-    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-    items
-        .iter()
-        .enumerate()
-        .filter(|(_, it)| {
-            // The texts as shown in the current language.
-            let hay = format!(
-                "{} {} {} {}",
-                it.entry.name,
-                it.detail.resolve(),
-                chip_text(it.entry.source).resolve(),
-                it.entry.group
-            )
-            .to_lowercase();
-            words.iter().all(|w| hay.contains(w.as_str()))
-        })
-        .map(|(i, _)| i)
-        .collect()
+    tags::filter(items, filter, |it| chip_text(it.entry.source).resolve())
 }
 
 // ----- the edit form ----------------------------------------------------------------------------
@@ -588,8 +571,10 @@ pub(crate) enum FieldId {
     Durable,
     /// When a detached durable session ends (`durable_orphan`).
     DurableOrphan,
-    /// Group of the connection (a path with `/`); a text field with suggestions.
-    Group,
+    /// Tags of the connection (separated by spaces or commas); a text field with suggestions.
+    Tags,
+    /// Where new blocks of the connection open (`open_in_tab`): as in the settings / in a tab / beside the active block.
+    OpenInTab,
     /// RDP form: Windows domain.
     Domain,
     /// RDP form: the password to remember (masked, empty = unchanged).
@@ -718,13 +703,48 @@ fn orphan_choices() -> Vec<FieldChoice> {
     ]
 }
 
-/// The text field "Gruppe" (the suggestions come from `EditForm::groups`).
-pub(crate) fn group_field(value: String) -> FormField {
+/// Values of the field "Neue Blöcke öffnen" (empty = as in the settings).
+const OPEN_TAB: &str = "tab";
+const OPEN_BESIDE: &str = "beside";
+
+/// The value of the field for `open_in_tab` of the entry.
+pub(crate) fn open_in_tab_text(v: Option<tangram_config::OpenInTab>) -> String {
+    v.map_or_else(String::new, |o| o.as_str().to_owned())
+}
+
+/// `open_in_tab` of the entry for the value of the field.
+pub(crate) fn open_in_tab_of(value: &str) -> Option<tangram_config::OpenInTab> {
+    match value {
+        OPEN_TAB => Some(tangram_config::OpenInTab::Tab),
+        OPEN_BESIDE => Some(tangram_config::OpenInTab::Beside),
+        _ => None,
+    }
+}
+
+/// The selection "Neue Blöcke öffnen" of the forms of SSH, RDP and WSL connections.
+pub(crate) fn open_in_tab_field(v: Option<tangram_config::OpenInTab>) -> FormField {
     FormField {
-        id: FieldId::Group,
-        label: t::conn::label_group(),
+        id: FieldId::OpenInTab,
+        label: t::conn::label_open_in_tab(),
+        value: open_in_tab_text(v),
+        placeholder: t::conn::ph_open_in_tab(),
+        error: None,
+        choices: Some(vec![
+            FieldChoice::none(),
+            FieldChoice::keyed(OPEN_TAB, t::conn::open_in_tab_tab()),
+            FieldChoice::keyed(OPEN_BESIDE, t::conn::open_in_tab_beside()),
+        ]),
+        switch: None,
+    }
+}
+
+/// The text field "Tags" (the suggestions come from `EditForm::known_tags`).
+pub(crate) fn tags_field(value: String) -> FormField {
+    FormField {
+        id: FieldId::Tags,
+        label: t::conn::label_tags(),
         value,
-        placeholder: t::conn::ph_group(),
+        placeholder: t::conn::ph_tags(),
         error: None,
         choices: None,
         switch: None,
@@ -842,10 +862,10 @@ pub(crate) struct EditForm {
     pub scrolled_to: Option<usize>,
     /// Set for the form of an RDP connection (`rdp_form.rs`); `base` is unused then.
     pub rdp: Option<rdp_form::RdpMeta>,
-    /// Set for the form of a WSL distribution (its name): only the group can be changed.
+    /// Set for the form of a WSL distribution (its name): only the tags can be changed.
     pub wsl: Option<String>,
-    /// The group paths in use: suggestions for the field "Gruppe".
-    pub groups: Vec<String>,
+    /// The tags in use: suggestions for the field "Tags".
+    pub known_tags: Vec<String>,
 }
 
 impl Drop for EditForm {
@@ -882,7 +902,7 @@ impl EditForm {
                 }
             })
             .collect();
-        out.insert(1, group_field(String::new()));
+        out.insert(1, tags_field(String::new()));
         // The helper settings, from `base` via `with_helper`.
         out.push(FormField {
             id: FieldId::Helper,
@@ -920,22 +940,26 @@ impl EditForm {
             choices: Some(orphan_choices()),
             switch: None,
         });
+        out.push(open_in_tab_field(None));
         out
     }
 
-    /// The group paths in use, offered while typing the group.
-    pub fn with_groups(mut self, groups: Vec<String>) -> Self {
-        self.groups = groups;
+    /// The tags in use, offered while typing the tags.
+    pub fn with_tags(mut self, known: Vec<String>) -> Self {
+        self.known_tags = known;
         self
     }
 
-    /// The suggestions for the group typed so far.
-    pub fn group_suggestions(&self) -> Vec<String> {
-        groups::suggestions(&self.groups, self.value(FieldId::Group), 6)
+    /// The suggestions for the tag typed last.
+    pub fn tag_suggestions(&self) -> Vec<String> {
+        tangram_config::tag_suggestions(&self.known_tags, self.value(FieldId::Tags), 6)
     }
 
-    /// The form of a WSL distribution: its name (fixed) and its group.
-    pub fn edit_wsl(entry: &ConnectionEntry) -> Self {
+    /// The form of a WSL distribution: its name (fixed) and its tags.
+    pub fn edit_wsl(
+        entry: &ConnectionEntry,
+        open_in_tab: Option<tangram_config::OpenInTab>,
+    ) -> Self {
         let name = Text::data(entry.name.clone());
         Self {
             title: t::conn::title_edit(name),
@@ -952,7 +976,8 @@ impl EditForm {
                     choices: None,
                     switch: None,
                 },
-                group_field(entry.group.clone()),
+                tags_field(tangram_config::tags_text(&entry.tags)),
+                open_in_tab_field(open_in_tab),
             ],
             cursor: 1,
             error: None,
@@ -960,7 +985,7 @@ impl EditForm {
             scrolled_to: None,
             rdp: None,
             wsl: Some(entry.id.clone()),
-            groups: Vec::new(),
+            known_tags: Vec::new(),
         }
     }
 
@@ -980,7 +1005,8 @@ impl EditForm {
                 FieldId::HelperUpdate => f.value.clone_from(&u),
                 FieldId::Durable => f.value.clone_from(&d),
                 FieldId::DurableOrphan => f.value.clone_from(&o),
-                FieldId::Group => f.value = self.base.group.clone().unwrap_or_default(),
+                FieldId::Tags => f.value = tangram_config::tags_text(&self.base.tags),
+                FieldId::OpenInTab => f.value = open_in_tab_text(self.base.open_in_tab),
                 _ => {}
             }
         }
@@ -1128,7 +1154,7 @@ impl EditForm {
             scrolled_to: None,
             rdp: None,
             wsl: None,
-            groups: Vec::new(),
+            known_tags: Vec::new(),
         }
     }
 
@@ -1252,7 +1278,7 @@ impl EditForm {
             scrolled_to: None,
             rdp: None,
             wsl: None,
-            groups: Vec::new(),
+            known_tags: Vec::new(),
         }
         .with_helper();
         if !form.name_locked() {
@@ -1464,9 +1490,8 @@ impl EditForm {
                 }
             }),
             durable: durable_of(self.value(FieldId::Durable)),
-            group: opt(FieldId::Group)
-                .map(|g| tangram_config::normalize_group(&g))
-                .filter(|g| !g.is_empty()),
+            open_in_tab: open_in_tab_of(self.value(FieldId::OpenInTab)),
+            tags: tangram_config::normalize_tags(self.value(FieldId::Tags)),
             durable_orphan: ORPHAN_CHOICES
                 .iter()
                 .find(|(t, _)| *t == self.value(FieldId::DurableOrphan))
@@ -1503,8 +1528,8 @@ pub(crate) enum ConfirmKind {
     },
     /// Remove the helper from a target.
     RemoveHelper { name: String, key: ConnectionKey },
-    /// Open all connections of a big group.
-    OpenGroup { group: String, targets: Vec<Target> },
+    /// Open all connections of a big tag.
+    OpenAll { targets: Vec<Target> },
 }
 
 /// A question in the block (buttons: the action, "Abbrechen"; "Abbrechen" is the default).
@@ -1600,18 +1625,15 @@ impl Confirm {
         }
     }
 
-    /// The question before opening `targets` (many) of `group` at once.
-    pub fn open_group(group: &str, targets: Vec<Target>) -> Self {
+    /// The question before opening `targets` (many) with `tag` at once.
+    pub fn open_tag(tag: &str, targets: Vec<Target>) -> Self {
         Self {
-            text: t::conn::confirm_open_group(
+            text: t::conn::confirm_open_tag(
                 targets.len(),
                 t::conn::btn_cancel(),
-                Text::data(group.to_owned()),
+                Text::data(tag.to_owned()),
             ),
-            kind: ConfirmKind::OpenGroup {
-                group: group.to_owned(),
-                targets,
-            },
+            kind: ConfirmKind::OpenAll { targets },
             ok_label: t::conn::btn_open_all(),
             cursor: 1,
         }
@@ -1680,16 +1702,18 @@ pub(crate) enum BtnAct {
     ForgetPassword,
     /// A new RDP connection.
     NewRdp,
-    /// Open all connections of the selected group (and its subgroups).
+    /// Open all connections of the selected tag.
     OpenAll,
-    /// Fold or unfold the selected group.
-    ToggleGroup,
+    /// Fold or unfold the selected tag.
+    ToggleTag,
     /// Open the selected session in a new block, or go to its block.
     SessionOpen,
     /// End the selected session (asks first).
     SessionEnd,
     /// Cancel the background work of the selected connection: its transfers, else the installation of its helper.
     CancelBackground,
+    /// All blocks of the window onto tabs, one per connection ("Verbindungen auf Tabs verteilen").
+    Spread,
 }
 
 #[derive(Debug, Clone)]
@@ -1715,12 +1739,14 @@ pub(crate) struct ListCtx<'a> {
     pub rdp_known_hosts: &'a std::path::Path,
     /// RDP entries whose next connection attempt uses a password typed without "merken".
     pub rdp_one_shot_passwords: &'a [String],
+    /// The window of the view holds a block: "Verbindungen auf Tabs verteilen" is offered.
+    pub spread: bool,
 }
 
 impl ListCtx<'_> {
-    /// The group paths in use (suggestions of the form).
-    pub fn groups(&self) -> Vec<String> {
-        groups::known_groups(self.manage)
+    /// The tags in use (suggestions of the form).
+    pub fn tags(&self) -> Vec<String> {
+        tags::known_tags(self.manage)
     }
 }
 
@@ -1732,6 +1758,8 @@ pub(crate) enum ConnCmd {
     Reconnect(Target),
     Disconnect(Target),
     DisconnectAll,
+    /// All blocks of the block's window (detached ones too) onto tabs, one per connection.
+    Spread,
     /// Write the entry; `original` is the name before (rename), `remove`: write nothing but
     /// remove the entry (it only repeats `~/.ssh/config`).
     Save {
@@ -1785,16 +1813,16 @@ pub(crate) enum ConnCmd {
     /// Cancel the transfers on the connection; with none, the installation of its helper (by disconnecting: no
     /// block uses the connection).
     CancelBackground(ConnectionKey),
-    /// "Alle öffnen" on a group (after the question for a big group): ask for the tab, then open one block per
-    /// target. `group` is the group's path.
-    OpenGroup {
-        group: String,
+    /// "Alle öffnen" on a tag (after the question for a big tag): ask for the tab, then open one block per
+    /// target.
+    OpenAll {
         targets: Vec<Target>,
     },
-    /// Write the group of WSL distribution `name` (empty: none).
+    /// Write the tags and `open_in_tab` of WSL distribution `name`.
     SaveWsl {
         name: String,
-        group: String,
+        tags: Vec<String>,
+        open_in_tab: Option<tangram_config::OpenInTab>,
     },
     /// The tab chosen in a detached connections block for what opens.
     OpenIn {
@@ -1823,8 +1851,8 @@ pub(crate) struct ConnView {
     pub reveal: bool,
     /// Connections whose tree of sessions is folded.
     pub folded: BTreeSet<ConnectionKey>,
-    /// Groups of "Verwalten" that are folded (by path).
-    pub folded_groups: BTreeSet<String>,
+    /// Tag sections of "Verwalten" that are folded (by [`fold_key`]).
+    pub folded_tags: BTreeSet<String>,
     /// What the selection of "Offen" stands on (found again when the list changes).
     pub anchor: Option<Anchor>,
     /// The choice of the tab for a new block (detached block).
@@ -1848,7 +1876,7 @@ impl Default for ConnView {
             info: None,
             reveal: false,
             folded: BTreeSet::new(),
-            folded_groups: BTreeSet::new(),
+            folded_tags: BTreeSet::new(),
             anchor: None,
             tab_choice: None,
             no_secrets_tab: false,
@@ -1870,28 +1898,30 @@ impl ConnView {
         }
     }
 
-    /// The rows of "Verwalten": connections and the tree of groups (see `groups::rows`).
+    /// The rows of "Verwalten": connections without a tag, then one section per tag (see `tags::rows`).
     pub fn manage_rows(&self, cx: &ListCtx) -> Vec<MRow> {
-        groups::rows(
+        tags::rows(
             cx.manage,
             cx.visible,
-            &self.folded_groups,
+            &self.folded_tags,
+            &tangram_config::TagQuery::parse(&self.search),
             !self.search.trim().is_empty(),
         )
     }
 
-    /// The path of the selected group row of "Verwalten".
-    pub fn selected_group(&self, cx: &ListCtx) -> Option<String> {
+    /// The name of the selected tag row of "Verwalten".
+    pub fn selected_tag(&self, cx: &ListCtx) -> Option<String> {
         match self.manage_rows(cx).get(self.manage_sel)? {
-            MRow::Group { path, .. } => Some(path.clone()),
+            MRow::Tag { name, .. } => Some(name.clone()),
             MRow::Entry { .. } => None,
         }
     }
 
-    /// Folds or unfolds group `path`.
-    pub fn toggle_group(&mut self, path: &str) {
-        if !self.folded_groups.remove(path) {
-            self.folded_groups.insert(path.to_owned());
+    /// Folds or unfolds the section of `tag`.
+    pub fn toggle_tag(&mut self, tag: &str) {
+        let key = fold_key(tag);
+        if !self.folded_tags.remove(&key) {
+            self.folded_tags.insert(key);
         }
     }
 
@@ -2009,7 +2039,7 @@ impl ConnView {
     pub fn selected_manage<'a>(&self, cx: &ListCtx<'a>) -> Option<&'a ManageItem> {
         match self.manage_rows(cx).get(self.manage_sel)? {
             MRow::Entry { idx, .. } => cx.manage.get(*idx),
-            MRow::Group { .. } => None,
+            MRow::Tag { .. } => None,
         }
     }
 
@@ -2051,9 +2081,13 @@ impl ConnView {
                         any_live_ssh,
                     )
                 };
+                // Not about the selected row: all blocks of the window, one tab per connection.
+                let spread = cx
+                    .spread
+                    .then(|| btn(t::conn::btn_spread(), BtnAct::Spread, true));
                 if let Some((_, s)) = self.selected_session(cx) {
                     // A session of the tree: its own actions first, then those of its connection.
-                    return vec![
+                    let mut v = vec![
                         btn(s.click_label(), BtnAct::SessionOpen, true),
                         Btn {
                             danger: true,
@@ -2062,6 +2096,8 @@ impl ConnView {
                         disconnect,
                         all,
                     ];
+                    v.extend(spread);
+                    return v;
                 }
                 let mut v = vec![
                     btn(t::conn::btn_open_block(), BtnAct::OpenBlock, row.is_some()),
@@ -2081,10 +2117,11 @@ impl ConnView {
                 }
                 v.push(disconnect);
                 v.push(all);
+                v.extend(spread);
                 v
             }
             Section::Manage => {
-                if let Some(MRow::Group { folded, count, .. }) =
+                if let Some(MRow::Tag { folded, count, .. }) =
                     self.manage_rows(cx).get(self.manage_sel).cloned()
                 {
                     return vec![
@@ -2097,7 +2134,7 @@ impl ConnView {
                             } else {
                                 t::conn::menu_fold()
                             },
-                            BtnAct::ToggleGroup,
+                            BtnAct::ToggleTag,
                             true,
                         ),
                     ];
@@ -2157,6 +2194,7 @@ impl ConnView {
                 .selected_open(cx)
                 .map(|r| ConnCmd::Disconnect(r.target.clone())),
             BtnAct::DisconnectAll => Some(ConnCmd::DisconnectAll),
+            BtnAct::Spread => Some(ConnCmd::Spread),
             BtnAct::CancelBackground => {
                 let r = self.selected_open(cx).filter(|r| r.in_background())?;
                 match &r.target {
@@ -2181,7 +2219,7 @@ impl ConnView {
             BtnAct::New => {
                 self.form = Some(
                     EditForm::new_entry()
-                        .with_groups(cx.groups())
+                        .with_tags(cx.tags())
                         .with_secrets(cx.secret_names)
                         .with_themes(&cx.validate.themes),
                 );
@@ -2190,7 +2228,7 @@ impl ConnView {
             BtnAct::NewRdp => {
                 self.form = Some(
                     EditForm::new_rdp()
-                        .with_groups(cx.groups())
+                        .with_tags(cx.tags())
                         .with_secrets(cx.secret_names),
                 );
                 None
@@ -2201,7 +2239,7 @@ impl ConnView {
                     ConnectionKind::Ssh => {
                         self.form = Some(
                             EditForm::edit(&item.entry, cx.connections)
-                                .with_groups(cx.groups())
+                                .with_tags(cx.tags())
                                 .with_secrets(cx.secret_names)
                                 .with_themes(&cx.validate.themes),
                         );
@@ -2227,34 +2265,36 @@ impl ConnView {
                             .any(|n| n.eq_ignore_ascii_case(&item.entry.id));
                         self.form = Some(
                             EditForm::edit_rdp(&item.entry, cx.connections, item.remembered, pin)
-                                .with_groups(cx.groups())
+                                .with_tags(cx.tags())
                                 .with_one_shot_password(one_shot)
                                 .with_secrets(cx.secret_names),
                         );
                     }
                     ConnectionKind::Wsl => {
-                        self.form = Some(EditForm::edit_wsl(&item.entry).with_groups(cx.groups()));
+                        let open_in_tab = cx.connections.wsl_open_in_tab(&item.entry.id);
+                        self.form =
+                            Some(EditForm::edit_wsl(&item.entry, open_in_tab).with_tags(cx.tags()));
                     }
                     ConnectionKind::Local => {}
                 }
                 None
             }
             BtnAct::OpenAll => {
-                let group = self.selected_group(cx)?;
-                let targets = groups::member_targets(cx.manage, &group);
+                let tag = self.selected_tag(cx)?;
+                let targets = tags::member_targets(cx.manage, &tag);
                 if targets.is_empty() {
-                    self.info = Some((t::conn::info_group_empty(), true));
+                    self.info = Some((t::conn::info_tag_empty(), true));
                     return None;
                 }
                 if targets.len() > OPEN_ALL_ASK_ABOVE {
-                    self.confirm = Some(Confirm::open_group(&group, targets));
+                    self.confirm = Some(Confirm::open_tag(&tag, targets));
                     return None;
                 }
-                Some(ConnCmd::OpenGroup { group, targets })
+                Some(ConnCmd::OpenAll { targets })
             }
-            BtnAct::ToggleGroup => {
-                if let Some(g) = self.selected_group(cx) {
-                    self.toggle_group(&g);
+            BtnAct::ToggleTag => {
+                if let Some(g) = self.selected_tag(cx) {
+                    self.toggle_tag(&g);
                 }
                 None
             }
@@ -2304,8 +2344,13 @@ impl ConnView {
     pub fn save_form(&mut self, cx: &ListCtx) -> Option<ConnCmd> {
         let form = self.form.as_mut()?;
         if let Some(name) = form.wsl.clone() {
-            let group = tangram_config::normalize_group(form.value(FieldId::Group));
-            return Some(ConnCmd::SaveWsl { name, group });
+            let tags = tangram_config::normalize_tags(form.value(FieldId::Tags));
+            let open_in_tab = open_in_tab_of(form.value(FieldId::OpenInTab));
+            return Some(ConnCmd::SaveWsl {
+                name,
+                tags,
+                open_in_tab,
+            });
         }
         if form.rdp.is_some() {
             let save = form.validate_rdp(cx.validate)?;
@@ -2364,7 +2409,7 @@ impl ConnView {
             ConfirmKind::DeleteRdp(n) => ConnCmd::DeleteRdp(n),
             ConfirmKind::EndSession { name, key, id } => ConnCmd::SessionEnd { name, key, id },
             ConfirmKind::RemoveHelper { name, key } => ConnCmd::RemoveHelperNow { name, key },
-            ConfirmKind::OpenGroup { group, targets } => ConnCmd::OpenGroup { group, targets },
+            ConfirmKind::OpenAll { targets } => ConnCmd::OpenAll { targets },
         })
     }
 
@@ -2465,8 +2510,8 @@ impl ConnView {
                             Some(BtnAct::SessionOpen)
                         }
                         Section::Open => Some(BtnAct::OpenBlock),
-                        Section::Manage if self.selected_group(cx).is_some() => {
-                            Some(BtnAct::ToggleGroup)
+                        Section::Manage if self.selected_tag(cx).is_some() => {
+                            Some(BtnAct::ToggleTag)
                         }
                         Section::Manage => Some(BtnAct::Connect),
                         Section::Secrets => None,
@@ -2740,7 +2785,7 @@ mod tests {
         set(&mut f, FieldId::Name, "new");
         set(&mut f, FieldId::Port, "0");
         assert!(f.validate(&cx).is_none());
-        // The port is the fifth field (name, group, host, user, port).
+        // The port is the fifth field (name, tags, host, user, port).
         assert!(f.fields[4].error.is_some());
         assert_eq!(f.cursor, 4);
         set(&mut f, FieldId::Port, "70000");
@@ -3020,6 +3065,71 @@ mod tests {
     }
 
     #[test]
+    fn where_new_blocks_open_is_a_three_way_choice_in_every_form() {
+        use tangram_config::OpenInTab;
+        // SSH: an untouched field stays as in the file, a choice writes (and "as in the settings" removes).
+        for v in [None, Some(OpenInTab::Tab), Some(OpenInTab::Beside)] {
+            let mut c = connections();
+            c.own.ssh[0].open_in_tab = v;
+            let name = c.own.ssh[0].name.clone();
+            let it = items(&c);
+            let entry = &it.iter().find(|i| i.entry.id == name).unwrap().entry;
+            let mut f = EditForm::edit(entry, &c);
+            assert_eq!(f.value(FieldId::OpenInTab), open_in_tab_text(v));
+            assert_eq!(f.validate(&vctx()).unwrap().open_in_tab, v);
+        }
+        let mut f = EditForm::new_entry();
+        set(&mut f, FieldId::Name, "neu");
+        set(&mut f, FieldId::Host, "h");
+        assert_eq!(f.validate(&vctx()).unwrap().open_in_tab, None);
+        set(&mut f, FieldId::OpenInTab, "tab");
+        assert_eq!(
+            f.validate(&vctx()).unwrap().open_in_tab,
+            Some(OpenInTab::Tab)
+        );
+        set(&mut f, FieldId::OpenInTab, "beside");
+        assert_eq!(
+            f.validate(&vctx()).unwrap().open_in_tab,
+            Some(OpenInTab::Beside)
+        );
+        // The choices: as in the settings (empty), in a new tab, beside the active block.
+        let choices = f
+            .fields
+            .iter()
+            .find(|x| x.id == FieldId::OpenInTab)
+            .and_then(|x| x.choices.clone())
+            .unwrap();
+        let values: Vec<&str> = choices.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(values, ["", "tab", "beside"]);
+        // An entry that only has this option is more than a copy of ~/.ssh/config.
+        let mut e = OwnSsh {
+            name: "x".into(),
+            ..OwnSsh::default()
+        };
+        assert!(is_empty_override(&e));
+        e.open_in_tab = Some(OpenInTab::Tab);
+        assert!(!is_empty_override(&e));
+        // WSL: the form shows the stored value and saves it with the tags.
+        let fx = Fx::new("");
+        let cx = fx.cx();
+        let wsl = fx.it.iter().find(|i| i.entry.name == "Ubuntu").unwrap();
+        let mut form = EditForm::edit_wsl(&wsl.entry, Some(OpenInTab::Beside));
+        assert_eq!(form.value(FieldId::OpenInTab), "beside");
+        set(&mut form, FieldId::OpenInTab, "tab");
+        let mut v = ConnView {
+            form: Some(form),
+            ..ConnView::default()
+        };
+        assert!(matches!(
+            v.save_form(&cx),
+            Some(ConnCmd::SaveWsl {
+                open_in_tab: Some(OpenInTab::Tab),
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn helper_settings_can_be_switched_back() {
         // "Nie für diesen Rechner" shows in the form and can be undone there.
         let mut c = connections();
@@ -3279,6 +3389,7 @@ mod tests {
                 secret_names: &self.secrets,
                 rdp_known_hosts: std::path::Path::new("nonexistent-rdp-known-hosts.toml"),
                 rdp_one_shot_passwords: &[],
+                spread: false,
             }
         }
     }
@@ -3714,45 +3825,45 @@ mod tests {
         let _ = all;
     }
 
-    /// The fixture with groups: web and db below "Kunde A/Prod", build in "Kunde A".
-    fn grouped(search: &str) -> Fx {
+    /// The fixture with tags: web has two, db one, build one, the others none.
+    fn tagged(search: &str) -> Fx {
         let mut fx = Fx::new("");
         for it in &mut fx.it {
-            it.entry.group = match it.entry.name.as_str() {
-                "web" | "db" => "Kunde A/Prod".into(),
-                "build" => "Kunde A".into(),
-                _ => String::new(),
+            it.entry.tags = match it.entry.name.as_str() {
+                "web" => vec!["kundeA".into(), "prod".into()],
+                "db" => vec!["Prod".into()],
+                "build" => vec!["kundeA".into()],
+                _ => Vec::new(),
             };
         }
         fx.vis = filter_manage(&fx.it, search);
         fx
     }
 
-    fn select_group(v: &mut ConnView, cx: &ListCtx, path: &str) {
+    fn select_tag(v: &mut ConnView, cx: &ListCtx, tag: &str) {
         let at = v
             .manage_rows(cx)
             .iter()
-            .position(|r| matches!(r, MRow::Group { path: p, .. } if p == path))
+            .position(|r| matches!(r, MRow::Tag { name, .. } if name == tag))
             .unwrap();
         v.manage_sel = at;
     }
 
     #[test]
-    fn a_group_row_opens_all_below_it_and_asks_for_a_big_group() {
-        let fx = grouped("");
+    fn a_tag_row_opens_all_with_it_and_asks_for_a_big_tag() {
+        let fx = tagged("");
         let cx = fx.cx();
         let mut v = ConnView::default();
         v.set_section(Section::Manage);
-        select_group(&mut v, &cx, "Kunde A");
+        select_tag(&mut v, &cx, "kundeA");
         let acts: Vec<BtnAct> = v.buttons(&cx).iter().map(|b| b.act).collect();
-        assert!(acts.contains(&BtnAct::OpenAll) && acts.contains(&BtnAct::ToggleGroup));
+        assert!(acts.contains(&BtnAct::OpenAll) && acts.contains(&BtnAct::ToggleTag));
         assert!(
             !acts.contains(&BtnAct::Delete),
-            "a group is deleted by emptying it"
+            "a tag is removed by clearing it from the connections"
         );
         match v.activate(BtnAct::OpenAll, &cx) {
-            Some(ConnCmd::OpenGroup { group, targets }) => {
-                assert_eq!(group, "Kunde A");
+            Some(ConnCmd::OpenAll { targets }) => {
                 let names: Vec<String> = targets
                     .iter()
                     .map(|t| match t {
@@ -3760,11 +3871,7 @@ mod tests {
                         other => format!("{other:?}"),
                     })
                     .collect();
-                assert_eq!(
-                    names,
-                    vec!["web", "db", "build"],
-                    "subgroup included, list order"
-                );
+                assert_eq!(names, vec!["web", "build"], "list order");
             }
             other => panic!("{other:?}"),
         }
@@ -3772,100 +3879,103 @@ mod tests {
         let many: Vec<Target> = (0..=OPEN_ALL_ASK_ABOVE)
             .map(|i| Target::Wsl(format!("d{i}")))
             .collect();
-        v.confirm = Some(Confirm::open_group("Kunde A", many.clone()));
+        v.confirm = Some(Confirm::open_tag("kundeA", many.clone()));
         let text = v.confirm.as_ref().unwrap().text.de();
         assert!(
-            text.contains("Alle 9 Verbindungen") && text.contains("„Kunde A“"),
+            text.contains("Alle 9 Verbindungen") && text.contains("„kundeA“"),
             "{text}"
         );
         assert!(v.confirm_answer(false).is_none());
-        v.confirm = Some(Confirm::open_group("Kunde A", many.clone()));
+        v.confirm = Some(Confirm::open_tag("kundeA", many.clone()));
         assert_eq!(
             v.confirm_answer(true),
-            Some(ConnCmd::OpenGroup {
-                group: "Kunde A".into(),
-                targets: many
-            })
+            Some(ConnCmd::OpenAll { targets: many })
         );
     }
 
     #[test]
-    fn enter_folds_a_group_and_the_search_finds_group_names() {
-        let fx = grouped("");
+    fn enter_folds_a_tag_and_the_search_finds_tags() {
+        let fx = tagged("");
         let cx = fx.cx();
         let mut v = ConnView::default();
         v.set_section(Section::Manage);
         let before = v.len(&cx);
-        select_group(&mut v, &cx, "Kunde A/Prod");
+        select_tag(&mut v, &cx, "prod");
         assert!(v.key(egui::Key::Enter, NONE, &cx).is_none());
-        assert!(v.folded_groups.contains("Kunde A/Prod"));
-        assert_eq!(v.len(&cx), before - 2, "web and db are hidden");
+        assert!(v.folded_tags.contains("prod"));
+        assert_eq!(v.len(&cx), before - 2, "web and db are hidden in prod");
         v.key(egui::Key::Enter, NONE, &cx);
         assert_eq!(v.len(&cx), before);
-        // The search takes the group name too, and opens folded groups.
-        let found = grouped("prod");
+        // `#pr` finds the connections with such a tag and opens folded sections.
+        let found = tagged("#pr");
         let names: Vec<&str> = found
             .vis
             .iter()
             .map(|&i| found.it[i].entry.name.as_str())
             .collect();
         assert_eq!(names, vec!["web", "db"]);
-        v.folded_groups.insert("Kunde A".into());
-        v.search = "prod".into();
+        v.folded_tags.insert("prod".into());
+        v.search = "#pr".into();
         let cx = found.cx();
-        assert_eq!(
-            v.manage_rows(&cx).len(),
-            4,
-            "two groups and two connections"
-        );
+        assert_eq!(v.manage_rows(&cx).len(), 3, "one section, two connections");
+        // Two tags are an OR.
+        let both = tagged("#prod #kundea");
+        assert_eq!(both.vis.len(), 3);
     }
 
     #[test]
-    fn the_group_goes_through_the_forms_and_old_entries_have_none() {
-        let fx = grouped("");
+    fn the_tags_go_through_the_forms_and_old_entries_have_none() {
+        let fx = tagged("");
         let cx = fx.cx();
         let mut v = ConnView::default();
         v.set_section(Section::Manage);
-        // SSH form: normalised on save, suggestions offered while typing.
-        let mut f = EditForm::new_entry().with_groups(cx.groups());
+        // SSH form: split on save, suggestions offered while typing.
+        let mut f = EditForm::new_entry().with_tags(cx.tags());
         f.fields[0].value = "srv".into();
-        let g = f
-            .fields
-            .iter_mut()
-            .find(|x| x.id == FieldId::Group)
-            .unwrap();
-        g.value = " Kunde A / Prod ".into();
+        let g = f.fields.iter_mut().find(|x| x.id == FieldId::Tags).unwrap();
+        g.value = " kundeA, #prod  Test ".into();
         assert_eq!(
-            f.validate(&vctx()).unwrap().group.as_deref(),
-            Some("Kunde A/Prod")
+            f.validate(&vctx()).unwrap().tags,
+            vec!["kundeA".to_owned(), "prod".into(), "Test".into()]
         );
         f.fields
             .iter_mut()
-            .find(|x| x.id == FieldId::Group)
+            .find(|x| x.id == FieldId::Tags)
             .unwrap()
-            .value = "prod".into();
-        assert_eq!(f.group_suggestions(), vec!["Kunde A/Prod".to_owned()]);
+            .value = "kundeA pr".into();
+        assert_eq!(f.tag_suggestions(), vec!["prod".to_owned()]);
         f.fields
             .iter_mut()
-            .find(|x| x.id == FieldId::Group)
+            .find(|x| x.id == FieldId::Tags)
             .unwrap()
             .value = "  ".into();
-        assert_eq!(f.validate(&vctx()).unwrap().group, None);
-        // An entry of the file without a group shows an empty field.
-        let web = fx.it.iter().find(|i| i.entry.name == "build").unwrap();
-        let form = EditForm::edit(&web.entry, &fx.c);
-        assert_eq!(form.value(FieldId::Group), "");
-        // WSL: only the group.
+        assert!(f.validate(&vctx()).unwrap().tags.is_empty());
+        // An entry of the file shows its tags in the field; one without tags an empty field.
+        let mut c = fx.c.clone();
+        c.own
+            .ssh
+            .iter_mut()
+            .find(|e| e.name == "build")
+            .unwrap()
+            .tags = vec!["kundeA".into(), "prod".into()];
+        let build = fx.it.iter().find(|i| i.entry.name == "build").unwrap();
+        assert_eq!(
+            EditForm::edit(&build.entry, &c).value(FieldId::Tags),
+            "kundeA prod"
+        );
+        assert_eq!(EditForm::edit(&build.entry, &fx.c).value(FieldId::Tags), "");
+        // WSL: only the tags.
         let wsl = fx.it.iter().find(|i| i.entry.name == "Ubuntu").unwrap();
-        let mut form = EditForm::edit_wsl(&wsl.entry);
+        let mut form = EditForm::edit_wsl(&wsl.entry, None);
         assert!(form.name_locked());
-        form.fields[1].value = "Kunde B//Dev".into();
+        form.fields[1].value = "kundeB,dev".into();
         v.form = Some(form);
         assert_eq!(
             v.save_form(&cx),
             Some(ConnCmd::SaveWsl {
                 name: "Ubuntu".into(),
-                group: "Kunde B/Dev".into()
+                tags: vec!["kundeB".into(), "dev".into()],
+                open_in_tab: None,
             })
         );
     }
@@ -3878,8 +3988,8 @@ mod tests {
         v.set_section(Section::Manage);
         assert_eq!(v.activate(BtnAct::New, &cx), None);
         v.text("srv");
-        // 17 fields (12 + the group + the two helper settings + the two durable settings).
-        for _ in 0..16 {
+        // 18 fields (12 + the tags + the two helper settings + the two durable settings + where blocks open).
+        for _ in 0..17 {
             v.key(egui::Key::Enter, NONE, &cx);
         }
         // Enter on the last field saves.
@@ -3896,5 +4006,27 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(v.form.is_some(), "stays open until the write worked");
+    }
+
+    #[test]
+    fn spreading_the_connections_onto_tabs_is_offered_when_the_window_has_blocks() {
+        let fx = Fx::new("");
+        let mut cx = fx.cx();
+        let mut v = ConnView::default();
+        let acts = |v: &ConnView, cx: &ListCtx| -> Vec<BtnAct> {
+            v.buttons(cx).iter().map(|b| b.act).collect()
+        };
+        assert!(!acts(&v, &cx).contains(&BtnAct::Spread));
+        cx.spread = true;
+        let a = acts(&v, &cx);
+        assert_eq!(a.last(), Some(&BtnAct::Spread));
+        let b = v.buttons(&cx);
+        let spread = b.iter().find(|b| b.act == BtnAct::Spread).unwrap();
+        assert!(spread.enabled && !spread.danger);
+        assert_eq!(spread.label.de(), "Verbindungen auf Tabs verteilen");
+        assert_eq!(v.activate(BtnAct::Spread, &cx), Some(ConnCmd::Spread));
+        // Also below a selected session of the tree.
+        v.key(egui::Key::ArrowDown, NONE, &cx);
+        assert_eq!(acts(&v, &cx).last(), Some(&BtnAct::Spread));
     }
 }

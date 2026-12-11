@@ -37,6 +37,8 @@ pub(crate) enum IpcError {
         secs: u64,
     },
     IsFolder(String),
+    /// The folder of a new file is a file.
+    NotAFolder(String),
     /// Too many checks wait for the file system.
     ProbesBusy,
     ShuttingDown,
@@ -132,6 +134,7 @@ impl IpcError {
             Self::Unreadable { path, detail } => t::ipc::unreadable(detail, path),
             Self::Unreachable { path, secs } => t::ipc::unreachable(path, secs),
             Self::IsFolder(p) => t::ipc::is_folder(p),
+            Self::NotAFolder(p) => t::ipc::not_a_folder(p),
             Self::ProbesBusy => t::ipc::probes_busy(),
             Self::ShuttingDown => t::ipc::shutting_down(),
             Self::NoDescription => t::ipc::no_description(),
@@ -173,6 +176,8 @@ pub(crate) enum Usage {
     UnknownCommand(String),
     MissingPath(&'static str),
     OnePathOnly(&'static str),
+    /// `tt monitor x`: the command takes no arguments.
+    NoArguments(&'static str),
     /// `tt view --` without a command.
     MissingCommand,
 }
@@ -184,6 +189,7 @@ impl Usage {
             Self::UnknownCommand(other) => t::ipc::unknown_command(help(), other),
             Self::MissingPath(op) => t::ipc::missing_path(op, t::ipc::usage()),
             Self::OnePathOnly(op) => t::ipc::one_path_only(op, t::ipc::usage()),
+            Self::NoArguments(op) => t::ipc::no_arguments(op, t::ipc::usage()),
             Self::MissingCommand => t::tt_stream::usage_missing_command(),
         }
     }

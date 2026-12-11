@@ -349,9 +349,10 @@ fn preview_job(p: &Preview, size: f32) -> LayoutJob {
 }
 
 impl TangramApp {
-    /// A paste question is open (every window shows it; no window passes input to blocks).
+    /// A question that takes the whole window is open: the paste question (every window shows it) or the choice of the
+    /// tab for a new block (`opening.rs`, this window only). No input reaches the blocks, the tabs or the sidebar.
     pub(crate) fn paste_ask_open(&self) -> bool {
-        self.paste_ask.is_some()
+        self.paste_ask.is_some() || self.win.open_choice.is_some()
     }
 
     /// Pastes `text` into the terminals and RDP blocks `targets` (RDP: "Paste to all" of Multiexec):

@@ -658,7 +658,29 @@ impl TangramApp {
         m: &Metrics,
         ppp: f32,
     ) -> Option<tangram_layout::BlockId> {
-        let tab = self.tab_id()?;
+        self.open_job_block(label, spec.into(), area, m, ppp)
+    }
+
+    /// [`Self::open_spec_block`] with what follows the block: it waits with the block when the tab is asked for, and
+    /// goes away when nothing opens.
+    pub(crate) fn open_job_block(
+        &mut self,
+        label: &Text,
+        job: crate::opentabs::OpenJob,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) -> Option<tangram_layout::BlockId> {
+        // Where blocks open in tabs (`opentabs.rs`) it goes to the tab of its connection.
+        let crate::opentabs::OpenJob { spec, follow } =
+            match self.open_by_tab_rule(job, area, m, ppp) {
+                crate::opentabs::ByRule::Done(id) => return id,
+                crate::opentabs::ByRule::NotApplied(job) => *job,
+            };
+        let Some(tab) = self.tab_id() else {
+            self.drop_follow(&follow);
+            return None;
+        };
         match self
             .session
             .add_block_balanced(tab, spec, to_layout(area), crate::app::GAP)
@@ -669,6 +691,7 @@ impl TangramApp {
                 if let Some(t) = self.tab_mut() {
                     let _ = t.focus(id);
                 }
+                self.apply_follow(id, &follow);
                 Some(id)
             }
             Err(e) => {
@@ -677,6 +700,7 @@ impl TangramApp {
                     true,
                     t::sidebar::open_failed(e, label),
                 );
+                self.drop_follow(&follow);
                 None
             }
         }

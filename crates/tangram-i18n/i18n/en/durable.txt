@@ -24,6 +24,7 @@ waiting-helper = Durable session waits for the helper: {state}
 
 # The bar over a block that is not attached.
 bar-reconnecting = Disconnected – reconnecting … (next attempt in {seconds} s; {reason})
+bar-connecting = Disconnected – reconnecting … (attempt in progress; {reason})
 bar-disconnected = Disconnected – {reason}. Enter: connect
 bar-lost = Session lost: it no longer runs on the remote host (restarted?).
 bar-dropped = Input discarded: the session is not connected right now.

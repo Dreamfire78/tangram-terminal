@@ -157,6 +157,9 @@ pub struct TangramApp {
     pub(crate) views: BTreeMap<BlockId, crate::view::ViewStack>,
     /// What the views asked for, run at the end of the window's frame.
     pub(crate) pending_views: Vec<(BlockId, crate::view::ViewAction)>,
+    /// When each block was last focused (a counter, higher = later; `editblock.rs`).
+    pub(crate) focus_ranks: std::collections::HashMap<BlockId, u64>,
+    pub(crate) focus_seq: u64,
     /// Where the views get files and system data: one shared handle per source.
     pub(crate) sources: crate::view::source::Sources,
     /// Receives `tangram view` requests; `None` if another instance has the pipe.
@@ -282,6 +285,8 @@ impl TangramApp {
             settings_ui: Default::default(),
             views: BTreeMap::new(),
             pending_views: Vec::new(),
+            focus_ranks: std::collections::HashMap::new(),
+            focus_seq: 0,
             sources,
             ipc: None,
             net_questions: Vec::new(),
@@ -1326,12 +1331,16 @@ impl TangramApp {
         }
     }
 
-    /// New terminal in the active tab of this window (an empty tab gets its first block).
+    /// New terminal in the active tab of this window (an empty tab gets its first block); where blocks open
+    /// in tabs (`opentabs.rs`) in the tab of its connection.
     pub(crate) fn new_block(&mut self, area: Rect, m: &Metrics, ppp: f32) {
+        let spec = match self.open_by_tab_rule(self.new_spec().into(), area, m, ppp) {
+            crate::opentabs::ByRule::Done(_) => return,
+            crate::opentabs::ByRule::NotApplied(job) => job.spec,
+        };
         let Some(tab) = self.tab_id() else {
             return;
         };
-        let spec = self.new_spec();
         if let Ok(id) = self
             .session
             .add_block_balanced(tab, spec, to_layout(area), GAP)
@@ -1347,7 +1356,7 @@ impl TangramApp {
         self.request_close(CloseTarget::Block(id));
     }
 
-    fn close_block_now(&mut self, id: BlockId) {
+    pub(crate) fn close_block_now(&mut self, id: BlockId) {
         let Ok(closed) = self.session.close_block(id) else {
             return;
         };
@@ -1400,7 +1409,7 @@ impl TangramApp {
 
     fn picker_items(&self) -> Vec<pick::Item> {
         // The WSL list is read now (registry, fast), never at program start.
-        let mut items = pick::with_wsl_folders(
+        let mut items = pick::with_wsl_tags(
             pick::items(
                 &self.config.shells,
                 &tangram_config::list_wsl_distributions(),
@@ -1431,6 +1440,10 @@ impl TangramApp {
     ) {
         match target {
             PickerTarget::NewBlock { cwd } => {
+                if let Choice::Many(choices) = choice {
+                    self.picker_open_many(choices);
+                    return;
+                }
                 // A typed `rdp://...` becomes an entry (an existing one, or a new one that is saved once the
                 // connection works).
                 let resolved;
@@ -1448,19 +1461,20 @@ impl TangramApp {
                 } else {
                     choice
                 };
-                let spec = pick::new_block_spec(cwd.as_deref(), choice);
+                let mut job =
+                    crate::opentabs::OpenJob::from(pick::new_block_spec(cwd.as_deref(), choice));
                 if let Choice::Rdp(name) = choice {
                     // Chosen in the list: an explicit action, the block connects at once (a restored one
                     // waits).
                     self.rdp.autoconnect.insert(name.clone());
+                    job.follow.rdp_mark = Some(name.clone());
                 }
-                let id = self.open_spec_block(&t::app::terminal(), spec, area, m, ppp);
-                if let (Some(id), Choice::Ssh { name, typed: true }) = (id, choice)
-                    && let Some(key) = self.blocks.get(&id).and_then(BlockView::connection)
-                {
-                    // Put the typed target into connections.toml once the connection works.
-                    self.remote.remember.insert(key, name.clone());
+                if let Choice::Ssh { name, typed: true } = choice {
+                    // Put the typed target into connections.toml once the connection works (also when the tab
+                    // question comes first; cancelled, nothing is remembered).
+                    job.follow.remember = Some(name.clone());
                 }
+                self.open_job_block(&t::app::terminal(), job, area, m, ppp);
             }
         }
     }
@@ -1851,6 +1865,7 @@ impl TangramApp {
             self.win.disconnect = Some(crate::window::DisconnectConfirm {
                 text: disconnect_text(&key, terms, views),
                 keys: vec![key],
+                open_many: None,
                 seen: false,
             });
         } else {
@@ -1874,6 +1889,7 @@ impl TangramApp {
             self.win.disconnect = Some(crate::window::DisconnectConfirm {
                 text: t::app::disconnect_all(blocks, t::window::cancel(), n),
                 keys,
+                open_many: None,
                 seen: false,
             });
         } else {
@@ -2217,6 +2233,14 @@ impl TangramApp {
                 self.restart_block(b, m, ppp, area);
                 return;
             }
+            MenuCmd::FileTab(b, tab, op) => {
+                self.run_file_tab_op(b, tab, op);
+                return;
+            }
+            MenuCmd::DockFileBlock(from, into) => {
+                self.dock_file_block(from, into);
+                return;
+            }
             // Greyed-out rows are never chosen; nothing to do if one gets here anyway.
             MenuCmd::Disabled(_) => return,
             MenuCmd::OpenSettings => menu::open_path(&self.config.paths.settings_file()),
@@ -2264,7 +2288,7 @@ impl TangramApp {
             Action::Split(dir) => self.split(focused, dir, area, m, ppp),
             Action::CloseBlock => {
                 if let Some(id) = focused {
-                    self.close_block(id);
+                    self.close_block_by_key(id);
                 }
             }
             Action::Magnify => {
@@ -2373,6 +2397,8 @@ impl TangramApp {
                     self.arrange_tab(tab, area);
                 }
             }
+            Action::DistributeBlocks => self.distribute_selected(area),
+            Action::MergeTabs => self.merge_selected(area),
             Action::OpenDirectory => self.open_directory_block(focused, area, m, ppp),
             // Of the SSH machine if the active block is an SSH block.
             Action::OpenSystem => self.open_system_block(focused, area, m, ppp),
@@ -2394,6 +2420,16 @@ impl TangramApp {
                         Action::BlockZoomOut => zoom::step_out(p),
                         _ => zoom::reset(),
                     });
+                }
+            }
+            Action::FileTabNext | Action::FileTabPrev => {
+                if let Some(id) = focused {
+                    self.file_tab_step(id, if action == Action::FileTabNext { 1 } else { -1 });
+                }
+            }
+            Action::FileTabClose => {
+                if let Some(id) = focused {
+                    self.file_tab_close_active(id);
                 }
             }
         }

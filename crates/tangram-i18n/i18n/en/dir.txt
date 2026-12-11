@@ -3,6 +3,9 @@
 # Context menu and block menu.
 menu-open = Open
 menu-edit = Edit
+menu-edit-in-block = Edit in new block
+menu-open-same-block = Open in the same block
+menu-view-in-block = View in new block
 menu-open-as-log = Open as log
 menu-open-default = Open with default program
 menu-rename = Rename

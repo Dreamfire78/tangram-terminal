@@ -124,6 +124,9 @@ fn texts(id: &str) -> (Text, Text) {
         "block:zoom-in" => (m::block_zoom_in(), m::block_zoom_in_desc()),
         "block:zoom-out" => (m::block_zoom_out(), m::block_zoom_out_desc()),
         "block:zoom-reset" => (m::block_zoom_reset(), m::block_zoom_reset_desc()),
+        "block:file-tab-next" => (m::block_file_tab_next(), m::block_file_tab_next_desc()),
+        "block:file-tab-prev" => (m::block_file_tab_prev(), m::block_file_tab_prev_desc()),
+        "block:file-tab-close" => (m::block_file_tab_close(), m::block_file_tab_close_desc()),
         "window:new" => (m::window_new(), m::window_new_desc()),
         "window:fullscreen" => (m::window_fullscreen(), m::window_fullscreen_desc()),
         "term:copy" => (m::term_copy(), m::term_copy_desc()),
@@ -145,6 +148,8 @@ fn texts(id: &str) -> (Text, Text) {
         "conn:disconnect" => (m::conn_disconnect(), m::conn_disconnect_desc()),
         "tab:multiexec" => (m::tab_multiexec(), m::tab_multiexec_desc()),
         "tab:arrange" => (m::tab_arrange(), m::tab_arrange_desc()),
+        "tab:distribute" => (m::tab_distribute(), m::tab_distribute_desc()),
+        "tab:merge" => (m::tab_merge(), m::tab_merge_desc()),
         // An unknown ID (cannot happen for the table below): the ID itself.
         _ => (Text::data(id.to_string()), Text::data(id.to_string())),
     }
@@ -182,6 +187,9 @@ pub fn action_defs() -> Vec<ActionDef> {
     v.push(def("tab:multiexec", &[]));
     // Arrange the blocks of the active tab automatically: no default keys, bindable.
     v.push(def("tab:arrange", &[]));
+    // The selected tabs (Ctrl+click): distribute their blocks by connection, or merge them; no default keys.
+    v.push(def("tab:distribute", &[]));
+    v.push(def("tab:merge", &[]));
     v.push(def("block:new", &["Alt+N"]));
     v.push(def(
         "block:split-right",
@@ -261,6 +269,10 @@ pub fn action_defs() -> Vec<ActionDef> {
     v.push(def("block:zoom-in", &[]));
     v.push(def("block:zoom-out", &[]));
     v.push(def("block:zoom-reset", &[]));
+    // Inner tabs of a file block: bindable, no default keys.
+    v.push(def("block:file-tab-next", &[]));
+    v.push(def("block:file-tab-prev", &[]));
+    v.push(def("block:file-tab-close", &[]));
     // Connections: no default keys (rarely needed, also in the block header's menu; a wrong
     // key would end sessions by accident).
     v.push(def("conn:end-session", &[]));
@@ -751,6 +763,37 @@ mod tests {
         assert_eq!(
             warnings[0].text().resolve_in(Lang::De),
             "Unbekannte Aktion „nope:nope“ in [keybindings] (wird ignoriert)"
+        );
+    }
+
+    #[test]
+    fn file_tab_actions_have_no_keys_but_can_be_bound() {
+        let d = Keymap::defaults();
+        for id in [
+            "block:file-tab-next",
+            "block:file-tab-prev",
+            "block:file-tab-close",
+        ] {
+            assert!(d.bindings_for(id).is_empty(), "{id}");
+        }
+        let mut o = BTreeMap::new();
+        o.insert(
+            "block:file-tab-next".to_string(),
+            vec!["Ctrl+Alt+PageDown".to_string()],
+        );
+        o.insert(
+            "block:file-tab-close".to_string(),
+            vec!["Ctrl+Alt+W".to_string()],
+        );
+        let (m, warnings) = Keymap::with_overrides(&o).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(
+            m.lookup(&[combo("Ctrl+Alt+PageDown")]),
+            Lookup::Action("block:file-tab-next")
+        );
+        assert_eq!(
+            m.lookup(&[combo("Ctrl+Alt+W")]),
+            Lookup::Action("block:file-tab-close")
         );
     }
 

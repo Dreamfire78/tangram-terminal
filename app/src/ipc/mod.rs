@@ -67,6 +67,10 @@ pub(crate) enum Op {
     /// An output stream of `tt view` (`stream` in the request); the connection stays open for
     /// its frames. An older instance refuses the unknown operation.
     Stream,
+    /// The system monitor block (`tt monitor`); no path.
+    System,
+    /// The process block (`tt procs`, `tt ps`); no path.
+    Processes,
 }
 
 impl Op {
@@ -77,12 +81,19 @@ impl Op {
             Op::Activate => "activate",
             Op::NewWindow => "new-window",
             Op::Stream => "stream",
+            Op::System => "monitor",
+            Op::Processes => "procs",
         }
     }
 
     /// Whether the request carries a path.
     fn has_path(self) -> bool {
         matches!(self, Op::View | Op::Edit)
+    }
+
+    /// Whether the request opens a block without a path (system monitor, processes).
+    pub(crate) fn is_panel(self) -> bool {
+        matches!(self, Op::System | Op::Processes)
     }
 }
 
@@ -249,6 +260,18 @@ pub(crate) fn parse_args_piped(args: &[String], piped: &dyn Fn() -> bool) -> Cli
         Some("--version" | "-V") => return Cli::Version,
         Some("view") => Op::View,
         Some("edit") => Op::Edit,
+        Some("monitor") => Op::System,
+        Some("procs" | "ps") => Op::Processes,
+        Some(s @ ("--open-monitor" | "--open-procs")) if !tt => {
+            let op = if s == "--open-monitor" {
+                Op::System
+            } else {
+                Op::Processes
+            };
+            return Cli::Gui {
+                open: Some((op, String::new())),
+            };
+        }
         Some(s @ ("--open-view" | "--open-edit")) if !tt => {
             let op = if s == "--open-view" {
                 Op::View
@@ -264,6 +287,16 @@ pub(crate) fn parse_args_piped(args: &[String], piped: &dyn Fn() -> bool) -> Cli
         }
         _ => return Cli::Gui { open: None },
     };
+    if op.is_panel() {
+        return match &args[1..] {
+            [] => Cli::Send {
+                op,
+                path: String::new(),
+            },
+            [h] if is_help(h) => Cli::Usage(Usage::Short),
+            _ => Cli::Usage(Usage::NoArguments(op.name())),
+        };
+    }
     match &args[1..] {
         [h] if is_help(h) => Cli::Usage(Usage::Short),
         [dash] if dash == "--" && op == Op::View => Cli::Usage(Usage::MissingCommand),
@@ -430,6 +463,22 @@ pub(crate) struct OpenRequest {
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
+    /// `edit` of a file that does not exist yet (its folder does): the editor starts empty and
+    /// saving creates the file.
+    pub is_new: bool,
+}
+
+impl OpenRequest {
+    /// A block without a path (`monitor`, `procs`).
+    fn panel(op: Op) -> Self {
+        Self {
+            op,
+            path: String::new(),
+            is_dir: false,
+            size: 0,
+            is_new: false,
+        }
+    }
 }
 
 /// What the file system says about a path (injectable for tests).
@@ -497,23 +546,15 @@ pub(crate) fn check_request(
     probe: &dyn Fn(&str) -> Probe,
 ) -> Result<OpenRequest, IpcError> {
     check_path(&req.path)?;
-    let (is_dir, size) = match probe(&req.path) {
-        Probe::Dir => (true, 0),
-        Probe::File(n) => (false, n),
-        Probe::Missing => return Err(IpcError::Missing(req.path.clone())),
-        Probe::Failed(detail) => {
-            return Err(IpcError::Unreadable {
-                path: req.path.clone(),
-                detail,
-            });
+    let (is_dir, size, is_new) = match probe(&req.path) {
+        Probe::Dir => (true, 0, false),
+        Probe::File(n) => (false, n, false),
+        // `edit` of a file that is not there yet: fine if its folder exists. `view` stays an error.
+        Probe::Missing if req.op == Op::Edit => {
+            check_new_file_folder(&req.path, probe)?;
+            (false, 0, true)
         }
-        Probe::Busy => return Err(IpcError::ProbesBusy),
-        Probe::Unreachable => {
-            return Err(IpcError::Unreachable {
-                path: req.path.clone(),
-                secs: PROBE_LIMIT.as_secs(),
-            });
-        }
+        other => return Err(probe_error(&req.path, other)),
     };
     if is_dir && req.op == Op::Edit {
         return Err(IpcError::IsFolder(req.path.clone()));
@@ -523,7 +564,41 @@ pub(crate) fn check_request(
         path: req.path.clone(),
         is_dir,
         size,
+        is_new,
     })
+}
+
+/// Why a probe of `path` is no folder or file.
+fn probe_error(path: &str, p: Probe) -> IpcError {
+    match p {
+        Probe::Missing => IpcError::Missing(path.to_owned()),
+        Probe::Failed(detail) => IpcError::Unreadable {
+            path: path.to_owned(),
+            detail,
+        },
+        Probe::Busy => IpcError::ProbesBusy,
+        Probe::Unreachable => IpcError::Unreachable {
+            path: path.to_owned(),
+            secs: PROBE_LIMIT.as_secs(),
+        },
+        Probe::Dir | Probe::File(_) => IpcError::InvalidPath,
+    }
+}
+
+/// The folder of a file that `edit` may create must exist.
+fn check_new_file_folder(path: &str, probe: &dyn Fn(&str) -> Probe) -> Result<(), IpcError> {
+    let Some(folder) = Path::new(path)
+        .parent()
+        .and_then(Path::to_str)
+        .filter(|f| !f.is_empty())
+    else {
+        return Err(IpcError::Missing(path.to_owned()));
+    };
+    match probe(folder) {
+        Probe::Dir => Ok(()),
+        Probe::File(_) => Err(IpcError::NotAFolder(folder.to_owned())),
+        other => Err(probe_error(folder, other)),
+    }
 }
 
 /// What the UI does for a request.
@@ -590,6 +665,7 @@ pub(crate) fn command_for(
     }
     match req.op {
         Op::View | Op::Edit => check_request(req, probe).map(Command::Open),
+        Op::System | Op::Processes => Ok(Command::Open(OpenRequest::panel(req.op))),
         Op::Activate => Ok(Command::Activate),
         Op::NewWindow => Ok(Command::NewWindow),
         // Needs the connection: the server handles it (`Server::start`).
@@ -601,6 +677,11 @@ pub(crate) fn command_for(
 /// request came over the local pipe, so the block shows this machine's files (M5: a request
 /// from a remote shell would come through the helper and name its connection as the source).
 pub(crate) fn spec_for(r: &OpenRequest, is_log: &dyn Fn(&str, u64) -> bool) -> BlockSpec {
+    match r.op {
+        Op::System => return BlockSpec::system(),
+        Op::Processes => return BlockSpec::processes(),
+        _ => {}
+    }
     if r.is_dir {
         return BlockSpec::directory(r.path.clone());
     }
@@ -610,9 +691,12 @@ pub(crate) fn spec_for(r: &OpenRequest, is_log: &dyn Fn(&str, u64) -> bool) -> B
         .unwrap_or_default();
     let mut file = OpenFile::new(r.path.clone());
     match r.op {
-        Op::Edit => file.view = FileView::Editor,
+        Op::Edit => {
+            file.view = FileView::Editor;
+            file.new_file = r.is_new;
+        }
         Op::View if is_log(&name, r.size) => return BlockSpec::log(r.path.clone()),
-        Op::View | Op::Activate | Op::NewWindow | Op::Stream => {}
+        Op::View | Op::Activate | Op::NewWindow | Op::Stream | Op::System | Op::Processes => {}
     }
     BlockSpec::file(file)
 }
@@ -703,6 +787,9 @@ impl Server {
 
 /// Checks a path given at start (`--open-view`), like the server does.
 pub(crate) fn check_start_path(op: Op, path: &str) -> Result<OpenRequest, IpcError> {
+    if op.is_panel() {
+        return Ok(OpenRequest::panel(op));
+    }
     let req = Request::new(op, path.to_owned());
     check_request(&req, &probe_limited)
 }

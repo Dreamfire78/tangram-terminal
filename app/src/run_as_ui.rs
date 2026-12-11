@@ -38,10 +38,10 @@ const MAX_CHOICES: usize = 8;
 pub(crate) struct RunAsUi {
     /// Blocks whose user the user switched (or whose password button they pressed) in this run:
     /// the password question opens by itself while they wait for a password.
-    auto_ask: HashSet<BlockId>,
+    pub(crate) auto_ask: HashSet<BlockId>,
     /// Users the user just switched to (connection, user): remembered for the list only once
     /// the helper runs as them, so a typo does not end up there.
-    pending_recent: HashMap<BlockId, (String, String)>,
+    pub(crate) pending_recent: HashMap<BlockId, (String, String)>,
 }
 
 // ----- the list of users --------------------------------------------------------------------
@@ -279,16 +279,7 @@ impl TangramApp {
 
     /// The connection name of remote block `id` (view or SSH terminal).
     fn block_conn_name(&self, id: BlockId) -> Option<String> {
-        match self.session.spec(id)? {
-            BlockSpec::Terminal {
-                connection: tangram_layout::Connection::Ssh { name },
-                ..
-            } => Some(name.clone()),
-            spec => spec
-                .source()
-                .and_then(Source::remote_connection)
-                .map(str::to_owned),
-        }
+        self.session.spec(id)?.place().ssh().map(str::to_owned)
     }
 
     /// The host name of remote block `id`.
@@ -650,17 +641,13 @@ impl TangramApp {
             _ => None,
         };
         let conn = self.block_conn_name(from);
-        let before = self.focused();
-        self.open_beside(spec, area, m, ppp);
-        let Some(id) = self.focused().filter(|n| Some(*n) != before) else {
-            return;
-        };
+        // The extra setup travels with the block (another window, the question for the tab).
+        let mut job = crate::opentabs::OpenJob::from(spec);
         if let Some(user) = user {
-            if let Some(conn) = conn {
-                self.run_as_ui.pending_recent.insert(id, (conn, user));
-            }
-            self.run_as_ui.auto_ask.insert(id);
+            job.follow.recent = conn.map(|c| (c, user));
+            job.follow.ask_password = true;
         }
+        self.open_beside_job(job, area, m, ppp);
     }
 
     /// Bars over SSH terminals as another user that wait for the user or sign in for a while, with the

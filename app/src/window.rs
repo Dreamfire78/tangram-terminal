@@ -46,10 +46,13 @@ impl Rename {
     }
 }
 
-/// "Disconnect all blocks of this connection?" (several blocks use it).
+/// "Disconnect all blocks of this connection?" (several blocks use it), or, with `open_many`, "Open all of these
+/// connections at once?" (many matches of the picker).
 pub(crate) struct DisconnectConfirm {
     /// The connections to close (one, or all of them).
     pub keys: Vec<tangram_ssh::ConnectionKey>,
+    /// Set: the question is about opening these connections (the tab is asked next), `keys` is empty.
+    pub open_many: Option<Vec<crate::connview::Target>>,
     pub text: Text,
     /// Drawn once: the Enter that chose the menu entry must not answer the question.
     pub seen: bool,
@@ -91,6 +94,9 @@ pub(crate) struct WinState {
     pub pointer: Option<Pos2>,
     /// Areas drawn over the blocks last frame (notices); clicks there do not reach a block.
     pub overlays: Vec<Rect>,
+    /// The pointer is over the text of a terminal block this frame: it gets the text cursor at the end of
+    /// the frame, unless a menu or popup lies over that place.
+    pub text_cursor_wanted: bool,
     pub rename: Option<Rename>,
     /// Open symbol picker of a tab (context menu "Symbol …").
     pub icon_pick: Option<crate::tabstyle::IconPick>,
@@ -153,8 +159,18 @@ pub(crate) struct WinState {
     /// The last active tab with blocks (new blocks go there while the settings tab is
     /// active, `opening.rs`).
     pub last_blocks_tab: Option<tangram_layout::TabId>,
+    /// Tabs picked with Ctrl+click in the tab bar (`tabsel.rs`); never saved.
+    pub tab_selection: crate::tabsel::TabSelection,
     /// Blocks to open in this window's next frame (`tangram view`, a detached window).
-    pub pending_open: Vec<tangram_layout::BlockSpec>,
+    pub pending_open: Vec<crate::opentabs::OpenJob>,
+    /// Blocks to open in this window's next frame next to the active block without the rule "in tabs" (the user chose the
+    /// tab, `opening.rs`).
+    pub pending_place: Vec<tangram_layout::BlockSpec>,
+    /// File blocks to open in this window's next frame as a tab of a file block of their connection, if there is one
+    /// (`tt edit`, `tangram view`; `editblock.rs`).
+    pub pending_route: Vec<tangram_layout::BlockSpec>,
+    /// The question in which tab a new block opens (`opening.rs`).
+    pub open_choice: Option<crate::opentabs::OpenChoice>,
     /// Bring the window to the front in its next frame.
     pub bring_to_front: bool,
 }
@@ -188,6 +204,7 @@ impl WinState {
             maximized: false,
             pointer: None,
             overlays: Vec::new(),
+            text_cursor_wanted: false,
             rename: None,
             icon_pick: None,
             confirm: None,
@@ -218,7 +235,11 @@ impl WinState {
             ppp: 1.0,
             hit: HitInfo::default(),
             last_blocks_tab: None,
+            tab_selection: crate::tabsel::TabSelection::default(),
             pending_open: Vec::new(),
+            pending_place: Vec::new(),
+            pending_route: Vec::new(),
+            open_choice: None,
             bring_to_front: false,
         }
     }
@@ -410,6 +431,7 @@ impl TangramApp {
         self.win.focused = focused;
         if focused {
             self.win.focus_time = Some(now);
+            self.note_focus();
         }
         self.win.minimized = minimized;
         self.win.maximized = maximized;
@@ -587,6 +609,8 @@ impl TangramApp {
         self.paint_run_as_bars(ui, &geoms, &mut overlays);
         self.paint_picker(ui, area, &m, ppp, &mut overlays);
         self.paint_dialogs(ui, &geoms, area, &m, ppp, &mut overlays);
+        // The question in which tab a new block opens (over everything in the tile area).
+        self.paint_open_choice(ui, area, &m, ppp, &mut overlays);
         self.win.overlays.extend(overlays);
         if let Some(w) = self.drag_hover_tabs(now) {
             wait = Some(wait.map_or(w, |x| x.min(w)));
@@ -630,6 +654,7 @@ impl TangramApp {
         // Last: the paste question lies over everything.
         self.paste_dialog(&ctx);
         crate::style::paint_text_edit_focus(&ctx);
+        self.finish_cursor(&ctx);
         // Text copied in an egui field goes to the system clipboard.
         if let (Some(t), Some(cb)) = (crate::inputs::clipboard_out(&ctx), self.clipboard.as_mut()) {
             let _ = cb.set_text(t);
@@ -759,6 +784,23 @@ impl TangramApp {
     }
 
     /// The open app menu; returns the entry the user chose with the mouse.
+    /// Last step of the frame: the text cursor over a terminal block, unless a menu, popup or
+    /// overlay lies over the pointer (then it is the arrow or what the menu set).
+    fn finish_cursor(&mut self, ctx: &egui::Context) {
+        if !std::mem::take(&mut self.win.text_cursor_wanted) {
+            return;
+        }
+        let Some(pos) = ctx.pointer_hover_pos() else {
+            return;
+        };
+        let mut covers = self.win.overlays.clone();
+        covers.extend(crate::inputs::popup_rects(ctx));
+        covers.extend(crate::inputs::foreground_layer_rects(ctx));
+        if !covers.iter().any(|r| r.contains(pos)) {
+            ctx.set_cursor_icon(egui::CursorIcon::Text);
+        }
+    }
+
     fn paint_menu(&mut self, ui: &egui::Ui, bar: Rect, full: Rect) -> Option<crate::menu::MenuCmd> {
         let (rows, button) = match self.win.menu_block {
             Some((_, button)) => (self.win.menu_rows.clone(), button),
@@ -924,6 +966,7 @@ impl TangramApp {
             return;
         };
         let text = c.text.clone();
+        let opens = c.open_many.is_some();
         let seen = std::mem::replace(&mut c.seen, true);
         let (enter, esc) = ctx.input(|i| {
             (
@@ -940,8 +983,17 @@ impl TangramApp {
                 ui.add(tangram_i18n_egui::label_styled(&text, |r| r.size(14.0)));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let b = crate::style::danger_button(&t::window::disconnect(), |r| r.size(14.0));
-                    if ui.add(b).clicked() {
+                    let ok = if opens {
+                        ui.add(tangram_i18n_egui::button_styled(
+                            t::conn::btn_open_all(),
+                            |r| r.size(14.0),
+                        ))
+                    } else {
+                        let b =
+                            crate::style::danger_button(&t::window::disconnect(), |r| r.size(14.0));
+                        ui.add(b)
+                    };
+                    if ok.clicked() {
                         answer = Some(true);
                     }
                     if ui
@@ -953,7 +1005,11 @@ impl TangramApp {
                         answer = Some(false);
                     }
                     ui.add(tangram_i18n_egui::label_styled(
-                        t::window::disconnect_hint(),
+                        if opens {
+                            t::window::open_all_hint()
+                        } else {
+                            t::window::disconnect_hint()
+                        },
                         |r| r.size(12.0).color(crate::app::DIM_TEXT),
                     ));
                 });
@@ -968,6 +1024,9 @@ impl TangramApp {
                 if let Some(c) = self.win.disconnect.take() {
                     for key in &c.keys {
                         self.remote.disconnect(key);
+                    }
+                    if let Some(targets) = c.open_many {
+                        self.ask_many_tab(targets);
                     }
                 }
             }

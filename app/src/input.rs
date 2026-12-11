@@ -273,17 +273,8 @@ impl TangramApp {
             }
             return;
         }
-        // Ctrl+Shift+Arrow is the block navigation, not the form's.
-        let block_nav = mods.ctrl
-            && mods.shift
-            && !mods.alt
-            && matches!(
-                key,
-                egui::Key::ArrowLeft
-                    | egui::Key::ArrowRight
-                    | egui::Key::ArrowUp
-                    | egui::Key::ArrowDown
-            );
+        // The keys bound to the block navigation are not the form's.
+        let block_nav = keys::is_nav_key(key, physical, mods);
         let form_key = !block_nav
             && matches!(
                 key,
@@ -458,6 +449,9 @@ impl TangramApp {
         m: &Metrics,
         now: Instant,
     ) {
+        // The views and fields decide by the keys bound now which keys they leave to the block
+        // navigation (no factory binding assumed).
+        keys::set_nav_keymap(&self.config.keymap);
         // Multiexec: keys typed in a captured RDP block, for the terminals of its tab.
         self.spread_rdp_keys();
         let events = keys::mark_bare_text(ctx.input(|i| i.events.clone()));
@@ -918,6 +912,10 @@ impl TangramApp {
         let events = ctx.input(|i| i.events.clone());
         // Open lists and menus of input fields may reach over other blocks.
         self.win.overlays.extend(crate::inputs::popup_rects(ctx));
+        // Menus and popups of any kind over a block take the press and the wheel.
+        self.win
+            .overlays
+            .extend(crate::inputs::foreground_layer_rects(ctx));
         let mut wheel = 0.0f32;
         let mut wheel_mods = egui::Modifiers::NONE;
         for ev in events {

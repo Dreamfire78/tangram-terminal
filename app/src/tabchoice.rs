@@ -9,7 +9,7 @@
 //! What opens is a new terminal on a connection or a block attached to a durable session ([`OpenWhat`]).
 
 use eframe::egui;
-use tangram_layout::{Session, TabId, WindowId};
+use tangram_layout::{BlockSpec, Session, TabId, WindowId};
 use tangram_ssh::ConnectionKey;
 
 use tangram_i18n::{Text, t};
@@ -27,8 +27,11 @@ pub(crate) enum OpenWhat {
         key: ConnectionKey,
         id: String,
     },
-    /// One block per target: all connections of a group (`group`, its path) at once.
-    Group { group: String, targets: Vec<Target> },
+    /// One block per target: many connections at once (all with a tag, or all matches of the picker).
+    All { targets: Vec<Target> },
+    /// A block of this spec that opens in a tab of its connection ("in tabs", `opening.rs`): the choice is
+    /// among the tabs that already show that connection.
+    Spec(Box<BlockSpec>),
 }
 
 /// One tab of the choice.
@@ -80,6 +83,13 @@ fn tab_name(name: &str, index: usize) -> String {
 /// tabs in their order.
 pub(crate) fn tab_dests(session: &Session) -> Vec<TabDest> {
     dests(session, None)
+}
+
+/// The choice among `tabs` (block tabs of window `win`) for a block that opens in a tab of its connection.
+pub(crate) fn dests_among(session: &Session, win: WindowId, tabs: &[TabId]) -> Vec<TabDest> {
+    let mut out = dests(session, Some(win));
+    out.retain(|d| d.tab.is_some_and(|t| tabs.contains(&t)));
+    out
 }
 
 /// The choice for opening a group: the tabs of window `win` that hold blocks, and "Neuer Tab" last. Empty if
@@ -309,13 +319,7 @@ mod tests {
         assert_eq!(d[1].tab, Some(tabs[1]));
         assert_eq!(d[2].tab, None);
         assert!(d.iter().all(|t| t.window == win));
-        let c = TabChoice::new_group(
-            OpenWhat::Group {
-                group: "A".into(),
-                targets: vec![],
-            },
-            d,
-        );
+        let c = TabChoice::new_group(OpenWhat::All { targets: vec![] }, d);
         assert_eq!(c.cursor, 2, "starts on the new tab");
         // A window with only a settings tab still offers a new tab.
         let mut s = Session::new();

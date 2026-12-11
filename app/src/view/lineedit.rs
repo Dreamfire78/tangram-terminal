@@ -233,7 +233,17 @@ impl LineEdit {
 
     /// Handles a key (text arrives separately via [`insert`](Self::insert)). Clipboard keys
     /// are left to the caller.
+    /// The keys bound to moving between blocks (factory: Ctrl+Shift+Arrow) are not the field's:
+    /// they come back as [`EditOutcome::Ignored`] and the app switches the block.
     pub fn key(&mut self, key: egui::Key, mods: egui::Modifiers) -> EditOutcome {
+        if crate::keys::is_nav_key(key, None, mods) {
+            return EditOutcome::Ignored;
+        }
+        self.key_any(key, mods)
+    }
+
+    /// [`key`](Self::key) without the reservation of the navigation keys.
+    fn key_any(&mut self, key: egui::Key, mods: egui::Modifiers) -> EditOutcome {
         use egui::Key;
         let word = mods.ctrl;
         let ext = mods.shift;
@@ -539,7 +549,10 @@ mod tests {
         e.key(Key::End, NONE);
         e.key(Key::ArrowLeft, CTRL);
         assert_eq!(e.cursor(), 8);
-        e.key(Key::ArrowLeft, CTRL | SHIFT);
+        // Ctrl+Shift+Arrow is the block navigation (factory): the field leaves it to the app.
+        assert_eq!(e.key(Key::ArrowLeft, CTRL | SHIFT), EditOutcome::Ignored);
+        assert_eq!(e.selected_text(), "");
+        e.key_any(Key::ArrowLeft, CTRL | SHIFT);
         assert_eq!(e.selected_text(), "bar.");
         assert_eq!(e.cut().as_deref(), Some("bar."));
         assert_eq!(e.text(), "foo baz");

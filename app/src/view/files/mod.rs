@@ -18,6 +18,7 @@ mod legacy_enc_tests;
 pub(crate) mod markdown;
 mod picture;
 mod table;
+pub(crate) mod tabs;
 #[cfg(test)]
 mod utf16_tests;
 
@@ -61,6 +62,7 @@ mod item {
     pub const HEADER: u32 = 6;
     pub const OPEN_DEFAULT: u32 = 7;
     pub const SHOW: u32 = 8;
+    pub const AUTO_RELOAD: u32 = 9;
     /// + index into `kind::OPEN_AS`.
     pub const OPEN_AS: u32 = 100;
     /// + index into `table::DELIMITERS`.
@@ -103,6 +105,8 @@ fn make(
             let spec = BlockSpec::log(f.path).with_source(src.source().clone());
             Box::new(super::log::LogView::new(host, src, &spec))
         }
+        // The output of `tt view` in a tab: no file.
+        FileView::Stream => Box::new(super::log::LogView::stream_tab(host, src, &f)),
         _ => Box::new(FileBlock::new(host, src, f, restoring)),
     }
 }
@@ -133,7 +137,28 @@ enum Loaded {
     Large {
         entry: Entry,
     },
+    /// The file is missing and was opened as a new one (`tt edit`): an empty editor.
+    New {
+        built: Built,
+    },
     Failed(Text),
+}
+
+/// The empty editor of a file that does not exist yet (`tt edit`).
+fn new_file_job(fs: &dyn FileSystem, path: &str, dark: bool) -> Loaded {
+    let style = fs.path_style();
+    let dir = style.parent(path).unwrap_or_default();
+    let name = style.file_name(path).unwrap_or_default();
+    let built = build(
+        FileView::Editor,
+        Arc::from(""),
+        &name,
+        (&dir, style),
+        TextFormat::default(),
+        dark,
+        false,
+    );
+    Loaded::New { built }
 }
 
 /// A view built from text (on a worker or background thread).
@@ -351,22 +376,19 @@ fn editor_style(size: f32) -> EditorStyle {
     }
 }
 
-/// Ctrl+Shift+Arrow: switches the block (also over an editor that gave its focus back).
+/// The keys bound to moving between blocks or tabs (factory: Ctrl+Shift+Arrow): switch the block,
+/// also over an editor that gave its focus back.
 fn released_nav_key(k: &KeyPress) -> bool {
-    use egui::Key;
-    let m = k.mods;
-    m.ctrl
-        && m.shift
-        && !m.alt
-        && matches!(
-            k.key,
-            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
-        )
+    crate::keys::is_nav_key(k.key, k.physical, k.mods)
 }
 
-/// Whether the editor uses `k` (so that it does not run an app shortcut as well).
+/// Whether the editor uses `k` (so that it does not run an app shortcut as well). The keys of the
+/// block navigation as bound now are never the editor's.
 fn editor_uses(k: &KeyPress) -> bool {
     use egui::Key;
+    if released_nav_key(k) {
+        return false;
+    }
     let m = k.mods;
     if m.ctrl && m.alt {
         // AltGr characters.
@@ -412,7 +434,9 @@ fn editor_uses(k: &KeyPress) -> bool {
 const BAR_H: f32 = 30.0;
 
 pub(crate) struct FileBlock {
-    block: BlockId,
+    /// Serial of this view for its egui ids (not the block id: a block may hold several file
+    /// views in tabs, and a view can move to another block).
+    uid: u64,
     /// Where the file is.
     src: Arc<SourceHandle>,
     /// Path rules of the file system the file is on.
@@ -482,6 +506,16 @@ pub(crate) struct FileBlock {
     pic_refs: Vec<String>,
     /// External pictures of an SVG are loading, one after the other (the old view stays meanwhile).
     external_load: Option<ExtSvg>,
+    /// The file did not exist when opened with `tt edit` and still does not: empty editor, saving creates it.
+    new_file: bool,
+    /// Reload without asking when the file changes outside (never over unsaved changes).
+    auto_reload: bool,
+}
+
+/// A new serial for [`FileBlock::uid`].
+fn next_uid() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// A running read of one picture: its reference, the job, and when it started.
@@ -504,11 +538,11 @@ const EXT_PIC_TIMEOUT: Duration = Duration::from_secs(15);
 const EXT_PIC_STUCK_MAX: usize = 2;
 
 impl FileBlock {
-    fn new(host: &mut Host, src: Arc<SourceHandle>, f: OpenFile, restoring: bool) -> Self {
+    fn new(_host: &mut Host, src: Arc<SourceHandle>, f: OpenFile, restoring: bool) -> Self {
         let style = src.style();
         let name = style.file_name(&f.path).unwrap_or_else(|| f.path.clone());
         let mut v = Self {
-            block: host.block,
+            uid: next_uid(),
             src,
             style,
             path: f.path.clone(),
@@ -554,6 +588,8 @@ impl FileBlock {
             external_ok: false,
             pic_refs: Vec::new(),
             external_load: None,
+            new_file: f.new_file,
+            auto_reload: f.auto_reload,
         };
         if restoring {
             v.restore = Some(f);
@@ -681,7 +717,14 @@ impl FileBlock {
         let dark = crate::palette::is_dark();
         let external = self.external_ok;
         let read_as = self.read_as;
+        let create = self.new_file;
         self.load = Some(self.src.fs().run(move |fs: &dyn FileSystem| {
+            // `tt edit` of a file that is not there (yet): an empty editor instead of an error.
+            if create
+                && matches!(fs.stat(&path), Err(e) if e.kind() == tangram_fs::ErrorKind::NotFound)
+            {
+                return new_file_job(fs, &path, dark);
+            }
             load_job_with(
                 fs, &path, want, forced, max_side, dark, external, None, read_as,
             )
@@ -706,6 +749,14 @@ impl FileBlock {
         self.text = None;
     }
 
+    /// Switches "reload automatically" on or off. Switching on also takes over a change that waits.
+    fn toggle_auto_reload(&mut self) {
+        self.auto_reload = !self.auto_reload;
+        if doc::auto_reloads(self.outside, self.auto_reload, self.modified()) {
+            self.reload();
+        }
+    }
+
     /// Shows another file in this view (link, back).
     fn reset_to(&mut self, path: String) {
         self.path = path;
@@ -715,6 +766,7 @@ impl FileBlock {
             .unwrap_or_else(|| self.path.clone());
         self.want = FileView::Auto;
         self.shown = FileView::Auto;
+        self.new_file = false;
         self.forced = false;
         self.read_as = None;
         self.raw_locked = false;
@@ -735,9 +787,25 @@ impl FileBlock {
 
     fn loaded(&mut self, host: &mut Host, ctx: &egui::Context, r: Loaded) {
         let first = self.entry.is_none();
+        // What is found now decides: a file that exists is no new file any more.
+        if !matches!(r, Loaded::New { .. } | Loaded::Failed(_)) {
+            self.new_file = false;
+        }
         match r {
             Loaded::Failed(msg) => {
                 self.body = Body::Failed(msg);
+            }
+            Loaded::New { built } => {
+                self.shown = FileView::Editor;
+                self.format = TextFormat::default();
+                self.read_only = false;
+                self.stamp = None;
+                self.entry = None;
+                self.install(built);
+                // Nothing to watch yet: the folder is watched so that a file created meanwhile shows.
+                if self.watch.is_none() && self.watch_job.is_none() {
+                    self.start_watch(host);
+                }
             }
             Loaded::Large { entry } => {
                 self.ask = Some(Ask::Large(entry.size));
@@ -811,8 +879,9 @@ impl FileBlock {
         match built {
             Built::Editor(prepared) => {
                 let mut ed = self.editor.take().unwrap_or_else(|| {
-                    let mut e = Editor::new(("file-editor", self.block.0, self.path.clone()));
+                    let mut e = Editor::new(("file-editor", self.uid, self.path.clone()));
                     e.handle_zoom = false;
+                    e.reserved_key = Some(|k, m| crate::keys::is_nav_key(k, None, m));
                     e.offer_reopen = true;
                     // The bar fields get the menu and clipboard of the app's other fields.
                     e.set_field_fn(|ui, id, edit| ui.add(crate::inputs::Field::new(id, edit)));
@@ -943,7 +1012,12 @@ impl FileBlock {
             match doc::compare(self.stamp, now_stamp) {
                 Outside::Same => {}
                 o => {
-                    self.outside = o;
+                    if doc::auto_reloads(o, self.auto_reload, self.modified()) {
+                        // The restore state keeps scroll position and cursor.
+                        self.reload();
+                    } else {
+                        self.outside = o;
+                    }
                     if o == Outside::Deleted {
                         self.stamp = None;
                     } else if self.stamp.is_none() {
@@ -1052,6 +1126,11 @@ impl FileBlock {
                 self.stamp = Some(Stamp::from(&info));
                 self.outside = Outside::Same;
                 self.message = None;
+                // The file exists now; from here on it is watched like any other.
+                self.new_file = false;
+                if self.watch.is_none() && self.watch_job.is_none() {
+                    self.start_watch(host);
+                }
                 if let Some(then) = self.after_save.take() {
                     self.run_then(host, then);
                 }
@@ -1097,6 +1176,7 @@ impl FileBlock {
                 self.reset_to(p);
             }
             Then::Reload => self.reload(),
+            Then::CloseTab => host.act(ViewAction::CloseFileTab),
             Then::Reopen(enc) => {
                 self.read_as = Some((enc, self.format.raw));
                 self.message = None;
@@ -1310,6 +1390,8 @@ impl FileBlock {
         let mut f = OpenFile::new(self.path.clone());
         f.view = self.want;
         f.zoom_percent = self.zoom;
+        f.new_file = self.new_file;
+        f.auto_reload = self.auto_reload;
         if let Some(e) = &self.editor {
             f.cursor = e.selection().end;
             f.wrap = e.wrap();
@@ -1336,7 +1418,7 @@ impl FileBlock {
 
     /// Bars above the view; returns the remaining rect.
     fn bars(&mut self, host: &mut Host, ui: &egui::Ui, mut r: Rect) -> Rect {
-        let id = Id::unique(("file-bars", self.block.0));
+        let id = Id::unique(("file-bars", self.uid));
         let modified = self.modified();
         if let Some((text, button)) = doc::outside_text(self.outside, modified) {
             let bar = Rect::from_min_size(r.min, vec2(r.width(), BAR_H));
@@ -1357,7 +1439,8 @@ impl FileBlock {
             } else {
                 t::files::bar_keep()
             };
-            for (label, what) in [(Some(keep), 0), (button, 1)] {
+            let auto = (self.outside == Outside::Changed).then(t::files::bar_auto_reload);
+            for (label, what) in [(Some(keep), 0), (button, 1), (auto, 2)] {
                 let Some(label) = label else {
                     continue;
                 };
@@ -1379,6 +1462,13 @@ impl FileBlock {
             }
             match clicked {
                 Some(1) => self.reload(),
+                Some(2) => {
+                    self.auto_reload = true;
+                    // Unsaved own changes stay: the bar remains until they are saved or dropped.
+                    if !modified {
+                        self.reload();
+                    }
+                }
                 Some(_) => self.outside = Outside::Same,
                 None => {}
             }
@@ -1448,6 +1538,9 @@ impl FileBlock {
         let msg = match &self.message {
             Some((m, err)) => Some((m.clone(), *err)),
             None if read_only_hint => Some((t::files::read_only_hint(), false)),
+            None if self.new_file && self.editor_shown() => {
+                Some((t::files::new_file_hint(), false))
+            }
             None => None,
         };
         if let Some((text, err)) = msg {
@@ -1513,7 +1606,7 @@ impl FileBlock {
         // Clicks outside the card do nothing (block the view below).
         let _ = ui.interact(
             body,
-            Id::unique(("file-ask-block", self.block.0)),
+            Id::unique(("file-ask-block", self.uid)),
             egui::Sense::click_and_drag(),
         );
         p.galley(card.min + vec2(16.0, 16.0), galley.clone(), ui::TEXT.c());
@@ -1529,7 +1622,7 @@ impl FileBlock {
                 ui,
                 &p,
                 r,
-                Id::unique(("file-ask", self.block.0, i)),
+                Id::unique(("file-ask", self.uid, i)),
                 label,
                 danger,
                 i == 0,
@@ -1568,7 +1661,7 @@ impl BlockContent for FileBlock {
             FileView::Markdown => t::files::chip_markdown(),
             FileView::Table => t::files::chip_table(),
             FileView::Image => t::files::chip_image(),
-            FileView::Log => t::files::chip_log(),
+            FileView::Log | FileView::Stream => t::files::chip_log(),
             FileView::Info | FileView::Auto => t::files::chip_file(),
         })
     }
@@ -1685,6 +1778,12 @@ impl BlockContent for FileBlock {
             item::RELOAD,
             Text::data(""),
         ));
+        v.push(row(
+            t::files::menu_auto_reload(),
+            if self.auto_reload { "check" } else { "" },
+            item::AUTO_RELOAD,
+            Text::data(""),
+        ));
         // Programs and Explorer only for files on this machine.
         if self.src.is_local() {
             v.push(row(
@@ -1716,6 +1815,7 @@ impl BlockContent for FileBlock {
             item::TOGGLE_EDIT => self.toggle_edit(host),
             item::FIND => self.open_find(),
             item::RELOAD => self.request(host, Then::Reload),
+            item::AUTO_RELOAD => self.toggle_auto_reload(),
             item::HEADER => {
                 if let Body::Table(t) = &mut self.body {
                     let on = !t.header;
@@ -1813,7 +1913,7 @@ impl BlockContent for FileBlock {
         let keyboard = active && self.ask.is_none() && host.app.views_have_keyboard();
         let rest = self.bars(host, ui, body);
         let scale = g.m.font_size / host.app.config.settings.terminal.font_size.max(1.0);
-        let id = Id::unique(("file-view", self.block.0));
+        let id = Id::unique(("file-view", self.uid));
 
         if self.editor_shown() {
             if !keyboard {
@@ -1834,7 +1934,7 @@ impl BlockContent for FileBlock {
             let style = editor_style(g.m.font_size / factor);
             let mut child = egui::Ui::new(
                 ctx.clone(),
-                Id::unique(("file-ed", self.block.0)),
+                Id::unique(("file-ed", self.uid)),
                 UiBuilder::new().max_rect(rest).layer_id(ui.layer_id()),
             );
             child.set_clip_rect(rest.intersect(ui.clip_rect()));
@@ -1921,6 +2021,23 @@ impl BlockContent for FileBlock {
         }
         if self.building.is_some() {
             soon(Duration::from_millis(100));
+        }
+        if self.auto_reload && self.ask.is_none() {
+            // Small and quiet: only there while the mode is on; a click switches it off.
+            let b =
+                Rect::from_min_size(pos2(rest.max.x - 44.0, rest.min.y + 4.0), vec2(20.0, 20.0));
+            let p = ui.painter_at(rest);
+            if ui::icon_button(
+                ui,
+                &p,
+                b,
+                id.with("auto-reload"),
+                "rotate-right",
+                &t::files::auto_reload_tip(),
+                false,
+            ) {
+                self.auto_reload = false;
+            }
         }
         self.paint_ask(host, ui, body);
         Painted { wait }
@@ -2061,6 +2178,15 @@ impl BlockContent for FileBlock {
         self.request(host, Then::Back);
     }
 
+    fn close_tab(&mut self, host: &mut Host) {
+        self.request(host, Then::CloseTab);
+    }
+
+    fn shown_again(&mut self) {
+        // The editor of the tab shown before took the egui focus: ask for it again.
+        self.had_keyboard = false;
+    }
+
     fn close(&mut self, _host: &mut Host) {
         self.watch = None;
         self.watch_job = None;
@@ -2068,11 +2194,7 @@ impl BlockContent for FileBlock {
     }
 
     fn spec(&self) -> Option<BlockSpec> {
-        Some(BlockSpec::File {
-            file: self.open_file_state(),
-            source: self.src.source().clone(),
-            below: None,
-        })
+        BlockSpec::file_block(vec![self.open_file_state()], 0, self.src.source().clone())
     }
 
     fn unsaved(&self) -> Option<String> {
@@ -2206,8 +2328,8 @@ mod tests {
             Key::ArrowDown,
         ] {
             assert!(released_nav_key(&key(k, cs)), "{k:?}");
-            // In the focused editor the same chord stays the word selection.
-            assert!(editor_uses(&key(k, cs)));
+            // In the focused editor the chord is not the editor's either: the block switches.
+            assert!(!editor_uses(&key(k, cs)));
         }
         assert!(!released_nav_key(&key(Key::ArrowLeft, Modifiers::CTRL)));
         assert!(!released_nav_key(&key(Key::A, cs)));
@@ -2267,6 +2389,31 @@ mod tests {
             Loaded::Picture { decoded, .. } => assert_eq!(decoded.natural, [300, 300]),
             _ => panic!("not loaded as a picture"),
         }
+    }
+
+    #[test]
+    fn a_new_file_opens_empty_and_exists_only_after_saving() {
+        let dir = tangram_testutil::TestDir::new("newfile");
+        let fs = tangram_fs::LocalFs::new();
+        let path = dir.join("neu.md").to_string_lossy().into_owned();
+        // Only an editor, also for a name that has a preview (`tt edit` forces the editor).
+        assert!(matches!(
+            new_file_job(&fs, &path, true),
+            Loaded::New {
+                built: Built::Editor(_)
+            }
+        ));
+        assert!(
+            !std::path::Path::new(&path).exists(),
+            "opening creates nothing"
+        );
+        // Without the mark a missing file stays an error.
+        let r = load_job(&fs, &path, FileView::Editor, false, 4096, true, false);
+        assert!(matches!(r, Loaded::Failed(_)));
+        // Saving (what `FileBlock::save` runs) creates it, with the format of a new file.
+        fs.write_file(&path, "x\n", TextFormat::default(), None)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
     }
 
     #[test]

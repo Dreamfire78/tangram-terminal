@@ -240,7 +240,8 @@ impl EditForm {
                 t::conn::switch_send_user_name(),
             ),
         ];
-        fields.insert(1, super::group_field(v(&base.group)));
+        fields.insert(1, super::tags_field(tangram_config::tags_text(&base.tags)));
+        fields.push(super::open_in_tab_field(base.open_in_tab));
         if pin.is_some() {
             fields.push(switch(
                 FieldId::Fingerprint,
@@ -262,7 +263,7 @@ impl EditForm {
             scroll_y: 0.0,
             scrolled_to: None,
             wsl: None,
-            groups: Vec::new(),
+            known_tags: Vec::new(),
             rdp: Some(RdpMeta {
                 base,
                 remembered,
@@ -388,9 +389,9 @@ impl EditForm {
                 send_navigation_keys: switch_of(self.value(FieldId::NavKeys)),
                 legacy_security: switch_of(self.value(FieldId::LegacySecurity)),
                 send_user_name: switch_of(self.value(FieldId::SendUserName)),
-                group: opt(self.value(FieldId::Group))
-                    .map(|g| tangram_config::normalize_group(&g))
-                    .filter(|g| !g.is_empty()),
+                tags: tangram_config::normalize_tags(self.value(FieldId::Tags)),
+                group: None,
+                open_in_tab: super::open_in_tab_of(self.value(FieldId::OpenInTab)),
             },
             password,
             one_shot,

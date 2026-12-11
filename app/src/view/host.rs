@@ -225,10 +225,13 @@ impl TangramApp {
             .map(|(id, _)| *id)
             .collect();
         for id in again {
-            let unsaved = self
-                .views
-                .get(&id)
-                .is_some_and(|st| st.views().any(|v| v.unsaved().is_some()));
+            // Unsaved changes and output streams (whose lines exist only in the view) stay as
+            // they are.
+            let unsaved = self.views.get(&id).is_some_and(|st| {
+                st.views().any(|v| {
+                    v.unsaved().is_some() || v.file_tabs().is_some_and(|ft| ft.has_streams())
+                })
+            });
             if unsaved {
                 if let Some(st) = self.views.get_mut(&id) {
                     st.keep_after_reconnect();
@@ -381,7 +384,7 @@ impl TangramApp {
         let mut out = Vec::new();
         for b in blocks {
             if let Some(st) = self.views.get(b) {
-                out.extend(st.views().filter_map(|v| v.unsaved()).map(|n| (*b, n)));
+                out.extend(st.views().flat_map(|v| v.unsaved_all()).map(|n| (*b, n)));
             }
         }
         out
@@ -431,6 +434,11 @@ impl TangramApp {
     pub(crate) fn block_menu_rows(&self, id: BlockId) -> Vec<MenuRow> {
         if let Some(st) = self.views.get(&id) {
             let mut rows = st.top().menu(id);
+            // A file block: "Als Tab zu" with the other file blocks of its connection.
+            if st.file_tabs().is_some() {
+                let dock = self.dock_menu_rows(id);
+                rows.extend(dock.into_iter().skip(usize::from(rows.is_empty())));
+            }
             let run_as = self.run_as_menu_rows(id);
             // The separator only between own entries and "Benutzer wechseln …".
             rows.extend(run_as.into_iter().skip(usize::from(rows.is_empty())));
@@ -503,6 +511,34 @@ impl TangramApp {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// "Als Tab zu" (a heading, then a row per file block of the same connection in the window;
+    /// the menu has no submenus) for file block `id`; nothing without such blocks.
+    fn dock_menu_rows(&self, id: BlockId) -> Vec<MenuRow> {
+        let targets = self.block_dock_targets(id);
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = vec![
+            MenuRow::sep(),
+            MenuRow {
+                label: Some(t::files::block_menu_dock_to()),
+                icon: "",
+                shortcut: String::new(),
+                cmd: None,
+            },
+        ];
+        for (b, title) in targets {
+            rows.push(MenuRow {
+                // The title of another block is data (file name, connection).
+                label: Some(Text::data(title)),
+                icon: "file-import",
+                shortcut: String::new(),
+                cmd: Some(MenuCmd::DockFileBlock(id, b)),
+            });
+        }
+        rows
     }
 
     /// The menu of the chip "connected" / "disconnected" / "connecting": "Trennen" and "Neu verbinden",
@@ -593,7 +629,12 @@ impl TangramApp {
                     }
                 }
                 ViewAction::CloseBlock => self.close_block(id),
+                // Taken by the tabs of a file block; a view elsewhere has no tab to close.
+                ViewAction::CloseFileTab => {}
                 ViewAction::RunAs(act) => self.run_as_act(id, act),
+                ViewAction::OpenInFileBlock { files, source } => {
+                    self.open_files_routed(files, source, None, area, m, ppp);
+                }
                 ViewAction::NewTerminal { cwd } => self.open_terminal_in(&cwd, area, m, ppp),
                 ViewAction::Menu { rows, at } => {
                     if rows.iter().any(|r| r.cmd.is_some()) {
@@ -799,7 +840,17 @@ fn make_views(
             let feed = host.app.take_stream_feed(*live);
             Box::new(LogView::stream(host, local, spec, feed))
         }
-        (BlockSpec::File { file, .. }, Some(src)) => super::files::restore(host, src, file),
+        // A file opened in a directory block: that file on top of the directory.
+        (BlockSpec::File { file, .. }, Some(src)) if below.is_some() => {
+            super::files::restore(host, src, file)
+        }
+        // A file block of its own: its files in inner tabs.
+        (BlockSpec::File { .. }, Some(src)) => {
+            let (files, active) = spec.file_tabs()?;
+            Box::new(super::files::tabs::FileTabs::restore(
+                host, src, &files, active,
+            ))
+        }
         _ => return None,
     };
     Some(match below {

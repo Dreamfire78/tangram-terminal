@@ -42,6 +42,8 @@ pub enum Choice {
     /// A typed `rdp://[user@]host[:port]`: the input as typed. The app resolves it to an existing
     /// entry or opens the block with a new one that is saved once the connection works.
     RdpNew(String),
+    /// Several connections at once ("Alle n Treffer öffnen", only with a `#tag` filter): the app asks for the tab.
+    Many(Vec<Choice>),
 }
 
 impl Choice {
@@ -166,7 +168,7 @@ pub fn spec_for(current: Option<&BlockSpec>, choice: &Choice) -> BlockSpec {
             admin: false,
         },
         // Handled above (a typed one is resolved to an entry by the app before a block opens).
-        Choice::Rdp(_) | Choice::RdpNew(_) => BlockSpec::Unknown,
+        Choice::Rdp(_) | Choice::RdpNew(_) | Choice::Many(_) => BlockSpec::Unknown,
     }
 }
 
@@ -181,6 +183,8 @@ pub enum Group {
     Wsl,
     Ssh,
     Rdp,
+    /// The entry "Alle n Treffer öffnen" (no header of its own).
+    Many,
 }
 
 impl Group {
@@ -193,6 +197,7 @@ impl Group {
             Group::Wsl => "linux",
             Group::Ssh => "server",
             Group::Rdp => "desktop",
+            Group::Many => "layer-group",
         }
     }
 
@@ -204,6 +209,7 @@ impl Group {
             Group::Wsl => t::picker::group_wsl(),
             Group::Ssh => t::picker::group_ssh(),
             Group::Rdp => t::picker::group_rdp(),
+            Group::Many => t::picker::group_many(),
         }
     }
 }
@@ -220,9 +226,8 @@ pub struct Item {
     pub name: Text,
     /// Small text on the right (profile ID, source of an SSH host, ...).
     pub detail: Text,
-    /// The group of the connection in the connections block (a path like `Customer A/Prod`; empty: none). Shown
-    /// next to the detail and searched like it.
-    pub folder: String,
+    /// The tags of the connection (empty: none). Shown as chips before the detail; `#tag` filters by them.
+    pub tags: Vec<String>,
 }
 
 /// All entries: local shells, WSL distributions, SSH hosts and RDP targets.
@@ -240,7 +245,7 @@ pub fn items(
             admin: p.admin && crate::admin::supported(),
             name: Text::data(p.name.clone()),
             detail: Text::data(p.id.clone()),
-            folder: String::new(),
+            tags: Vec::new(),
         })
         .collect();
     out.extend(wsl.iter().map(|d| Item {
@@ -253,7 +258,7 @@ pub fn items(
         } else {
             Text::data(String::new())
         },
-        folder: String::new(),
+        tags: Vec::new(),
     }));
     out.extend(
         entries
@@ -272,7 +277,7 @@ pub fn items(
                     ConnectionSource::SshConfigWithOverrides => t::picker::detail_ssh_config_own(),
                     _ => t::picker::detail_own(),
                 },
-                folder: e.group.clone(),
+                tags: e.tags.clone(),
             }),
     );
     out.extend(rdp_items(rdp));
@@ -292,7 +297,7 @@ pub fn admin_items(shells: &[ShellProfile]) -> Vec<Item> {
             name: t::admin::picker_entry(Text::data(p.name.clone())),
             // The red chip stands where the ID would (the ID still filters).
             detail: Text::data(String::new()),
-            folder: String::new(),
+            tags: Vec::new(),
         })
         .collect()
 }
@@ -309,36 +314,37 @@ pub fn rdp_items(rdp: &[OwnRdp]) -> Vec<Item> {
                 Some(h) => Text::data(crate::prompt::rdp_target(h, r.port_or_default())),
                 None => t::picker::detail_no_host(),
             },
-            folder: r
-                .group
-                .as_deref()
-                .map(tangram_config::normalize_group)
-                .unwrap_or_default(),
+            tags: r.tags.clone(),
         })
         .collect()
 }
 
-/// Sets the group of the WSL distributions (the SSH and RDP entries carry theirs already).
-pub fn with_wsl_folders(
-    mut items: Vec<Item>,
-    connections: &tangram_config::Connections,
-) -> Vec<Item> {
+/// Sets the tags of the WSL distributions (the SSH and RDP entries carry theirs already).
+pub fn with_wsl_tags(mut items: Vec<Item>, connections: &tangram_config::Connections) -> Vec<Item> {
     for it in &mut items {
         if let Choice::Wsl(name) = &it.choice {
-            it.folder = connections.wsl_group(name);
+            it.tags = connections.wsl_tags(name);
         }
     }
     items
 }
 
-/// Indices of the entries matching `filter`: every word must occur in the name, the detail, the group of
-/// connections (`folder`) or the kind of entry (ignoring case). The order of the list is kept.
+/// Indices of the entries matching `filter`: a `#word` is a tag prefix (several: any of them); every other word
+/// must occur in the name, the detail, a tag or the kind of entry (ignoring case). The order of the list is kept.
 pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
-    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    let query = tangram_config::TagQuery::parse(filter);
+    let words: Vec<String> = query
+        .rest
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
     items
         .iter()
         .enumerate()
         .filter(|(_, it)| {
+            if !query.matches_tags(&it.tags) {
+                return false;
+            }
             let id = match &it.choice {
                 Choice::Local(s)
                 | Choice::LocalAdmin(s)
@@ -346,6 +352,7 @@ pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
                 | Choice::Rdp(s)
                 | Choice::RdpNew(s)
                 | Choice::Ssh { name: s, .. } => s,
+                Choice::Many(_) => return false,
             };
             // The words of the current language (names and titles resolve when searched).
             let hay = format!(
@@ -354,13 +361,41 @@ pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
                 id,
                 it.detail.resolve(),
                 it.group.title().resolve(),
-                it.folder
+                tangram_config::tags_text(&it.tags)
             )
             .to_lowercase();
             words.iter().all(|w| hay.contains(w.as_str()))
         })
         .map(|(i, _)| i)
         .collect()
+}
+
+/// The entry "Alle n Treffer öffnen" for the found `items` (indices into `all`): offered when a `#tag` filter is
+/// typed and at least two of the matches can be opened (local shells as administrator and typed targets are not
+/// part of it).
+pub fn open_all_item(all: &[Item], found: &[usize], filter: &str) -> Option<Item> {
+    if !tangram_config::TagQuery::parse(filter).has_tags() {
+        return None;
+    }
+    let choices: Vec<Choice> = found
+        .iter()
+        .filter_map(|&i| all.get(i))
+        .filter(|it| {
+            matches!(
+                it.choice,
+                Choice::Local(_) | Choice::Wsl(_) | Choice::Ssh { .. } | Choice::Rdp(_)
+            )
+        })
+        .map(|it| it.choice.clone())
+        .collect();
+    (choices.len() >= 2).then(|| Item {
+        group: Group::Many,
+        name: t::picker::open_all(choices.len()),
+        choice: Choice::Many(choices),
+        admin: false,
+        detail: Text::data(String::new()),
+        tags: Vec::new(),
+    })
 }
 
 /// The entry for a typed target (`user@host[:port]`, also `host:port`), unless it is not one or
@@ -384,7 +419,7 @@ pub fn typed_item(items: &[Item], filter: &str) -> Option<Item> {
         admin: false,
         name: Text::data(t.to_owned()),
         detail: t::picker::detail_connect(),
-        folder: String::new(),
+        tags: Vec::new(),
     })
 }
 
@@ -418,7 +453,7 @@ pub fn typed_rdp_item(filter: &str) -> Option<Item> {
         admin: false,
         name: t::picker::connect_rdp(),
         detail: Text::data(detail),
-        folder: String::new(),
+        tags: Vec::new(),
     })
 }
 
@@ -501,11 +536,9 @@ impl ConnPicker {
             .into_iter()
             .collect();
         v.extend(typed_rdp_item(&self.filter));
-        v.extend(
-            filter_items(&self.items, &self.filter)
-                .into_iter()
-                .filter_map(|i| self.items.get(i).cloned()),
-        );
+        let found = filter_items(&self.items, &self.filter);
+        v.splice(0..0, open_all_item(&self.items, &found, &self.filter));
+        v.extend(found.into_iter().filter_map(|i| self.items.get(i).cloned()));
         v
     }
 
@@ -565,7 +598,7 @@ impl ConnPicker {
         let mut rows: Vec<Option<usize>> = Vec::new();
         let mut last_group = None;
         for (i, it) in shown.iter().enumerate() {
-            if last_group != Some(it.group) {
+            if it.group != Group::Many && last_group != Some(it.group) {
                 rows.push(None);
                 last_group = Some(it.group);
             }
@@ -770,19 +803,23 @@ impl ConnPicker {
                 detail_g.clone(),
                 DIM.c(),
             );
-            // The group of the connection before the detail ("Customer A/Prod").
-            if !item.folder.is_empty() {
-                let g = p.layout_no_wrap_data(&item.folder, small.clone(), DIM.c());
+            // The tags of the connection as chips before the detail.
+            if !item.tags.is_empty() {
+                let name_w = p
+                    .layout_no_wrap_t(item.name.clone(), font.clone(), TEXT.c())
+                    .size()
+                    .x;
                 let gap = if item.detail.resolve().is_empty() {
                     0.0
                 } else {
                     12.0
                 };
-                let x = right - detail_g.size().x - gap - g.size().x;
-                p.with_clip_rect(clip).galley(
-                    pos2(x, r.center().y - g.size().y / 2.0),
-                    g,
-                    style::accent(),
+                crate::connui::paint_tag_chips(
+                    &p.with_clip_rect(clip),
+                    right - detail_g.size().x - gap,
+                    r.center().y,
+                    &item.tags,
+                    r.min.x + 52.0 + name_w + 12.0,
                 );
             }
             if resp.clicked() {
@@ -862,21 +899,21 @@ mod tests {
                 name: "server1".into(),
                 source: ConnectionSource::SshConfig,
                 kind: ConnectionKind::Ssh,
-                group: String::new(),
+                tags: Vec::new(),
             },
             ConnectionEntry {
                 id: "u@build:2222".into(),
                 name: "u@build:2222".into(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Ssh,
-                group: String::new(),
+                tags: Vec::new(),
             },
             ConnectionEntry {
                 id: "desk".into(),
                 name: "desk".into(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Rdp,
-                group: String::new(),
+                tags: Vec::new(),
             },
         ];
         items(&profiles(), &wsl, &ssh, &rdp_entries())
@@ -931,8 +968,75 @@ mod tests {
         assert_eq!(it[6].detail.resolve_in(Lang::De), "eigene");
     }
 
+    /// The list with tags: server1 `prod web`, u@build `Test`, desk (RDP) `prod`, Ubuntu (WSL) `dev`.
+    fn tagged() -> Vec<Item> {
+        let mut it = all();
+        for i in &mut it {
+            i.tags = match &i.choice {
+                Choice::Ssh { name, .. } if name == "server1" => vec!["prod".into(), "web".into()],
+                Choice::Ssh { .. } => vec!["Test".into()],
+                Choice::Rdp(n) if n == "desk" => vec!["prod".into()],
+                Choice::Wsl(n) if n == "Ubuntu" => vec!["dev".into()],
+                _ => Vec::new(),
+            };
+        }
+        it
+    }
+
     #[test]
-    fn filter_matches_name_id_detail_and_group() {
+    fn a_hash_word_filters_by_tag_prefix_with_or() {
+        let it = tagged();
+        // Indices: 0..3 local, 3 kali, 4 Ubuntu, 5 server1, 6 u@build, 7 desk, 8 server-2.
+        assert_eq!(filter_items(&it, "#prod"), [5, 7]);
+        assert_eq!(filter_items(&it, "#PR"), [5, 7]);
+        assert_eq!(filter_items(&it, "#prod #test"), [5, 6, 7]);
+        assert_eq!(filter_items(&it, "#prod serv"), [5]);
+        assert_eq!(filter_items(&it, "#prod rdp"), [7]);
+        assert!(filter_items(&it, "#nothing").is_empty());
+        // A single # filters nothing; a plain word finds a tag too.
+        assert_eq!(filter_items(&it, "#").len(), it.len());
+        assert_eq!(filter_items(&it, "dev"), [4]);
+    }
+
+    #[test]
+    fn the_first_entry_opens_all_matches_of_a_tag_filter() {
+        let mut p = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, tagged());
+        // Without a tag filter there is no such entry.
+        p.text("serv");
+        assert!(
+            p.shown()
+                .iter()
+                .all(|i| !matches!(i.choice, Choice::Many(_)))
+        );
+        let mut p = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, tagged());
+        p.text("#prod #test");
+        let shown = p.shown();
+        assert_eq!(shown.len(), 4, "the entry and three matches");
+        assert_eq!(shown[0].name.resolve_in(Lang::De), "Alle 3 Treffer öffnen");
+        assert_eq!(shown[0].name.resolve_in(Lang::En), "Open all 3 matches");
+        // It is selected at once: Enter opens all.
+        assert_eq!(
+            p.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Choose(Choice::Many(vec![
+                Choice::Ssh {
+                    name: "server1".into(),
+                    typed: false
+                },
+                Choice::Ssh {
+                    name: "u@build:2222".into(),
+                    typed: false
+                },
+                Choice::Rdp("desk".into()),
+            ]))
+        );
+        // One match alone is not "all".
+        let mut p = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, tagged());
+        p.text("#dev");
+        assert_eq!(p.shown().len(), 1);
+    }
+
+    #[test]
+    fn filter_matches_name_id_detail_and_kind() {
         let it = all();
         assert_eq!(filter_items(&it, "power"), [0, 1]);
         assert_eq!(filter_items(&it, "PWSH"), [1]);

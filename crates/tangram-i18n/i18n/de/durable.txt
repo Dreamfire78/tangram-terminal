@@ -24,6 +24,7 @@ waiting-helper = Dauerhafte Sitzung wartet auf den Helfer: {state}
 
 # Die Leiste über einem Block, der nicht angehängt ist.
 bar-reconnecting = Getrennt – verbinde neu … (nächster Versuch in {seconds} s; {reason})
+bar-connecting = Getrennt – verbinde neu … (Versuch läuft; {reason})
 bar-disconnected = Getrennt – {reason}. Enter: verbinden
 bar-lost = Sitzung verloren: Auf dem entfernten Rechner läuft sie nicht mehr (neu gestartet?).
 bar-dropped = Eingabe verworfen: Die Sitzung ist gerade nicht verbunden.

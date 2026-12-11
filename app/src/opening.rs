@@ -18,6 +18,7 @@ use tangram_layout::{BlockId, BlockSpec, Direction, Session, TabId, WindowId};
 use tangram_i18n::t;
 
 use crate::app::{GAP, NoticeSource, TangramApp, to_layout};
+use crate::opentabs::OpenJob;
 use crate::render::Metrics;
 
 /// Where a new block goes.
@@ -108,22 +109,76 @@ impl TangramApp {
     }
 
     /// Opens `spec` as a new block next to the active block (see the module docs) and focuses
-    /// it. Runs in the frame of window `self.win`; `area`, `m`, `ppp` are its sizes.
-    pub(crate) fn open_beside(&mut self, spec: BlockSpec, area: Rect, m: &Metrics, ppp: f32) {
+    /// it. Runs in the frame of window `self.win`; `area`, `m`, `ppp` are its sizes. Where blocks open in
+    /// tabs (`opentabs.rs`) it goes to the tab of its connection instead. The new block, if it opened now:
+    /// not in another window, not while the question for the tab is open.
+    pub(crate) fn open_beside(
+        &mut self,
+        spec: BlockSpec,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) -> Option<BlockId> {
+        self.open_beside_job(spec.into(), area, m, ppp)
+    }
+
+    /// [`Self::open_beside`] for a job: what follows the block waits with it (another window, the tab question).
+    pub(crate) fn open_beside_job(
+        &mut self,
+        job: OpenJob,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) -> Option<BlockId> {
+        self.open_beside_with(job, true, area, m, ppp)
+    }
+
+    /// Like [`Self::open_beside`] without "open in tabs": the user chose the place.
+    pub(crate) fn open_beside_here(
+        &mut self,
+        spec: BlockSpec,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) -> Option<BlockId> {
+        self.open_beside_with(spec.into(), false, area, m, ppp)
+    }
+
+    fn open_beside_with(
+        &mut self,
+        job: OpenJob,
+        tab_rule: bool,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) -> Option<BlockId> {
         let recent = self.recent_windows();
         let last = |w: WindowId| self.win_state(w).and_then(|s| s.last_blocks_tab);
         let Some(t) = target(&self.session, self.win.id, &last, &recent) else {
-            return;
+            self.drop_follow(&job.follow);
+            return None;
         };
         if t.window != self.win.id {
             // Another window: its own frame opens the block (with its sizes) and shows it.
             if let Some(ws) = self.windows.get_mut(&t.window) {
-                ws.pending_open.push(spec);
+                if tab_rule {
+                    ws.pending_open.push(job);
+                } else {
+                    ws.pending_place.push(job.spec);
+                }
                 ws.bring_to_front = true;
             }
             (self.waker)();
-            return;
+            return None;
         }
+        let OpenJob { spec, follow } = if tab_rule {
+            match self.open_by_tab_rule(job, area, m, ppp) {
+                crate::opentabs::ByRule::Done(opened) => return opened,
+                crate::opentabs::ByRule::NotApplied(job) => *job,
+            }
+        } else {
+            job
+        };
         let created = match (t.tab, t.beside) {
             (Some(tab), Some(b)) => {
                 self.activate_tab(tab);
@@ -147,8 +202,14 @@ impl TangramApp {
                     let _ = tab.focus(id);
                 }
                 self.win.scroll_to_active = true;
+                self.apply_follow(id, &follow);
+                Some(id)
             }
-            Err(e) => self.notify(NoticeSource::Files, true, t::app::block_open_failed(e)),
+            Err(e) => {
+                self.notify(NoticeSource::Files, true, t::app::block_open_failed(e));
+                self.drop_follow(&follow);
+                None
+            }
         }
     }
 
@@ -170,9 +231,22 @@ impl TangramApp {
         m: &Metrics,
         ppp: f32,
     ) {
-        for spec in std::mem::take(&mut self.win.pending_open) {
-            self.open_beside(spec, area, m, ppp);
+        // A tab was chosen for these: no "open in tabs".
+        for spec in std::mem::take(&mut self.win.pending_place) {
+            self.open_beside_here(spec, area, m, ppp);
         }
+        // Files for a file block of their connection (`tt edit`, `tangram view`).
+        for spec in std::mem::take(&mut self.win.pending_route) {
+            self.open_routed(spec, area, m, ppp);
+        }
+        // One question at a time: what waits behind it stays queued.
+        let mut queue = std::mem::take(&mut self.win.pending_open).into_iter();
+        while self.win.open_choice.is_none()
+            && let Some(job) = queue.next()
+        {
+            self.open_beside_job(job, area, m, ppp);
+        }
+        self.win.pending_open.extend(queue);
         if std::mem::take(&mut self.win.bring_to_front) {
             use eframe::egui::ViewportCommand;
             if self.win.minimized {
@@ -286,11 +360,17 @@ impl TangramApp {
     pub(crate) fn queue_open_request(&mut self, r: &crate::ipc::OpenRequest) {
         let cfg = &self.config.log_view;
         let spec = crate::ipc::spec_for(r, &|n, s| crate::view::log::is_log_file(n, s, cfg));
-        self.queue_spec(spec);
+        self.queue_spec_routed(spec);
     }
 
-    /// Queues a block for the most recently focused window (`open_beside` there); the block comes to the front.
-    pub(crate) fn queue_spec(&mut self, spec: BlockSpec) {
+    /// Queues a block for the most recently focused window (`open_beside` there; the block comes to
+    /// the front); a file goes as a tab into a file block of its connection if there is one
+    /// (`editblock.rs`).
+    pub(crate) fn queue_spec_routed(&mut self, spec: BlockSpec) {
+        self.queue_in_recent_window(|ws| ws.pending_route.push(spec));
+    }
+
+    fn queue_in_recent_window(&mut self, f: impl FnOnce(&mut crate::window::WinState)) {
         // The window the user worked in last, also a detached one: its frame sends the block
         // on to the origin tab like the other ways (`target`).
         let win = self
@@ -301,7 +381,7 @@ impl TangramApp {
             .max_by_key(|(_, t)| *t)
             .map(|(id, _)| id);
         if let Some(ws) = win.and_then(|w| self.windows.get_mut(&w)) {
-            ws.pending_open.push(spec);
+            f(ws);
             ws.bring_to_front = true;
         }
     }

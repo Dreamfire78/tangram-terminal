@@ -40,11 +40,15 @@ not-text = The file contains no text (or an unsupported encoding).
 view-failed = The view could not be built.
 read-only-save = The file is read-only; changes cannot be saved.
 read-only-hint = Read-only: changes cannot be saved.
+new-file-hint = New file: it is created when you save.
 bar-hide = Hide
 bar-keep = Keep
 outside-changed = The file was changed outside.
 outside-reload-discard = Reload (discard own changes)
 outside-reload = Reload
+bar-auto-reload = Reload automatically
+menu-auto-reload = Reload automatically
+auto-reload-tip = Reloading automatically – click to turn off
 outside-deleted = The file was deleted. Saving creates it again.
 
 # Questions over the view.
@@ -126,3 +130,12 @@ pic-help = Ctrl+wheel zoom · 1 = 100% · 0 = fit
 pic-percent = {pct}%
 
 key-alt-left = Alt+←
+
+# Inner tabs of a file block.
+tab-close-tip = Close file tab
+tab-menu-own-block = Move to its own block
+tab-menu-move-to = Move to
+tab-menu-close = Close
+tab-menu-close-others = Close others
+# Block menu of a file block: heading of the other file blocks of the same connection it can dock into.
+block-menu-dock-to = Add as tab to

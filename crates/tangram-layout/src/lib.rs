@@ -28,6 +28,8 @@ mod fragment;
 mod geom;
 mod ids;
 mod layout;
+mod place;
+mod regroup;
 mod session;
 mod spec;
 mod tab;
@@ -44,10 +46,13 @@ pub use layout::{
     Divider, DropZone, Layout, LayoutError, LayoutRepairs, MIN_RATIO, Node,
     clamp_dock_edge_percent, drop_zone_at, edge_dock_rect, edge_dock_share, swap_rect,
 };
+pub use place::BlockPlace;
+pub use regroup::Regrouped;
 pub use session::{Closed, NewWindow, Problem, SESSION_VERSION, Session, SessionError};
 pub use spec::{
-    BlockSpec, Connection, DEFAULT_ZOOM_PERCENT, DirSort, DiskSort, DurableRef, FileView,
-    LogFilter, LogPattern, OpenFile, Preserved, ProcSort, RunAs, RunSpec, Source, SysCurve, Via,
+    BlockSpec, Connection, DEFAULT_ZOOM_PERCENT, DeviceChoice, DirSort, DiskSort, DurableRef,
+    FileView, LogFilter, LogPattern, OpenFile, Preserved, ProcSort, RunAs, RunSpec, Source,
+    StreamTab, SysCurve, Via,
 };
 pub use tab::{Tab, TabKind};
 pub use window::{Detached, Window, WindowBounds, WindowError};

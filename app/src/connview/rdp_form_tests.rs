@@ -23,7 +23,7 @@ fn entry() -> ConnectionEntry {
         name: "pc".into(),
         source: ConnectionSource::Own,
         kind: ConnectionKind::Rdp,
-        group: String::new(),
+        tags: Vec::new(),
     }
 }
 
@@ -164,6 +164,26 @@ fn legacy_encryption_and_the_user_name_cookie_are_off_unless_switched_on() {
     let f = EditForm::edit_rdp(&entry(), &c, false, None);
     assert!(switch_field(&f, FieldId::LegacySecurity).switch_on());
     assert!(switch_field(&f, FieldId::SendUserName).switch_on());
+}
+
+#[test]
+fn the_rdp_form_keeps_and_saves_where_new_blocks_open() {
+    use tangram_config::OpenInTab;
+    let mut c = connections();
+    c.own.rdp[0].open_in_tab = Some(OpenInTab::Tab);
+    let mut f = EditForm::edit_rdp(&entry(), &c, false, None);
+    assert_eq!(f.value(FieldId::OpenInTab), "tab");
+    assert_eq!(
+        f.validate_rdp(&ctx()).unwrap().entry.open_in_tab,
+        Some(OpenInTab::Tab)
+    );
+    set(&mut f, FieldId::OpenInTab, "");
+    assert_eq!(f.validate_rdp(&ctx()).unwrap().entry.open_in_tab, None);
+    set(&mut f, FieldId::OpenInTab, "beside");
+    assert_eq!(
+        f.validate_rdp(&ctx()).unwrap().entry.open_in_tab,
+        Some(OpenInTab::Beside)
+    );
 }
 
 #[test]
