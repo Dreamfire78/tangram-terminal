@@ -175,6 +175,12 @@ pub(crate) fn auto_reloads(o: Outside, auto: bool, modified: bool) -> bool {
     auto && !modified && o == Outside::Changed
 }
 
+/// Whether a text view starts with line wrapping: the choice remembered for the file (also "off")
+/// wins over the setting `window.wrap_by_default`, which applies to files without a choice yet.
+pub(crate) fn start_wrap(saved: Option<bool>, setting: bool) -> bool {
+    saved.unwrap_or(setting)
+}
+
 /// Text of the outside bar and of its "reload" button (none for a deleted file).
 pub(crate) fn outside_text(o: Outside, modified: bool) -> Option<(Text, Option<Text>)> {
     match o {
@@ -420,6 +426,16 @@ mod tests {
         assert!(!auto_reloads(Outside::Changed, false, false));
         assert!(!auto_reloads(Outside::Deleted, true, false));
         assert!(outside_text(Outside::Deleted, false).is_some_and(|t| t.1.is_none()));
+    }
+
+    #[test]
+    fn remembered_wrap_wins_over_the_setting() {
+        // A file just opened follows the setting.
+        assert!(start_wrap(None, true));
+        assert!(!start_wrap(None, false));
+        // A remembered choice, also "off", wins in both directions.
+        assert!(!start_wrap(Some(false), true));
+        assert!(start_wrap(Some(true), false));
     }
 
     #[test]

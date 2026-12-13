@@ -55,15 +55,10 @@ impl Externals {
 /// Largest picture read for an SVG.
 pub(crate) const SVG_PIC_BYTES: u64 = 32 * 1024 * 1024;
 
-/// System fonts for text in SVG files, loaded once (on a worker thread).
-fn svg_fonts() -> Arc<resvg::usvg::fontdb::Database> {
-    static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        Arc::new(db)
-    })
-    .clone()
+/// System fonts for text in SVG files, loaded once when the first SVG with text needs them (on a worker thread).
+fn svg_fonts() -> &'static resvg::usvg::FontdbResolver {
+    static FONTS: OnceLock<resvg::usvg::FontdbResolver> = OnceLock::new();
+    FONTS.get_or_init(resvg::usvg::FontdbResolver::system)
 }
 
 /// Decodes `bytes` of file `name`; `max_side`: largest texture side. SVG references are
@@ -132,30 +127,36 @@ fn parse_svg(
     let seen_in = seen.clone();
     let style = ext.style();
     let given = ext.files.clone();
-    let image_href_resolver = resvg::usvg::ImageHrefResolver {
+    let image_href = resvg::usvg::ImageHrefResolver {
         resolve_data: resvg::usvg::ImageHrefResolver::default_data_resolver(),
-        resolve_string: Box::new(move |href: &str, opts: &resvg::usvg::Options| {
-            if super::markdown::is_external_path(href, style) {
-                if let Ok(mut v) = seen_in.lock()
-                    && !v.iter().any(|h| h == href)
+        resolve_string: Box::new(
+            move |href: &str, opts: &resvg::usvg::Options, resolvers: &resvg::usvg::Resolvers| {
+                if super::markdown::is_external_path(href, style) {
+                    if let Ok(mut v) = seen_in.lock()
+                        && !v.iter().any(|h| h == href)
+                    {
+                        v.push(href.to_owned());
+                    }
+                    given.get(href).and_then(svg_image_kind)
+                } else if local && super::markdown::is_relative(href, tangram_fs::PathStyle::host())
                 {
-                    v.push(href.to_owned());
+                    files(href, opts, resolvers)
+                } else {
+                    None
                 }
-                given.get(href).and_then(svg_image_kind)
-            } else if local && super::markdown::is_relative(href, tangram_fs::PathStyle::host()) {
-                files(href, opts)
-            } else {
-                None
-            }
-        }),
+            },
+        ),
     };
     let opt = resvg::usvg::Options {
         resources_dir: (local && !dir.is_empty()).then(|| std::path::PathBuf::from(dir)),
-        fontdb: svg_fonts(),
-        image_href_resolver,
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_data(bytes, &opt).map_err(t::files::svg_read_failed)?;
+    let resolvers = resvg::usvg::Resolvers {
+        image_href,
+        font: svg_fonts(),
+    };
+    let tree =
+        resvg::usvg::Tree::from_data(bytes, &opt, &resolvers).map_err(t::files::svg_read_failed)?;
     let seen = seen.lock().map(|v| v.clone()).unwrap_or_default();
     Ok((tree, seen))
 }
@@ -591,15 +592,15 @@ mod tests {
             .unwrap();
         let d = decode("a.png", &png, 16384, "", true, &Externals::none()).unwrap();
         assert_eq!(d.natural, [3, 2]);
-        assert_eq!(d.image.size, [3, 2]);
-        assert_eq!(d.image.pixels[0].a(), 0, "transparent pixel kept");
+        assert_eq!(d.image.resolution(), [3, 2]);
+        assert_eq!(d.image.pixels()[0].a(), 0, "transparent pixel kept");
         let small = decode("a.png", &png, 2, "", true, &Externals::none()).unwrap();
-        assert!(small.reduced && small.image.size[0] <= 2);
+        assert!(small.reduced && small.image.resolution()[0] <= 2);
 
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="blue"/></svg>"#;
         let d = decode("x.svg", svg, 16384, "", true, &Externals::none()).unwrap();
         assert_eq!(d.natural, [20, 10]);
-        assert_eq!(d.image.size[0], d.image.size[1] * 2);
+        assert_eq!(d.image.resolution()[0], d.image.resolution()[1] * 2);
         assert!(
             decode(
                 "x.png",
@@ -636,7 +637,7 @@ mod tests {
             off.external,
             vec!["/abs/p.png".to_owned(), "//srv/x.png".to_owned()]
         );
-        assert!(off.image.pixels.iter().all(|c| c.a() == 0));
+        assert!(off.image.pixels().iter().all(|c| c.a() == 0));
         // With the bytes given it is drawn.
         let mut files = HashMap::new();
         files.insert("/abs/p.png".to_owned(), png);
@@ -645,6 +646,6 @@ mod tests {
             files,
         };
         let on = decode("x.svg", svg, 4096, "", false, &ext).unwrap();
-        assert!(on.image.pixels.iter().any(|c| c.a() > 0));
+        assert!(on.image.pixels().iter().any(|c| c.a() > 0));
     }
 }

@@ -95,7 +95,7 @@ fn all_tabs_and_the_active_one_are_stored() {
 #[test]
 fn a_log_tab_is_stored_as_a_file_in_the_log_view() {
     let mut f = file("/var/log/x.log", 0);
-    f.wrap = true;
+    f.wrap = Some(true);
     let t = FileTabs::new(
         FakeFs::handle(),
         vec![
@@ -111,7 +111,7 @@ fn a_log_tab_is_stored_as_a_file_in_the_log_view() {
     let (files, _) = t.spec().unwrap().file_tabs().unwrap();
     assert_eq!(files[1].path, "/var/log/x.log");
     assert_eq!(files[1].view, FileView::Log);
-    assert!(files[1].wrap);
+    assert_eq!(files[1].wrap, Some(true));
 }
 
 #[test]
@@ -415,4 +415,51 @@ fn a_running_stream_behind_another_tab_still_counts() {
         0,
     );
     assert_eq!(idle.running_command(), None);
+}
+
+#[test]
+fn a_dropped_tab_goes_to_the_gap_and_the_order_is_stored() {
+    let paths = |t: &FileTabs| {
+        let spec = t.spec().unwrap();
+        let (files, active) = spec.file_tabs().unwrap();
+        (
+            files.into_iter().map(|f| f.path).collect::<Vec<_>>(),
+            active,
+        )
+    };
+    let mut t = three();
+    let uids = t.uids();
+    // Dropped on its own place (before itself or behind itself): nothing changes.
+    assert!(!t.reorder(uids[0], 0));
+    assert!(!t.reorder(uids[0], 1));
+    assert!(!t.reorder(uids[2], 3));
+    // The first tab behind the last: the shown tab (b) stays shown, now at index 0.
+    assert!(t.reorder(uids[0], 3));
+    assert_eq!(
+        paths(&t),
+        (vec!["/b.txt".into(), "/c.csv".into(), "/a.md".into()], 0)
+    );
+    // The last tab (a) to the front, the shown tab (b) moves to index 1.
+    assert!(t.reorder(uids[0], 0));
+    assert_eq!(
+        paths(&t),
+        (vec!["/a.md".into(), "/b.txt".into(), "/c.csv".into()], 1)
+    );
+    // Dragging the shown tab itself keeps it shown.
+    assert!(t.reorder(uids[1], 3));
+    assert_eq!(
+        paths(&t),
+        (vec!["/a.md".into(), "/c.csv".into(), "/b.txt".into()], 2)
+    );
+    // An unknown tab does nothing.
+    assert!(!t.reorder(u64::MAX, 0));
+}
+
+#[test]
+fn gaps_map_to_the_new_index() {
+    assert_eq!(reorder_target(0, 2, 3), Some(1));
+    assert_eq!(reorder_target(2, 0, 3), Some(0));
+    assert_eq!(reorder_target(1, 1, 3), None);
+    assert_eq!(reorder_target(1, 2, 3), None);
+    assert_eq!(reorder_target(0, 9, 3), Some(2));
 }

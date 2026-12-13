@@ -8,6 +8,24 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
+### Added
+
+- Setting `window.wrap_by_default` ("Wrap lines by default", on): files opened from now on start with line wrapping
+  in the editor and the log and stream views. A choice made for a file, also "off", is remembered and wins.
+- `tt mon` is a short form of `tt monitor`; `tt help` names both short forms (`tt mon`, `tt ps`).
+- The tabs of a file block can be reordered by dragging them along its tab bar; the order is restored after a
+  restart.
+
+### Changed
+
+- Updated the SSH and RDP libraries (russh 0.66, IronRDP, rustls); offered algorithms are unchanged. An SSH server
+  that presents a user certificate instead of a host key is now rejected.
+- Updated the user interface library (egui 0.38) and adopted its new defaults: slightly more vertical space
+  between controls (settings page, dialogs) and a darker background for code in documentation views.
+- Updated further libraries (toml 1, sysinfo 0.40, notify 9, resvg 0.51, windows 0.101) without visible changes.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added

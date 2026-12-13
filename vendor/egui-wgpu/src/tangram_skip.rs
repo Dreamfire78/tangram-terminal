@@ -79,6 +79,13 @@ fn hash_primitives(
                     .hash(hasher);
                 key.hash(hasher);
             }
+            Primitive::Clear(rect) => {
+                // Clears its rectangle (within the clip rectangle) to transparent black.
+                2u8.hash(hasher);
+                [rect.min.x, rect.min.y, rect.max.x, rect.max.y]
+                    .map(f32::to_bits)
+                    .hash(hasher);
+            }
         }
     }
     Some(())
@@ -248,6 +255,24 @@ mod tangram_patch_tests {
             prim(clip, mesh(TextureId::default(), Color32::RED, 20.0)),
         ];
         assert_ne!(key(&[prim(clip, both)]), key(&split), "mesh boundaries");
+    }
+
+    #[test]
+    fn a_clear_primitive_changes_the_key() {
+        let base = key(&frame());
+        let clear = |r: Rect| ClippedPrimitive {
+            clip_rect: Rect::from_min_max(Pos2::ZERO, pos2(100.0, 100.0)),
+            primitive: Primitive::Clear(r),
+        };
+        let a = Rect::from_min_max(pos2(10.0, 10.0), pos2(50.0, 50.0));
+        let mut with_clear = frame();
+        with_clear.push(clear(a));
+        assert!(key(&with_clear).is_some());
+        assert_ne!(key(&with_clear), base, "added clear");
+        assert_eq!(key(&with_clear), key(&with_clear), "same clear");
+        let mut moved = frame();
+        moved.push(clear(a.translate(epaint::vec2(0.5, 0.0))));
+        assert_ne!(key(&moved), key(&with_clear), "clear rectangle");
     }
 
     #[test]

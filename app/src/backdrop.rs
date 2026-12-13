@@ -284,13 +284,13 @@ impl Backdrop {
             .texture
             .clone()?;
         // Text uses egui's font texture; our renderer knows it under its own id. Meshes with
-        // other textures (none today) are left out rather than drawn wrong.
+        // other textures (none today) and clears are left out rather than drawn wrong.
         prims.retain_mut(|p| match &mut p.primitive {
             Primitive::Mesh(m) if m.texture_id == TextureId::default() => {
                 m.texture_id = FONT_ID;
                 true
             }
-            Primitive::Mesh(_) | Primitive::Callback(_) => false,
+            Primitive::Mesh(_) | Primitive::Callback(_) | Primitive::Clear(_) => false,
         });
         let inputs = ImageInputs {
             prims: egui_wgpu::primitives_key(&prims),

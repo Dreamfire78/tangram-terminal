@@ -150,6 +150,9 @@ pub struct WindowSettings {
     /// Opening, editing and "Als Log öffnen" in a directory block put the file into a file block of
     /// the connection (as a tab) instead of on top of the directory in the same block.
     pub files_in_new_block: bool,
+    /// Files opened from now on start with line wrapping in the editor and the text views (the log
+    /// and stream views); a file whose state is remembered keeps its own choice.
+    pub wrap_by_default: bool,
 }
 
 /// `window.language`: language of the UI, error messages and command line output.
@@ -217,6 +220,7 @@ impl Default for WindowSettings {
             second_start: SecondStart::Focus,
             new_blocks_in_tabs: false,
             files_in_new_block: true,
+            wrap_by_default: true,
         }
     }
 }

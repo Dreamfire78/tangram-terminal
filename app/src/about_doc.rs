@@ -247,7 +247,7 @@ fn draw(ui: &mut Ui, row: &Row) {
             ui.horizontal_top(|ui| {
                 ui.add_space(*indent);
                 egui::Frame::new()
-                    .fill(ui.visuals().code_bg_color)
+                    .fill(ui.visuals().code.bg_color)
                     .inner_margin(4.0)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -322,7 +322,7 @@ fn job(ui: &Ui, inline: &Inline, marker: &str, size: f32, strong: bool) -> Layou
             ..Default::default()
         };
         if style.code {
-            f.background = v.code_bg_color;
+            f.background = v.code.bg_color;
         }
         if style.strike {
             f.strikethrough = Stroke::new(1.0, f.color);

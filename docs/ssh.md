@@ -75,7 +75,7 @@ and use the `tt` command in the remote shells:
 tt view <path>    open a folder in a new block, a file as a tab of a file block of this connection (or a new block)
 tt edit <file>    open a file in the editor, the same way; a file that does not exist yet (its folder must)
                   opens as an empty editor and is created when you save
-tt monitor        open the System block (of this host, on a server)
+tt monitor        open the System block (of this host, on a server; also: tt mon)
 tt procs          open the Processes block (also: tt ps)
 ```
 

@@ -262,7 +262,7 @@ pub fn collapsing_header(
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     text: impl AsRef<Text>,
     style: impl FnOnce(RichText) -> RichText,
-) -> egui::CollapsingHeader {
+) -> egui::CollapsingHeader<'static> {
     egui::CollapsingHeader::new(style(rich(text))).id_salt(id_salt)
 }
 

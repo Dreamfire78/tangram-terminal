@@ -497,7 +497,7 @@ fn open(mode: OpenMode, arg: &str) -> Result<(), TtError> {
     roundtrip(&socket, &Request { mode, path })?
 }
 
-/// `tt monitor|procs|ps`.
+/// `tt monitor|mon|procs|ps`.
 fn send_panel(kind: PanelKind) -> Result<(), TtError> {
     let socket = home_dir()
         .and_then(|h| socket_path(&h))

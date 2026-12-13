@@ -269,6 +269,10 @@ fn main() {
         // No egui state on disk.
         persist_window: false,
         event_loop_builder: event_loop_hook(),
+        // Off: eframe would dispatch the due WM_TIMER messages of all windows itself before
+        // each paint, past winit's message hook – the timer of the RDP keyboard (AltGr, held-back
+        // left Ctrl, rdpkeys.rs) is only seen in that hook.
+        dispatch_timers_before_paint: false,
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(

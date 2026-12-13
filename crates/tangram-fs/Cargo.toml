@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 # File watching. Default features off: only the native OS backends.
-notify = { version = "8", default-features = false }
+notify = { version = "9", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # SHFileOperationW (recycle bin); feature set kept to this crate.

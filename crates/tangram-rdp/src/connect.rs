@@ -171,6 +171,26 @@ pub(crate) fn new_connector(
     Ok((connector, clipboard))
 }
 
+/// TLS crypto for the RDP connection: rustls on *ring* (no OS certificate store, no C library).
+///
+/// rustls 0.23.48 deprecates the ring provider because it has no post-quantum key exchange; the
+/// only built-in provider with one is aws-lc-rs, a C library with its own build tools that this
+/// program does not ship. The same release moved P-384 to the front of ring's key exchange
+/// groups; the order is pinned here to X25519, P-256, P-384 (the order up to 0.23.47), so the
+/// handshake servers see does not change with rustls updates.
+fn tls_provider() -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::ring::kx_group;
+    #[expect(
+        deprecated,
+        reason = "ring provider kept on purpose, see the function comment"
+    )]
+    let ring = rustls::crypto::ring::default_provider();
+    rustls::crypto::CryptoProvider {
+        kx_groups: vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+        ..ring
+    }
+}
+
 /// TLS (with certificate pinning), then CredSSP or the plain TLS logon.
 async fn establish_tls(
     opts: &ConnectOptions,
@@ -196,7 +216,7 @@ async fn establish_tls(
 
     // TLS upgrade with our capturing verifier (ring only, no OS certificate store).
     let (tcp, leftover) = framed.into_inner();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tls_provider());
     let verifier = CaptureVerifier::new(&provider);
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -565,6 +585,38 @@ fn platform() -> MajorPlatformType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the client offers in the TLS handshake is a compatibility and security decision:
+    /// a rustls update must not change it unnoticed.
+    #[test]
+    fn tls_offer_stays_the_reviewed_set() {
+        let p = tls_provider();
+        let groups: Vec<String> = p
+            .kx_groups
+            .iter()
+            .map(|g| format!("{:?}", g.name()))
+            .collect();
+        assert_eq!(groups, ["X25519", "secp256r1", "secp384r1"]);
+        let suites: Vec<String> = p
+            .cipher_suites
+            .iter()
+            .map(|s| format!("{:?}", s.suite()))
+            .collect();
+        assert_eq!(
+            suites,
+            [
+                "TLS13_AES_256_GCM_SHA384",
+                "TLS13_AES_128_GCM_SHA256",
+                "TLS13_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+            ]
+        );
+    }
 
     #[test]
     fn unknown_host_maps_to_resolve() {

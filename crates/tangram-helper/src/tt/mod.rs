@@ -127,7 +127,7 @@ pub fn parse_args(args: &[String]) -> Cli {
 /// Parses the arguments after `tt`; `piped`: standard input is not a terminal (`befehl | tt view`).
 pub fn parse_args_piped(args: &[String], piped: bool) -> Cli {
     let panel = match args.first().map(String::as_str) {
-        Some("monitor") => Some(PanelKind::System),
+        Some("monitor" | "mon") => Some(PanelKind::System),
         Some("procs" | "ps") => Some(PanelKind::Processes),
         _ => None,
     };
@@ -812,7 +812,7 @@ mod tests {
         assert!(with_language(Lang::En, || u.text()).starts_with("tt edit: exactly one path"));
         assert_eq!(
             with_language(Lang::En, || Usage::Hint.text()),
-            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  tt monitor        open the System block\n  tt procs          open the Processes block (also: tt ps)\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\nMore: tt help"
+            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  tt monitor        open the System block (also: tt mon)\n  tt procs          open the Processes block (also: tt ps)\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\nMore: tt help"
         );
     }
 
@@ -865,6 +865,9 @@ mod tests {
         let en = with_language(Lang::En, || help_text(Some("web01")));
         assert!(en.contains("(web01)") && en.contains("of web01"));
         assert!(en.contains("\n  tt view <path>    open a folder"));
+        // Short forms are named in the help: `tt mon` and `tt ps`.
+        assert!(de.contains("(auch: tt mon)") && de.contains("(auch: tt ps)"));
+        assert!(en.contains("(also: tt mon)") && en.contains("(also: tt ps)"));
         // The descriptions of the commands start in column 20 in both languages.
         for text in [&de, &en] {
             let rows: Vec<&str> = text
@@ -1129,6 +1132,7 @@ mod tests {
     fn panel_commands_parse_and_take_no_arguments() {
         for (cmd, kind) in [
             ("monitor", PanelKind::System),
+            ("mon", PanelKind::System),
             ("procs", PanelKind::Processes),
             ("ps", PanelKind::Processes),
         ] {

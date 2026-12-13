@@ -139,9 +139,10 @@ pub enum BlockSpec {
         /// New lines are followed (scrolling to the end). Missing: yes.
         #[serde(default = "yes", skip_serializing_if = "is_yes")]
         follow: bool,
-        /// Long lines wrap.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        wrap: bool,
+        /// Long lines wrap. `None`: not decided yet, the setting `window.wrap_by_default` applies;
+        /// a state stored without the field (older versions) is "off".
+        #[serde(default = "wrap_off", skip_serializing_if = "Option::is_none")]
+        wrap: Option<bool>,
         /// The filter bar.
         #[serde(default, skip_serializing_if = "LogFilter::is_default")]
         filter: LogFilter,
@@ -200,9 +201,10 @@ pub enum BlockSpec {
         /// reads no files.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         connection: Option<String>,
-        /// Long lines wrap.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        wrap: bool,
+        /// Long lines wrap. `None`: not decided yet, the setting `window.wrap_by_default` applies;
+        /// a state stored without the field (older versions) is "off".
+        #[serde(default = "wrap_off", skip_serializing_if = "Option::is_none")]
+        wrap: Option<bool>,
         /// Font zoom of this block in percent.
         #[serde(default = "default_zoom", skip_serializing_if = "is_default_zoom")]
         zoom_percent: u16,
@@ -418,6 +420,11 @@ impl LogPattern {
     }
 }
 
+/// A stored state without a `wrap` field comes from before the setting: wrapping was off.
+fn wrap_off() -> Option<bool> {
+    Some(false)
+}
+
 fn yes() -> bool {
     true
 }
@@ -465,9 +472,11 @@ pub struct OpenFile {
     /// First visible line of the editor / scroll position of the other views (lines or rows).
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub top_line: usize,
-    /// Line wrapping in the editor.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub wrap: bool,
+    /// Line wrapping in the editor and the text views. `None`: not decided yet (a file just opened),
+    /// the setting `window.wrap_by_default` applies; a choice, also "off", is stored and wins over
+    /// the setting. A state stored without the field (older versions) is "off".
+    #[serde(default = "wrap_off", skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<bool>,
     /// Zoom of the view in percent (100 = like the terminals).
     #[serde(default = "default_zoom", skip_serializing_if = "is_default_zoom")]
     pub zoom_percent: u16,
@@ -510,7 +519,7 @@ impl OpenFile {
             view: FileView::Auto,
             cursor: 0,
             top_line: 0,
-            wrap: false,
+            wrap: None,
             zoom_percent: DEFAULT_ZOOM_PERCENT,
             new_file: false,
             auto_reload: false,
@@ -870,7 +879,7 @@ impl BlockSpec {
         Self::Log {
             path: path.into(),
             follow: true,
-            wrap: false,
+            wrap: None,
             filter: LogFilter::default(),
             source: Source::Local,
             below: None,
@@ -884,7 +893,7 @@ impl BlockSpec {
             title,
             command,
             connection,
-            wrap: false,
+            wrap: None,
             zoom_percent: DEFAULT_ZOOM_PERCENT,
             live,
         }
@@ -1171,7 +1180,7 @@ mod tests {
         for old in [
             r#"{"type":"connections"}"#,
             r#"{"type":"directory","path":"/x"}"#,
-            r#"{"type":"log","path":"/x.log"}"#,
+            r#"{"type":"log","path":"/x.log","wrap":false}"#,
         ] {
             let s: BlockSpec = serde_json::from_str(old).unwrap();
             assert_ne!(s, BlockSpec::Unknown, "{old}");
@@ -1243,12 +1252,15 @@ mod tests {
             j,
             r#"{"type":"file","path":"C:/t/a.md","below":{"type":"directory","path":"C:/t"}}"#
         );
-        assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), spec);
+        assert_eq!(
+            serde_json::from_str::<BlockSpec>(&j).unwrap(),
+            decided(spec.clone())
+        );
 
         f.view = FileView::Editor;
         f.cursor = 12;
         f.top_line = 3;
-        f.wrap = true;
+        f.wrap = Some(true);
         f.zoom_percent = 120;
         let spec = BlockSpec::File {
             file: f.clone(),
@@ -1273,6 +1285,71 @@ mod tests {
         assert!(serde_json::from_str::<BlockSpec>(r#"{"type":"file"}"#).is_err());
     }
 
+    /// `spec` as it comes back from a file: a state without `wrap` loads as "off" (decided).
+    fn decided_file(mut f: OpenFile) -> OpenFile {
+        f.wrap = f.wrap.or(Some(false));
+        f
+    }
+
+    fn decided(mut spec: BlockSpec) -> BlockSpec {
+        match &mut spec {
+            BlockSpec::File {
+                file, below, tabs, ..
+            } => {
+                *file = decided_file(file.clone());
+                *tabs = tabs.iter().cloned().map(decided_file).collect();
+                if let Some(b) = below.take() {
+                    *below = Some(Box::new(decided(*b)));
+                }
+            }
+            BlockSpec::Log { wrap, below, .. } => {
+                *wrap = wrap.or(Some(false));
+                if let Some(b) = below.take() {
+                    *below = Some(Box::new(decided(*b)));
+                }
+            }
+            BlockSpec::Stream { wrap, .. } => *wrap = wrap.or(Some(false)),
+            _ => {}
+        }
+        spec
+    }
+
+    #[test]
+    fn wrap_choice_is_saved_also_when_off_and_old_states_load_as_off() {
+        let mut f = OpenFile::new("/t/a.txt");
+        // Not decided yet: nothing stored.
+        let undecided = serde_json::to_string(&BlockSpec::file(f.clone())).unwrap();
+        assert!(!undecided.contains("wrap"), "{undecided}");
+        // An explicit "off" is stored, so that the setting does not turn it on again.
+        f.wrap = Some(false);
+        let off = serde_json::to_string(&BlockSpec::file(f.clone())).unwrap();
+        assert!(off.contains(r#""wrap":false"#), "{off}");
+        assert_eq!(
+            serde_json::from_str::<BlockSpec>(&off).unwrap(),
+            BlockSpec::file(f.clone())
+        );
+        f.wrap = Some(true);
+        let on = serde_json::to_string(&BlockSpec::file(f.clone())).unwrap();
+        assert!(on.contains(r#""wrap":true"#), "{on}");
+        assert_eq!(
+            serde_json::from_str::<BlockSpec>(&on).unwrap(),
+            BlockSpec::file(f)
+        );
+        // A state of an older version has no field: wrapping was off.
+        let old: BlockSpec = serde_json::from_str(&undecided).unwrap();
+        assert!(matches!(old, BlockSpec::File { file, .. } if file.wrap == Some(false)));
+        let log: BlockSpec = serde_json::from_str(r#"{"type":"log","path":"/x"}"#).unwrap();
+        assert!(matches!(
+            log,
+            BlockSpec::Log {
+                wrap: Some(false),
+                ..
+            }
+        ));
+        let log = serde_json::to_string(&BlockSpec::log("/x")).unwrap();
+        assert!(!log.contains("wrap"), "{log}");
+    }
+
     #[test]
     fn auto_reload_is_saved_and_old_states_load() {
         let mut f = OpenFile::new("/t/a.md");
@@ -1282,7 +1359,7 @@ mod tests {
         let j = serde_json::to_string(&BlockSpec::file(f.clone())).unwrap();
         assert!(j.contains(r#""auto_reload":true"#), "{j}");
         let back: BlockSpec = serde_json::from_str(&j).unwrap();
-        assert_eq!(back, BlockSpec::file(f));
+        assert_eq!(back, decided(BlockSpec::file(f)));
         let old: BlockSpec = serde_json::from_str(&off).unwrap();
         assert!(matches!(old, BlockSpec::File { file, .. } if !file.auto_reload));
     }
@@ -1310,8 +1387,11 @@ mod tests {
         );
         assert!(j.contains(r#""active":1"#), "{j}");
         let back: BlockSpec = serde_json::from_str(&j).unwrap();
-        assert_eq!(back, spec);
-        assert_eq!(back.file_tabs(), Some((vec![a.clone(), b.clone()], 1)));
+        assert_eq!(back, decided(spec));
+        assert_eq!(
+            back.file_tabs(),
+            Some((vec![decided_file(a.clone()), decided_file(b.clone())], 1))
+        );
         // What an older version reads (unknown fields ignored): the active file.
         #[derive(Deserialize)]
         struct Old {
@@ -1319,15 +1399,18 @@ mod tests {
             file: OpenFile,
         }
         let old: Old = serde_json::from_str(&j).unwrap();
-        assert_eq!(old.file, b);
+        assert_eq!(old.file, decided_file(b.clone()));
 
         // A state of an older version: one file, one tab.
         let old = r#"{"type":"file","path":"/t/a.md","cursor":5}"#;
         let s: BlockSpec = serde_json::from_str(old).unwrap();
-        assert_eq!(s.file_tabs(), Some((vec![a.clone()], 0)));
-        assert_eq!(s, BlockSpec::file(a.clone()));
-        // One file stores no tab list.
-        assert_eq!(serde_json::to_string(&s).unwrap(), old);
+        assert_eq!(s.file_tabs(), Some((vec![decided_file(a.clone())], 0)));
+        assert_eq!(s, decided(BlockSpec::file(a.clone())));
+        // One file stores no tab list; the missing `wrap` is now written (as "off").
+        assert_eq!(
+            serde_json::to_string(&s).unwrap(),
+            r#"{"type":"file","path":"/t/a.md","cursor":5,"wrap":false}"#
+        );
 
         // A damaged index is clamped; an empty list is no file block.
         let j = r#"{"type":"file","path":"/t/b.csv","tabs":[{"path":"/t/a.md"},{"path":"/t/b.csv"}],"active":9}"#;
@@ -1368,7 +1451,7 @@ mod tests {
         let back: BlockSpec = serde_json::from_str(&j).unwrap();
         let (files, active) = back.file_tabs().unwrap();
         assert_eq!(active, 1);
-        assert_eq!(files[0], file);
+        assert_eq!(files[0], decided_file(file));
         let s = files[1].stream.as_ref().unwrap();
         assert_eq!(
             (s.title.as_str(), s.command, s.connection.as_deref(), s.live),
@@ -1502,12 +1585,12 @@ mod tests {
         let l = BlockSpec::log("C:\\logs\\app.log");
         let j = serde_json::to_string(&l).unwrap();
         assert_eq!(j, r#"{"type":"log","path":"C:\\logs\\app.log"}"#);
-        assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), l);
+        assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), decided(l));
 
         let full = BlockSpec::Log {
             path: "/var/log/syslog".into(),
             follow: false,
-            wrap: true,
+            wrap: Some(true),
             filter: LogFilter {
                 open: true,
                 hidden_levels: vec!["debug".into(), "none".into()],
@@ -1539,7 +1622,7 @@ mod tests {
     fn log_tolerates_damaged_fields() {
         let s: BlockSpec =
             serde_json::from_str(r#"{"type":"log","filter":{"extra":1},"x":2}"#).unwrap();
-        assert_eq!(s, BlockSpec::log(""));
+        assert_eq!(s, decided(BlockSpec::log("")));
         // A kind of a newer version below the log loads as unknown.
         let s: BlockSpec =
             serde_json::from_str(r#"{"type":"log","path":"a","below":{"type":"vnc"}}"#).unwrap();
@@ -1596,7 +1679,10 @@ mod tests {
             let j = serde_json::to_string(&spec).unwrap();
             // Local is not written: files stay as before and load in older versions.
             assert!(!j.contains("source"), "{j}");
-            assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), spec);
+            assert_eq!(
+                serde_json::from_str::<BlockSpec>(&j).unwrap(),
+                decided(spec)
+            );
         }
         // Explicitly local.
         let s: BlockSpec =
@@ -1779,7 +1865,7 @@ mod tests {
                 "{j}"
             );
             let back: BlockSpec = serde_json::from_str(&j).unwrap();
-            assert_eq!(back, s);
+            assert_eq!(back, decided(s));
             assert_eq!(
                 back.source().and_then(Source::remote_connection),
                 Some("alice@web:2222")
@@ -1822,7 +1908,12 @@ mod tests {
         let back: BlockSpec = serde_json::from_str(&j).unwrap();
         assert_eq!(
             back,
-            BlockSpec::stream("make -j8".into(), true, Some("web".into()), 0)
+            decided(BlockSpec::stream(
+                "make -j8".into(),
+                true,
+                Some("web".into()),
+                0
+            ))
         );
         // A pipe on this machine: only the kind.
         let pipe = BlockSpec::stream(String::new(), false, None, 3);

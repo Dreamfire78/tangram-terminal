@@ -700,7 +700,7 @@ impl TangramApp {
     }
 
     /// The pointer of the drag in the current window's coordinates, if it is over it.
-    fn drag_pos_here(&self) -> Option<Pos2> {
+    pub(crate) fn drag_pos_here(&self) -> Option<Pos2> {
         let d = self.drag.as_ref()?;
         if d.window_move.is_some() && d.source == self.win.id {
             return None; // the window itself follows the pointer
@@ -1171,6 +1171,12 @@ impl TangramApp {
     /// there. Released outside all windows: nothing (it stays where it was).
     fn drop_file_tab(&mut self, ctx: &egui::Context, d: &Drag, from: BlockId, uid: u64) {
         use crate::filetabs::TabDest;
+        // Released over the tab bar of its own block: the tab changes its place there. (The bar
+        // set the gap while painting; elsewhere it is `None`.)
+        if let Some(slot) = self.take_file_tab_drop_slot(from) {
+            self.reorder_file_tab(from, uid, slot);
+            return;
+        }
         let Some((wid, pos)) = self.window_under(d).or_else(|| self.entered_window(d)) else {
             return;
         };

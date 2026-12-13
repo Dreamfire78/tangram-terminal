@@ -512,6 +512,17 @@ fn files_in_new_block_defaults_on_and_is_saved() {
 }
 
 #[test]
+fn wrap_by_default_defaults_on_and_is_saved() {
+    let (_d, paths) = setup("wrap-default", Some("[window]\nzoom = 1.0\n"));
+    assert!(load(&paths).window.wrap_by_default);
+    set_setting(&paths, "window", "wrap_by_default", false).unwrap();
+    assert!(!load(&paths).window.wrap_by_default);
+    assert!(read(&paths).contains("wrap_by_default = false"));
+    reset_setting(&paths, "window", "wrap_by_default").unwrap();
+    assert!(load(&paths).window.wrap_by_default);
+}
+
+#[test]
 fn rdp_routes_are_written_and_removed_keeping_comments() {
     let example = Settings::example_file();
     let (_d, paths) = setup("rdp-route", Some(&example));

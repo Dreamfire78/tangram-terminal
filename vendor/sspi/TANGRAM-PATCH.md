@@ -1,8 +1,8 @@
 # tangram patch of sspi 0.23.0
 
 This directory is the crates.io package `sspi` 0.23.0 (Devolutions/sspi-rs, git `b21f458`, repository root),
-used by tangram instead of the registry version via `[patch.crates-io]` in the workspace `Cargo.toml`. Why: see `vendor/picky/TANGRAM-PATCH.md` (exact pin `rsa =0.10.0-rc.18` would
-downgrade russh 0.65.4 → 0.65.1).
+used by tangram instead of the registry version via `[patch.crates-io]` in the workspace `Cargo.toml`. Why: see `vendor/picky/TANGRAM-PATCH.md` (exact pin `rsa =0.10.0-rc.18` conflicts
+with the final `rsa` 0.10 of russh 0.66).
 
 0.23.0, not the newer 0.23.1: 0.23.1 pins `picky =7.0.0-rc.27`, while `ironrdp-connector` 0.12 pins
 `picky =7.0.0-rc.26`; the patch must be the version Cargo resolves for IronRDP.

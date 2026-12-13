@@ -342,6 +342,13 @@ static SCHEMA: &[SettingDef] = &[
         description: s::window_files_in_new_block_desc,
     },
     SettingDef {
+        key: "window.wrap_by_default",
+        label: s::window_wrap_by_default,
+        kind: Kind::Bool,
+        default: DefaultValue::Bool(true),
+        description: s::window_wrap_by_default_desc,
+    },
+    SettingDef {
         key: "window.app_theme",
         label: s::window_app_theme,
         kind: Kind::Text,

@@ -72,6 +72,17 @@ pub(crate) struct FileTabs {
     painted: Option<u64>,
     /// Tab `uid` shows an output stream whose command still runs and waits for "Schließen".
     ask_close: Option<u64>,
+    /// While one of this block's tabs is dragged over its bar: the gap it would be dropped in
+    /// (before tab `n`; `n` = count: at the end). Set by the last paint.
+    drop_slot: Option<usize>,
+}
+
+/// The index tab `from` gets when dropped in gap `slot` (before tab `slot` of `n`; `n` = at the
+/// end) of the bar as it is; `None` if it stays where it is.
+fn reorder_target(from: usize, slot: usize, n: usize) -> Option<usize> {
+    let slot = slot.min(n);
+    let to = if slot > from { slot - 1 } else { slot };
+    (from < n && to != from).then_some(to)
 }
 
 /// Whether closing `view` (a tab) asks first because its command still runs (output of
@@ -108,6 +119,7 @@ impl FileTabs {
             show_active: true,
             painted: None,
             ask_close: None,
+            drop_slot: None,
         }
     }
 
@@ -242,6 +254,33 @@ impl FileTabs {
         let i = self.push(view);
         self.activate(i);
         i
+    }
+
+    /// The gap a dragged tab of this block would be dropped in (see `drop_slot`), taken: a
+    /// release uses it once.
+    pub(crate) fn take_drop_slot(&mut self) -> Option<usize> {
+        self.drop_slot.take()
+    }
+
+    /// Moves tab `uid` to gap `slot` (before tab `slot`; `len()`: at the end) of the bar. The
+    /// shown tab stays shown. Returns whether the order changed.
+    pub(crate) fn reorder(&mut self, uid: u64, slot: usize) -> bool {
+        let Some(from) = self.index_of(uid) else {
+            return false;
+        };
+        let Some(to) = reorder_target(from, slot, self.tabs.len()) else {
+            return false;
+        };
+        let shown = self.tabs.get(self.active).map(|t| t.uid);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if let Some(u) = shown
+            && let Some(i) = self.index_of(u)
+        {
+            self.active = i;
+        }
+        self.show_active = true;
+        true
     }
 
     /// Takes tab `uid` out of the block as it is (to move it); never the last tab.
@@ -632,6 +671,23 @@ impl FileTabs {
             pos2(bar.min.x + PAD, bar.min.y),
             pos2(bar.max.x - PAD, bar.max.y),
         );
+        // A tab of this block dragged over its bar: the gap where it would go gets a mark.
+        self.drop_slot = None;
+        if let Some(d) = host.app.drag.as_ref()
+            && matches!(d.kind, crate::dnd::DragKind::FileTab(b, _) if b == block)
+            && d.moved
+            && let Some(q) = host.app.drag_pos_here()
+            && bar.contains(q)
+        {
+            let slot =
+                (((q.x - clip.min.x + self.scroll) / tab_w).round().max(0.0) as usize).min(n);
+            self.drop_slot = Some(slot);
+            let x = (clip.min.x + slot as f32 * tab_w - self.scroll).clamp(clip.min.x, clip.max.x);
+            p.line_segment(
+                [pos2(x, bar.min.y + 3.0), pos2(x, bar.max.y - 3.0)],
+                egui::Stroke::new(3.0, crate::app::ACCENT),
+            );
+        }
         let font = FontId::new(12.5, FontFamily::Proportional);
         let host_name = self.src.host().map(str::to_owned);
         for (i, tab) in self.tabs.iter().enumerate() {

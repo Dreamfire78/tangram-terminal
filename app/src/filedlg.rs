@@ -115,7 +115,7 @@ mod platform {
     }
 
     fn cancelled(e: &windows::core::Error) -> bool {
-        e.code() == HRESULT::from_win32(ERROR_CANCELLED.0)
+        e.code() == ERROR_CANCELLED.to_hresult()
     }
 
     fn ask(ask: &Ask, owner: Option<HWND>) -> windows::core::Result<Vec<PathBuf>> {

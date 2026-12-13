@@ -1,6 +1,6 @@
-# tangram patch of egui-wgpu 0.37.0
+# tangram patch of egui-wgpu 0.38.0
 
-This directory is the crates.io package `egui-wgpu` 0.37.0 (emilk/egui, git `7c0b404`, `crates/egui-wgpu`),
+This directory is the crates.io package `egui-wgpu` 0.38.0 (emilk/egui, git `21a8dcf`, `crates/egui-wgpu`),
 used by tangram instead of the registry version via `[patch.crates-io]` in the workspace `Cargo.toml`. Added files: `LICENSE-MIT`, `LICENSE-APACHE` (the package ships none; standard texts, the
 MIT copyright line rebuilt from the `authors` in `Cargo.toml`, not copied from upstream's file), this file,
 `src/tangram_skip.rs`.
@@ -36,7 +36,8 @@ over the terminal 100 %, over buttons and tabs 85–95 % of the frames).
 
 3. `src/tangram_skip.rs` (new), `src/winit.rs` `Painter`: on a `DeviceType::Cpu` adapter
    `paint_and_update_textures` computes a 64-bit key (ahash) of the frame – surface size, `pixels_per_point`,
-   clear color, every primitive's clip rectangle, texture id, indices and vertices – and skips the frame (no
+   clear color, every primitive's clip rectangle, texture id, indices and vertices (of a `Primitive::Clear`, new
+   in 0.38: its rectangle) – and skips the frame (no
    buffer upload, no rasterizing, no present; the window keeps its image) when the key equals that of the frame
    last presented on that surface. Always drawn: the first frame, after a resize / (re)configuration / new
    surface, a frame that was not presented, with texture updates or frees (`textures_delta` not empty), with a
@@ -45,7 +46,7 @@ over the terminal 100 %, over buttons and tabs 85–95 % of the frames).
    1/60 s after the start of the surface's previous paint call (`pace`): a presented frame waits for vsync, a
    skipped one would not, and repaint requests without visible change (e.g. tooltips waiting for the pointer to
    rest) then spun at thousands of frames/s. The early return comes after the `RendererQueueGuard`, which still
-   submits an empty command list. Five tests (`tangram_skip::tangram_patch_tests`).
+   submits an empty command list. Six tests (`tangram_skip::tangram_patch_tests`).
 
 4. `src/tangram_skip.rs`, `src/lib.rs`, `src/winit.rs`: the wait of a skipped frame (`pace`) goes through
    `pace_wait`, which calls a function the application sets once with the new public
@@ -102,7 +103,7 @@ adapters and skips unchanged frames there (or the skipping moves into tangram).
 diff --git a/vendor/egui-wgpu/src/lib.rs b/vendor/egui-wgpu/src/lib.rs
 --- a/vendor/egui-wgpu/src/lib.rs
 +++ b/vendor/egui-wgpu/src/lib.rs
-@@ -37,6 +37,19 @@
+@@ -37,6 +37,19 @@ pub mod capture;
  #[cfg(feature = "winit")]
  pub mod winit;
  
@@ -122,7 +123,7 @@ diff --git a/vendor/egui-wgpu/src/lib.rs b/vendor/egui-wgpu/src/lib.rs
  use std::sync::Arc;
  
  use epaint::mutex::RwLock;
-@@ -270,6 +283,15 @@
+@@ -270,6 +283,15 @@ impl RenderState {
          };
          let target_format = crate::preferred_framebuffer_format(&surface_formats)?;
  
@@ -141,7 +142,7 @@ diff --git a/vendor/egui-wgpu/src/lib.rs b/vendor/egui-wgpu/src/lib.rs
 diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
 --- a/vendor/egui-wgpu/src/renderer.rs
 +++ b/vendor/egui-wgpu/src/renderer.rs
-@@ -39,6 +39,12 @@
+@@ -39,6 +39,12 @@ impl Callback {
              callback: std::sync::Arc::new(Self(Box::new(callback))),
          }
      }
@@ -154,7 +155,7 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
  }
  
  /// A callback trait that can be used to compose an [`epaint::PaintCallback`] via [`Callback`]
-@@ -118,6 +124,15 @@
+@@ -118,6 +124,15 @@ pub trait CallbackTrait: Send + Sync {
          render_pass: &mut wgpu::RenderPass<'static>,
          callback_resources: &CallbackResources,
      );
@@ -170,7 +171,7 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
  }
  
  /// Information about the screen used for rendering.
-@@ -248,7 +263,9 @@
+@@ -253,7 +268,9 @@ pub struct Renderer {
      /// Uniform buffers each holding a single `u32` of texture flags
      /// (see [`texture_flags`]), indexed by that flag value.
      /// Read by the shader when `predictable_texture_filtering` is on.
@@ -181,7 +182,7 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
  
      /// Map of egui texture IDs to textures and their associated bindgroups (texture view +
      /// sampler). The texture may be None if the `TextureId` is just a handle to a user-provided
-@@ -279,7 +296,8 @@
+@@ -284,7 +301,8 @@ impl Renderer {
  
          let shader = wgpu::ShaderModuleDescriptor {
              label: Some("egui"),
@@ -191,7 +192,7 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
          };
          let module = {
              profiling::scope!("create_shader_module");
-@@ -368,11 +386,13 @@
+@@ -373,11 +391,13 @@ impl Renderer {
              })
          };
  
@@ -209,7 +210,7 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
                  usage: wgpu::BufferUsages::UNIFORM,
              })
          });
-@@ -759,8 +779,13 @@
+@@ -820,8 +840,13 @@ impl Renderer {
                      },
                      wgpu::BindGroupEntry {
                          binding: 2,
@@ -225,7 +226,7 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
                      },
                  ],
              })
-@@ -1172,6 +1197,15 @@
+@@ -1234,6 +1259,15 @@ fn texture_flags(nearest: bool, wrap_mode: u32) -> usize {
      (nearest | (wrap_mode << 1)) as usize
  }
  
@@ -241,7 +242,7 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
  fn create_sampler(
      options: epaint::textures::TextureOptions,
      device: &wgpu::Device,
-@@ -1258,6 +1292,142 @@
+@@ -1320,6 +1354,142 @@ impl ScissorRect {
      }
  }
  
@@ -384,164 +385,11 @@ diff --git a/vendor/egui-wgpu/src/renderer.rs b/vendor/egui-wgpu/src/renderer.rs
  // Compile-time check that `Renderer` is `Send + Sync`.
  // Deliberately not a `#[test]`: tests never run on wasm, but `cargo check` does.
  // On wasm this only holds with `fragile-send-sync-non-atomic-wasm` and without threads;
-diff --git a/vendor/egui-wgpu/src/winit.rs b/vendor/egui-wgpu/src/winit.rs
---- a/vendor/egui-wgpu/src/winit.rs
-+++ b/vendor/egui-wgpu/src/winit.rs
-@@ -17,6 +17,11 @@
-     resizing: bool,
-     needs_reconfigure: bool,
-     needs_recreate: bool,
-+    /// tangram patch: the key of the frame last presented on this surface, if it
-+    /// is still what the window shows (`crate::tangram_skip`).
-+    presented: Option<u64>,
-+    /// tangram patch: when the last paint call for this surface started.
-+    last_call: Option<web_time::Instant>,
- }
- 
- /// Everything you need to paint egui with [`wgpu`] on [`winit`].
-@@ -38,6 +43,10 @@
-     depth_texture_view: ViewportIdMap<wgpu::TextureView>,
-     msaa_texture_view: ViewportIdMap<wgpu::TextureView>,
-     surfaces: ViewportIdMap<SurfaceState>,
-+
-+    /// tangram patch: skip frames identical to the one a window shows (software
-+    /// adapters only, `crate::tangram_skip`).
-+    skip_unchanged: bool,
- }
- 
- impl Painter {
-@@ -74,6 +83,8 @@
-             depth_texture_view: Default::default(),
-             surfaces: Default::default(),
-             msaa_texture_view: Default::default(),
-+
-+            skip_unchanged: false,
-         }
-     }
- 
-@@ -259,6 +270,9 @@
-             let render_state =
-                 RenderState::create(&self.config, &self.instance, Some(&surface), self.options)
-                     .await?;
-+            // tangram patch: only where a frame costs real CPU time.
-+            self.skip_unchanged =
-+                render_state.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-             self.render_state = Some(render_state);
-         }
-         self.install_surface(surface, viewport_id, size.width, size.height, false);
-@@ -312,6 +326,8 @@
-                 resizing,
-                 needs_reconfigure: false,
-                 needs_recreate: false,
-+                presented: None,
-+                last_call: None,
-             },
-         );
-         let Some(width) = NonZeroU32::new(width) else {
-@@ -352,6 +368,7 @@
- 
-         surface_state.width = width;
-         surface_state.height = height;
-+        surface_state.presented = None;
- 
-         Self::configure_surface(surface_state, render_state, &self.config.surface);
- 
-@@ -546,10 +563,77 @@
-             commands_submitted: false,
-         };
- 
-+        // tangram patch: textures are shared by all windows, but their updates come
-+        // with the frame of one window only; another window may show the old content under
-+        // an unchanged key, so it is drawn again next time.
-+        if self.skip_unchanged && !textures_delta.set.is_empty() {
-+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
-+            for surface in self.surfaces.values_mut() {
-+                surface.presented = None;
-+            }
-+        }
-+
-+        // tangram patch (see TANGRAM-PATCH.md): a viewport that is never shown is not drawn
-+        // or presented. Its texture updates are applied all the same (they belong to all
-+        // windows): uploads, a submit, then the frees.
-+        if crate::tangram_skip::unshown(viewport_id) {
-+            let mut renderer = render_state.renderer.write();
-+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
-+            for (id, image_deltas) in textures_delta.set.drain() {
-+                for image_delta in image_deltas {
-+                    renderer.update_texture(
-+                        &render_state.device,
-+                        &render_state.queue,
-+                        id,
-+                        &image_delta,
-+                    );
-+                }
-+            }
-+            render_state.queue.submit([]);
-+            render_queue_guard.commands_submitted = true;
-+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
-+            for id in textures_delta.free.drain() {
-+                renderer.free_texture(&id);
-+            }
-+            return vsync_sec;
-+        }
-+
-         let Some(surface_state) = self.surfaces.get_mut(&viewport_id) else {
-             return vsync_sec;
-         };
- 
-+        // tangram patch (see TANGRAM-PATCH.md): on a software adapter, skip a frame the
-+        // window already shows – before any buffer is written; the queue guard still submits.
-+        let frame_key = if self.skip_unchanged {
-+            let key = crate::tangram_skip::frame_key(
-+                [surface_state.width, surface_state.height],
-+                pixels_per_point,
-+                clear_color,
-+                clipped_primitives,
-+            );
-+            let must_draw = capture || !textures_delta.is_empty() || surface_state.needs_reconfigure;
-+            let now = web_time::Instant::now();
-+            if crate::tangram_skip::unchanged(surface_state.presented, key, must_draw) {
-+                // Without presenting there is no wait for vsync: keep the pace a presented
-+                // frame would have, so that repaint requests without visible change do not
-+                // spin (e.g. a widget asking for a repaint every frame).
-+                if let Some(wait) = crate::tangram_skip::pace(surface_state.last_call, now) {
-+                    // May end early on user input (see `tangram_skip::set_pace_wait`).
-+                    crate::tangram_skip::pace_wait(wait);
-+                }
-+                let end = web_time::Instant::now();
-+                vsync_sec += end.saturating_duration_since(now).as_secs_f32();
-+                surface_state.last_call = Some(end);
-+                return vsync_sec;
-+            }
-+            surface_state.last_call = Some(now);
-+            key
-+        } else {
-+            None
-+        };
-+        // Set again only once this frame is presented.
-+        surface_state.presented = None;
-+
-         let mut encoder =
-             render_state
-                 .device
-@@ -791,6 +875,12 @@
-             let start = web_time::Instant::now();
-             render_state.queue.present(output_frame);
-             vsync_sec += start.elapsed().as_secs_f32();
-+
-+            // tangram patch: the window shows this frame now (a capture is drawn
-+            // into its own texture first: not taken as a reference, to be safe).
-+            if !capture {
-+                surface_state.presented = frame_key;
-+            }
-         }
- 
-         vsync_sec
 diff --git a/vendor/egui-wgpu/src/tangram_skip.rs b/vendor/egui-wgpu/src/tangram_skip.rs
 new file mode 100644
 --- /dev/null
 +++ b/vendor/egui-wgpu/src/tangram_skip.rs
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,396 @@
 +//! tangram patch (see TANGRAM-PATCH.md): do not draw a frame again that the window
 +//! already shows.
 +//!
@@ -622,6 +470,13 @@ new file mode 100644
 +                    .map(f32::to_bits)
 +                    .hash(hasher);
 +                key.hash(hasher);
++            }
++            Primitive::Clear(rect) => {
++                // Clears its rectangle (within the clip rectangle) to transparent black.
++                2u8.hash(hasher);
++                [rect.min.x, rect.min.y, rect.max.x, rect.max.y]
++                    .map(f32::to_bits)
++                    .hash(hasher);
 +            }
 +        }
 +    }
@@ -795,6 +650,24 @@ new file mode 100644
 +    }
 +
 +    #[test]
++    fn a_clear_primitive_changes_the_key() {
++        let base = key(&frame());
++        let clear = |r: Rect| ClippedPrimitive {
++            clip_rect: Rect::from_min_max(Pos2::ZERO, pos2(100.0, 100.0)),
++            primitive: Primitive::Clear(r),
++        };
++        let a = Rect::from_min_max(pos2(10.0, 10.0), pos2(50.0, 50.0));
++        let mut with_clear = frame();
++        with_clear.push(clear(a));
++        assert!(key(&with_clear).is_some());
++        assert_ne!(key(&with_clear), base, "added clear");
++        assert_eq!(key(&with_clear), key(&with_clear), "same clear");
++        let mut moved = frame();
++        moved.push(clear(a.translate(epaint::vec2(0.5, 0.0))));
++        assert_ne!(key(&moved), key(&with_clear), "clear rectangle");
++    }
++
++    #[test]
 +    fn a_paint_callback_has_no_key() {
 +        let mut prims = frame();
 +        prims.push(ClippedPrimitive {
@@ -913,4 +786,157 @@ new file mode 100644
 +        assert!(!super::unshown(ViewportId::ROOT));
 +    }
 +}
+diff --git a/vendor/egui-wgpu/src/winit.rs b/vendor/egui-wgpu/src/winit.rs
+--- a/vendor/egui-wgpu/src/winit.rs
++++ b/vendor/egui-wgpu/src/winit.rs
+@@ -22,6 +22,11 @@ struct SurfaceState {
+ 
+     needs_reconfigure: bool,
+     needs_recreate: bool,
++    /// tangram patch: the key of the frame last presented on this surface, if it
++    /// is still what the window shows (`crate::tangram_skip`).
++    presented: Option<u64>,
++    /// tangram patch: when the last paint call for this surface started.
++    last_call: Option<web_time::Instant>,
+ }
+ 
+ impl SurfaceState {
+@@ -73,6 +78,10 @@ pub struct Painter {
+     depth_texture_view: ViewportIdMap<wgpu::TextureView>,
+     msaa_texture_view: ViewportIdMap<wgpu::TextureView>,
+     surfaces: ViewportIdMap<SurfaceState>,
++
++    /// tangram patch: skip frames identical to the one a window shows (software
++    /// adapters only, `crate::tangram_skip`).
++    skip_unchanged: bool,
+ }
+ 
+ impl Painter {
+@@ -109,6 +118,8 @@ impl Painter {
+             depth_texture_view: Default::default(),
+             surfaces: Default::default(),
+             msaa_texture_view: Default::default(),
++
++            skip_unchanged: false,
+         }
+     }
+ 
+@@ -390,6 +401,9 @@ impl Painter {
+             let render_state =
+                 RenderState::create(&self.config, &self.instance, Some(&surface), self.options)
+                     .await?;
++            // tangram patch: only where a frame costs real CPU time.
++            self.skip_unchanged =
++                render_state.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+             self.render_state = Some(render_state);
+         }
+         let transparent = self.support_transparent_backbuffer;
+@@ -437,6 +451,8 @@ impl Painter {
+                 present_with_transaction: false,
+                 needs_reconfigure: false,
+                 needs_recreate: false,
++                presented: None,
++                last_call: None,
+             },
+         );
+         let Some(width) = NonZeroU32::new(width) else {
+@@ -477,6 +493,7 @@ impl Painter {
+ 
+         surface_state.width = width;
+         surface_state.height = height;
++        surface_state.presented = None;
+ 
+         Self::configure_surface(surface_state, render_state, &self.config.surface);
+ 
+@@ -652,10 +669,77 @@ impl Painter {
+             commands_submitted: false,
+         };
+ 
++        // tangram patch: textures are shared by all windows, but their updates come
++        // with the frame of one window only; another window may show the old content under
++        // an unchanged key, so it is drawn again next time.
++        if self.skip_unchanged && !textures_delta.set.is_empty() {
++            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
++            for surface in self.surfaces.values_mut() {
++                surface.presented = None;
++            }
++        }
++
++        // tangram patch (see TANGRAM-PATCH.md): a viewport that is never shown is not drawn
++        // or presented. Its texture updates are applied all the same (they belong to all
++        // windows): uploads, a submit, then the frees.
++        if crate::tangram_skip::unshown(viewport_id) {
++            let mut renderer = render_state.renderer.write();
++            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
++            for (id, image_deltas) in textures_delta.set.drain() {
++                for image_delta in image_deltas {
++                    renderer.update_texture(
++                        &render_state.device,
++                        &render_state.queue,
++                        id,
++                        &image_delta,
++                    );
++                }
++            }
++            render_state.queue.submit([]);
++            render_queue_guard.commands_submitted = true;
++            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
++            for id in textures_delta.free.drain() {
++                renderer.free_texture(&id);
++            }
++            return vsync_sec;
++        }
++
+         let Some(surface_state) = self.surfaces.get_mut(&viewport_id) else {
+             return vsync_sec;
+         };
+ 
++        // tangram patch (see TANGRAM-PATCH.md): on a software adapter, skip a frame the
++        // window already shows – before any buffer is written; the queue guard still submits.
++        let frame_key = if self.skip_unchanged {
++            let key = crate::tangram_skip::frame_key(
++                [surface_state.width, surface_state.height],
++                pixels_per_point,
++                clear_color,
++                clipped_primitives,
++            );
++            let must_draw = capture || !textures_delta.is_empty() || surface_state.needs_reconfigure;
++            let now = web_time::Instant::now();
++            if crate::tangram_skip::unchanged(surface_state.presented, key, must_draw) {
++                // Without presenting there is no wait for vsync: keep the pace a presented
++                // frame would have, so that repaint requests without visible change do not
++                // spin (e.g. a widget asking for a repaint every frame).
++                if let Some(wait) = crate::tangram_skip::pace(surface_state.last_call, now) {
++                    // May end early on user input (see `tangram_skip::set_pace_wait`).
++                    crate::tangram_skip::pace_wait(wait);
++                }
++                let end = web_time::Instant::now();
++                vsync_sec += end.saturating_duration_since(now).as_secs_f32();
++                surface_state.last_call = Some(end);
++                return vsync_sec;
++            }
++            surface_state.last_call = Some(now);
++            key
++        } else {
++            None
++        };
++        // Set again only once this frame is presented.
++        surface_state.presented = None;
++
+         let mut encoder =
+             render_state
+                 .device
+@@ -897,6 +981,12 @@ impl Painter {
+             let start = web_time::Instant::now();
+             render_state.queue.present(output_frame);
+             vsync_sec += start.elapsed().as_secs_f32();
++
++            // tangram patch: the window shows this frame now (a capture is drawn
++            // into its own texture first: not taken as a reference, to be safe).
++            if !capture {
++                surface_state.presented = frame_key;
++            }
+         }
+ 
+         vsync_sec
 ```

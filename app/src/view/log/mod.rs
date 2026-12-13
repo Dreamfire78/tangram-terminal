@@ -435,11 +435,13 @@ impl LogView {
             _ => (
                 String::new(),
                 true,
-                false,
+                None,
                 LogFilter::default(),
                 tangram_layout::DEFAULT_ZOOM_PERCENT,
             ),
         };
+        // Not decided yet (a file just opened): the setting.
+        let wrap = wrap.unwrap_or(host.app.config.settings.window.wrap_by_default);
         let name = src.style().file_name(&path).unwrap_or_else(|| path.clone());
         let rule_defs = host.app.config.log_view.rules.clone();
         let rules = Arc::new(RuleSet::new(&rule_defs));
@@ -1515,7 +1517,7 @@ impl BlockContent for LogView {
                 title: s.title.clone(),
                 command: s.command,
                 connection: s.connection.clone(),
-                wrap: self.wrap,
+                wrap: Some(self.wrap),
                 zoom_percent: self.zoom,
                 live: s.live,
             });
@@ -1523,7 +1525,7 @@ impl BlockContent for LogView {
         Some(BlockSpec::Log {
             path: self.path.clone(),
             follow: self.live,
-            wrap: self.wrap,
+            wrap: Some(self.wrap),
             filter: self.filter_spec(),
             source: self.src.source().clone(),
             below: None,

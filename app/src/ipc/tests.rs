@@ -115,14 +115,25 @@ fn command_line_of_tt() {
 
 #[test]
 fn help_lists_all_commands_and_exit_codes_in_both_languages() {
-    for (lang, example, commands) in [
-        (Lang::De, "Beispiele", ["tt view <pfad>", "tt edit <datei>"]),
-        (Lang::En, "Examples", ["tt view <path>", "tt edit <file>"]),
+    for (lang, example, commands, short_forms) in [
+        (
+            Lang::De,
+            "Beispiele",
+            ["tt view <pfad>", "tt edit <datei>"],
+            ["(auch: tt mon)", "(auch: tt ps)"],
+        ),
+        (
+            Lang::En,
+            "Examples",
+            ["tt view <path>", "tt edit <file>"],
+            ["(also: tt mon)", "(also: tt ps)"],
+        ),
     ] {
         let help = with_language(lang, || help().resolve());
         for c in commands
             .into_iter()
             .chain(["tt help", "tt -h", "tt --help"])
+            .chain(short_forms)
         {
             assert!(help.contains(c), "{lang:?}: {c}");
         }
@@ -383,6 +394,7 @@ fn requests_are_checked_before_the_disk_is_touched() {
 fn panel_commands_take_no_arguments() {
     for (cmd, op) in [
         ("monitor", Op::System),
+        ("mon", Op::System),
         ("procs", Op::Processes),
         ("ps", Op::Processes),
     ] {

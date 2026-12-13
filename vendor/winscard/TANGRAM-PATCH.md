@@ -3,7 +3,7 @@
 This directory is the crates.io package `winscard` 0.4.0 (Devolutions/sspi-rs, git `b21f458`, path
 `crates/winscard`), used by tangram instead of the registry version via `[patch.crates-io]` in the workspace
 `Cargo.toml`. Why: see `vendor/picky/TANGRAM-PATCH.md` (exact pin
-`rsa =0.10.0-rc.18` would downgrade russh 0.65.4 → 0.65.1). 0.4.0, not 0.4.1: 0.4.1 pins `picky =7.0.0-rc.27`.
+`rsa =0.10.0-rc.18` conflicts with the final `rsa` 0.10 of russh 0.66). 0.4.0, not 0.4.1: 0.4.1 pins `picky =7.0.0-rc.27`.
 
 Removed: `.cargo-ok` (registry marker). Added: this file, `LICENSE-MIT` and `LICENSE-APACHE` (the package ships
 none; copied from the `sspi` 0.23.0 package, which is the root of the same repository at the same git commit,

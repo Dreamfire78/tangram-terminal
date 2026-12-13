@@ -306,6 +306,33 @@ fn encrypted_key_with_passphrase() {
     assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
 }
 
+/// Key files written by OpenSSH in the older PEM formats (`ssh-keygen -m PEM|PKCS8`) still
+/// decrypt: since russh 0.66 that needs the `key-encryption` feature.
+#[test]
+#[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
+fn pem_and_pkcs8_key_files_decrypt() {
+    let dir = temp_dir("wsl-keyfmt");
+    // Not covered: encrypted PEM ECDSA keys (`BEGIN EC PRIVATE KEY` + DEK-Info); russh decodes
+    // encrypted legacy PEM only as RSA (0.65 and 0.66).
+    for (format, kind) in [("PEM", "rsa"), ("PKCS8", "rsa"), ("PKCS8", "ecdsa")] {
+        let file = dir.join(format!("{kind}_{format}"));
+        assert!(
+            ssh_keygen(&["-q", "-t", kind, "-m", format, "-N", PASSPHRASE], &file),
+            "{format} {kind}"
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        let key = russh::keys::decode_secret_key(&text, Some(PASSPHRASE));
+        assert!(key.is_ok(), "{format} {kind}: {key:?}");
+        // No dot in the file name, so `with_extension` gives `<name>.pub`.
+        let public = russh::keys::load_public_key(file.with_extension("pub"));
+        assert_eq!(
+            key.ok().map(|k| k.public_key().key_data().clone()),
+            public.ok().map(|k| k.key_data().clone()),
+            "{format} {kind}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
 fn password_and_keyboard_interactive() {

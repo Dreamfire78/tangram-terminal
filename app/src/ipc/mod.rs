@@ -260,7 +260,7 @@ pub(crate) fn parse_args_piped(args: &[String], piped: &dyn Fn() -> bool) -> Cli
         Some("--version" | "-V") => return Cli::Version,
         Some("view") => Op::View,
         Some("edit") => Op::Edit,
-        Some("monitor") => Op::System,
+        Some("monitor" | "mon") => Op::System,
         Some("procs" | "ps") => Op::Processes,
         Some(s @ ("--open-monitor" | "--open-procs")) if !tt => {
             let op = if s == "--open-monitor" {

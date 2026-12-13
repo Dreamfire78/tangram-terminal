@@ -1,6 +1,6 @@
-# tangram patch of egui-winit 0.37.0
+# tangram patch of egui-winit 0.38.0
 
-This directory is the crates.io package `egui-winit` 0.37.0 (emilk/egui, git `7c0b404`, `crates/egui-winit`),
+This directory is the crates.io package `egui-winit` 0.38.0 (emilk/egui, git `21a8dcf`, `crates/egui-winit`),
 used by tangram instead of the registry version via `[patch.crates-io]` in the workspace `Cargo.toml`. Added
 files: `LICENSE-MIT`, `LICENSE-APACHE` (the package ships none; standard texts, the MIT copyright line rebuilt from
 the `authors` in `Cargo.toml`, not copied from upstream's file), this file, `src/tangram_hook.rs`.
@@ -42,7 +42,8 @@ application.
 diff --git a/vendor/egui-winit/src/lib.rs b/vendor/egui-winit/src/lib.rs
 --- a/vendor/egui-winit/src/lib.rs
 +++ b/vendor/egui-winit/src/lib.rs
-@@ -29,7 +29,11 @@ pub mod clipboard;
+@@ -28,9 +28,13 @@ pub mod clipboard;
+ #[cfg(not(target_arch = "wasm32"))]
  mod dropped_file;
  mod safe_area;
 +// tangram patch (see TANGRAM-PATCH.md): the application may take window events first.
@@ -54,7 +55,9 @@ diff --git a/vendor/egui-winit/src/lib.rs b/vendor/egui-winit/src/lib.rs
 +pub use tangram_hook::{WindowEventHook, set_window_event_hook};
  
  use raw_window_handle::HasDisplayHandle;
-@@ -356,4 +360,12 @@ impl State {
+ 
+@@ -358,6 +362,14 @@ impl State {
+     ) -> EventResponse {
          profiling::function_scope!(short_window_event_description(event));
  
 +        // tangram patch (see TANGRAM-PATCH.md): the application may take the event first.
@@ -67,6 +70,7 @@ diff --git a/vendor/egui-winit/src/lib.rs b/vendor/egui-winit/src/lib.rs
 +
          #[cfg(feature = "accesskit")]
          if let Some(accesskit) = self.accesskit.as_mut() {
+             accesskit.process_event(window, event);
 ```
 
 Plus the new file `src/tangram_hook.rs` (the hook type, a `OnceLock` holding it, the setter and the call).

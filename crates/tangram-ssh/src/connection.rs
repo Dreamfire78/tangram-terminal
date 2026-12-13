@@ -821,3 +821,72 @@ mod keepalive_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod algorithm_tests {
+    use super::*;
+
+    fn names<T: AsRef<str>>(list: &[T]) -> Vec<&str> {
+        list.iter().map(|n| n.as_ref()).collect()
+    }
+
+    /// The algorithms offered to the server are a security decision: since russh 0.66 they
+    /// depend on crate features, so a changed feature set must not change them unnoticed.
+    /// These are the default lists of russh 0.65.4.
+    #[test]
+    fn offered_algorithms_stay_the_reviewed_set() {
+        let c = client_config(&HostParams::new("h"), &[]);
+        let p = &c.preferred;
+        assert_eq!(
+            names(&p.kex),
+            [
+                "mlkem768x25519-sha256",
+                "curve25519-sha256",
+                "curve25519-sha256@libssh.org",
+                "diffie-hellman-group-exchange-sha256",
+                "diffie-hellman-group18-sha512",
+                "diffie-hellman-group17-sha512",
+                "diffie-hellman-group16-sha512",
+                "diffie-hellman-group15-sha512",
+                "diffie-hellman-group14-sha256",
+                "ext-info-c",
+                "ext-info-s",
+                "kex-strict-c-v00@openssh.com",
+                "kex-strict-s-v00@openssh.com",
+            ]
+        );
+        assert_eq!(
+            names(&p.cipher),
+            [
+                "chacha20-poly1305@openssh.com",
+                "aes256-gcm@openssh.com",
+                "aes256-ctr",
+                "aes192-ctr",
+                "aes128-ctr",
+            ]
+        );
+        assert_eq!(
+            names(&p.mac),
+            [
+                "hmac-sha2-512-etm@openssh.com",
+                "hmac-sha2-256-etm@openssh.com",
+                "hmac-sha2-512",
+                "hmac-sha2-256",
+            ]
+        );
+        assert_eq!(names(&p.compression), ["none"]);
+        let keys: Vec<String> = p.key.iter().map(|a| a.to_string()).collect();
+        assert_eq!(
+            keys,
+            [
+                "ssh-ed25519",
+                "ecdsa-sha2-nistp256",
+                "ecdsa-sha2-nistp384",
+                "ecdsa-sha2-nistp521",
+                "rsa-sha2-512",
+                "rsa-sha2-256",
+                "ssh-rsa",
+            ]
+        );
+    }
+}

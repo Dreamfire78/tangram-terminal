@@ -132,7 +132,8 @@ Linux this feature does not exist; use `sudo` or `su` in the shell.
 - **File tabs**: a file block of its own (not a file opened inside a directory block) can hold several files, in any
   of the views above. As soon as it holds two or more, a tab bar appears above the file; a tab shows the file name
   (with ● for unsaved changes), its tooltip the full path. Click a tab to show it; its × or a middle click closes it
-  (with the usual question about unsaved changes); closing the last file closes the block. Drag a tab onto another
+  (with the usual question about unsaved changes); closing the last file closes the block. Drag a tab along the tab
+  bar to change the order (a mark shows where it goes). Drag a tab onto another
   file block of the same connection to make it a tab there, or onto the edge of any block, a tab edge or a tab of the
   window to put it into a block of its own; files of another connection are not accepted. The context menu of a tab
   offers *Move to its own block*, *Move to* (the other file blocks of the same connection in the window), *Close* and
@@ -154,5 +155,8 @@ Linux this feature does not exist; use `sudo` or `su` in the shell.
   connection as described above, and the context menu adds *Open in the same block* (the file opens on top of the
   folder; Back returns to it). Turned off, files open inside the directory block, and the context menu offers *View in
   new block* (the view by file type) and *Edit in new block* instead. Folders always open in the directory block.
+- **Wrap lines by default** (Settings, *Window*; `window.wrap_by_default`, on by default): files opened from now on
+  start with line wrapping in the editor and the text views (log, output of `tt view`). Wrapping can still be switched
+  per file; that choice is remembered (also *off*) and wins over the setting. Open tabs do not change.
 - **Connections**: overview and management of SSH, WSL and RDP connections, sorted by tags (see [SSH](ssh.md)
   and [RDP](rdp.md)).

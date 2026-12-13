@@ -40,8 +40,9 @@ struct ProcState {
 /// Reads the local machine. Holds the previous measurements internally (CPU load and byte rates are deltas), so
 /// use one instance per consumer group; calls are serialized by internal locks.
 pub struct LocalSystem {
-    metrics: Mutex<MetricsState>,
-    procs: Mutex<ProcState>,
+    /// Created on first use: since sysinfo 0.40 the constructors are fallible.
+    metrics: Mutex<Option<MetricsState>>,
+    procs: Mutex<Option<ProcState>>,
     cores: f32,
     disk_timeout: Duration,
 }
@@ -58,16 +59,8 @@ impl LocalSystem {
             .map(|n| n.get())
             .unwrap_or(1) as f32;
         Self {
-            metrics: Mutex::new(MetricsState {
-                sys: System::new(),
-                networks: Networks::new(),
-                last_net: None,
-                io: IoState::default(),
-            }),
-            procs: Mutex::new(ProcState {
-                sys: System::new(),
-                users: Users::new(),
-            }),
+            metrics: Mutex::new(None),
+            procs: Mutex::new(None),
             cores,
             disk_timeout: disk::DEFAULT_DISK_TIMEOUT,
         }
@@ -88,6 +81,29 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn init_err(e: sysinfo::Error) -> SysError {
+    SysError::new(
+        ErrorKind::Other,
+        format!("system information unavailable: {e}"),
+    )
+}
+
+fn new_metrics() -> Result<MetricsState> {
+    Ok(MetricsState {
+        sys: System::new().map_err(init_err)?,
+        networks: Networks::new().map_err(init_err)?,
+        last_net: None,
+        io: IoState::default(),
+    })
+}
+
+fn new_procs() -> Result<ProcState> {
+    Ok(ProcState {
+        sys: System::new().map_err(init_err)?,
+        users: Users::new().map_err(init_err)?,
+    })
+}
+
 fn lock_err<T>(_: std::sync::PoisonError<T>) -> SysError {
     SysError::new(ErrorKind::Other, "internal lock poisoned")
 }
@@ -105,7 +121,13 @@ fn join_cmd(cmd: &[OsString]) -> String {
 
 impl SystemSource for LocalSystem {
     fn sample(&self) -> Result<SystemSample> {
-        let mut st = self.metrics.lock().map_err(lock_err)?;
+        let mut guard = self.metrics.lock().map_err(lock_err)?;
+        if guard.is_none() {
+            *guard = Some(new_metrics()?);
+        }
+        let Some(st) = guard.as_mut() else {
+            return Err(SysError::new(ErrorKind::Other, "internal state missing"));
+        };
         let now = Instant::now();
         st.sys.refresh_cpu_usage();
         st.sys
@@ -116,14 +138,19 @@ impl SystemSource for LocalSystem {
             .sys
             .cpus()
             .iter()
-            .map(|c| c.cpu_usage().clamp(0.0, 100.0))
+            .map(|c| c.usage().clamp(0.0, 100.0))
             .collect();
         let cpu_total = st.sys.global_cpu_usage().clamp(0.0, 100.0);
 
         let current: HashMap<String, (u64, u64)> = st
             .networks
             .iter()
-            .map(|(n, d)| (n.clone(), (d.total_received(), d.total_transmitted())))
+            .map(|(n, d)| {
+                (
+                    n.to_string_lossy().into_owned(),
+                    (d.total_received(), d.total_transmitted()),
+                )
+            })
             .collect();
         let elapsed = st
             .last_net
@@ -176,7 +203,13 @@ impl SystemSource for LocalSystem {
     }
 
     fn processes(&self) -> Result<Vec<ProcessInfo>> {
-        let mut st = self.procs.lock().map_err(lock_err)?;
+        let mut guard = self.procs.lock().map_err(lock_err)?;
+        if guard.is_none() {
+            *guard = Some(new_procs()?);
+        }
+        let Some(st) = guard.as_mut() else {
+            return Err(SysError::new(ErrorKind::Other, "internal state missing"));
+        };
         let kind = ProcessRefreshKind::nothing()
             .with_cpu()
             .with_memory()

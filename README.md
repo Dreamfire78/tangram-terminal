@@ -73,7 +73,7 @@ fits together into one workplace. You split, move, resize and undock them as the
   and writes Windows-1252 and ISO-8859-1/-15 text files in their own encoding. A file block holds several files as
   tabs, and changed files can reload automatically.
 - **System block** with CPU, memory, network and disk charts (total, one device or all devices) and a process list,
-  locally and on remote hosts; `tt monitor` and `tt procs` open them from a shell.
+  locally and on remote hosts; `tt monitor` (`tt mon`) and `tt procs` (`tt ps`) open them from a shell.
 - **Settings dialog**, German and English interface, themes and fonts.
 
 ## Screenshots

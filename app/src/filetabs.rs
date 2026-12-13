@@ -69,6 +69,28 @@ impl TangramApp {
         self.views.get(&b)?.file_tabs()
     }
 
+    /// The gap in the bar of `block` a tab was dragged over (see `FileTabs::drop_slot`), once.
+    pub(crate) fn take_file_tab_drop_slot(&mut self, block: BlockId) -> Option<usize> {
+        self.views
+            .get_mut(&block)?
+            .file_tabs_mut()
+            .and_then(|ft| ft.take_drop_slot())
+    }
+
+    /// Moves tab `uid` of file block `block` to gap `slot` of its own tab bar (before tab `slot`;
+    /// the number of tabs: at the end) and stores the new order. The shown tab stays shown.
+    pub(crate) fn reorder_file_tab(&mut self, block: BlockId, uid: u64, slot: usize) -> bool {
+        let moved = self
+            .views
+            .get_mut(&block)
+            .and_then(|st| st.file_tabs_mut())
+            .is_some_and(|ft| ft.reorder(uid, slot));
+        if moved {
+            self.sync_spec(block);
+        }
+        moved
+    }
+
     /// Writes the state of the views of `id` into the session.
     fn sync_spec(&mut self, id: BlockId) {
         if let Some(spec) = self.views.get(&id).and_then(|st| st.spec())

@@ -7,11 +7,16 @@ Removed: `.cargo-ok` (registry marker). Added: this file. Everything else is unc
 ## Why
 
 `ironrdp-connector` 0.12 pins `picky = "=7.0.0-rc.26"`; picky, `sspi` 0.23.0 and `winscard` 0.4.0 pin
-`rsa = "=0.10.0-rc.18"` (picky also `pkcs1 = "=0.8.0-rc.4"`). russh 0.65.4 (via `ssh-key =0.7.0-rc.12`) needs
-`rsa` 0.10 final, and Cargo allows only one rsa-0.10 version per graph: with the registry crates it resolves the
-conflict by downgrading russh to 0.65.1, which lacks a key-exchange security fix (host-key algorithm check).
-The patched copies accept the final `rsa` 0.10.0 / `pkcs1` 0.8.0, so the workspace keeps russh 0.65.4 and has a
-single `rsa`.
+`rsa = "=0.10.0-rc.18"` (picky also `pkcs1 = "=0.8.0-rc.4"`). russh (0.65.4 via `ssh-key =0.7.0-rc.12`, since
+2026-12-11 0.66.1 via `ssh-key =0.7.0-rc.13`) needs `rsa` 0.10 final, and Cargo allows only one rsa-0.10 version per
+graph: with the registry crates it resolved the conflict by downgrading russh 0.65.4 to 0.65.1 (which lacks a
+key-exchange security fix, host-key algorithm check); with russh 0.66 it cannot resolve at all (checked
+2026-12-11: "failed to select a version for `pkcs1`"). The patched copies accept the final `rsa` 0.10.0 /
+`pkcs1` 0.8.0, so the workspace keeps the newest russh and has a single `rsa`.
+
+Upstream status 2026-12-11: picky 7.0.0-rc.31 and sspi 0.24.0 already depend on `rsa` 0.10 final, but
+the newest `ironrdp-connector` (0.12.0, also used by `ironrdp-session` 0.14) still pins `picky =7.0.0-rc.26` and
+`sspi` 0.23, so the patches stay until an IronRDP release moves to them.
 
 ## What
 
@@ -47,6 +52,6 @@ feature in the graph enables them); enabling picky's `putty` feature would confl
 Whenever IronRDP is updated: check which picky version `ironrdp-connector` pins (`cargo tree -i picky`). If it
 changes, Cargo fails or warns "patch was not used". Then copy the new published package unchanged to
 `vendor/picky/` (own commit; drop `.cargo-ok`), re-apply the changes above (the compiler shows where), and check:
-`cargo tree -i russh` (must stay the newest 0.65.x), `cargo tree -i rsa` (one version), `scripts\check.ps1`, the
+`cargo tree -i russh` (must stay the newest 0.66.x), `cargo tree -i rsa` (one version), `scripts\check.ps1`, the
 ignored xrdp tests of `tangram-rdp`. Once upstream picky/sspi/winscard depend on `rsa` 0.10 final, drop the
 `[patch.crates-io]` entries and `vendor/{picky,sspi,winscard}`.

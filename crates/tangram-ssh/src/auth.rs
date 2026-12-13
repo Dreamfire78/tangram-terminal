@@ -766,3 +766,49 @@ async fn keyboard_interactive(
     }
     Ok(last)
 }
+
+#[cfg(test)]
+mod key_file_tests {
+    use super::*;
+    use russh::keys::Algorithm;
+
+    const PASSPHRASE: &str = "tangram-test-passphrase";
+
+    fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// Since russh 0.66 decrypting key files is a crate feature (`key-encryption`): encrypted
+    /// OpenSSH and PKCS#8 keys must still load and decrypt.
+    #[test]
+    fn encrypted_key_files_decrypt() {
+        let dir = tangram_testutil::TestDir::new("ssh-keyfile");
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+
+        let enc = key.encrypt(&mut rand::rng(), PASSPHRASE).unwrap();
+        let text = enc.to_openssh(Default::default()).unwrap();
+        let f = load_key_file(&write(dir.path(), "openssh", &text)).unwrap();
+        assert!(matches!(f.material, Material::EncryptedOpenSsh(_)));
+        assert_eq!(f.public.as_ref(), Some(key.public_key()));
+        assert!(decrypt(&f.material, "wrong").is_none());
+        assert_eq!(
+            decrypt(&f.material, PASSPHRASE).map(|k| k.public_key().clone()),
+            Some(key.public_key().clone())
+        );
+
+        let mut pem = Vec::new();
+        russh::keys::encode_pkcs8_pem_encrypted(&key, PASSPHRASE.as_bytes(), 100, &mut pem)
+            .unwrap();
+        // Only the decryption is checked here: `load_key_file` does not recognise an encrypted
+        // PKCS#8 file yet (russh reports a format error, not `KeyIsEncrypted`, without a
+        // passphrase; same in 0.65).
+        let material = Material::EncryptedOther(String::from_utf8(pem).unwrap());
+        assert!(decrypt(&material, "wrong").is_none());
+        assert_eq!(
+            decrypt(&material, PASSPHRASE).map(|k| k.public_key().clone()),
+            Some(key.public_key().clone())
+        );
+    }
+}

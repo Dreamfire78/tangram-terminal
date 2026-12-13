@@ -156,13 +156,7 @@ mod platform {
         let mut net: HANDLE = std::ptr::null_mut();
         // SAFETY: valid callback without context; no initial notification; the handle is written by the call.
         let n = unsafe {
-            NotifyIpInterfaceChange(
-                AF_UNSPEC,
-                Some(on_interface),
-                std::ptr::null(),
-                false,
-                &mut net,
-            )
+            NotifyIpInterfaceChange(AF_UNSPEC, Some(on_interface), std::ptr::null(), 0, &mut net)
         };
         let _ = REGISTERED.set((p, n));
     }

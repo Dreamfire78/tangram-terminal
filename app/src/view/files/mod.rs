@@ -510,6 +510,9 @@ pub(crate) struct FileBlock {
     new_file: bool,
     /// Reload without asking when the file changes outside (never over unsaved changes).
     auto_reload: bool,
+    /// Line wrapping a new editor starts with: the remembered choice, else `window.wrap_by_default`
+    /// (as of opening the file).
+    wrap_start: bool,
 }
 
 /// A new serial for [`FileBlock::uid`].
@@ -538,7 +541,7 @@ const EXT_PIC_TIMEOUT: Duration = Duration::from_secs(15);
 const EXT_PIC_STUCK_MAX: usize = 2;
 
 impl FileBlock {
-    fn new(_host: &mut Host, src: Arc<SourceHandle>, f: OpenFile, restoring: bool) -> Self {
+    fn new(host: &mut Host, src: Arc<SourceHandle>, f: OpenFile, restoring: bool) -> Self {
         let style = src.style();
         let name = style.file_name(&f.path).unwrap_or_else(|| f.path.clone());
         let mut v = Self {
@@ -590,6 +593,7 @@ impl FileBlock {
             external_load: None,
             new_file: f.new_file,
             auto_reload: f.auto_reload,
+            wrap_start: doc::start_wrap(f.wrap, host.app.config.settings.window.wrap_by_default),
         };
         if restoring {
             v.restore = Some(f);
@@ -878,8 +882,10 @@ impl FileBlock {
         let restore = self.restore.take();
         match built {
             Built::Editor(prepared) => {
+                let wrap_start = self.wrap_start;
                 let mut ed = self.editor.take().unwrap_or_else(|| {
                     let mut e = Editor::new(("file-editor", self.uid, self.path.clone()));
+                    e.set_wrap(wrap_start);
                     e.handle_zoom = false;
                     e.reserved_key = Some(|k, m| crate::keys::is_nav_key(k, None, m));
                     e.offer_reopen = true;
@@ -891,7 +897,7 @@ impl FileBlock {
                 ed.detect_syntax(std::path::Path::new(&self.path));
                 ed.set_read_only(self.read_only || self.raw_locked);
                 if let Some(r) = &restore {
-                    ed.set_wrap(r.wrap);
+                    ed.set_wrap(doc::start_wrap(r.wrap, wrap_start));
                     if r.cursor > 0 {
                         ed.select(r.cursor..r.cursor);
                     }
@@ -1394,7 +1400,9 @@ impl FileBlock {
         f.auto_reload = self.auto_reload;
         if let Some(e) = &self.editor {
             f.cursor = e.selection().end;
-            f.wrap = e.wrap();
+            f.wrap = Some(e.wrap());
+        } else {
+            f.wrap = Some(self.wrap_start);
         }
         f.top_line = match &self.body {
             Body::Editor => self.editor.as_ref().map_or(0, |e| e.visible_lines().start),
@@ -1406,7 +1414,7 @@ impl FileBlock {
         if let Some(r) = &self.restore {
             f.cursor = r.cursor;
             f.top_line = r.top_line;
-            f.wrap = r.wrap;
+            f.wrap = Some(doc::start_wrap(r.wrap, self.wrap_start));
         }
         if let Some((top, _)) = self.restore_top {
             f.top_line = top;
@@ -2526,7 +2534,7 @@ mod tests {
         };
         assert_eq!(decoded.external, vec![href.clone()]);
         assert_eq!(failed, 0);
-        assert!(decoded.image.pixels.iter().all(|c| c.a() == 0));
+        assert!(decoded.image.pixels().iter().all(|c| c.a() == 0));
         // With the bytes read after the permission it is drawn; an unreadable one is counted.
         let files = [(href.clone(), Arc::new(png))].into_iter().collect();
         let Loaded::Picture {
@@ -2546,6 +2554,6 @@ mod tests {
             panic!("expected a picture");
         };
         assert_eq!(failed, 1);
-        assert!(decoded.image.pixels.iter().any(|c| c.a() > 0));
+        assert!(decoded.image.pixels().iter().any(|c| c.a() > 0));
     }
 }

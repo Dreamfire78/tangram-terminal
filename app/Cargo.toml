@@ -62,7 +62,7 @@ tangram-helper = { workspace = true }
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The system's file dialogs for downloads and uploads (IFileOpenDialog/IFileSaveDialog). Already in the
 # build through wgpu (gpu-allocator); only the COM/Shell features are added.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 # winit's message hook (`EventLoopBuilderExtWindows::with_msg_hook`): the key messages of a focused RDP block with
 # their scancodes, before TranslateMessage (rdpkeys.rs). Already in the build through eframe (same
 # version); no features of its own.
@@ -87,7 +87,7 @@ winit = { version = "0.30", default-features = false, features = ["wayland-dlope
 # The key capture of RDP blocks (rdpkeys_unix.rs, syskeys.rs), all already in the build through eframe/winit (same
 # versions): egui-winit's window event hook (vendor/egui-winit); Xlib loaded at run time for the keyboard grab, the
 # lock keys and the X server's layout; winit's Wayland connection for the keyboard shortcuts inhibitor.
-egui-winit = { version = "0.37", default-features = false }
+egui-winit = { version = "0.38", default-features = false }
 x11-dl = "2.21"
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", default-features = false, features = ["client_system"] }

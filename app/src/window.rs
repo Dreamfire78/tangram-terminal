@@ -755,7 +755,7 @@ impl TangramApp {
             && self
                 .backdrop
                 .font_texture_size()
-                .is_some_and(|s| s != ctx.fonts(|f| f.font_image_size()))
+                .is_some_and(|s| s != ctx.fonts(|f| f.font_image_resolution()))
         {
             ctx.request_repaint_of(ViewportId::ROOT);
         }
