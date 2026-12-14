@@ -25,6 +25,7 @@ mod embedded;
 pub mod exec;
 mod hub;
 mod issue;
+mod manage;
 pub mod run_as;
 pub mod script;
 mod sessions;
@@ -41,6 +42,7 @@ pub use issue::{
     ForgetError, HelperFailure, NoticeKind, ProbeFault, RemoveError, RemoveKind, ScriptEnd,
     Unsupported,
 };
+pub use manage::{ManageError, session_is_running};
 pub use script::{HelperDir, InstallError, Probe, Verified};
-pub use sessions::{SessionLinkError, SessionLinks};
+pub use sessions::{SessionLinkError, SessionLinks, shell_session_argv};
 pub use state::{HelperEvent, HelperPolicy, HelperState, InstallPolicy, Offer, UpdatePolicy};

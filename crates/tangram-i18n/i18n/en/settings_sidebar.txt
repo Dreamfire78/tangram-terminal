@@ -47,14 +47,14 @@ yes-reset = Yes, reset
 widgets-lost = Your own widgets will be lost.
 restore-default = Restore default
 search-label = Sidebar widgets
-search-description = Add, change, reorder and delete launch buttons for terminals, connections and commands
+search-description = Add, change, reorder, and delete launch buttons for terminals, connections, and commands
 
 # Target of the widgets Directory, System and Processes.
 field-target = Opens for
 target-local = This computer
 target-active = Like the active block
 target-connection = A fixed connection
-target-tip = Which machine the block shows: this computer, the machine of the active block, or a fixed connection.
+target-tip = Which computer the block shows: this computer, the computer of the active block, or a fixed connection.
 summary-target-local = {text} · this computer
 summary-target-active = {text} · like the active block
 summary-target-connection = {text} · on {name}

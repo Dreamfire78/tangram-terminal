@@ -484,12 +484,12 @@ impl TangramApp {
                     MenuCmd::OpenDirectory(Some(id)),
                 ),
                 row(
-                    t::blocks::menu_system_of_machine(),
+                    t::blocks::menu_system_of_computer(),
                     "chart-line",
                     MenuCmd::OpenSystem(Some(id)),
                 ),
                 row(
-                    t::blocks::menu_processes_of_machine(),
+                    t::blocks::menu_processes_of_computer(),
                     "list",
                     MenuCmd::OpenProcesses(Some(id)),
                 ),

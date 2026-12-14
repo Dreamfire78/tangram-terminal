@@ -51,7 +51,7 @@ impl HelperState {
 impl fmt::Display for HelperState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            HelperState::Off => f.write_str("the helper is switched off for this machine"),
+            HelperState::Off => f.write_str("the helper is switched off for this remote host"),
             HelperState::NotConnected => f.write_str("not connected"),
             HelperState::Checking => f.write_str("checking the helper on the target"),
             HelperState::Unsupported(u) => u.fmt(f),
@@ -78,7 +78,7 @@ pub enum InstallPolicy {
     Ask,
     /// The user agreed once (`helper = true`): installing and updating follow [`UpdatePolicy`].
     Allowed,
-    /// "Never for this machine" (`helper = false`).
+    /// "Never for this remote host" (`helper = false`).
     Never,
 }
 

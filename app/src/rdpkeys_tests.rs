@@ -963,3 +963,33 @@ fn every_bound_key_counts_as_a_shortcut_for_multiexec() {
     assert!(!bound.hit(0x41, m(false, false, false), &De));
     assert!(!bound.hit(0x51, None, &De));
 }
+
+#[test]
+fn ctrl_alt_pause_leaves_the_full_screen_locally_and_ctrl_pause_is_typed() {
+    // With Ctrl held Windows reports Pause as Break: VK_CANCEL, scancode 0x46 extended.
+    let brk = (vk::CANCEL, 0x46, true);
+    let mut rt = Router::default();
+    let (ev, pass) = run(
+        &mut rt,
+        &defaults(),
+        &[p(LCTRL), p(LALT), p(brk), r(brk), r(LALT), r(LCTRL)],
+    );
+    // block:rdp-fullscreen stays with Tangram: the key and its release go to winit only.
+    assert_eq!(&pass[2..4], &[true, true]);
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, InputEvent::Key { scancode: 0x46, .. })),
+        "{ev:?}"
+    );
+    assert!(rt.release_all().is_empty());
+    // Ctrl+Pause alone is no shortcut: Break goes to the session.
+    let mut rt = Router::default();
+    let (ev, pass) = run(&mut rt, &defaults(), &[p(LCTRL), p(brk), r(brk), r(LCTRL)]);
+    assert_eq!(&pass[1..3], &[false, false]);
+    assert!(ev.contains(&key(0x46, true, true)) && ev.contains(&key(0x46, true, false)));
+    // The plain key code of Pause makes the same shortcut (Linux sends it so).
+    assert_eq!(
+        combo_of(vk::PAUSE, tangram_config::Modifiers::NONE, &De).map(|c| c.key),
+        Some(tangram_config::Key::Pause)
+    );
+}

@@ -1,11 +1,15 @@
-# Tabs: tab bar, colour and symbol of a tab, choice of a tab (app/src/tabbar.rs, tabstyle.rs, tabchoice.rs).
+# Tabs: tab bar, color and symbol of a tab, choice of a tab (app/src/tabbar.rs, tabstyle.rs, tabchoice.rs).
 
 # Tooltips in the tab bar.
 close-tab = Close tab
 new-tab = New tab
 menu = Menu
 
-# Context menu of a tab: colour and symbol.
+# Context menu of a tab: the ways of renaming and closing, as on the tab itself.
+menu-rename = Rename
+menu-close = Close
+
+# Context menu of a tab: color and symbol.
 color = Color
 red = Red
 orange = Orange

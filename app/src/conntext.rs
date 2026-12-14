@@ -301,7 +301,7 @@ mod tests {
         };
         let t = reason_text(&r);
         assert_eq!(de(&t), "Sprung-Host u@jump: Verbindungsaufbau abgebrochen");
-        assert_eq!(en(&t), "Jump host u@jump: Connection attempt cancelled");
+        assert_eq!(en(&t), "Jump host u@jump: Connection attempt canceled");
     }
 
     #[test]

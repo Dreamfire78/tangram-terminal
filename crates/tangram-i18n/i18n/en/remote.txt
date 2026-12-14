@@ -64,6 +64,9 @@ remove-symlink = {dir} on {host} is a symbolic link. For safety, Tangram Termina
 remove-not-own = {dir} on {host} is not a folder or belongs to another user. Nothing was deleted.
 remove-left = {dir} on {host} could not be deleted completely (no permission or file in use).
 remove-other = Removing the helper on {host} failed ({why}).
+remove-busy[one] = {n} durable session is still running on {host}; the helper was not removed.
+remove-busy[other] = {n} durable sessions are still running on {host}; the helper was not removed.
+remove-sessions-unknown = It could not be determined whether durable sessions are running on {host}; the helper was not removed.
 
 # Forgetting a remembered password.
 forget-no-run-as = No user switch.

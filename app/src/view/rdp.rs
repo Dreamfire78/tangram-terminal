@@ -59,6 +59,7 @@ const NOTCH: f32 = 120.0;
 const MENU_DISCONNECT: u32 = 1;
 const MENU_RECONNECT: u32 = 2;
 const MENU_CTRL_ALT_DEL: u32 = 3;
+const MENU_FULL_SCREEN: u32 = 4;
 
 /// Texture and input state of a block's view; new for every session.
 #[derive(Default)]
@@ -270,6 +271,8 @@ pub(crate) struct RdpView {
     target: String,
     /// The session runs with the insecure legacy encryption (RC4 without TLS).
     legacy: bool,
+    /// The first key of the full screen shortcut, for the menu (canonical form like the app menu).
+    full_screen_key: String,
 }
 
 impl RdpView {
@@ -282,6 +285,7 @@ impl RdpView {
             title_state: None,
             target: String::new(),
             legacy: false,
+            full_screen_key: String::new(),
         }
     }
 }
@@ -359,6 +363,18 @@ impl BlockContent for RdpView {
             ),
             MenuRow::sep(),
             if self.connected {
+                MenuRow {
+                    shortcut: self.full_screen_key.clone(),
+                    ..row(t::rdp::menu_full_screen(), "expand", MENU_FULL_SCREEN)
+                }
+            } else {
+                MenuRow::disabled(
+                    t::rdp::menu_full_screen(),
+                    "expand",
+                    DisabledReason::RdpAfterConnect,
+                )
+            },
+            if self.connected {
                 row(t::rdp::menu_ctrl_alt_del(), "keyboard", MENU_CTRL_ALT_DEL)
             } else {
                 MenuRow::disabled(
@@ -375,6 +391,7 @@ impl BlockContent for RdpView {
             MENU_DISCONNECT => host.app.rdp_disconnect(host.block),
             MENU_RECONNECT => host.app.rdp_reconnect(host.block),
             MENU_CTRL_ALT_DEL => host.app.rdp_ctrl_alt_del(host.block),
+            MENU_FULL_SCREEN => host.app.rdp_full_toggle(host.block),
             _ => {}
         }
     }
@@ -401,6 +418,14 @@ impl BlockContent for RdpView {
         let free = host.app.dialog_of(id).is_none() && host.app.views_have_pointer();
         let overlays = host.app.win.overlays.clone();
         let software = host.app.rdp.software;
+        self.full_screen_key = host
+            .app
+            .config
+            .keymap
+            .bindings_for(crate::rdpfull::ACTION)
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default();
         let Some(b) = host.app.rdp.blocks.get_mut(&id) else {
             return Painted::default();
         };
@@ -421,11 +446,7 @@ impl BlockContent for RdpView {
             Phase::Live(l) => crate::rdp::text::state_text(&l.state),
         });
         let p = ui.painter_at(g.body);
-        p.rect_filled(
-            g.body,
-            style::round_bottom(style::RADIUS),
-            crate::glass::bg(ui::BG.c()),
-        );
+        p.rect_filled(g.body, body_corners(g), crate::glass::bg(ui::BG.c()));
         let mut painted = Painted::default();
         let click = if self.connected {
             let mouse = Mouse {
@@ -506,6 +527,15 @@ impl BlockContent for RdpView {
 
     fn close(&mut self, host: &mut Host) {
         host.app.rdp_close(host.block);
+    }
+}
+
+/// Corners of the body: rounded at the bottom like every block, square in full screen.
+fn body_corners(g: &BlockGeom) -> egui::CornerRadius {
+    if g.full_screen {
+        egui::CornerRadius::ZERO
+    } else {
+        style::round_bottom(style::RADIUS)
     }
 }
 
@@ -659,7 +689,7 @@ fn paint_desktop(
     let r = &mut b.render;
     let wait = upload(r, ctx, &l.frame, !place.one_to_one, software, now);
     let p = ui.painter_at(g.body);
-    p.rect_filled(g.body, style::round_bottom(style::RADIUS), Color32::BLACK);
+    p.rect_filled(g.body, body_corners(g), Color32::BLACK);
     if let Some(tex) = &r.tex {
         p.image(
             tex.id(),

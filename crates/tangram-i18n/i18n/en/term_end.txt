@@ -12,7 +12,7 @@ no-connection = [No connection to {name}: {why}] – Enter: reconnect
 
 # Durable sessions.
 durable-output-gap = [Part of the output during the disconnection is lost]
-durable-not-possible = [Durable session not possible: {why}] – Enter: try again; block menu ⋯ → “Turn durable session off”: normal shell
+durable-not-possible = [Durable session not possible: {why}] – Enter: try again; block menu ☰ → “Turn durable session off”: normal shell
 durable-not-started = [Durable session could not be started: {why}] – Enter: try again
 durable-daemon-silent = [{why}] – Enter: try again
 durable-lost = [Session lost (remote host restarted?)] – Enter: new shell

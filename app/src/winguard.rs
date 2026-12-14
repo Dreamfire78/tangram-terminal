@@ -16,9 +16,10 @@
 //!   (`renderer.rs`, "Failed to create staging buffer"). A window larger than all monitors
 //!   shows nothing more anyway;
 //! - `WM_GETMINMAXINFO`: the same limits for maximizing and interactive sizing;
-//! - `WM_NCCALCSIZE`: a window that goes to full screen while maximized gets the whole monitor
-//!   as its client area (winit cuts it to the work area, which left a black strip where the
-//!   taskbar is; see [`nc_client`]);
+//! - `WM_NCCALCSIZE`: a window in full screen gets the whole monitor as its client area (winit
+//!   cuts it to the work area when it was maximized, which left a black strip where the taskbar
+//!   is, and shifts it down by one pixel otherwise, which took the monitor's top row from the
+//!   window; see [`nc_client`]);
 //! - the invisible root window (rootwin.rs) keeps its size, position and visibility,
 //!   is never minimized or maximized and keeps its tool-window style (winit rewrites the
 //!   extended style from its own flags now and then, which dropped it);
@@ -125,23 +126,29 @@ struct ScreenRect {
     bottom: i32,
 }
 
-/// The client rectangle a window gets from `WM_NCCALCSIZE`. winit makes the client area of a
-/// maximized undecorated window the work area of its monitor (without that it would include
-/// the frame that hangs over the monitor edge). Borderless full screen keeps the window
-/// maximized, drops the frame styles and lays the window over the whole monitor – winit then
-/// still cuts the client area to the work area, and a black strip as wide as the taskbar
-/// stayed. A maximized window without a sizing frame that covers exactly its monitor is in
-/// full screen: its client area is the whole window. Everything else keeps winit's answer
-/// (after leaving full screen the window covers the monitor for a moment too, but has its
-/// frame styles back).
+/// The client rectangle a window gets from `WM_NCCALCSIZE`. Borderless full screen drops the
+/// frame styles and lays the window over the whole monitor, but winit still answers as for a
+/// window with its frame:
+///
+/// - a maximized undecorated window gets the work area of its monitor (without that it would
+///   include the frame that hangs over the monitor edge): in full screen from maximized a black
+///   strip as wide as the taskbar stayed;
+/// - any other undecorated window with a shadow gets its client area shifted down by one pixel
+///   (winit's trick for the shadow): in full screen from a normal window the monitor's top
+///   pixel row was not part of the window, so the pointer at the top edge of the screen left it
+///   (the bar of the RDP full screen never came), and the bottom row hung off the
+///   monitor.
+///
+/// A window without a sizing frame that covers exactly its monitor is in full screen: its
+/// client area is the whole window. Everything else keeps winit's answer (after leaving full
+/// screen the window covers the monitor for a moment too, but has its frame styles back).
 fn nc_client(
     proposed: ScreenRect,
     winit: ScreenRect,
-    zoomed: bool,
     style: u32,
     monitor: Option<ScreenRect>,
 ) -> ScreenRect {
-    if zoomed && style & WS_THICKFRAME == 0 && monitor == Some(proposed) {
+    if style & WS_THICKFRAME == 0 && monitor == Some(proposed) {
         proposed
     } else {
         winit
@@ -531,19 +538,13 @@ mod imp {
                 let r = unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) };
                 let client = unsafe { (*params).rgrc[0] };
                 let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
-                let zoomed = unsafe { IsZoomed(hwnd) } != 0;
-                let monitor = if zoomed {
+                // Only a window without a sizing frame can be in full screen.
+                let monitor = if style & WS_SIZEBOX == 0 {
                     monitor_rect(&proposed)
                 } else {
                     None
                 };
-                let c = nc_client(
-                    screen_rect(proposed),
-                    screen_rect(client),
-                    zoomed,
-                    style,
-                    monitor,
-                );
+                let c = nc_client(screen_rect(proposed), screen_rect(client), style, monitor);
                 unsafe {
                     (*params).rgrc[0] = RECT {
                         left: c.left,
@@ -838,36 +839,56 @@ mod tests {
         let full_screen_style = 0x1700_0000;
         // Full screen from maximized: winit's work area is replaced by the whole monitor.
         assert_eq!(
-            nc_client(monitor, work, true, full_screen_style, Some(monitor)),
+            nc_client(monitor, work, full_screen_style, Some(monitor)),
             monitor
         );
         // Maximized: the window hangs over the monitor edge by its frame; winit's work area stays.
         let max_window = rect(-11, -11, 3779, 2171);
         assert_eq!(
-            nc_client(max_window, work, true, maximized_style, Some(monitor)),
+            nc_client(max_window, work, maximized_style, Some(monitor)),
             work
         );
         // Back from full screen: still over the whole monitor, but with the frame styles again –
         // the taskbar must not cover the content.
         assert_eq!(
-            nc_client(monitor, work, true, maximized_style, Some(monitor)),
+            nc_client(monitor, work, maximized_style, Some(monitor)),
             work
         );
         // Entering full screen: styles already changed, window not moved yet.
         assert_eq!(
-            nc_client(max_window, work, true, full_screen_style, Some(monitor)),
+            nc_client(max_window, work, full_screen_style, Some(monitor)),
             work
-        );
-        // Full screen from a normal window: winit's answer (not maximized) is kept.
-        let shadow = rect(0, 1, 3840, 2161);
-        assert_eq!(
-            nc_client(monitor, shadow, false, full_screen_style, Some(monitor)),
-            shadow
         );
         // No monitor under the window: winit's answer.
+        assert_eq!(nc_client(monitor, work, full_screen_style, None), work);
+    }
+
+    /// Full screen from a normal (not maximized) window, measured on Windows 11 (2018×1160,
+    /// style 0x1600_0000 in full screen): winit shifted the client area of the undecorated window
+    /// with a shadow down by one pixel (client origin 0,1).
+    #[test]
+    fn full_screen_from_a_normal_window_covers_the_top_row() {
+        let monitor = rect(0, 0, 2018, 1160);
+        let shadow = rect(0, 1, 2018, 1161);
+        let normal_style = 0x16CF_0000;
+        let full_screen_style = 0x1600_0000;
+        // In full screen the client area is the whole monitor, top row included.
         assert_eq!(
-            nc_client(monitor, work, true, full_screen_style, None),
-            work
+            nc_client(monitor, shadow, full_screen_style, Some(monitor)),
+            monitor
+        );
+        // A normal window keeps winit's shadow trick, also when it happens to cover the monitor.
+        assert_eq!(
+            nc_client(monitor, shadow, normal_style, Some(monitor)),
+            shadow
+        );
+        // A window without a frame that does not cover its monitor (e.g. on the way into full
+        // screen): winit's answer.
+        let small = rect(100, 100, 900, 700);
+        let small_shadow = rect(100, 101, 900, 701);
+        assert_eq!(
+            nc_client(small, small_shadow, full_screen_style, Some(monitor)),
+            small_shadow
         );
     }
 
@@ -877,18 +898,12 @@ mod tests {
         let monitor = rect(-2560, 6, -640, 1086);
         let work = rect(-2560, 6, -688, 1086);
         assert_eq!(
-            nc_client(monitor, work, true, 0x1700_0000, Some(monitor)),
+            nc_client(monitor, work, 0x1700_0000, Some(monitor)),
             monitor
         );
         // Another monitor's rectangle never matches.
         assert_eq!(
-            nc_client(
-                monitor,
-                work,
-                true,
-                0x1700_0000,
-                Some(rect(0, 0, 3840, 2160))
-            ),
+            nc_client(monitor, work, 0x1700_0000, Some(rect(0, 0, 3840, 2160))),
             work
         );
     }

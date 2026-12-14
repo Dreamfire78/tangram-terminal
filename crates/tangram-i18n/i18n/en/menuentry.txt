@@ -16,4 +16,4 @@ removed = Menu entry removed.
 no-data-home = The folder for application data of your user could not be determined (XDG_DATA_HOME or HOME).
 unusable-path = The path of the program cannot be written into a menu entry: {path}
 failed = The menu entry could not be changed: {error}
-desktop-comment = Terminal with local and remote shells, files and system views
+desktop-comment = Terminal with local and remote shells, files, and system views

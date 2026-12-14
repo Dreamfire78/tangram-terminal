@@ -437,6 +437,20 @@ impl Connections {
 
         let empty = OwnSsh::default();
         let o = own.unwrap_or(&empty);
+        // An own entry whose host is a `Host` of `~/.ssh/config` (also a pattern) connects like
+        // `ssh <host>`: that host's options apply (HostName, Port, User, IdentityFile, …), the
+        // fields of the own entry still win. Not for a deviation of an alias of `~/.ssh/config`,
+        // where `host` replaces `HostName`.
+        let via_alias = match own {
+            Some(o) if !in_ssh_config && !o.ignore_ssh_config => o
+                .host
+                .as_deref()
+                .map(str::trim)
+                .filter(|h| !h.is_empty() && self.ssh_config.host_matches(h))
+                .map(str::to_owned),
+            _ => None,
+        };
+        let host_key = via_alias.clone().unwrap_or(host_key);
         let lookup = if o.ignore_ssh_config {
             Lookup::default()
         } else {
@@ -463,9 +477,13 @@ impl Connections {
             .or_else(|| o.user.clone())
             .or_else(|| lookup.first_value("user").map(str::to_string))
             .unwrap_or_else(|| local_user.clone());
-        let hostname = o
-            .host
-            .clone()
+        // Through an alias, `host` names the alias, not the machine.
+        let own_hostname = if via_alias.is_some() {
+            None
+        } else {
+            o.host.clone()
+        };
+        let hostname = own_hostname
             .or_else(|| {
                 lookup
                     .first_value("hostname")
@@ -986,6 +1004,68 @@ Host bastion
                 ("mine".to_string(), ConnectionSource::Own)
             ]
         );
+    }
+
+    #[test]
+    fn own_entry_with_alias_as_host_resolves_like_ssh() {
+        let e = env(
+            "res-own-alias",
+            "Host web1\n HostName 10.0.0.5\n User deploy\n Port 2222\n IdentityFile ~/.ssh/web_key\n ProxyJump bastion\n\
+             Host bastion\n HostName b.example.org\n User bu\n\
+             Host *.lab\n HostName %h.example.org\n User labuser\n\
+             Host *\n ServerAliveInterval 7\n",
+            "[[ssh]]\nname = \"plain\"\nhost = \"web1\"\n\n\
+             [[ssh]]\nname = \"mine\"\nhost = \"web1\"\nuser = \"me\"\nport = 22\nidentity_file = \"~/own_key\"\nproxy_jump = \"none\"\n\n\
+             [[ssh]]\nname = \"pat\"\nhost = \"db.lab\"\n\n\
+             [[ssh]]\nname = \"ignored\"\nhost = \"web1\"\nignore_ssh_config = true\n",
+        );
+        let c = e.conns();
+        // Everything from the alias.
+        let h = c.resolve_ssh("plain").unwrap();
+        assert_eq!(h.alias, "plain");
+        assert_eq!(h.hostname, "10.0.0.5");
+        assert_eq!((h.user.as_str(), h.port), ("deploy", 2222));
+        assert_eq!(h.identity_files, [e.loc.home.join(".ssh").join("web_key")]);
+        assert_eq!(h.proxy_jump.len(), 1);
+        assert_eq!(h.proxy_jump[0].hostname, "b.example.org");
+        assert_eq!(h.keepalive_interval, Some(Duration::from_secs(7)));
+        assert_eq!(h.source, ConnectionSource::Own);
+        // The own fields win over the alias; the alias still gives the HostName.
+        let h = c.resolve_ssh("mine").unwrap();
+        assert_eq!(h.hostname, "10.0.0.5");
+        assert_eq!((h.user.as_str(), h.port), ("me", 22));
+        assert_eq!(
+            h.identity_files,
+            [
+                e.loc.home.join("own_key"),
+                e.loc.home.join(".ssh").join("web_key")
+            ]
+        );
+        assert!(h.proxy_jump.is_empty());
+        // A pattern counts as well, with `%h` the name in the field.
+        let h = c.resolve_ssh("pat").unwrap();
+        assert_eq!(h.hostname, "db.lab.example.org");
+        assert_eq!(h.user, "labuser");
+        // `ignore_ssh_config`: the field stays a plain host name.
+        let h = c.resolve_ssh("ignored").unwrap();
+        assert_eq!(h.hostname, "web1");
+        assert_eq!((h.user.as_str(), h.port), ("localuser", 22));
+    }
+
+    #[test]
+    fn own_entry_host_without_matching_alias_stays_a_host_name() {
+        let e = env(
+            "res-own-noalias",
+            "Host web1\n HostName 10.0.0.5\n Port 2222\n",
+            "[[ssh]]\nname = \"x\"\nhost = \"10.1.1.1\"\n\n[[ssh]]\nname = \"web1\"\nhost = \"other.example.org\"\n",
+        );
+        let c = e.conns();
+        let h = c.resolve_ssh("x").unwrap();
+        assert_eq!((h.hostname.as_str(), h.port), ("10.1.1.1", 22));
+        // A deviation of an alias: `host` replaces HostName, the rest of the alias stays.
+        let h = c.resolve_ssh("web1").unwrap();
+        assert_eq!((h.hostname.as_str(), h.port), ("other.example.org", 2222));
+        assert_eq!(h.source, ConnectionSource::SshConfigWithOverrides);
     }
 
     #[test]

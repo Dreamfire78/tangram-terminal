@@ -1,0 +1,183 @@
+# Settings
+
+The Settings tab is where you change how Tangram Terminal looks and behaves. This chapter lists every setting with its
+default value. Changes apply at once, and you do not need to save anything.
+
+## Open the Settings tab
+
+Press `Ctrl+,`, click **Settings** in the sidebar, or choose *☰ menu › Settings* (☰ is the app menu in the tab bar). The
+settings open as a tab of the window. The keys named in this chapter are the defaults; to change them, see
+[Keyboard shortcuts](keyboard-shortcuts.md).
+
+![The Settings tab with the sections on the left and the terminal settings on the right, each with description, default value, and Reset button](images/settings-tab.png)
+
+- The list on the left has the sections (see below). Click one to show its settings.
+- Each setting shows its name, a short description, and its default value together with its key in `settings.toml`, for
+  example "Default: 14.0 · terminal.font_size".
+- A setting that differs from the default is marked **changed**, and its **Reset** button sets it back to the default
+  value.
+- A value that is not allowed (for example text instead of a number) is explained next to the field and is not saved.
+  The setting keeps its old value.
+- At the bottom you see "Saved in …" with the path of `settings.toml`. **Open folder** opens the configuration folder;
+  **Open file** opens `settings.toml` in your default editor.
+
+### Search
+
+The search field at the top (**Search all sections**, `Ctrl+F`) searches all sections at once: names, descriptions,
+keys, shell profiles, color schemes, themes, shortcuts, and more. Click a result to jump to it. **Clear search** shows
+the sections again.
+
+![The search of the Settings tab with results from several sections](images/settings-search.png)
+
+### The settings file
+
+All settings are stored in `settings.toml` in your configuration folder (see
+[Getting started](getting-started.md#where-your-data-is-kept) for the folder). The file lists every setting with its
+default value as a comment. To change a value manually, remove the leading `# ` of its line and edit the value.
+
+Open it with *☰ menu › Open settings file*, or open the folder with *☰ menu › Open configuration folder*.
+
+Tangram Terminal watches its configuration files. When you save `settings.toml` (or `connections.toml`, `widgets.toml`,
+`themes/`, `app-themes/`, or `logview.toml`) in an editor, the changes apply at once, without a restart. If a file has
+an error, the program shows a message that names the problem and keeps using the last valid configuration. If
+`settings.toml` is broken when the program starts, the default settings apply until you correct the file.
+
+## Sections
+
+| Section | What you set there |
+|---|---|
+| [Terminal](#terminal) | Font, scrollback, copy and paste, cursor, shell integration, and paste protection |
+| [Shells](#shells) | Shell profiles and the default shell |
+| [Connections](#connections) | SSH and RDP connections |
+| [Window](#window) | Language, zoom, start behavior, closing, magnified blocks, docking, and transparency |
+| [App theme](#app-theme-and-color-schemes) | Colors of the interface |
+| [Color schemes](#app-theme-and-color-schemes) | Colors of the terminals |
+| [Keyboard shortcuts](#keyboard-shortcuts) | Keys for all actions |
+| [Sidebar](#sidebar) | Position, labels, and widgets of the sidebar |
+| [System](#system) | Disk list of the System block |
+| [Secrets](#secrets) | Stored passwords and named secrets |
+| [Log view](#log-view) | Which files open as a log and how they are highlighted |
+
+## Terminal
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **Font family** | `terminal.font_family` | Hack Nerd Font Mono | The terminal font, a monospaced font. Choose from the list of installed monospace fonts, or type a name. The default font is included with the program. If a font is not installed, the terminal uses a fallback font and shows a message. |
+| **Font size** | `terminal.font_size` | 14 | Font size in points (6 to 72). |
+| **Line height** | `terminal.line_height` | 1.0 | Line height as a factor of the font size (0.8 to 2.0). |
+| **Scrollback lines** | `terminal.scrollback_lines` | 10000 | How many lines you can scroll back to (0 to 1000000). |
+| **Copy on select** | `terminal.copy_on_select` | off | Copies selected text to the clipboard right away. |
+| **Ctrl+C copies a selection** | `terminal.ctrl_c_copies` | on | With a selection, `Ctrl+C` copies and clears the selection; without one, it interrupts the program. When off, `Ctrl+C` always goes to the shell. |
+| **Color scheme** | `terminal.theme` | Campbell | The colors of the terminal text; see [Appearance](appearance.md#color-schemes). |
+| **Cursor shape** | `terminal.cursor_shape` | Block | **Block**, **Underline**, or **Bar**. |
+| **Blinking cursor** | `terminal.cursor_blink` | on | Lets the cursor blink. |
+| **Shell integration** | `terminal.shell_integration` | on | The shell reports its folder, so splits and new terminals start there. Applies to terminals you start afterwards. |
+| **Prompt marks (detection of running commands)** | `terminal.prompt_marks` | on | Invisible marks around each command let Tangram Terminal tell, when you close a terminal, whether a command is still running. Off: PowerShell starts about 50 ms faster. |
+| **Paste protection (confirm multi-line paste)** | `terminal.paste_protection` | on | Asks before text with line breaks or control characters is pasted. |
+
+Details: [Terminals](terminals.md).
+
+## Shells
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **Default shell** | `shell.default` | `powershell` (Windows), `login` (Linux) | The ID of the shell profile that new terminals use when you do not choose one. |
+
+The section also lists all shell profiles. You can customize built-in profiles, create profiles, and make one the
+default. This is described in [Terminals](terminals.md#shell-profiles). Profiles are stored as `[[shell.profiles]]` in
+`settings.toml` with the fields `id`, `name`, `program`, `args`, `cwd`, `env`, and, on Windows, `admin`.
+
+## Connections
+
+This section creates, edits, and deletes your own SSH and RDP connections (WSL distributions have no form; their tags
+are set in `connections.toml`). Your own entries are stored in `connections.toml`; entries from `~/.ssh/config` are only
+read. It is described in [Connections](connections.md).
+
+## Window
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **Language** | `window.language` | Automatic | **Automatic (Windows)** follows the display language of Windows (German becomes German, anything else becomes English). Or choose **Deutsch** or **English**. Takes effect at once in all windows. |
+| **Zoom** | `window.zoom` | 1.0 | Global zoom factor of the content (0.5 to 3.0). See [Zoom](blocks-tabs-windows.md#zoom). |
+| **Window width** | `window.width` | 1100 | Width of a new window at start, in pixels (400 to 10000). |
+| **Window height** | `window.height` | 700 | Height of a new window at start, in pixels (300 to 10000). |
+| **Ask before closing a terminal** | `window.confirm_close_terminal` | When a program is running | **Never**, **When a program is running**, or **Always**. See [Terminals](terminals.md#closing-a-terminal). |
+| **Restore session** | `window.restore_session` | on | At start, restores the windows, tabs, blocks, and the text of the terminals. Takes effect at the next start. The state is always saved. See [Blocks, tabs, and windows](blocks-tabs-windows.md#restore-the-session). |
+| **Start while Tangram Terminal is running** | `window.second_start` | Bring the running window to the front | What happens when you start the program again while it runs: **Bring the running window to the front**, **New window of the running instance**, or **Second instance (read-only)**, which starts a separate program that saves nothing. See [Getting started](getting-started.md). |
+| **Always open new blocks in tabs** | `window.new_blocks_in_tabs` | off | New blocks open in the tab of their connection instead of next to the active block. See [Blocks, tabs, and windows](blocks-tabs-windows.md#always-open-new-blocks-in-tabs). |
+| **Always edit and view in a new block** | `window.files_in_new_block` | on | Opening, editing, and **Open as log** in a Directory block show the file as a tab in the file block of the connection instead of in the Directory block itself. See [Editor and viewers](editor-and-viewers.md). |
+| **Wrap lines by default** | `window.wrap_by_default` | on | Files you open from now on start with line wrapping in the editor and text views. You can switch wrapping per file; that choice takes precedence. |
+| **App theme** | `window.app_theme` | Tangram Dark | The colors of the interface; see [Appearance](appearance.md#app-themes). |
+| **Accent color** | `window.accent_color` | empty | Overrides the accent color of the app theme (focus frame, active tab, selection, and switches). Empty: the theme decides. |
+| **Transparency** | `window.transparent` | off | Allows translucent windows. Takes effect after a restart. Windows only. |
+| **Background opacity** | `window.background_opacity` | 100 | Opacity of the window and terminal background in percent (0 to 100). Windows only. |
+| **Blur** | `window.background_blur` | off | Shows the desktop behind the window blurred (Windows 11 version 22H2 or later). Only has an effect with an opacity below 100% and only in the active window. |
+| **Size of the magnified block** | `window.magnified_block_size` | 0.95 | The share of the block area that a magnified block takes (0.5 to 1.0). |
+| **Blur behind the magnified block** | `window.magnified_block_blur` | 10 | Strength of the blur of the other blocks, in pixels (0 to 40). |
+| **Opacity of the magnified block** | `window.magnified_block_opacity` | 0.6 | Opacity of the background of a magnified terminal (0.0 to 1.0). |
+| **Docking strip of a block** | `window.dock_edge_percent` | 20 | Width of the strip along each side of a block where a dragged block docks, in percent (10 to 40). |
+
+Transparency, opacity, and blur are described in [Appearance](appearance.md#transparency-and-blur). Under Remote
+Desktop, leave transparency off; it is the most economical choice.
+
+## App theme and color schemes
+
+These two sections list the built-in and your own themes and schemes, with buttons to use, view, copy, rename, and
+delete them, and to edit the colors. They are described in [Appearance](appearance.md).
+
+## Keyboard shortcuts
+
+This section lists every action with its keys. You can record new keys, remove keys, reset an action or all actions, and
+decide per action whether RDP blocks receive the keys. It is described in
+[Keyboard shortcuts](keyboard-shortcuts.md#change-a-shortcut).
+
+## Sidebar
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **Show sidebar** | `sidebar.visible` | on | Shows the sidebar with the widgets. `Ctrl+Shift+B` toggles it. |
+| **Side of the sidebar** | `sidebar.side` | Right | **Right** or **Left**. |
+| **Show labels** | `sidebar.labels` | on | Shows icon and label. Off: only the icon. |
+
+The section also has the editor for the widgets; see [Appearance](appearance.md#sidebar-widgets).
+
+## System
+
+These settings control the disk list of the System block; see [System and processes](system.md).
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **Show network file systems** | `system.show_network_fs` | on | Shows network drives and network file systems (NFS, SMB, sshfs, and others) in the disk list. |
+| **Hide disks** | `system.disk_hide` | empty | Mount points to leave out. Patterns separated by semicolons; `*` stands for any text and `?` for one character, for example `/var/lib/docker/*;/snap/*`. |
+| **Disk warning level (%)** | `system.disk_warn` | 80 | From this fill level on, the bar of a disk turns yellow (1 to 100). |
+| **Disk error level (%)** | `system.disk_crit` | 90 | From this fill level on, the bar turns red (1 to 100). |
+
+On Linux, this section also has buttons to create, update, and remove the menu entry of Tangram Terminal; see
+[Getting started](getting-started.md).
+
+## Secrets
+
+Here you see and delete the passwords and passphrases that Tangram Terminal has stored for you: named secrets that you
+created and the passwords you chose to remember when connecting. Values are never shown. See
+[Secrets and remembered passwords](connections.md#secrets-and-remembered-passwords).
+
+## Log view
+
+Which files open as a log, and the highlighting rules for the log view. See [Editor and viewers](editor-and-viewers.md).
+This section writes `logview.toml`.
+
+## Settings you can only set in the file
+
+Almost everything has a field in the Settings tab: every key of `settings.toml`, including the tables `[keybindings]`
+and `[rdp_shortcuts]` (see the **Keyboard shortcuts** section), shell profiles, connections, sidebar widgets, color
+schemes, and the log view. One option exists only in a file:
+
+- `ignore_ssh_config = true` in an `[[ssh]]` entry of `connections.toml` makes that connection ignore `~/.ssh/config`
+  completely. See [SSH](ssh.md) and [Connection files](connections.md#connection-files).
+
+## See also
+
+- [Getting started](getting-started.md) for the folders and portable mode
+- [Appearance](appearance.md)
+- [Keyboard shortcuts](keyboard-shortcuts.md)
+- [Terminals](terminals.md)

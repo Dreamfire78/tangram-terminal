@@ -72,7 +72,7 @@ pub(crate) fn used_of_total(used: u64, total: u64) -> Text {
     )
 }
 
-/// "12 %" (whole percent; "12%" in English).
+/// "12\u{a0}%" (whole percent; "12%" in English).
 pub(crate) fn percent(v: f32) -> Text {
     t::sys::percent(number(f64::from(v.clamp(0.0, 100.0)).round(), 0))
 }
@@ -169,8 +169,8 @@ mod tests {
 
     #[test]
     fn percents_and_times() {
-        assert_eq!(de(percent(12.4)), "12 %");
-        assert_eq!(de(percent(150.0)), "100 %");
+        assert_eq!(de(percent(12.4)), "12\u{a0}%");
+        assert_eq!(de(percent(150.0)), "100\u{a0}%");
         assert_eq!(de(cpu_cell(3.12)), "3,1");
         assert_eq!(de(ago(0)), "jetzt");
         assert_eq!(de(ago(12)), "vor 12 s");

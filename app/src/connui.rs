@@ -27,6 +27,8 @@ use crate::inputs;
 use crate::palette::{AppColor, Tok};
 use crate::remote;
 use crate::render::Metrics;
+use crate::sesslist::PanelAct;
+use crate::sessmanage::Purpose;
 use crate::style::{self, Tone};
 use crate::tabchoice::{OpenWhat, TabDest};
 use crate::tiles::{LINK_BUSY, LINK_DOWN, LINK_UP};
@@ -544,6 +546,9 @@ pub(crate) fn paint(
         );
     }
 
+    if view.sessions.is_some() {
+        paint_sessions(ui, &p, body, id, view, &mut out);
+    }
     if view.confirm.is_some() {
         paint_confirm(ui, &p, body, id, view, &mut out);
     }
@@ -934,6 +939,9 @@ fn paint_list(
                 Some(MRow::Entry { idx: i, depth }) => {
                     if let Some(item) = cx.manage.get(*i) {
                         paint_manage_row(&lp, r, item, *depth);
+                        if let Some(Target::Ssh { name, key }) = item.target() {
+                            ssh_menu(&resp, &name, key.as_ref(), None, out);
+                        }
                         if double && let Some(t) = item.target() {
                             out.cmds.push(ConnCmd::OpenBlock(t));
                         }
@@ -1001,6 +1009,41 @@ fn link_tone(l: Link) -> Tone {
     }
 }
 
+/// What of the right-hand columns of an "Open" row fits next to the status chip.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BlocksFit {
+    Full,
+    /// Shortened with an ellipsis to at most this width.
+    Cut(f32),
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OpenRowFit {
+    duration: bool,
+    blocks: BlocksFit,
+}
+
+/// `room`: width left for duration column and block count after the minimum chip and the title;
+/// `dur_col`: the duration column with its gap; `blocks_w`: natural width of the block count. The
+/// duration goes first when it is tight, then the block count is shortened, then dropped.
+fn open_row_fit(room: f32, dur_col: f32, gap: f32, blocks_w: f32) -> OpenRowFit {
+    let blocks_col = blocks_w.max(60.0) + gap;
+    let mut room = room;
+    let duration = room >= dur_col + blocks_col;
+    if duration {
+        room -= dur_col;
+    }
+    let blocks = if blocks_col <= room {
+        BlocksFit::Full
+    } else if room - gap >= 30.0 {
+        BlocksFit::Cut(room - gap)
+    } else {
+        BlocksFit::Hidden
+    };
+    OpenRowFit { duration, blocks }
+}
+
 /// Returns `true` if the row shows a running duration. Layout from the right: duration, block
 /// count, status chip (never clipped); title and detail share the rest and are clipped.
 /// The second value tells that the status text was shortened (the row gets a tooltip).
@@ -1035,37 +1078,72 @@ fn paint_open_row(
         sc(4.5),
         link_color(row.link),
     );
-    let mut right = r.max.x - sc(10.0);
+    let right_edge = r.max.x - sc(10.0);
+    let gap = sc(10.0);
+    let left_min = r.min.x + sc(FOLD_W) + sc(22.0);
+    let mut right = right_edge;
     let mut ticking = false;
-    if let Some(since) = row.since {
-        let d = format_duration(now.saturating_duration_since(since));
-        let g = p.layout_no_wrap_data(&d, font(12.5), DIM_TEXT.c());
-        // Fixed width column so that the other columns do not jump while the time counts.
-        let w = g.size().x.max(70.0);
+    let mut cut = false;
+    // Width the right-hand parts may take together; the title keeps a minimum. Nothing may
+    // cover the title or the dot: when it is tight the running time goes first, then the
+    // block count is shortened (or dropped), the status chip is shortened last.
+    let budget = (right_edge - left_min - sc(90.0)).max(0.0);
+    let chip_pad = style::chip_width(p, &Text::data(String::new()));
+    let chip_floor = chip_pad + sc(34.0);
+    let blocks_full = blocks_text(row).resolve();
+    let blocks_w = text_width(p, &blocks_full, 12.5);
+    let since_text = row
+        .since
+        .map(|since| format_duration(now.saturating_duration_since(since)));
+    let dur_col = since_text
+        .as_ref()
+        .map_or(sc(80.0), |d| text_width(p, d, 12.5).max(70.0) + gap);
+    let fit = open_row_fit(budget - chip_floor - gap, dur_col, gap, blocks_w);
+    if fit.duration {
+        if let Some(d) = &since_text {
+            let g = p.layout_no_wrap_data(d, font(12.5), DIM_TEXT.c());
+            // Fixed width column so that the other columns do not jump while the time counts.
+            p.galley(
+                pos2(right - g.size().x, cy - g.size().y / 2.0),
+                g,
+                DIM_TEXT.c(),
+            );
+            ticking = true;
+        }
+        right -= dur_col;
+    } else {
+        cut |= since_text.is_some();
+    }
+    let blocks_shown = match fit.blocks {
+        BlocksFit::Full => blocks_full.clone(),
+        BlocksFit::Cut(w) => {
+            cut = true;
+            fit_text(p, &blocks_full, 12.5, w)
+        }
+        BlocksFit::Hidden => {
+            cut = true;
+            String::new()
+        }
+    };
+    if !blocks_shown.is_empty() {
+        let bg = p.layout_no_wrap_data(&blocks_shown, font(12.5), DIM_TEXT.c());
+        let col_w = bg.size().x.max(if fit.blocks == BlocksFit::Full {
+            60.0
+        } else {
+            0.0
+        });
         p.galley(
-            pos2(right - g.size().x, cy - g.size().y / 2.0),
-            g,
+            pos2(right - bg.size().x, cy - bg.size().y / 2.0),
+            bg,
             DIM_TEXT.c(),
         );
-        right -= w + sc(10.0);
-        ticking = true;
-    } else {
-        right -= sc(80.0);
+        right -= col_w + gap;
     }
-    let blocks = blocks_text(row);
-    let bg = p.layout_no_wrap_t(blocks, font(12.5), DIM_TEXT.c());
-    p.galley(
-        pos2(right - bg.size().x, cy - bg.size().y / 2.0),
-        bg.clone(),
-        DIM_TEXT.c(),
-    );
-    right -= bg.size().x.max(60.0) + sc(10.0);
-    // The status chip takes at most what is left after a minimum for the title.
-    let chip_max = (right - r.min.x - sc(26.0) - sc(90.0)).max(60.0)
-        - style::chip_width(p, &Text::data(String::new()));
+    // The status chip takes what is left after a minimum for the title.
+    let chip_max = (right - left_min - sc(90.0)).max(chip_floor) - chip_pad;
     let full_status = row.status.resolve();
     let status = fit_text(p, &full_status, style::CHIP_FONT, chip_max);
-    let cut = status != full_status;
+    cut |= status != full_status;
     let chip = style::paint_chip_right(p, right, cy, &Text::data(status), link_tone(row.link));
     let text_right = chip.min.x - sc(10.0);
     let clip = Rect::from_min_max(
@@ -1074,7 +1152,7 @@ fn paint_open_row(
     );
     let tp = p.with_clip_rect(clip.intersect(r));
     let title = tp.layout_no_wrap_data(&row.title, font(14.0), HEADER_TEXT.c());
-    let tx = r.min.x + sc(FOLD_W) + sc(22.0);
+    let tx = left_min;
     let tw = title.size().x;
     tp.galley(pos2(tx, cy - title.size().y / 2.0), title, HEADER_TEXT.c());
     tp.text_t(
@@ -1090,33 +1168,51 @@ fn paint_open_row(
 /// Width of the fold triangle's column in the "Offen" rows.
 const FOLD_W: f32 = 20.0;
 
-/// The context menu of a connection row: "Hilfsprogramm entfernen …" for SSH.
-fn connection_menu(resp: &egui::Response, row: &OpenRow, out: &mut Painted) {
-    let Target::Ssh {
-        name,
-        key: Some(key),
-    } = &row.target
-    else {
-        return;
-    };
+/// The context menu of an SSH connection (a row of "Offen" or an entry of "Verwalten"): "Dauerhafte Sitzungen
+/// anzeigen", "Alle beenden …", "Helfer entfernen …" (`sessmanage.rs`). `installed`: `Some(false)` when the
+/// helper is known not to be there (then it cannot be removed).
+fn ssh_menu(
+    resp: &egui::Response,
+    name: &str,
+    key: Option<&ConnectionKey>,
+    installed: Option<bool>,
+    out: &mut Painted,
+) {
     resp.context_menu(|ui| {
+        let survey = |purpose| ConnCmd::Survey {
+            name: name.to_owned(),
+            key: key.cloned(),
+            purpose,
+        };
+        if ui.button_t(t::conn::menu_show_sessions()).clicked() {
+            out.cmds.push(survey(Purpose::Show));
+            ui.close();
+        }
+        if ui.button_t(t::conn::menu_end_all_sessions()).clicked() {
+            out.cmds.push(survey(Purpose::EndAll));
+            ui.close();
+        }
         // Not known while the connection is down: the program connects first.
-        let installed = row.helper != Some(false);
+        let can_remove = installed != Some(false);
         let b = ui.add_enabled(
-            installed,
+            can_remove,
             tangram_i18n_egui::button(t::conn::menu_remove_helper()),
         );
-        if !installed {
+        if !can_remove {
             b.clone().on_disabled_hover_t(t::conn::tip_no_helper());
         }
         if b.clicked() {
-            out.cmds.push(ConnCmd::RemoveHelper {
-                name: name.clone(),
-                key: key.clone(),
-            });
+            out.cmds.push(survey(Purpose::Remove));
             ui.close();
         }
     });
+}
+
+/// The context menu of a row of "Offen": the menu of an SSH connection.
+fn connection_menu(resp: &egui::Response, row: &OpenRow, out: &mut Painted) {
+    if let Target::Ssh { name, key } = &row.target {
+        ssh_menu(resp, name, key.as_ref(), row.helper, out);
+    }
 }
 
 /// Which parts at the right of a session row are drawn.
@@ -1759,6 +1855,188 @@ fn paint_confirm(
     }
 }
 
+/// Height of a row of the list of sessions.
+const SESSIONS_ROW_H: f32 = 30.0;
+
+/// The list of the durable sessions of one connection over the block (`sesslist.rs`): one row per session with
+/// the title, the user it runs as, "offen"/"angehängt" and the start time; below it the buttons "In neuem Block
+/// öffnen" (or "Zum Block"), "Beenden …", "Alle beenden …" and "Schließen". Over a question it takes no input.
+fn paint_sessions(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    body: Rect,
+    id: BlockId,
+    view: &mut ConnView,
+    out: &mut Painted,
+) {
+    let asking = view.confirm.is_some();
+    let Some(panel) = view.sessions.as_mut() else {
+        return;
+    };
+    p.rect_filled(body, 0.0, Tok(AppColor::DimOverlay));
+    let backdrop = ui.interact(body, Id::unique(("conn-sessions-modal", id)), Sense::CLICK);
+    let row_h = sc(SESSIONS_ROW_H);
+    let title_h = sc(BTN_H) + sc(6.0);
+    let footer_h = sc(BTN_H) + sc(20.0);
+    let want = vec2(
+        (body.width() - 24.0).clamp(240.0, 620.0),
+        title_h + footer_h + row_h * panel.rows.len().max(1) as f32 + sc(8.0),
+    );
+    let placed = crate::fit::place(body, body, want, crate::fit::HAlign::Center, 24.0);
+    let rect = placed.rect;
+    let pp = p.with_clip_rect(rect);
+    pp.rect_filled(rect, style::round(style::RADIUS), PANEL);
+    pp.rect_stroke(
+        rect,
+        style::round(style::RADIUS),
+        Stroke::new(1.0, ACCENT),
+        StrokeKind::Inside,
+    );
+    pp.text_t(
+        pos2(rect.min.x + sc(14.0), rect.min.y + title_h / 2.0 + sc(3.0)),
+        Align2::LEFT_CENTER,
+        panel.title(),
+        font(14.0),
+        HEADER_TEXT.c(),
+    );
+    let list = Rect::from_min_max(
+        pos2(rect.min.x + sc(4.0), rect.min.y + title_h + sc(4.0)),
+        pos2(rect.max.x - sc(4.0), rect.max.y - footer_h),
+    );
+    let visible = ((list.height() / row_h).floor() as usize).max(1);
+    let n = panel.rows.len();
+    if panel.cursor < panel.first {
+        panel.first = panel.cursor;
+    } else if panel.cursor >= panel.first + visible {
+        panel.first = panel.cursor + 1 - visible;
+    }
+    panel.first = panel.first.min(n.saturating_sub(visible));
+    let lp = pp.with_clip_rect(list);
+    let mut on_row = false;
+    for (k, row) in panel
+        .rows
+        .iter()
+        .enumerate()
+        .skip(panel.first)
+        .take(visible)
+    {
+        let r = Rect::from_min_size(
+            pos2(list.min.x, list.min.y + (k - panel.first) as f32 * row_h),
+            vec2(list.width(), row_h),
+        );
+        let resp = ui.interact(
+            r,
+            Id::unique(("conn-session-row", id, k)),
+            if asking { Sense::hover() } else { Sense::CLICK },
+        );
+        on_row |= resp.hovered();
+        if k == panel.cursor {
+            lp.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
+        } else if resp.hovered() && !asking {
+            lp.rect_filled(r, style::round(style::RADIUS_SM), HOVER_BG);
+        }
+        if resp.clicked() {
+            panel.cursor = k;
+        }
+        if resp.double_clicked() {
+            panel.cursor = k;
+            if let Some(c) = panel.open_cmd() {
+                out.cmds.push(c);
+                view.sessions = None;
+                return;
+            }
+        }
+        let cy = r.center().y;
+        let mut right = r.max.x - sc(10.0);
+        let g = lp.layout_no_wrap_t(row.started.clone(), font(12.0), DIM_TEXT.c());
+        lp.galley(
+            pos2(right - g.size().x, cy - g.size().y / 2.0),
+            g.clone(),
+            DIM_TEXT.c(),
+        );
+        right -= g.size().x + sc(10.0);
+        let mark = if row.row.open {
+            Some(t::conn::chip_open())
+        } else if row.attached {
+            Some(t::conn::sessions_attached())
+        } else {
+            None
+        };
+        if let Some(m) = mark {
+            let chip = style::paint_chip_right(&lp, right, cy, &m, Tone::Info);
+            right = chip.min.x - sc(8.0);
+        }
+        if let Some((text, tone)) = crate::run_as_ui::chip_for(row.row.run_as.as_ref()) {
+            let chip = style::paint_chip_right(&lp, right, cy, &text, tone);
+            right = chip.min.x - sc(8.0);
+        }
+        let title_x = r.min.x + sc(10.0);
+        let clip = Rect::from_min_max(pos2(title_x, r.min.y), pos2(right.max(title_x), r.max.y));
+        lp.with_clip_rect(clip.intersect(r)).text_t(
+            pos2(title_x, cy),
+            Align2::LEFT_CENTER,
+            row.row.text(),
+            font(13.5),
+            if row.row.ended {
+                MUTED.c()
+            } else {
+                HEADER_TEXT.c()
+            },
+        );
+    }
+    // The buttons.
+    let open_label = if panel.selected().is_some_and(|r| r.row.open) {
+        t::conn::btn_to_block()
+    } else {
+        t::conn::btn_open_block()
+    };
+    let acts = [
+        (PanelAct::Open, open_label),
+        (PanelAct::End, t::conn::menu_end_session()),
+        (PanelAct::EndAll, t::conn::menu_end_all_sessions()),
+        (PanelAct::Close, t::conn::btn_close()),
+    ];
+    let mut x = rect.min.x + sc(14.0);
+    let y = rect.max.y - footer_h + sc(10.0);
+    let mut chosen = None;
+    for (j, (act, label)) in acts.iter().enumerate() {
+        let w = text_width(&pp, &label.resolve(), 13.0) + sc(30.0);
+        let r = Rect::from_min_size(pos2(x, y), vec2(w, sc(BTN_H)));
+        x += w + sc(8.0);
+        if button(
+            ui,
+            &pp,
+            r,
+            Id::unique(("conn-sessions-btn", id, j)),
+            label,
+            panel.enabled(*act),
+            false,
+            false,
+            !asking,
+        ) {
+            chosen = Some(*act);
+        }
+    }
+    if asking {
+        return;
+    }
+    if let Some(a) = chosen
+        && let Some(c) = view.panel_act(a)
+    {
+        out.cmds.push(c);
+        return;
+    }
+    // A click beside the list closes it.
+    if backdrop.clicked() && !on_row {
+        let inside = ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|pos| rect.contains(pos));
+        if !inside {
+            view.sessions = None;
+        }
+    }
+}
+
 /// The choice of a tab in a detached connections block: the list of the picker (`picker.rs`: rows,
 /// group headers per window, colours, scrolling) over the block. A click on a row chooses, a click beside it or Esc
 /// cancels.
@@ -2085,6 +2363,9 @@ impl TangramApp {
             spread,
         };
         view.clamp(&cx);
+        if let Some(p) = view.sessions.as_mut() {
+            self.fill_session_panel(p);
+        }
         let r = f(&mut view, &cx);
         self.conn_views.insert(id, view);
         Some(r)
@@ -2882,12 +3163,16 @@ impl TangramApp {
                 open_in_tab,
             } => self.save_wsl_options(block, &name, &tags, open_in_tab, ctx),
             ConnCmd::SessionEnd { key, id, .. } => self.end_session_on_target(key, id),
-            ConnCmd::RemoveHelper { name, key } => {
-                self.begin_helper_removal(block, name, key, |app, t| {
-                    app.reconnect(&t, area, m, ppp)
-                });
+            ConnCmd::Survey { name, key, purpose } => {
+                self.begin_survey(block, name, key, purpose);
             }
-            ConnCmd::RemoveHelperNow { name, key } => self.run_helper_removal(name, key),
+            ConnCmd::RemoveHelperNow { name, key, mode } => {
+                self.run_helper_removal(name, key, mode);
+            }
+            ConnCmd::EndAllNow { name, key } => self.run_end_all(block, name, key),
+            ConnCmd::UpdateHelperNow { name, key, purpose } => {
+                self.update_then(block, name, key, purpose);
+            }
         }
     }
 
@@ -3183,6 +3468,31 @@ mod layout_tests {
         );
         // The buttons (after the last field) scroll to the end.
         assert_eq!(form_scroll(0.0, 400.0, 100.0, Some((400.0, 400.0))), 300.0);
+    }
+
+    #[test]
+    fn open_row_drops_the_duration_then_cuts_the_block_count() {
+        let fit = |room| open_row_fit(room, 80.0, 10.0, 70.0);
+        // Wide: both stay, as before.
+        assert_eq!(
+            fit(400.0),
+            OpenRowFit {
+                duration: true,
+                blocks: BlocksFit::Full
+            }
+        );
+        // Tight: the duration goes first.
+        assert_eq!(
+            fit(120.0),
+            OpenRowFit {
+                duration: false,
+                blocks: BlocksFit::Full
+            }
+        );
+        // Tighter: the block count is shortened, then dropped; never negative room.
+        assert_eq!(fit(70.0).blocks, BlocksFit::Cut(60.0));
+        assert_eq!(fit(20.0).blocks, BlocksFit::Hidden);
+        assert_eq!(fit(-30.0).blocks, BlocksFit::Hidden);
     }
 
     #[test]

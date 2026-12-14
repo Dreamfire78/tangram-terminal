@@ -36,7 +36,7 @@ pub use exec::{
 pub use manager::{
     ConnState, ConnectionInfo, ConnectionKey, PromptPolicy, SshEvent, SshManager, Waker,
 };
-pub use params::{AuthMethod, HostParams, IdentityAgent, StrictHostKeyChecking};
+pub use params::{AuthMethod, HostParams, IdentityAgent, StrictHostKeyChecking, alias_with_host};
 pub use prompt::{
     HostKeyDecision, KbdPrompt, PromptId, PromptKind, PromptRequest, Remember, Secret, StoredSource,
 };

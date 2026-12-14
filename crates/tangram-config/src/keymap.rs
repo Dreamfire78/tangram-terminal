@@ -129,6 +129,7 @@ fn texts(id: &str) -> (Text, Text) {
         "block:file-tab-close" => (m::block_file_tab_close(), m::block_file_tab_close_desc()),
         "window:new" => (m::window_new(), m::window_new_desc()),
         "window:fullscreen" => (m::window_fullscreen(), m::window_fullscreen_desc()),
+        "block:rdp-fullscreen" => (m::block_rdp_fullscreen(), m::block_rdp_fullscreen_desc()),
         "term:copy" => (m::term_copy(), m::term_copy_desc()),
         "term:paste" => (m::term_paste(), m::term_paste_desc()),
         "term:clear" => (m::term_clear(), m::term_clear_desc()),
@@ -264,6 +265,8 @@ pub fn action_defs() -> Vec<ActionDef> {
     // character), and it is no AltGr combination.
     v.push(def("app:settings", &["Ctrl+Comma"]));
     v.push(def("window:fullscreen", &["F11"]));
+    // Full screen of the focused RDP block, like mstsc (Ctrl+Alt+Pause); stays with Tangram in the session.
+    v.push(def("block:rdp-fullscreen", &["Ctrl+Alt+Pause"]));
     // Block zoom has no default keys (Ctrl+mouse wheel over the block does it): every free
     // combination collides with AltGr characters (Ctrl+Alt) or with readline keys (Alt+-, Alt+0).
     v.push(def("block:zoom-in", &[]));
@@ -310,10 +313,14 @@ impl RdpRoute {
     }
 
     /// The default of an action: the block navigation – moving the focus between
-    /// blocks, magnifying and closing the block – and the tab navigation (next/previous tab) stay
-    /// with Tangram, every other shortcut goes to the session.
+    /// blocks, magnifying and closing the block – the tab navigation (next/previous tab) and the RDP full screen
+    /// stay with Tangram, every other shortcut goes to the session.
     pub fn default_for(action: &str) -> Self {
-        if is_navigation(action) || action == "block:magnify" || action == "block:close" {
+        if is_navigation(action)
+            || action == "block:magnify"
+            || action == "block:close"
+            || action == "block:rdp-fullscreen"
+        {
             Self::Local
         } else {
             Self::Session
@@ -544,6 +551,10 @@ mod tests {
 
     #[test]
     fn rdp_routes_keep_the_block_navigation_local() {
+        assert_eq!(
+            Keymap::defaults().bindings_for("block:rdp-fullscreen"),
+            [combo("Ctrl+Alt+Pause")].map(Chord::single)
+        );
         let mut got: Vec<String> = action_defs()
             .into_iter()
             .filter(|d| RdpRoute::default_for(&d.id) == RdpRoute::Local)
@@ -555,6 +566,7 @@ mod tests {
         }
         want.push("block:close".to_string());
         want.push("block:magnify".to_string());
+        want.push("block:rdp-fullscreen".to_string());
         want.push("tab:next".to_string());
         want.push("tab:prev".to_string());
         got.sort();

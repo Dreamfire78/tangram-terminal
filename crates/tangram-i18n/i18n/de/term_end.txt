@@ -12,7 +12,7 @@ no-connection = [Keine Verbindung zu {name}: {why}] – Enter: neu verbinden
 
 # Dauerhafte Sitzungen.
 durable-output-gap = [Ein Teil der Ausgabe während der Trennung ist verloren]
-durable-not-possible = [Dauerhafte Sitzung nicht möglich: {why}] – Enter: erneut versuchen; Blockmenü ⋯ → „Dauerhafte Sitzung ausschalten“: normale Shell
+durable-not-possible = [Dauerhafte Sitzung nicht möglich: {why}] – Enter: erneut versuchen; Blockmenü ☰ → „Dauerhafte Sitzung ausschalten“: normale Shell
 durable-not-started = [Dauerhafte Sitzung konnte nicht starten: {why}] – Enter: erneut versuchen
 durable-daemon-silent = [{why}] – Enter: erneut versuchen
 durable-lost = [Sitzung verloren (entfernter Rechner neu gestartet?)] – Enter: neue Shell

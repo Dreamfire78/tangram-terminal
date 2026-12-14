@@ -255,6 +255,8 @@ pub(crate) fn remove_error(e: &RemoveError) -> Text {
         RemoveKind::NotOwn { dir } => t::remote::remove_not_own(Text::data(dir.as_str()), h()),
         RemoveKind::Left { dir } => t::remote::remove_left(Text::data(dir.as_str()), h()),
         RemoveKind::Other(end) => t::remote::remove_other(h(), script_end(end)),
+        RemoveKind::Busy { sessions } => t::remote::remove_busy(*sessions, h()),
+        RemoveKind::SessionsUnknown => t::remote::remove_sessions_unknown(h()),
     }
 }
 

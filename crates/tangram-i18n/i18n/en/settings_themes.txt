@@ -62,4 +62,4 @@ search-theme = Color scheme {name}
 search-builtin = built-in color scheme
 search-own = custom color scheme
 search-editor = Color scheme editor
-search-editor-description = Copy, edit with the color picker, rename and delete your own color schemes
+search-editor-description = Copy, edit with the color picker, rename, and delete your own color schemes

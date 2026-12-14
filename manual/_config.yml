@@ -1,0 +1,9 @@
+# Settings of the GitHub Pages site that shows the user manual (see .github/workflows/pages.yml).
+# The manual itself is plain GitHub Markdown; README.md becomes the start page and links between
+# the chapters (.md) are turned into links between pages by the default plugins of GitHub Pages.
+title: Tangram Terminal user manual
+description: Terminals, SSH hosts, files, system information and remote desktops side by side in one window.
+theme: jekyll-theme-primer
+markdown: kramdown
+kramdown:
+  input: GFM

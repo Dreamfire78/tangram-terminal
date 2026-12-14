@@ -490,7 +490,7 @@ mod tests {
         c.copied = 1;
         let (de, en, _) = texts(Verb::Copy, &c);
         assert_eq!(de, "Kopieren abgebrochen. 1 Datei war vorher fertig.");
-        assert_eq!(en, "Copy cancelled. 1 file was already done.");
+        assert_eq!(en, "Copy canceled. 1 file was already done.");
         c.copied = 0;
         assert_eq!(texts(Verb::Upload, &c).0, "Hochladen abgebrochen.");
         let mut f = sum();
@@ -548,7 +548,10 @@ mod tests {
             rate: 0.0,
             question: None,
         };
-        assert_eq!(progress_text(&s).resolve_in(De), "3 von 10 Dateien · 45 %");
+        assert_eq!(
+            progress_text(&s).resolve_in(De),
+            "3 von 10 Dateien · 45\u{a0}%"
+        );
         assert_eq!(progress_text(&s).resolve_in(En), "3 of 10 files · 45%");
         let fast = Snapshot {
             rate: 12_900_000.0,
@@ -556,7 +559,7 @@ mod tests {
         };
         assert_eq!(
             progress_text(&fast).resolve_in(De),
-            "3 von 10 Dateien · 45 % · 12 MB/s"
+            "3 von 10 Dateien · 45\u{a0}% · 12 MB/s"
         );
         assert!((fraction(&fast) - 0.45).abs() < 1e-6);
     }

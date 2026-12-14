@@ -23,6 +23,7 @@ key-arrow-up = Hoch
 key-arrow-down = Runter
 key-arrow-left = Links
 key-arrow-right = Rechts
+key-pause = Pause
 key-plus = Plus
 key-minus = Minus
 

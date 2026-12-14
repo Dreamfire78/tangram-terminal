@@ -12,7 +12,7 @@ netask-open = Open
 netask-cancel = Cancel
 netask-keys = Enter: chosen button · Esc: Cancel
 
-# State of the helper of a remote machine (remote.rs).
+# State of the helper of a remote host (remote.rs).
 link-not-connected = Not connected to {host}.
 link-not-connected-why = Not connected to {host}: {why}
 link-connecting = Connecting to {host} …
@@ -28,14 +28,14 @@ offer-connect = Connect
 offer-install = Install …
 offer-retry = Try again
 offer-connect-hint = Connects; asks for the password if needed.
-offer-install-hint = Copies the helper to the machine; durable sessions are then turned on for this connection.
+offer-install-hint = Copies the helper to the remote host; durable sessions are then turned on for this connection.
 offer-retry-hint = Tries once more.
 
 # Unavailable source and host menu.
 unavailable = The source of this block is not available in this version.
 menu-open-dir-here = Open directory here
-menu-system-of-machine = System of this machine
-menu-processes-of-machine = Processes of this machine
+menu-system-of-computer = System of this computer
+menu-processes-of-computer = Processes of this computer
 not-all-saved = Not all files could be saved; nothing was closed.
 
 # Menu of an SSH or WSL block.

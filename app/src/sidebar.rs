@@ -397,7 +397,7 @@ impl TangramApp {
                 if has_machine_list(kind) {
                     let rows = self.menu_rows(kind);
                     if ui
-                        .add(tangram_i18n_egui::button(t::sidebar::this_machine()))
+                        .add(tangram_i18n_egui::button(t::sidebar::this_computer()))
                         .clicked()
                     {
                         cmd = Some(SidebarCmd::OpenOn(i, None));
@@ -816,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    fn no_open_connections_leave_only_this_machine() {
+    fn no_open_connections_leave_only_this_computer() {
         assert!(menu_entries(WidgetKind::Terminal, &[]).is_empty());
         assert!(menu_entries(WidgetKind::System, &[]).is_empty());
     }
@@ -1049,7 +1049,7 @@ struct MenuEntry {
     title: String,
 }
 
-/// The open connections a widget of `kind` offers below "This machine": a terminal works on every
+/// The open connections a widget of `kind` offers below "This computer": a terminal works on every
 /// live connection (SSH, WSL); system, folder and processes only on SSH connections whose helper
 /// runs. Ended and RDP connections are left out.
 fn menu_entries(kind: WidgetKind, rows: &[OpenRow]) -> Vec<MenuEntry> {

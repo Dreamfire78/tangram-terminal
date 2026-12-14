@@ -205,6 +205,8 @@ pub(crate) struct BlockGeom {
     pub m: Metrics,
     /// The block is magnified (drawn over the blurred others).
     pub magnified: bool,
+    /// The block fills the window without header, frame and rounded corners (RDP full screen, `rdpfull.rs`).
+    pub full_screen: bool,
 }
 
 /// Rectangle of a magnified block: `size` (0.5..=1.0) of the block area, centred, snapped to
@@ -296,6 +298,24 @@ impl TangramApp {
             origin,
             m,
             magnified,
+            full_screen: false,
+        }
+    }
+
+    /// Geometry of a block that fills `rect` alone, without a header (RDP full screen).
+    pub(crate) fn full_screen_geom(
+        &self,
+        ctx: &egui::Context,
+        id: BlockId,
+        rect: Rect,
+        ppp: f32,
+    ) -> BlockGeom {
+        let g = self.block_geom(ctx, id, rect, ppp, false);
+        BlockGeom {
+            header: Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y)),
+            body: rect,
+            full_screen: true,
+            ..g
         }
     }
 

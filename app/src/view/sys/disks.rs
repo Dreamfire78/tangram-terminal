@@ -785,7 +785,7 @@ mod tests {
         assert!(t.contains("Gerät: /dev/sdd"), "{t}");
         assert!(t.contains("Dateisystem: ext4"), "{t}");
         assert!(t.contains("frei 3,0 GB"), "{t}");
-        assert!(t.contains("Inodes: 250 von 1000 (25 %)"), "{t}");
+        assert!(t.contains("Inodes: 250 von 1000 (25\u{a0}%)"), "{t}");
         d.inodes_total = None;
         assert!(
             !tooltip_text(&d)

@@ -235,19 +235,25 @@ impl HostParams {
         }
     }
 
-    /// Short label for messages: `user@alias` plus `:port` when not 22.
+    /// Short label for messages and prompts: `user@alias` plus `:port` when not 22; when the alias names
+    /// another host, the real host follows in brackets (`user@web1 (10.0.0.5:2222)`).
     pub fn label(&self) -> String {
-        if self.port == 22 {
-            format!("{}@{}", self.user, self.alias)
+        let port = if self.port == 22 {
+            String::new()
         } else {
-            format!("{}@{}:{}", self.user, self.alias, self.port)
+            format!(":{}", self.port)
+        };
+        if same_host(&self.alias, &self.hostname) {
+            format!("{}@{}{port}", self.user, self.alias)
+        } else {
+            format!("{}@{} ({}{port})", self.user, self.alias, self.hostname)
         }
     }
 
     /// Label for the host key question: always shows the real `hostname:port`, and the
     /// connection name in addition when it differs (`user@alias (hostname:port)`).
     pub fn endpoint_label(&self) -> String {
-        if self.alias == self.hostname {
+        if same_host(&self.alias, &self.hostname) {
             format!("{}@{}:{}", self.user, self.hostname, self.port)
         } else {
             format!(
@@ -278,6 +284,20 @@ impl HostParams {
             AuthMethod::Password => self.password_authentication,
         }
     }
+}
+
+/// A connection name with the real host name in brackets when they differ (`web1 (10.0.0.5)`), else the name
+/// alone: how dialogs name a host. Host names are compared without regard to case.
+pub fn alias_with_host(alias: &str, hostname: &str) -> String {
+    if same_host(alias, hostname) || hostname.is_empty() {
+        alias.to_owned()
+    } else {
+        format!("{alias} ({hostname})")
+    }
+}
+
+fn same_host(alias: &str, hostname: &str) -> bool {
+    alias.eq_ignore_ascii_case(hostname)
 }
 
 /// `~/.ssh` of the current user, if the home directory is known.
@@ -382,6 +402,23 @@ mod tests {
         assert_eq!(p.label(), "u@h");
         p.port = 2222;
         assert_eq!(p.label(), "u@h:2222");
+        // An alias for another host: the real host follows.
+        p.alias = "web1".into();
+        p.hostname = "10.0.0.5".into();
+        assert_eq!(p.label(), "u@web1 (10.0.0.5:2222)");
+        p.port = 22;
+        assert_eq!(p.label(), "u@web1 (10.0.0.5)");
+        p.alias = "WEB1".into();
+        p.hostname = "web1".into();
+        assert_eq!(p.label(), "u@WEB1");
+    }
+
+    #[test]
+    fn alias_with_host_only_when_different() {
+        assert_eq!(alias_with_host("web1", "10.0.0.5"), "web1 (10.0.0.5)");
+        assert_eq!(alias_with_host("web1", "web1"), "web1");
+        assert_eq!(alias_with_host("Web1", "web1"), "Web1");
+        assert_eq!(alias_with_host("web1", ""), "web1");
     }
 
     #[test]

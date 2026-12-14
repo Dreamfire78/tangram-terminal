@@ -1043,23 +1043,37 @@ fn overlay(v: &mut DirView, ui: &egui::Ui, body: Rect, block: tangram_layout::Bl
             (t, lines, true, vec![(ok, false), (t::dir::cancel(), false)])
         }
         Mode::Confirm(c) => match &c.kind {
-            ConfirmKind::Trash(entries) => (
-                t::dir::confirm_trash_title(),
-                std::iter::once((names_text(entries), ui::TEXT.c()))
-                    .chain(
-                        crate::run_as_ui::trash_note(
-                            v.src.source().run_as(),
-                            v.src.host().unwrap_or_default(),
+            ConfirmKind::Trash(entries) => {
+                let posix = v.model.style() == tangram_fs::PathStyle::Posix;
+                (
+                    if posix {
+                        t::dir::confirm_trash_title_posix()
+                    } else {
+                        t::dir::confirm_trash_title()
+                    },
+                    std::iter::once((names_text(entries), ui::TEXT.c()))
+                        .chain(
+                            crate::run_as_ui::trash_note(
+                                v.src.source().run_as(),
+                                v.src.host().unwrap_or_default(),
+                            )
+                            .map(|note| (note, ui::WARN.c())),
                         )
-                        .map(|note| (note, ui::WARN.c())),
-                    )
-                    .collect(),
-                false,
-                vec![
-                    (t::dir::confirm_trash_ok(), false),
-                    (t::dir::cancel(), false),
-                ],
-            ),
+                        .collect(),
+                    false,
+                    vec![
+                        (
+                            if posix {
+                                t::dir::confirm_trash_ok_posix()
+                            } else {
+                                t::dir::confirm_trash_ok()
+                            },
+                            false,
+                        ),
+                        (t::dir::cancel(), false),
+                    ],
+                )
+            }
             ConfirmKind::Delete { entries, reason } => (
                 t::dir::confirm_delete_title(),
                 vec![

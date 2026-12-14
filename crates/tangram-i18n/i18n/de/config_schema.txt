@@ -53,7 +53,7 @@ shell-default-desc = Kennung (id) des Shell-Profils für neue Terminals.
 window-language = Sprache
 window-language-desc = Sprache der Oberfläche, der Fehlermeldungen und der Ausgaben der Kommandozeile: auto folgt der Windows-Anzeigesprache (Deutsch → Deutsch, jede andere → Englisch), de = Deutsch, en = Englisch. Wirkt sofort.
 window-zoom = Zoom
-window-zoom-desc = Globaler Zoomfaktor der Oberfläche (1.0 = 100 %).
+window-zoom-desc = Globaler Zoomfaktor der Oberfläche (1.0 = 100 %).
 window-width = Fensterbreite
 window-width-desc = Breite des Fensters beim Start in Pixeln.
 window-height = Fensterhöhe
@@ -79,7 +79,7 @@ window-transparent-desc = Durchscheinende Fenster erlauben (Deckkraft und Unsch�
 window-background-opacity = Deckkraft Hintergrund
 window-background-opacity-desc = Deckkraft des Fenster- und Terminalhintergrunds in Prozent (100 = deckend). Darunter scheint der Desktop durch; Text, Symbole und Auswahl bleiben deckend. Nur unter Windows.
 window-background-blur = Unschärfe
-window-background-blur-desc = Den durchscheinenden Desktop hinter dem Fenster unscharf zeigen (Windows-Acrylic, ab Windows 11 22H2). Wirkt nur bei einer Deckkraft unter 100 % und nur im aktiven Fenster; inaktive Fenster zeigen eine einfarbige Fläche.
+window-background-blur-desc = Den durchscheinenden Desktop hinter dem Fenster unscharf zeigen (Windows-Acrylic, ab Windows 11 22H2). Wirkt nur bei einer Deckkraft unter 100 % und nur im aktiven Fenster; inaktive Fenster zeigen eine einfarbige Fläche.
 window-magnified-block-size = Größe des maximierten Blocks
 window-magnified-block-size-desc = Anteil der Blockfläche, den ein maximierter Block einnimmt (1.0 = ganze Fläche); dahinter bleiben die übrigen Blöcke unscharf sichtbar.
 window-magnified-block-blur = Unschärfe hinter dem maximierten Block
@@ -107,12 +107,12 @@ system-disk-crit-desc = Ab diesem Füllstand zeigt die Datenträgerliste den Bal
 
 # Felder von connections.toml: [[ssh]]
 ssh-name = Name der Verbindung. Entspricht er einem Host aus ~/.ssh/config, ersetzen die hier gesetzten Felder nur die dortigen Werte.
-ssh-host = Rechnername oder Adresse (wie HostName).
+ssh-host = Rechnername oder Adresse (wie HostName) oder ein Host aus ~/.ssh/config: Dann gelten dessen Einstellungen (HostName, Port, User, IdentityFile, ProxyJump …), die Felder dieses Eintrags haben Vorrang.
 ssh-user = Benutzername auf dem entfernten Rechner.
 ssh-port = SSH-Port.
 ssh-identity-file = Privater Schlüssel für diese Verbindung (wird vor den Schlüsseln aus ~/.ssh/config versucht).
 ssh-proxy-jump = Sprungserver in ProxyJump-Schreibweise (mehrere durch Komma); "none" schaltet einen Sprung aus ~/.ssh/config ab.
-ssh-shell = Shell-Profil für diese Verbindung (für spätere Versionen vorgemerkt).
+ssh-shell = Befehl, der nach der Anmeldung statt der Login-Shell läuft, z. B. "/bin/zsh" oder "bash -l" (von der Login-Shell gestartet wie bei "ssh host befehl", mit Terminal). Nicht gesetzt = die Login-Shell. Gilt für neue Shells und neue dauerhafte Sitzungen.
 ssh-init-script = Befehle nach der Anmeldung (für spätere Versionen vorgemerkt).
 ssh-font-family = Schriftfamilie nur für diese Verbindung.
 ssh-font-size = Schriftgröße nur für diese Verbindung.

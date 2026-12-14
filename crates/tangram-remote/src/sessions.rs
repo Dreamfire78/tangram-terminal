@@ -50,6 +50,20 @@ struct Link {
     channel: Arc<dyn Channel>,
 }
 
+/// The command of a new durable session for a connection's `shell` setting (`connections.toml`): `command` through
+/// the user's login shell, the way sshd runs the command of an exec request (`$SHELL -c <command>`), so that
+/// `bash -l` or `cd /srv; zsh` mean the same in a normal and a durable shell. `command` is passed as an argument,
+/// never pasted into the script.
+pub fn shell_session_argv(command: &str) -> Vec<String> {
+    vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "exec \"${SHELL:-/bin/sh}\" -c \"$1\"".into(),
+        "sh".into(),
+        command.into(),
+    ]
+}
+
 /// The session links of all connections. Cheap to clone.
 #[derive(Clone)]
 pub struct SessionLinks {

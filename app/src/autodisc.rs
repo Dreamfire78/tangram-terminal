@@ -6,7 +6,8 @@
 //!   sessions, durable sessions that run on the target without a block.
 //! - **Holds**: work that needs the connection although no block shows it, so that it is never cut off half way:
 //!   a block about to open (queued for a window's frame, a choice of the tab), a question of the connections block
-//!   about this connection, "Hilfsprogramm entfernen" waiting for the helper, worker threads ([`Hold`]) and a
+//!   about this connection, a menu entry of the connection waiting for it and its helper, an open list of its
+//!   durable sessions (`sessmanage.rs`), worker threads ([`Hold`]) and a
 //!   durable session being ended by "Beenden" ([`AutoDisconnect::ending`]). The rule applies once they are done.
 //! - **Background work**: file transfers that read from or write to the connection and the installation of its
 //!   helper keep it open until they are done, however long that takes. The connections block shows such a
@@ -303,10 +304,16 @@ impl TangramApp {
         // Questions and the choice of a tab in the connections blocks and the popup.
         for v in self.conn_views.values() {
             if let Some(c) = &v.confirm
-                && let ConfirmKind::EndSession { key, .. } | ConfirmKind::RemoveHelper { key, .. } =
-                    &c.kind
+                && let ConfirmKind::EndSession { key, .. }
+                | ConfirmKind::RemoveHelper { key, .. }
+                | ConfirmKind::EndAll { key, .. }
+                | ConfirmKind::UpdateHelper { key, .. } = &c.kind
             {
                 used.insert(key.clone());
+            }
+            // The list of the sessions of a connection keeps it until it is closed.
+            if let Some(p) = &v.sessions {
+                used.insert(p.key.clone());
             }
             match v.tab_choice.as_ref().map(|c| &c.what) {
                 Some(OpenWhat::Session { key, .. }) => {
@@ -325,8 +332,8 @@ impl TangramApp {
                 _ => {}
             }
         }
-        // "Hilfsprogramm entfernen" waits for the helper before it asks.
-        if let Some(r) = &self.remote.tree.removal {
+        // A menu entry of a connection waits for it and its helper before it shows or asks.
+        if let Some(r) = &self.remote.tree.survey {
             used.insert(r.key.clone());
         }
         used

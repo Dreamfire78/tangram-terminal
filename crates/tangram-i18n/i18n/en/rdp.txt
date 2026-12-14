@@ -18,6 +18,14 @@ button-cancel = Cancel
 menu-disconnect = Disconnect
 menu-reconnect = Reconnect
 menu-ctrl-alt-del = Send Ctrl+Alt+Del
+menu-full-screen = Full screen
+
+# Bar at the top edge of the full screen (app/src/rdpfull.rs).
+full-leave = Leave full screen
+full-disconnect = Disconnect
+full-leave-tip = Back to the window ({keys})
+full-leave-tip-plain = Back to the window
+full-disconnect-tip = Disconnect the session and leave full screen
 menu-not-connected = This block is not connected
 menu-after-connect = Only possible after connecting
 

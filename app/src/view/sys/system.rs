@@ -1146,14 +1146,14 @@ mod tests {
     #[test]
     fn main_and_tooltip_text() {
         let s = mem_sample();
-        assert_eq!(main_text(&[SysCurve::Cpu], &s, None), "37 %");
-        assert_eq!(main_text(&[SysCurve::Memory], &s, None), "25 %");
+        assert_eq!(main_text(&[SysCurve::Cpu], &s, None), "37\u{a0}%");
+        assert_eq!(main_text(&[SysCurve::Memory], &s, None), "25\u{a0}%");
         assert_eq!(main_text(&[SysCurve::Swap], &s, None), "–");
         assert_eq!(
             tooltip_text(SysCurve::Memory, &s, None),
-            "1,0 / 4,0 GB (25 %)"
+            "1,0 / 4,0 GB (25\u{a0}%)"
         );
-        assert_eq!(tooltip_text(SysCurve::Cpu, &s, None), "37 %");
+        assert_eq!(tooltip_text(SysCurve::Cpu, &s, None), "37\u{a0}%");
     }
 
     #[test]
@@ -1215,13 +1215,13 @@ mod tests {
     #[test]
     fn values_and_levels() {
         let s = sample(2048.0, 0.0);
-        assert_eq!(value_text(SysCurve::Cpu, &s, None), "50 %");
+        assert_eq!(value_text(SysCurve::Cpu, &s, None), "50\u{a0}%");
         assert_eq!(value_text(SysCurve::Memory, &s, None), "1,0 / 4,0 GB");
         assert_eq!(value_text(SysCurve::Swap, &s, None), "–");
         assert_eq!(value_text(SysCurve::NetRx, &s, None), "2,0 kB/s");
         assert_eq!(
             value_text(SysCurve::CpuCores, &s, None),
-            "2 Kerne, max. 90 %"
+            "2 Kerne, max. 90\u{a0}%"
         );
         assert_eq!(level(SysCurve::Memory, &s, 1.0, None), 0.25);
         assert_eq!(

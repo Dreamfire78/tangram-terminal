@@ -97,6 +97,16 @@ pub(crate) fn host_params(r: &ResolvedHost, ssh_dir: Option<&PathBuf>) -> HostPa
     p
 }
 
+/// The `shell` of a connection: the command that runs after signing in instead of the login shell.
+/// `None` (not set or blank): the login shell.
+pub(crate) fn shell_command(app: &HostAppSettings) -> Option<String> {
+    app.shell
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 /// Per-connection look of a block (`connections.toml`: `theme`, `font_size`, `font_family`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct BlockStyle {
@@ -165,8 +175,6 @@ fn disconnect_status(reason: &DisconnectReason, name: &str, got_output: bool) ->
 pub(crate) struct SshSlot {
     target: Mutex<(HostParams, PromptPolicy)>,
     current: Mutex<Option<Arc<ShellHandle>>>,
-    /// Prompts were allowed for the last start (dialogs for this block's connection).
-    interactive: AtomicBool,
 }
 
 impl SshSlot {
@@ -174,7 +182,6 @@ impl SshSlot {
         Arc::new(Self {
             target: Mutex::new((params, policy)),
             current: Mutex::new(None),
-            interactive: AtomicBool::new(false),
         })
     }
 
@@ -214,11 +221,6 @@ impl SshSlot {
             s.close();
         }
     }
-
-    /// Whether the last start allowed prompts.
-    pub fn interactive(&self) -> bool {
-        self.interactive.load(Ordering::Acquire)
-    }
 }
 
 /// Starts a new shell channel on the (shared) connection for every start and restart.
@@ -241,9 +243,6 @@ impl tangram_term::Starter for SshStarter {
             t.1 = PromptPolicy::Interactive;
             out
         };
-        self.slot
-            .interactive
-            .store(policy == PromptPolicy::Interactive, Ordering::Release);
         let up = self.mgr.state(&ConnectionKey::of(&params)) == Some(ConnState::Connected);
         let mut opts = ShellOptions::new(pty_size(size));
         opts.command = self.command.clone();
@@ -545,6 +544,21 @@ mod tests {
     }
 
     #[test]
+    fn shell_setting_replaces_the_login_shell_only_when_set() {
+        let mut app = HostAppSettings::default();
+        assert_eq!(shell_command(&app), None);
+        app.shell = Some("   ".into());
+        assert_eq!(shell_command(&app), None);
+        app.shell = Some(" bash -l ".into());
+        assert_eq!(shell_command(&app).as_deref(), Some("bash -l"));
+        // Durable sessions run it through the login shell like sshd, the command as an argument.
+        let argv = tangram_remote::shell_session_argv("bash -l");
+        assert_eq!(argv[0], "/bin/sh");
+        assert_eq!(argv.last().map(String::as_str), Some("bash -l"));
+        assert!(!argv[2].contains("bash -l"));
+    }
+
+    #[test]
     fn resolved_host_to_params() {
         let mut r = resolved();
         let mut jump = resolved();
@@ -719,10 +733,21 @@ mod tests {
         let mgr = Arc::new(SshManager::new(Arc::clone(&waker)).unwrap());
         let slot = SshSlot::new(params, PromptPolicy::NoPrompts);
         let starter = SshStarter {
-            mgr,
+            mgr: Arc::clone(&mgr),
             slot: Arc::clone(&slot),
             name: "test".into(),
             command: None,
+        };
+        // Whether the attempt that ended could ask the user (the app's dialogs depend on it).
+        let ended_with_prompts = || {
+            mgr.drain_events().into_iter().find_map(|e| match e {
+                tangram_ssh::SshEvent::State {
+                    state: tangram_ssh::ConnState::Disconnected(_),
+                    prompts,
+                    ..
+                } => Some(prompts),
+                _ => None,
+            })
         };
         let mut term = Terminal::with_backend(
             starter,
@@ -732,7 +757,6 @@ mod tests {
             &History::default(),
         )
         .unwrap();
-        assert!(!slot.interactive());
         let wait_end = |term: &Terminal| {
             let t0 = Instant::now();
             while term.is_running() {
@@ -758,11 +782,12 @@ mod tests {
             slot.status(),
             Some(ShellStatus::Exited(ShellExit::Disconnected(_)))
         ));
+        assert_eq!(ended_with_prompts(), Some(false));
 
         // Enter: a new channel, now with prompts.
         term.restart().unwrap();
-        assert!(slot.interactive());
         wait_end(&term);
+        assert_eq!(ended_with_prompts(), Some(true));
         assert_eq!(slot.key().to_string(), format!("u@test:{port}"));
     }
 

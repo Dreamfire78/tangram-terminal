@@ -21,7 +21,7 @@ maximize-window = Maximieren
 minimize-window = Minimieren
 
 # Titel mit dem Zoom des Blocks.
-title-zoom = {title}  · {percent} %
+title-zoom = {title}  · {percent} %
 
 # Chips: Art und Zustand.
 local = Lokal

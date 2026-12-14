@@ -417,3 +417,74 @@ fn durable_shell_survives_the_ssh_connection() {
     eprintln!("daemon log:\n{log}");
     assert!(!log.contains("tick"), "no session output in the log");
 }
+
+/// The `shell` of a connection in a durable session: the command runs through the login shell instead of it
+/// (`tangram_remote::shell_session_argv`), with a terminal; a command with arguments and the program it names
+/// come through unchanged.
+#[test]
+#[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start and scripts/build-helper.ps1"]
+fn durable_session_runs_the_shell_setting() {
+    let catalog = Catalog::embedded();
+    assert!(
+        catalog.for_arch("x86_64").is_some(),
+        "no x86_64 helper embedded: run scripts\\build-helper.ps1 first"
+    );
+    let p = params();
+    let m = Arc::new(SshManager::new(Arc::new(|| {})).unwrap());
+    let key = m.connect(&p, PromptPolicy::NoPrompts);
+    wait_connected(&m, &key);
+    let dir = format!("/tmp/tangram-sessions-shell-{}", std::process::id());
+    let _clean = Cleanup {
+        m: Arc::clone(&m),
+        params: p.clone(),
+        dir: dir.clone(),
+    };
+    sh(&m, &key, "mkdir -p -m 700 \"$HOME\"");
+    let helpers = Helpers::with(
+        Arc::new(HomeExec(SshExec(Arc::clone(&m)))),
+        Arc::new(|| {}),
+        catalog,
+        HelperDir::absolute(&dir).unwrap(),
+        Options::default(),
+    );
+    helpers.connected(
+        &key,
+        HelperPolicy {
+            install: InstallPolicy::Allowed,
+            update: UpdatePolicy::Auto,
+        },
+    );
+    assert_eq!(settle(&helpers, &key), HelperState::Idle);
+    let links = SessionLinks::new(helpers.clone());
+    let c = links.connection(&key, Duration::from_secs(30)).unwrap();
+    let create = |n: u8, command: &str| match c
+        .request(&Request::SessionCreate(CreateSession {
+            id: sid(n),
+            command: Some(tangram_remote::shell_session_argv(command)),
+            cwd: None,
+            env: vec![("TERM".into(), "xterm-256color".into())],
+            cols: 100,
+            rows: 30,
+            ring_limit: DEFAULT_RING,
+            orphan_timeout_s: Some(60),
+        }))
+        .unwrap()
+    {
+        Reply::Pid(p) => p,
+        r => panic!("{r:?}"),
+    };
+    create(3, "sh -i");
+    let (h, rx) = attach(&c, 3, None);
+    input(&c, 3, "echo shell=$0 tty=$(tty | cut -c1-9)\r");
+    read_until(&h, &rx, "shell=sh tty=/dev/pts/", 0);
+    input(&c, 3, "exit\r");
+    drop(h);
+    // Quotes and a `;` stay one command line for the login shell.
+    create(4, "echo \"a  b\"; exec sh -i");
+    let (h, rx) = attach(&c, 4, None);
+    let (end, _) = read_until(&h, &rx, "a  b", 0);
+    input(&c, 4, "echo shell=$0\r");
+    read_until(&h, &rx, "shell=sh", end);
+    let _ = c.request(&Request::SessionClose { id: sid(4) });
+    drop(h);
+}

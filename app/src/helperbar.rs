@@ -94,7 +94,12 @@ impl TangramApp {
         match state {
             ConnState::Connected => {
                 let name = self.helper_name(key);
-                let policy = policy_of(&self.helper_settings(&name));
+                let mut policy = policy_of(&self.helper_settings(&name));
+                // A connection made only to look at the durable sessions never installs or updates the
+                // helper without asking (it says so instead, `sessmanage.rs`).
+                if self.survey_connected(key) {
+                    policy.update = tangram_remote::UpdatePolicy::Ask;
+                }
                 self.remote.helper_names.insert(key.clone(), name.clone());
                 helpers.connected(key, policy);
                 // Durable sessions ended while offline.
@@ -414,7 +419,7 @@ mod tests {
         );
         assert_eq!(
             t.resolve_in(Lang::En),
-            "For files, system and durable sessions, Tangram Terminal can copy a small helper \
+            "For files, system, and durable sessions, Tangram Terminal can copy a small helper \
              (about 0.8 MB) to ~/.tangram/ on web."
         );
         assert_eq!(b.resolve_in(Lang::De), "Installieren");

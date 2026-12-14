@@ -304,6 +304,31 @@ fn status_reports_a_running_daemon_without_starting_one() {
     assert_eq!(s.sessions, 2);
 }
 
+/// `SESSION_LIST` never starts a daemon either (a look at the sessions must leave nothing behind on the
+/// target): empty before, the sessions once one runs, over a connection of its own.
+#[test]
+fn list_never_starts_a_daemon() {
+    let d = Arc::new(FakeDaemon::new());
+    let c = helper(Some(d.clone()));
+    assert_eq!(
+        c.request(&Request::SessionList).unwrap(),
+        Reply::Sessions(Vec::new())
+    );
+    assert!(!d.is_running(), "a list query must not start the daemon");
+    create(&c, 1).unwrap();
+    drop(c);
+    let c = helper(Some(d.clone()));
+    let Reply::Sessions(l) = c.request(&Request::SessionList).unwrap() else {
+        panic!("expected a list")
+    };
+    assert_eq!(
+        l.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+        vec![sid(1)]
+    );
+    // The short connection is closed again (it would keep an idle daemon alive).
+    wait_connections(&d, 0);
+}
+
 fn wait_connections(d: &FakeDaemon, want: usize) {
     let end = std::time::Instant::now() + Duration::from_secs(5);
     while d.open_connections() != want && std::time::Instant::now() < end {

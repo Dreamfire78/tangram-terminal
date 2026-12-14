@@ -8,6 +8,62 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-14
+
+### Added
+
+- RDP: full screen. Ctrl+Alt+Pause (action `block:rdp-fullscreen`) or "Full screen" in the block menu lets a
+  connected RDP block fill the monitor of its window without tabs, header and status bar; the session takes the size
+  of the monitor. A narrow bar that appears at the top edge under the mouse, the shortcut or F11 lead back.
+- Connections block: every SSH connection has a menu to show the durable sessions that still run on the server, to
+  end all of them, and to remove the helper. Only the chosen server is asked; a connection opened just for that is
+  closed again, and nothing is installed without asking.
+- The context menu of a window tab has "Rename" and "Close".
+- SSH connections of your own: the field "Shell" now works. Its command runs after signing in instead of the login
+  shell, in normal and in durable sessions (in a durable session without the `tt` command).
+- SSH connections of your own may name a `Host` alias from `~/.ssh/config` in the field "Host"; it is resolved the
+  way `ssh` does it, and the values of your own connection win.
+
+### Changed
+
+- The English interface says "computer" and "remote host" instead of "machine" ("This computer", "System of this
+  computer").
+- "Remove helper" only removes the helper while no durable session runs on the server (it offers "End all and
+  remove" otherwise) and no longer opens a terminal block.
+- SSH dialogs and messages show the name of the connection and the host behind it when they differ, for example
+  "web1 (10.0.0.5)".
+
+- Wording made consistent in both languages: American spelling and serial commas in English, one way of writing
+  ellipses in menus ("Download …"), percentages as "120%" (German "120 %"), "ssh/config" for hosts from the SSH
+  configuration, "Directory block" and "log view" in `tt help`.
+- Directory block on Linux and on remote Linux hosts: the delete entries and questions say "Move to trash" instead
+  of "Recycle Bin".
+
+### Fixed
+
+- Editor: the close button of the find bar and of the "Go to line" bar showed an empty box instead of a cross; the
+  switches "Aa", ".*" and "Replace" looked disabled while switched off.
+- Symbols in buttons and labels (arrows, triangles, the block-menu symbol, the warning sign) no longer turn into empty
+  boxes when another terminal font than the bundled one is chosen.
+- Full screen (F11 and RDP full screen) covers the top pixel row of the monitor too; a thin dark line stayed there
+  when the window was not maximized before.
+- Connections block: in a narrow block the state of an open connection no longer covers its name.
+- Context menus (window tab, SSH connection, encoding and line ending in the editor) follow the chosen design; with
+  Windows in light mode they were drawn light in a dark design.
+- Esc closes the About dialog at the first press, and it cancels a form or dialog at once when a text field has the
+  focus (SSH form, "Switch user", password and host key dialogs, the search bar); before, the first Esc only left
+  the field. While a selection list of a field is open, Esc closes only the list.
+- Settings › Sidebar: opening the widget editor scrolls to the form.
+- Editor: in a narrow block the search bar wraps instead of covering the number of matches.
+- The description of Alt+G said the choice restarts the block; it opens a new block next to the active one.
+- The conflict question of a file transfer showed the file name in doubled quotation marks.
+- The button that clears the search in the settings showed an empty box instead of a symbol.
+- The hint after a terminal ended named the block menu with the wrong symbol.
+
+- SSH: when the host key of a server has changed, connecting by hand shows the "Host key changed" dialog again
+  (it was missing for blocks with a durable session, the default for new SSH blocks). A durable block no longer
+  retries by itself every few seconds in that case; it waits until you press Enter.
+
 ## [0.4.1] - 2026-12-13
 
 ### Added

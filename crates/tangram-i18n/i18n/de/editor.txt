@@ -22,7 +22,7 @@ goto-help = Zeile oder Zeile:Spalte
 # Status bar.
 status-position = Z. {line}, Sp. {col}
 status-selected = ({n} ausgewählt)
-status-zoom = {percent} %
+status-zoom = {percent} %
 status-mixed = {label} (gemischt)
 status-plain = Nur Text
 status-modified = geändert

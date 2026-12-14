@@ -1,11 +1,10 @@
-//! Durable sessions as a tree in the connections block, and "Hilfsprogramm entfernen". Below each connected SSH connection the running durable sessions are listed (program or block
-//! title, how long, "offen" when a block shows it). A click attaches a new block or goes to the block that shows
-//! the session; the context menu ends it. The list is asked in the background by `tangram_remote::Helpers`
-//! (`session_list`), never on the UI thread.
+//! Durable sessions as a tree in the connections block. Below each connected SSH connection the running durable
+//! sessions are listed (program or block title, how long, "offen" when a block shows it). A click attaches a new
+//! block or goes to the block that shows the session; the context menu ends it. The list is asked in the background
+//! by `tangram_remote::Helpers` (`session_list`), never on the UI thread.
 //!
-//! "Hilfsprogramm entfernen": connects if needed, waits until the helper runs, asks (naming the running
-//! sessions), closes the sessions, ends the helper and the session daemon on the target and deletes the helper's
-//! folder (`tangram_remote::Helpers::remove_helper`). Afterwards the connection is as after "Nicht jetzt".
+//! The menu of a connection ("Dauerhafte Sitzungen anzeigen", "Alle beenden …", "Helfer entfernen …") is in
+//! `sessmanage.rs`; its workers report here ([`Note`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,19 +14,13 @@ use tangram_i18n::{Text, t};
 use tangram_layout::{BlockId, BlockSpec, Connection, RunAs, Via};
 use tangram_proto::session::SessionState;
 use tangram_proto::{Request, SessionInfo};
-use tangram_remote::{HelperState, RemoveError};
-use tangram_ssh::{ConnState, ConnectionKey};
+use tangram_remote::{HelperState, ManageError, RemoveError};
+use tangram_ssh::ConnectionKey;
 
 use crate::app::{NoticeSource, TangramApp};
-use crate::connview::{Confirm, OpenRow, SessionRow, Target, program_title, row_key, since_text};
+use crate::connview::{OpenRow, SessionRow, program_title, row_key, since_text};
 use crate::remote_text;
-
-/// How long a message after removing the helper stays.
-const BRIEF: Duration = Duration::from_secs(8);
-/// How long "Hilfsprogramm entfernen" waits for the connection and the helper before it gives up.
-const WAIT: Duration = Duration::from_secs(120);
-/// How long it waits for the list of sessions once the helper runs (then it asks without names).
-const LIST_WAIT: Duration = Duration::from_secs(8);
+use crate::sessmanage::{Purpose, Survey};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -39,28 +32,33 @@ pub(crate) enum Note {
         text: Text,
         error: bool,
     },
-    /// "Hilfsprogramm entfernen" ended.
+    /// "Helfer entfernen" ended.
     HelperRemoved {
         key: ConnectionKey,
         name: String,
         result: Result<(), RemoveError>,
     },
+    /// The sessions of a target were asked for a menu entry (`sessmanage.rs`).
+    Listed {
+        block: Option<BlockId>,
+        name: String,
+        key: ConnectionKey,
+        purpose: Purpose,
+        result: Result<Vec<SessionInfo>, ManageError>,
+    },
+    /// "Alle beenden" ended: how many sessions there were, which could not be ended.
+    EndedAll {
+        block: Option<BlockId>,
+        name: String,
+        result: Result<(usize, Vec<String>), ManageError>,
+    },
 }
 
-/// "Hilfsprogramm entfernen" waiting for the connection and the helper before it asks.
-pub(crate) struct Removal {
-    block: Option<BlockId>,
-    name: String,
-    pub key: ConnectionKey,
-    since: Instant,
-    /// When the helper became ready (the list of sessions gets a moment).
-    ready_since: Option<Instant>,
-}
-
-/// State of the tree and of the removal (app wide).
+/// State of the tree and of the menu entries of the connections (app wide).
 #[derive(Default)]
 pub(crate) struct TreeState {
-    pub removal: Option<Removal>,
+    /// A menu entry waiting for its connection and helper.
+    pub survey: Option<Survey>,
     pub notes: Arc<Mutex<Vec<Note>>>,
 }
 
@@ -144,7 +142,7 @@ impl TangramApp {
     }
 
     /// Titles of the blocks that show a session, by the session's ID.
-    fn open_titles(&self) -> HashMap<String, String> {
+    pub(crate) fn open_titles(&self) -> HashMap<String, String> {
         self.open_sessions()
             .into_iter()
             .map(|(id, b)| (id, crate::closing::plain_title(&self.block_title(b))))
@@ -169,7 +167,7 @@ impl TangramApp {
 
     /// The user session `id` was made as by this program: the `run_as` of a block that shows it, else the
     /// record of sessions no block shows (`sessusers.rs`).
-    fn known_session_user(&self, id: &str) -> Option<RunAs> {
+    pub(crate) fn known_session_user(&self, id: &str) -> Option<RunAs> {
         self.session
             .blocks
             .values()
@@ -305,6 +303,7 @@ impl TangramApp {
             .map(|(_, b)| b)
             .collect();
         self.end_durable(&blocks);
+        self.panels_forget(&key, &id);
         let Some(links) = self.remote.sessions_if_running().cloned() else {
             return;
         };
@@ -343,226 +342,29 @@ impl TangramApp {
             });
     }
 
-    // ----- Hilfsprogramm entfernen ------------------------------------------------------------------------------
-
-    /// "Hilfsprogramm entfernen …" was chosen: connects if needed, then (in [`TangramApp::poll_session_tree`]) asks.
-    /// `reconnect` is called when the connection is not up.
-    pub(crate) fn begin_helper_removal(
-        &mut self,
-        block: Option<BlockId>,
-        name: String,
-        key: ConnectionKey,
-        reconnect: impl FnOnce(&mut Self, Target),
-    ) {
-        if self.remote.tree.removal.is_some() {
-            return;
-        }
-        let up = self.remote.states.get(&key).is_some_and(ConnState::is_live);
-        self.remote.tree.removal = Some(Removal {
-            block,
-            name: name.clone(),
-            key: key.clone(),
-            since: Instant::now(),
-            ready_since: None,
-        });
-        if !up {
-            reconnect(
-                self,
-                Target::Ssh {
-                    name,
-                    key: Some(key),
-                },
-            );
-        }
-        (self.waker)();
-    }
-
-    /// The answer "Entfernen": the sessions end, the helper is removed from the target (in the background).
-    pub(crate) fn run_helper_removal(&mut self, name: String, key: ConnectionKey) {
-        let (Some(helpers), Some(links)) = (
-            self.remote.helpers_if_running().cloned(),
-            self.remote.sessions_if_running().cloned(),
-        ) else {
-            return;
-        };
-        // The blocks that show a session of this connection let go; nothing is left to close later.
-        for b in self.blocks_on(&key) {
-            if let Some(d) = self.blocks.get(&b).and_then(|v| v.durable()) {
-                d.close_session();
-            }
-        }
-        let dir = self.config.paths.state_dir.clone();
-        let _ = self.remote.durable_close.take(&dir, &name);
-        self.remote.helper_asked.remove(&key);
-        let ids: Vec<String> = helpers
-            .session_list(&key)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| s.id)
-            .collect();
-        self.notify_brief(
-            NoticeSource::Connection,
-            t::sesstree::removing(Text::data(name.as_str())),
-            BRIEF,
-        );
-        let (notes, waker) = (Arc::clone(&self.remote.tree.notes), Arc::clone(&self.waker));
-        // Not cut off when the last block closes meanwhile.
-        let hold = self.hold_connection(&key);
-        let spawned = std::thread::Builder::new()
-            .name("tangram-helper-remove".into())
-            .spawn(move || {
-                let _hold = hold;
-                // Sessions first, one by one; one that is gone already or fails does not stop the removal (the
-                // daemon ends with it).
-                if !ids.is_empty()
-                    && let Ok(c) = links.connection(&key, Duration::from_secs(20))
-                {
-                    for id in ids {
-                        let _ = c.request_timeout(
-                            &Request::SessionClose { id },
-                            Duration::from_secs(10),
-                        );
-                    }
-                }
-                links.disconnected(&key);
-                let result = helpers.remove_helper(&key);
-                lock(&notes).push(Note::HelperRemoved { key, name, result });
-                waker();
-            });
-        if spawned.is_err() {
-            self.notify(
-                NoticeSource::Connection,
-                true,
-                t::sesstree::remove_no_thread(),
-            );
-        }
-    }
-
-    /// Each frame: messages of the worker threads and the progress of "Hilfsprogramm entfernen".
+    /// Each frame: messages of the worker threads and the progress of the menu entries of the connections.
     pub(crate) fn poll_session_tree(&mut self) {
         let notes: Vec<Note> = std::mem::take(&mut *lock(&self.remote.tree.notes));
         for n in notes {
             match n {
                 Note::Message { text, error } => self.notify(NoticeSource::Connection, error, text),
-                Note::HelperRemoved { key, name, result } => match result {
-                    Ok(()) => {
-                        // Next time it asks again: the stored "yes" or "never" is dropped.
-                        if self.helper_settings(&name).helper.is_some() {
-                            self.store_helper_choice(&key, None);
-                        }
-                        self.notify_brief(
-                            NoticeSource::Connection,
-                            t::sesstree::removed(Text::data(name.as_str())),
-                            BRIEF,
-                        );
-                    }
-                    Err(e) => self.notify(
-                        NoticeSource::Connection,
-                        true,
-                        remote_text::remove_error(&e),
-                    ),
-                },
+                Note::HelperRemoved { key, name, result } => self.helper_removed(key, name, result),
+                Note::Listed {
+                    block,
+                    name,
+                    key,
+                    purpose,
+                    result,
+                } => self.sessions_listed(block, name, key, purpose, result),
+                Note::EndedAll {
+                    block,
+                    name,
+                    result,
+                } => self.ended_all(block, name, result),
             }
         }
-        self.poll_removal_wait();
+        self.poll_survey();
         self.poll_session_users();
-    }
-
-    fn poll_removal_wait(&mut self) {
-        let Some(r) = self.remote.tree.removal.as_ref() else {
-            return;
-        };
-        let (block, name, key) = (r.block, r.name.clone(), r.key.clone());
-        let since = r.since;
-        let give_up = |app: &mut Self, text: Text, error: bool| {
-            app.remote.tree.removal = None;
-            if let Some(v) = block.and_then(|b| app.conn_views.get_mut(&b)) {
-                v.info = Some((text, error));
-            }
-        };
-        let Some(helpers) = self.remote.helpers_if_running().cloned() else {
-            return give_up(self, t::sesstree::no_connection(), true);
-        };
-        let conn = self.remote.states.get(&key).cloned();
-        match conn {
-            Some(ConnState::Connected) => {}
-            Some(ConnState::Connecting | ConnState::WaitingForInput) => {
-                if since.elapsed() > WAIT {
-                    give_up(
-                        self,
-                        t::sesstree::no_connection_to(Text::data(name.as_str())),
-                        true,
-                    );
-                }
-                return;
-            }
-            // Not (yet) up: the reconnect was started; a failed one ends here.
-            _ => {
-                if since.elapsed() > Duration::from_secs(5) {
-                    give_up(
-                        self,
-                        t::sesstree::no_connection_unchanged(Text::data(name.as_str())),
-                        true,
-                    );
-                }
-                return;
-            }
-        }
-        match helpers.state(&key) {
-            HelperState::NeedsInstall { .. } | HelperState::Off | HelperState::Unsupported(_) => {
-                give_up(
-                    self,
-                    t::sesstree::not_installed(Text::data(name.as_str())),
-                    false,
-                );
-            }
-            // Started now: the sessions can only be named by a running helper.
-            HelperState::Idle => helpers.ensure(&key),
-            HelperState::Ready { .. } => {
-                let list = helpers.session_list(&key);
-                let ready_since = {
-                    let Some(r) = self.remote.tree.removal.as_mut() else {
-                        return;
-                    };
-                    *r.ready_since.get_or_insert_with(Instant::now)
-                };
-                if list.is_none() && ready_since.elapsed() < LIST_WAIT {
-                    return;
-                }
-                let titles: Option<Vec<String>> = list.map(|_| {
-                    self.session_rows(&key)
-                        .iter()
-                        .map(|r| r.text().resolve())
-                        .collect()
-                });
-                self.remote.tree.removal = None;
-                let dir = helpers.dir_display();
-                if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
-                    v.confirm = Some(Confirm::remove_helper(&name, &key, &dir, titles.as_deref()));
-                    v.info = None;
-                }
-                (self.waker)();
-            }
-            HelperState::Failed(_) => {
-                // Not running (it may still be installed): ask without the names.
-                self.remote.tree.removal = None;
-                let dir = helpers.dir_display();
-                if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
-                    v.confirm = Some(Confirm::remove_helper(&name, &key, &dir, None));
-                    v.info = None;
-                }
-            }
-            // Looking, starting, installing: wait.
-            _ => {
-                if since.elapsed() > WAIT {
-                    give_up(
-                        self,
-                        t::sesstree::not_answering(Text::data(name.as_str())),
-                        true,
-                    );
-                }
-            }
-        }
     }
 }
 

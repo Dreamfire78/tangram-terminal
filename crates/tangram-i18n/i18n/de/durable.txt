@@ -48,7 +48,7 @@ toggle-esc = Esc = Abbrechen
 
 # Die Frage bei jeder neuen SSH-Shell.
 ask-question = Dauerhafte Sitzung verwenden?
-ask-hint = Dauerhaft: Die Shell läuft auf {host} weiter, wenn die Verbindung abbricht oder Tangram Terminal beendet wird, und wird danach wieder angehängt; dort gibt es den Befehl „tt“. Normal: eine gewöhnliche Shell. „Nicht mehr fragen“ merkt sich die Antwort für diese Verbindung (änderbar in den Verbindungseinstellungen). Enter: Auswahl · ←/→: wechseln · Leertaste: Nicht mehr fragen
+ask-hint = Dauerhaft: Die Shell läuft auf {host} weiter, wenn die Verbindung abbricht oder Tangram Terminal beendet wird, und wird danach wieder angehängt; dort ist der Befehl „tt“ verfügbar. Normal: eine gewöhnliche Shell. „Nicht mehr fragen“ merkt sich die Antwort für diese Verbindung (änderbar in den Verbindungseinstellungen). Enter: Auswahl · ←/→: wechseln · Leertaste: Nicht mehr fragen
 ask-normal = Normal
 ask-durable = Dauerhaft
 ask-remember = Nicht mehr fragen

@@ -118,7 +118,7 @@ fn plural_picks_one_or_other() {
 fn placeholders_take_values_and_nested_texts() {
     let zoom = t::statusbar::zoom(125);
     assert_eq!(zoom.resolve_in(Lang::En), "Zoom 125%");
-    assert_eq!(zoom.resolve_in(Lang::De), "Zoom 125 %");
+    assert_eq!(zoom.resolve_in(Lang::De), "Zoom 125\u{a0}%");
     // Parameters are alphabetical (busy, down, up); a nested text follows the language of the outer one.
     let tip = t::statusbar::tooltip(0, Text::data("x"), t::statusbar::connections(2));
     let de = tip.resolve_in(Lang::De);
@@ -245,5 +245,5 @@ fn decimals_follow_the_language() {
     assert_eq!(t.resolve_in(Lang::De), "2,5");
     assert_eq!(t.resolve_in(Lang::Pseudo), "2.5");
     let nested = t::statusbar::zoom(Text::decimal(1.5, 1));
-    assert_eq!(nested.resolve_in(Lang::De), "Zoom 1,5 %");
+    assert_eq!(nested.resolve_in(Lang::De), "Zoom 1,5\u{a0}%");
 }

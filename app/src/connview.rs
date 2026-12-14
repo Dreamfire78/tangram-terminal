@@ -20,6 +20,8 @@ mod tags;
 pub(crate) use tags::{MRow, OPEN_ALL_ASK_ABOVE, fold_key};
 
 use crate::picker::Choice;
+use crate::sesslist::{PanelAct, SessionsPanel};
+use crate::sessmanage::Purpose;
 use crate::tabchoice::{ChoiceKey, OpenWhat, TabChoice, TabDest};
 
 // ----- targets and rows ----------------------------------------------------------------------
@@ -1121,11 +1123,7 @@ impl EditForm {
                     t::conn::label_proxy_jump(),
                     t::conn::ph_proxy_jump(),
                 ),
-                f(
-                    FieldId::Shell,
-                    t::conn::label_shell(),
-                    t::conn::ph_default(),
-                ),
+                f(FieldId::Shell, t::conn::label_shell(), t::conn::ph_shell()),
                 f(FieldId::Font, t::conn::label_font(), t::conn::ph_font()),
                 f(
                     FieldId::FontSize,
@@ -1238,7 +1236,7 @@ impl EditForm {
                     FieldId::Shell,
                     t::conn::label_shell(),
                     v(&base.shell),
-                    t::conn::ph_default(),
+                    t::conn::ph_shell(),
                 ),
                 f(
                     FieldId::Font,
@@ -1527,9 +1525,32 @@ pub(crate) enum ConfirmKind {
         id: String,
     },
     /// Remove the helper from a target.
-    RemoveHelper { name: String, key: ConnectionKey },
+    RemoveHelper {
+        name: String,
+        key: ConnectionKey,
+        mode: RemoveMode,
+    },
+    /// End all durable sessions on a target.
+    EndAll { name: String, key: ConnectionKey },
+    /// Update the helper of a target (another version is installed), then do `purpose`.
+    UpdateHelper {
+        name: String,
+        key: ConnectionKey,
+        purpose: Purpose,
+    },
     /// Open all connections of a big tag.
     OpenAll { targets: Vec<Target> },
+}
+
+/// How the helper is removed after the question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoveMode {
+    /// No durable session runs: removed only if that is still so (asked again on the target).
+    IfIdle,
+    /// Sessions run: all of them are ended first.
+    EndAll,
+    /// Whether sessions run is not known (the helper does not start): sessions that run end with it.
+    Force,
 }
 
 /// A question in the block (buttons: the action, "Abbrechen"; "Abbrechen" is the default).
@@ -1597,23 +1618,41 @@ impl Confirm {
     }
 
     /// The question before removing the helper from `name`; `sessions`: the titles of the running durable
-    /// sessions (`None`: not known).
+    /// sessions (`None`: not known). The helper is only removed while no session runs: with sessions the
+    /// question offers to end them all first.
     pub fn remove_helper(
         name: &str,
         key: &ConnectionKey,
         dir: &str,
         sessions: Option<&[String]>,
     ) -> Self {
-        let running = match sessions {
-            Some([]) => t::conn::running_none(),
-            Some([one]) => t::conn::running_one(Text::data(one.clone())),
-            Some(titles) => t::conn::running_many(titles.len(), Text::data(titles.join(", "))),
-            None => t::conn::running_unknown(),
+        let (running, mode) = match sessions {
+            Some([]) => (t::conn::running_none(), RemoveMode::IfIdle),
+            Some(titles) => {
+                return Self {
+                    kind: ConfirmKind::RemoveHelper {
+                        name: name.to_owned(),
+                        key: key.clone(),
+                        mode: RemoveMode::EndAll,
+                    },
+                    text: t::conn::confirm_remove_busy(
+                        titles.len(),
+                        t::conn::btn_cancel(),
+                        Text::data(dir.to_owned()),
+                        Text::data(name.to_owned()),
+                        Text::data(titles.join(", ")),
+                    ),
+                    ok_label: t::conn::btn_end_all_remove(),
+                    cursor: 1,
+                };
+            }
+            None => (t::conn::running_unknown(), RemoveMode::Force),
         };
         Self {
             kind: ConfirmKind::RemoveHelper {
                 name: name.to_owned(),
                 key: key.clone(),
+                mode,
             },
             text: t::conn::confirm_remove_helper(
                 Text::data(dir.to_owned()),
@@ -1621,6 +1660,36 @@ impl Confirm {
                 running,
             ),
             ok_label: t::conn::btn_remove(),
+            cursor: 1,
+        }
+    }
+
+    /// The question before ending all `n` durable sessions on `name`.
+    pub fn end_all(name: &str, key: &ConnectionKey, n: usize) -> Self {
+        Self {
+            kind: ConfirmKind::EndAll {
+                name: name.to_owned(),
+                key: key.clone(),
+            },
+            text: t::conn::confirm_end_all(n, t::conn::btn_cancel(), Text::data(name.to_owned())),
+            ok_label: t::conn::btn_end_all(),
+            cursor: 1,
+        }
+    }
+
+    /// Another version of the helper is installed on `name`: update it (then `purpose` goes on)?
+    pub fn update_helper(name: &str, key: &ConnectionKey, purpose: Purpose) -> Self {
+        Self {
+            kind: ConfirmKind::UpdateHelper {
+                name: name.to_owned(),
+                key: key.clone(),
+                purpose,
+            },
+            text: t::conn::confirm_update_helper(
+                t::conn::btn_cancel(),
+                Text::data(name.to_owned()),
+            ),
+            ok_label: t::conn::btn_update(),
             cursor: 1,
         }
     }
@@ -1799,16 +1868,30 @@ pub(crate) enum ConnCmd {
         key: ConnectionKey,
         id: String,
     },
-    /// "Hilfsprogramm entfernen …" in the menu of an SSH connection: the program connects if needed, looks
-    /// for the sessions and then asks.
-    RemoveHelper {
+    /// An entry of the menu of an SSH connection ("Dauerhafte Sitzungen anzeigen", "Alle beenden …", "Helfer
+    /// entfernen …"): the program connects if needed, asks the helper for the sessions, then shows them or
+    /// asks. `key`: `None` for an entry of "Verwalten" (found from the name).
+    Survey {
         name: String,
-        key: ConnectionKey,
+        key: Option<ConnectionKey>,
+        purpose: Purpose,
     },
-    /// The answer "Entfernen" of that question.
+    /// The answer to the question before removing the helper.
     RemoveHelperNow {
         name: String,
         key: ConnectionKey,
+        mode: RemoveMode,
+    },
+    /// The answer "Alle beenden".
+    EndAllNow {
+        name: String,
+        key: ConnectionKey,
+    },
+    /// The answer "Aktualisieren": install the current helper, then go on with `purpose`.
+    UpdateHelperNow {
+        name: String,
+        key: ConnectionKey,
+        purpose: Purpose,
     },
     /// Cancel the transfers on the connection; with none, the installation of its helper (by disconnecting: no
     /// block uses the connection).
@@ -1859,6 +1942,8 @@ pub(crate) struct ConnView {
     pub tab_choice: Option<TabChoice>,
     /// No tab "Geheimnisse" (the view inside the settings section has the secrets next to it).
     pub no_secrets_tab: bool,
+    /// The list of the durable sessions of one connection ("Dauerhafte Sitzungen anzeigen").
+    pub sessions: Option<SessionsPanel>,
 }
 
 impl Default for ConnView {
@@ -1880,6 +1965,7 @@ impl Default for ConnView {
             anchor: None,
             tab_choice: None,
             no_secrets_tab: false,
+            sessions: None,
         }
     }
 }
@@ -2389,7 +2475,41 @@ impl ConnView {
     /// Runs the answer of the confirmation.
     /// A question or the choice of a tab covers the lists (they take no input).
     pub fn is_modal(&self) -> bool {
-        self.confirm.is_some() || self.tab_choice.is_some()
+        self.confirm.is_some() || self.tab_choice.is_some() || self.sessions.is_some()
+    }
+
+    /// A button or key of the list of sessions: the command to run, or a question.
+    pub fn panel_act(&mut self, act: PanelAct) -> Option<ConnCmd> {
+        let p = self.sessions.as_mut()?;
+        if !p.enabled(act) {
+            return None;
+        }
+        match act {
+            PanelAct::Close => {
+                self.sessions = None;
+                None
+            }
+            PanelAct::Open => {
+                let cmd = p.open_cmd();
+                // The block comes forward (or opens) beside the list: the list is done.
+                self.sessions = None;
+                cmd
+            }
+            PanelAct::End => {
+                let r = p.selected()?;
+                self.confirm = Some(Confirm::end_session(
+                    &p.name,
+                    &p.key,
+                    &r.row.id,
+                    r.row.text(),
+                ));
+                None
+            }
+            PanelAct::EndAll => {
+                self.confirm = Some(Confirm::end_all(&p.name, &p.key, p.rows.len()));
+                None
+            }
+        }
     }
 
     /// Tab `dest` was chosen for what the open choice opens.
@@ -2408,7 +2528,13 @@ impl ConnView {
             ConfirmKind::RemoveOverrides(n) => ConnCmd::RemoveOverrides(n),
             ConfirmKind::DeleteRdp(n) => ConnCmd::DeleteRdp(n),
             ConfirmKind::EndSession { name, key, id } => ConnCmd::SessionEnd { name, key, id },
-            ConfirmKind::RemoveHelper { name, key } => ConnCmd::RemoveHelperNow { name, key },
+            ConfirmKind::RemoveHelper { name, key, mode } => {
+                ConnCmd::RemoveHelperNow { name, key, mode }
+            }
+            ConfirmKind::EndAll { name, key } => ConnCmd::EndAllNow { name, key },
+            ConfirmKind::UpdateHelper { name, key, purpose } => {
+                ConnCmd::UpdateHelperNow { name, key, purpose }
+            }
             ConfirmKind::OpenAll { targets } => ConnCmd::OpenAll { targets },
         })
     }
@@ -2459,6 +2585,9 @@ impl ConnView {
                 Some(yes) => self.confirm_answer(yes),
                 None => None,
             };
+        }
+        if let Some(p) = &mut self.sessions {
+            return p.key(key).and_then(|a| self.panel_act(a));
         }
         if self.section == Section::Secrets {
             // The content belongs to egui's widgets; only the tab switch is ours.
@@ -2686,18 +2815,18 @@ mod tests {
         assert!(
             many.text
                 .de()
-                .contains("2 dauerhafte Sitzungen laufen dort")
+                .contains("laufen noch 2 dauerhafte Sitzungen (a, b)")
         );
         assert!(
             many.text
                 .en()
-                .contains("2 durable sessions are running there")
+                .contains("2 durable sessions are still running on web (a, b)")
         );
         let one = Confirm::remove_helper("web", &k, "~/.tangram", Some(&["a".into()]));
         assert!(
             one.text
                 .en()
-                .contains("One durable session is running there (a)")
+                .contains("A durable session is still running on web (a)")
         );
         assert_eq!(since_text(1).en(), "for 1 s");
         assert_eq!(since_text(90_000).en(), "for 1 day");
@@ -3543,7 +3672,8 @@ mod tests {
         assert_eq!(v.selected_open(&cx).unwrap().title, "web");
     }
 
-    /// The question before removing the helper names the running sessions.
+    /// The helper is only removed while no session runs: with sessions the question names them and offers to
+    /// end them all first; without, it removes (asking the target again); unknown says so.
     #[test]
     fn the_removal_question_names_the_sessions() {
         let k = key("web", 22);
@@ -3559,43 +3689,101 @@ mod tests {
             c.text.de()
         );
         assert!(
-            c.text.de().contains("~/.tangram") && c.text.de().contains("wieder"),
+            c.text.de().contains("nur entfernen, wenn keine mehr läuft")
+                && c.text.de().contains("~/.tangram"),
             "{}",
             c.text.de()
         );
-        assert_eq!(c.ok_label.de(), "Entfernen");
+        assert_eq!(c.ok_label.de(), "Alle beenden und entfernen");
         assert_eq!(c.cursor, 1, "Abbrechen is the default");
         let one = Confirm::remove_helper("web", &k, "~/.tangram", Some(&["top".into()]));
         assert!(
             one.text
                 .de()
-                .contains("Eine dauerhafte Sitzung läuft dort (top)"),
+                .contains("läuft noch eine dauerhafte Sitzung (top)"),
             "{}",
             one.text.de()
         );
         let none = Confirm::remove_helper("web", &k, "~/.tangram", Some(&[]));
         assert!(
-            none.text.de().contains("laufen dort nicht"),
+            none.text.de().contains("laufen dort nicht") && none.text.de().contains("wieder"),
             "{}",
             none.text.de()
         );
+        assert_eq!(none.ok_label.de(), "Entfernen");
         let unknown = Confirm::remove_helper("web", &k, "~/.tangram", None);
         assert!(
             unknown.text.de().contains("nicht feststellen"),
             "{}",
             unknown.text.de()
         );
+        for (confirm, mode) in [
+            (c, RemoveMode::EndAll),
+            (none, RemoveMode::IfIdle),
+            (unknown, RemoveMode::Force),
+        ] {
+            let mut v = ConnView {
+                confirm: Some(confirm),
+                ..ConnView::default()
+            };
+            assert_eq!(
+                v.confirm_answer(true),
+                Some(ConnCmd::RemoveHelperNow {
+                    name: "web".into(),
+                    key: k.clone(),
+                    mode
+                })
+            );
+        }
+    }
+
+    /// The list of sessions takes the keys while it is shown; "Beenden" and "Alle beenden" ask first, Esc
+    /// closes it.
+    #[test]
+    fn the_list_of_sessions_asks_before_ending() {
+        use crate::sesslist::{PanelRow, SessionsPanel};
+        let k = key("web", 22);
+        let row = |id: &str| PanelRow {
+            row: SessionRow {
+                id: id.into(),
+                title: "top".into(),
+                since: since_text(5),
+                open: false,
+                ended: false,
+                run_as: None,
+            },
+            started: Text::data("x"),
+            attached: false,
+        };
+        let mut p = SessionsPanel::new("web".into(), k.clone(), Vec::new());
+        p.rows = vec![row("a"), row("b")];
         let mut v = ConnView {
-            confirm: Some(c),
+            sessions: Some(p),
             ..ConnView::default()
         };
+        assert!(v.is_modal());
+        let fx = Fx::new("");
+        let cx = fx.cx();
+        assert_eq!(v.key(egui::Key::Delete, egui::Modifiers::NONE, &cx), None);
+        assert!(matches!(
+            v.confirm.as_ref().map(|c| &c.kind),
+            Some(ConfirmKind::EndSession { id, .. }) if id == "a"
+        ));
+        // The question has the keys: Esc cancels it, the list stays.
+        assert_eq!(v.key(egui::Key::Escape, egui::Modifiers::NONE, &cx), None);
+        assert!(v.confirm.is_none() && v.sessions.is_some());
+        assert_eq!(v.panel_act(PanelAct::EndAll), None);
+        let c = v.confirm.clone().unwrap();
+        assert!(c.text.de().contains("Alle 2 dauerhaften Sitzungen auf web"));
         assert_eq!(
             v.confirm_answer(true),
-            Some(ConnCmd::RemoveHelperNow {
+            Some(ConnCmd::EndAllNow {
                 name: "web".into(),
-                key: k
+                key: k.clone()
             })
         );
+        assert_eq!(v.key(egui::Key::Escape, egui::Modifiers::NONE, &cx), None);
+        assert!(v.sessions.is_none() && !v.is_modal());
     }
 
     /// The choice of a tab (detached block) takes the keys; Enter gives the command for the chosen tab,

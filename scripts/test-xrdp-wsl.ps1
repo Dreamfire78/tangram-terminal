@@ -9,7 +9,7 @@
 #
 # Usage (PowerShell, from the repository root):
 #   powershell -ExecutionPolicy Bypass -File scripts\test-xrdp-wsl.ps1 -Action Start [-Security tls|negotiate|rdp]
-#       [-CryptLevel low|medium|high] [-SessionPolicy Default|Separate]
+#       [-CryptLevel low|medium|high] [-SessionPolicy Default|Separate] [-Session Xorg|Xvnc]
 #   cargo run -p tangram-rdp --example rdp_snapshot
 #   powershell -ExecutionPolicy Bypass -File scripts\test-xrdp-wsl.ps1 -Action Stop
 #
@@ -29,6 +29,13 @@
 #   medium     40 bit, both directions (ENCRYPTION_LEVEL_CLIENT_COMPATIBLE)
 #   low        40 bit, client to server only (ENCRYPTION_LEVEL_LOW: the server's data travels unencrypted)
 #
+# Session (the X server of the test user's session):
+#   Xorg       xorgxrdp (default). xrdp 0.10.7 with xorgxrdp 0.10.5 (kali) ends the session on every resize
+#              (Display Control: `server_paint_rect_shmfd: bad geometry`).
+#   Xvnc       TigerVNC's Xvnc behind xrdp's VNC module: survives resizes (Display Control becomes a VNC
+#              ExtendedDesktopSize request), e.g. for the full screen of an RDP block.
+#              Install adds tigervnc-standalone-server.
+#
 # Files:
 #   WSL:      /tmp/tangram-xrdp-test       (xrdp.ini, sesman.ini, TLS key/cert, logs, run script)
 #   Windows:  %TEMP%\tangram-xrdp-test     (password.txt, user.txt, port.txt, cert-sha256.txt)
@@ -45,6 +52,8 @@ param(
     # client is disconnected) or Separate (every connection gets its own session, e.g. two RDP blocks).
     [ValidateSet('Default', 'Separate')]
     [string]$SessionPolicy = 'Default',
+    [ValidateSet('Xorg', 'Xvnc')]
+    [string]$Session = 'Xorg',
     [string]$Distro = 'kali-linux',
     # 3389 is the Windows host's own RDP port; 3390 is used by the distro's own xrdp.ini (Win-KeX).
     [int]$Port = 3391
@@ -70,19 +79,32 @@ function Get-WslPath([string]$WinPath) {
 $InstallScript = @'
 #!/bin/bash
 # Runs as root inside WSL. Installs xrdp without starting or enabling its services, creates the test user.
+# $1 = user, $2 = session type (Xorg or Xvnc).
 set -euo pipefail
-USER_NAME="$1"
+USER_NAME="$1"; SESSION="${2:-Xorg}"
+# A fresh distribution has empty package lists: fetch them once before the first installation.
+UPDATED=0
+apt_install() {
+    if [ "$UPDATED" = 0 ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get update
+        UPDATED=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
+}
 if [ ! -x /usr/sbin/xrdp ] || [ ! -e /usr/lib/xorg/modules/drivers/xrdpdev_drv.so ]; then
     echo "installing xrdp + xorgxrdp (services are neither started nor enabled)"
     # policy-rc.d 101: package scripts must not start services during the installation.
     printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
     chmod 755 /usr/sbin/policy-rc.d
     trap 'rm -f /usr/sbin/policy-rc.d' EXIT
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xrdp xorgxrdp
+    apt_install xrdp xorgxrdp
     systemctl disable xrdp xrdp-sesman >/dev/null 2>&1 || true
 fi
+if [ "$SESSION" = Xvnc ] && ! command -v Xvnc >/dev/null; then
+    apt_install tigervnc-standalone-server
+fi
 for b in xsetroot xeyes; do
-    command -v "$b" >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends x11-apps x11-xserver-utils
+    command -v "$b" >/dev/null || apt_install x11-apps x11-xserver-utils
 done
 if ! id "$USER_NAME" >/dev/null 2>&1; then
     useradd -m -s /bin/bash -c "tangram RDP test user" "$USER_NAME"
@@ -104,10 +126,10 @@ echo "install ok: user $USER_NAME"
 $SetupScript = @'
 #!/bin/bash
 # Runs as root inside WSL. $1 = Windows test folder (WSL path), $2 = port, $3 = security layer, $4 = user,
-# $5 = crypt level, $6 = sesman session policy.
+# $5 = crypt level, $6 = sesman session policy, $7 = session type (Xorg or Xvnc).
 # The password comes in "$WIN/password.in" (the caller deletes it right after).
 set -euo pipefail
-WIN="$1"; PORT="$2"; SEC="$3"; USER_NAME="$4"; CRYPT="${5:-high}"; POLICY="${6:-Default}"
+WIN="$1"; PORT="$2"; SEC="$3"; USER_NAME="$4"; CRYPT="${5:-high}"; POLICY="${6:-Default}"; SESSION="${7:-Xorg}"
 DIR=/tmp/tangram-xrdp-test
 mkdir -p "$DIR"
 chmod 755 "$DIR"
@@ -136,7 +158,7 @@ crypt_level=$CRYPT
 certificate=$DIR/cert.pem
 key_file=$DIR/key.pem
 ssl_protocols=TLSv1.2, TLSv1.3
-autorun=Xorg
+autorun=$SESSION
 allow_channels=true
 allow_multimon=true
 bitmap_cache=true
@@ -166,6 +188,14 @@ username=ask
 password=ask
 port=-1
 code=20
+
+[Xvnc]
+name=Xvnc
+lib=libvnc.so
+username=ask
+password=ask
+ip=127.0.0.1
+port=-1
 EOF
 # sesman: the distro's file with own logging; it listens on the default socket (/run/xrdp/sesman.socket).
 sed -e "s|^LogFile=.*|LogFile=$DIR/sesman.log|" -e 's|^EnableSyslog=.*|EnableSyslog=false|'     -e "s|^Policy=.*|Policy=$POLICY|" \
@@ -195,7 +225,7 @@ function Write-Script([string]$Name, [string]$Text) {
 function Install-TestServer {
     Write-Script 'install.sh' $InstallScript
     $wslWin = Get-WslPath $WinDir
-    Invoke-Wsl @('bash', "$wslWin/install.sh", $User)
+    Invoke-Wsl @('bash', "$wslWin/install.sh", $User, $Session)
 }
 
 function Initialize-TestServer {
@@ -211,7 +241,7 @@ function Initialize-TestServer {
     [IO.File]::WriteAllText($passIn, $password)
     $wslWin = Get-WslPath $WinDir
     try {
-        Invoke-Wsl @('bash', "$wslWin/setup.sh", $wslWin, "$Port", $Security, $User, $CryptLevel, $SessionPolicy)
+        Invoke-Wsl @('bash', "$wslWin/setup.sh", $wslWin, "$Port", $Security, $User, $CryptLevel, $SessionPolicy, $Session)
     } finally {
         Remove-Item -Force -ErrorAction SilentlyContinue $passIn
     }
@@ -220,6 +250,7 @@ function Initialize-TestServer {
     [IO.File]::WriteAllText((Join-Path $WinDir 'port.txt'), "$Port")
     [IO.File]::WriteAllText((Join-Path $WinDir 'security.txt'), $Security)
     [IO.File]::WriteAllText((Join-Path $WinDir 'crypt-level.txt'), $CryptLevel)
+    [IO.File]::WriteAllText((Join-Path $WinDir 'session.txt'), $Session)
 }
 
 function Test-Running {
@@ -249,7 +280,7 @@ switch ($Action) {
             try {
                 $c = New-Object Net.Sockets.TcpClient
                 $c.Connect('127.0.0.1', $Port); $c.Close()
-                Write-Host "test xrdp listening on 127.0.0.1:$Port (security_layer=$Security, files: $WinDir)"
+                Write-Host "test xrdp listening on 127.0.0.1:$Port (security_layer=$Security, session $Session, files: $WinDir)"
                 exit 0
             } catch { }
         }

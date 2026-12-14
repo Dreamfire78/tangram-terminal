@@ -282,10 +282,11 @@ impl TangramApp {
         self.session.spec(id)?.place().ssh().map(str::to_owned)
     }
 
-    /// The host name of remote block `id`.
+    /// The host of remote block `id` as dialogs name it: the connection name, with the real host name in
+    /// brackets when they differ (`web1 (10.0.0.5)`).
     fn block_host(&self, id: BlockId) -> String {
-        if let Some(conn) = self.ssh_terminal_conn(id) {
-            return conn.host;
+        if let Some(key) = self.block_link_key(id) {
+            return tangram_ssh::alias_with_host(&key.conn.name, &key.conn.host);
         }
         self.views
             .get(&id)

@@ -711,6 +711,35 @@ pub fn wait_state(
     }
 }
 
+/// Like [`wait_state`], but by the events: the first [`SshEvent::State`] of `key` matching
+/// `pred`, with its `prompts` flag (whether the attempt could ask the user).
+pub fn wait_state_event(
+    m: &SshManager,
+    key: &ConnectionKey,
+    pred: impl Fn(&ConnState) -> bool,
+) -> (ConnState, bool) {
+    let start = Instant::now();
+    loop {
+        for ev in m.drain_events() {
+            match ev {
+                SshEvent::Prompt(p) => panic!("unexpected prompt: {:?}", p.kind),
+                SshEvent::State {
+                    connection,
+                    state,
+                    prompts,
+                } if &connection == key && pred(&state) => return (state, prompts),
+                _ => {}
+            }
+        }
+        assert!(
+            start.elapsed() < WAIT,
+            "state timeout, now {:?}",
+            m.state(key)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 pub fn is_settled(s: &ConnState) -> bool {
     !matches!(s, ConnState::Connecting | ConnState::WaitingForInput)
 }

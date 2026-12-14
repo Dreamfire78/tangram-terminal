@@ -20,6 +20,8 @@ struct FakeEnv {
     /// The helper cannot come (off, unsupported, failed): `session_link` says this.
     fail: Mutex<Option<SessionLinkError>>,
     connects: AtomicUsize,
+    /// Whether the last connect allowed prompts.
+    interactive: Mutex<Option<bool>>,
     plain: Mutex<Option<Arc<TestBackend>>>,
     /// Installing the helper was declined or it was removed.
     declined: std::sync::atomic::AtomicBool,
@@ -80,6 +82,7 @@ impl FakeEnv {
             no_helper: std::sync::atomic::AtomicBool::new(no_helper),
             fail: Mutex::new(None),
             connects: AtomicUsize::new(0),
+            interactive: Mutex::new(None),
             plain: Mutex::new(None),
             declined: std::sync::atomic::AtomicBool::new(false),
         })
@@ -108,7 +111,8 @@ impl DurableEnv for FakeEnv {
     fn ssh_state(&self) -> Option<ConnState> {
         lock(&self.ssh).clone()
     }
-    fn connect(&self, _interactive: bool) {
+    fn connect(&self, interactive: bool) {
+        *lock(&self.interactive) = Some(interactive);
         self.connects.fetch_add(1, Ordering::SeqCst);
     }
     fn session_link(&self, _wait: Duration) -> Result<Connection, SessionLinkError> {
@@ -884,4 +888,81 @@ fn system_events_end_the_backoff_wait() {
         0
     );
     b.backend.kill();
+}
+
+fn changed_key() -> ConnState {
+    ConnState::Disconnected(DisconnectReason::HostKeyChanged(Box::new(
+        tangram_ssh::HostKeyMismatch {
+            host: "u@web".into(),
+            lookup_name: "web".into(),
+            key_type: "ssh-ed25519".into(),
+            new_fingerprint: "SHA256:new".into(),
+            old_fingerprint: "SHA256:old".into(),
+            old_key_openssh: "ssh-ed25519 AAAA".into(),
+            file: std::path::PathBuf::from("kh"),
+            line: 7,
+            read_only: false,
+            record_in: None,
+            hash_known_hosts: false,
+        },
+    )))
+}
+
+/// Which SSH states wait for the user and which are tried again by themselves.
+#[test]
+fn a_changed_host_key_waits_for_the_user() {
+    assert!(waits_for_user(&changed_key()));
+    assert!(waits_for_user(&ConnState::NeedsInput(
+        tangram_ssh::NeedsInput::Password
+    )));
+    assert!(waits_for_user(&ConnState::Disconnected(
+        DisconnectReason::ByUser
+    )));
+    for s in [
+        ConnState::Disconnected(DisconnectReason::KeepaliveTimeout {
+            after: Duration::from_secs(90),
+        }),
+        ConnState::Connected,
+        ConnState::Connecting,
+    ] {
+        assert!(!waits_for_user(&s), "{s:?}");
+    }
+}
+
+/// A durable block whose host key changed while it was away does not try again every few seconds: it shows the
+/// reason and waits for Enter, which connects with prompts (the dialog comes then).
+#[test]
+fn a_changed_host_key_is_not_tried_again_by_itself() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let b = start(&env, None);
+    b.wait_phase(|p| *p == Phase::Attached);
+    env.down();
+    *lock(&env.ssh) = Some(changed_key());
+    b.wait_phase(|p| {
+        matches!(
+            p,
+            Phase::Disconnected {
+                reason: Why::SshLost(DisconnectReason::HostKeyChanged(_)),
+                retry_at: None,
+                needs_input: true,
+            }
+        )
+    });
+    let n = env.connects.load(Ordering::SeqCst);
+    // Neither time nor a system event starts an attempt.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!b.d().network_changed());
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(
+        env.connects.load(Ordering::SeqCst),
+        n,
+        "no attempt without the user"
+    );
+    // Enter: one attempt with prompts.
+    b.d().retry_now(true);
+    b.wait_for("an attempt", |_| env.connects.load(Ordering::SeqCst) > n);
+    assert_eq!(*lock(&env.interactive), Some(true));
+    b.backend.kill();
+    b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
 }

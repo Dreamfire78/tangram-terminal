@@ -21,4 +21,4 @@ disconnect-hint = Enter = Disconnect, Esc = Cancel
 open-all-hint = Enter = Open all, Esc = Cancel
 
 # About dialog.
-about-notices = Fonts, icons and license notices
+about-notices = Fonts, icons, and license notices

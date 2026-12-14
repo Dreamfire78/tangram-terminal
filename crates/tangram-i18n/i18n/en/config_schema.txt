@@ -51,9 +51,9 @@ shell-default-desc = ID of the shell profile for new terminals.
 
 # [window]
 window-language = Language
-window-language-desc = Language of the user interface, the error messages and the output of the command line: auto follows the Windows display language (German → German, any other → English), de = German, en = English. Takes effect immediately.
+window-language-desc = Language of the user interface, the error messages, and the output of the command line: auto follows the Windows display language (German → German, any other → English), de = German, en = English. Takes effect immediately.
 window-zoom = Zoom
-window-zoom-desc = Global zoom factor of the user interface (1.0 = 100 %).
+window-zoom-desc = Global zoom factor of the user interface (1.0 = 100%).
 window-width = Window width
 window-width-desc = Width of the window at start in pixels.
 window-height = Window height
@@ -65,9 +65,9 @@ window-restore-session-desc = At start, restore the windows, tabs, blocks (shell
 window-second-start = Start while Tangram Terminal is running
 window-second-start-desc = What a start (Start menu, double-click) does while Tangram Terminal is already running: bring the last active window to the front, open a new window of the running instance (saved with it) or start a second instance that saves nothing. Takes effect at the next start.
 window-new-blocks-in-tabs = Always open new blocks in tabs
-window-new-blocks-in-tabs-desc = New blocks (widgets, connections, "New block", "Open here") open in the tab of their connection instead of next to the active block: in a tab that already holds blocks of that connection, else in a new tab named after it ("Local" for this machine). Splitting (Alt+D, drag) still splits. A connection can override this.
+window-new-blocks-in-tabs-desc = New blocks (widgets, connections, "New block", "Open here") open in the tab of their connection instead of next to the active block: in a tab that already holds blocks of that connection, else in a new tab named after it ("Local" for this computer). Splitting (Alt+D, drag) still splits. A connection can override this.
 window-files-in-new-block = Always edit and view in a new block
-window-files-in-new-block-desc = Opening, editing and "Open as log" in a directory block show the file as a tab in the file block of its connection (the one used last; without one, a new file block next to it) instead of in the directory block itself. The context menu also offers "Open in the same block". Off: files open in the directory block ("Back" leads to the folder), with "View in new block" and "Edit in new block" in the context menu.
+window-files-in-new-block-desc = Opening, editing and "Open as log" in a Directory block show the file as a tab in the file block of its connection (the one used last; without one, a new file block next to it) instead of in the Directory block itself. The context menu also offers "Open in the same block". Off: files open in the Directory block ("Back" leads to the folder), with "View in new block" and "Edit in new block" in the context menu.
 window-wrap-by-default = Wrap lines by default
 window-wrap-by-default-desc = Files opened from now on start with line wrapping in the editor and the text views (log, output of "tt view"). Wrapping can be switched per file; that state is remembered and takes precedence. Tabs that are already open do not change.
 window-app-theme = App theme
@@ -77,9 +77,9 @@ window-accent-color-desc = Overrides the accent color of the app theme (focus fr
 window-transparent = Transparency
 window-transparent-desc = Allow translucent windows (opacity and blur below). Off: normal, opaque windows – the most economical, for example under Remote Desktop. Takes effect only after a restart of the program. Windows only.
 window-background-opacity = Background opacity
-window-background-opacity-desc = Opacity of the window and terminal background in percent (100 = opaque). Below that, the desktop shows through; text, icons and selection stay opaque. Windows only.
+window-background-opacity-desc = Opacity of the window and terminal background in percent (100 = opaque). Below that, the desktop shows through; text, icons, and selection stay opaque. Windows only.
 window-background-blur = Blur
-window-background-blur-desc = Show the desktop behind the window blurred (Windows Acrylic, Windows 11 22H2 or later). Only with an opacity below 100 % and only in the active window; inactive windows show a plain area.
+window-background-blur-desc = Show the desktop behind the window blurred (Windows Acrylic, Windows 11 22H2 or later). Only with an opacity below 100% and only in the active window; inactive windows show a plain area.
 window-magnified-block-size = Size of the magnified block
 window-magnified-block-size-desc = Share of the block area a magnified block takes (1.0 = the whole area); the other blocks stay visible behind it, blurred.
 window-magnified-block-blur = Blur behind the magnified block
@@ -97,7 +97,7 @@ sidebar-labels-desc = Show icon and label (false: only the icon).
 
 # [system]
 system-show-network-fs = Show network file systems
-system-show-network-fs-desc = Show network drives and network file systems (NFS, SMB, sshfs, ...) in the disk list of the system block.
+system-show-network-fs-desc = Show network drives and network file systems (NFS, SMB, sshfs, ...) in the disk list of the System block.
 system-disk-hide = Hide disks
 system-disk-hide-desc = Mount points left out of the disk list: patterns, separated by semicolons; * stands for any text, ? for one character (e.g. /var/lib/docker/*;/snap/*).
 system-disk-warn = Disk warning level (%)
@@ -107,12 +107,12 @@ system-disk-crit-desc = From this fill level on, the disk list shows the bar in 
 
 # Fields of connections.toml: [[ssh]]
 ssh-name = Name of the connection. If it matches a host of ~/.ssh/config, the fields set here only replace the values there.
-ssh-host = Host name or address (like HostName).
+ssh-host = Host name or address (like HostName), or a Host of ~/.ssh/config: then its settings apply (HostName, Port, User, IdentityFile, ProxyJump …), the fields of this entry take precedence.
 ssh-user = User name on the remote host.
 ssh-port = SSH port.
 ssh-identity-file = Private key for this connection (tried before the keys of ~/.ssh/config).
 ssh-proxy-jump = Jump hosts in ProxyJump notation (several separated by commas); "none" switches off a jump of ~/.ssh/config.
-ssh-shell = Shell profile for this connection (reserved for later versions).
+ssh-shell = Command that runs after signing in instead of the login shell, e.g. "/bin/zsh" or "bash -l" (run by the login shell like "ssh host command", with a terminal). Not set = the login shell. Applies to new shells and new durable sessions.
 ssh-init-script = Commands after signing in (reserved for later versions).
 ssh-font-family = Font family for this connection only.
 ssh-font-size = Font size for this connection only.
@@ -124,7 +124,7 @@ ssh-helper-update = Other version of the helper on the remote host: "auto" = rep
 ssh-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file).
 ssh-passphrase-secret = Name of a stored secret with the passphrase of the key.
 ssh-ignore-ssh-config = true: ignore ~/.ssh/config completely for this connection.
-ssh-tags = Tags in the connections block, as a list (for example ["customerA", "prod"]). Also for hosts of ~/.ssh/config (that file stays unchanged).
+ssh-tags = Tags in the Connections block, as a list (for example ["customerA", "prod"]). Also for hosts of ~/.ssh/config (that file stays unchanged).
 ssh-open-in-tab = Where new blocks of this connection open: "tab" (always in a tab of this connection) or "beside" (next to the active block). Not set: as in the settings (window.new_blocks_in_tabs).
 
 # Fields of connections.toml: [[rdp]]
@@ -136,10 +136,10 @@ rdp-domain = Windows domain.
 rdp-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file). If not set, a password remembered in the secret store is used, or it is asked for when connecting.
 rdp-keyboard-layout = Keyboard layout reported to the server: "auto" (default: the layout active right now), "server" (the layout of the server), a language such as "de-DE" or "en-US" or a hexadecimal layout ID such as "0x0407".
 rdp-clipboard = Share the text clipboard with the remote desktop: true (default) or false.
-rdp-tags = Tags in the connections block, as a list (for example ["customerA", "prod"]).
+rdp-tags = Tags in the Connections block, as a list (for example ["customerA", "prod"]).
 rdp-open-in-tab = Where new blocks of this connection open: "tab" (always in a tab of this connection) or "beside" (next to the active block). Not set: as in the settings (window.new_blocks_in_tabs).
 wsl-name = Name of the WSL distribution.
-wsl-tags = Tags of the distribution in the connections block, as a list (for example ["customerA", "dev"]).
+wsl-tags = Tags of the distribution in the Connections block, as a list (for example ["customerA", "dev"]).
 wsl-open-in-tab = Where new blocks of this connection open: "tab" (always in a tab of this connection) or "beside" (next to the active block). Not set: as in the settings (window.new_blocks_in_tabs).
 
 # Docking of dragged blocks

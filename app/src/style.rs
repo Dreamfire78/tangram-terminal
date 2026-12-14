@@ -115,7 +115,12 @@ pub(crate) fn round_bottom(r: f32) -> CornerRadius {
 
 /// Sets the global egui visuals: rounded widgets, windows and menus.
 pub(crate) fn apply(ctx: &egui::Context) {
-    ctx.set_visuals(visuals());
+    // For both egui themes: egui picks the style by the *system* theme (dark or light mode of
+    // Windows), which may only be known after the first frame. The app design alone decides
+    // how popups, menus and combo boxes look, never the system theme.
+    let v = visuals();
+    ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+    ctx.set_visuals_of(egui::Theme::Light, v);
     // Scroll bars of egui lists and dialogs are always visible when the content does not fit
     // (the default ones only appear while hovered or scrolling).
     // In light designs the handle takes the text colour (the default fill is hardly visible on
@@ -479,6 +484,20 @@ pub(crate) fn chip(ui: &mut Ui, text: &Text, tone: Tone) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Popups and menus use the style of the egui theme that follows the system's mode; the
+    /// visuals of the app design must be in both.
+    #[test]
+    fn visuals_apply_to_both_egui_themes() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let want = visuals();
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let got = ctx.style_of(theme).visuals.clone();
+            assert_eq!(got.window_fill, want.window_fill, "{theme:?}");
+            assert_eq!(got.dark_mode, want.dark_mode, "{theme:?}");
+        }
+    }
 
     #[test]
     fn round_helpers() {

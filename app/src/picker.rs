@@ -964,8 +964,8 @@ mod tests {
         assert_eq!(it[7].detail.resolve_in(Lang::De), "10.0.0.5:3389");
         assert_eq!(it[8].detail.resolve_in(Lang::De), "srv.example:3390");
         assert_eq!(it[3].detail.resolve_in(Lang::De), "Standard");
-        assert_eq!(it[5].detail.resolve_in(Lang::De), "ssh_config");
-        assert_eq!(it[6].detail.resolve_in(Lang::De), "eigene");
+        assert_eq!(it[5].detail.resolve_in(Lang::De), "ssh/config");
+        assert_eq!(it[6].detail.resolve_in(Lang::De), "eigen");
     }
 
     /// The list with tags: server1 `prod web`, u@build `Test`, desk (RDP) `prod`, Ubuntu (WSL) `dev`.

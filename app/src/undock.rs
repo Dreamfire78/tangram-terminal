@@ -570,6 +570,7 @@ mod tests {
             Action::NewWindow,
             Action::Quit,
             Action::Fullscreen,
+            Action::RdpFullscreen,
             Action::Disconnect,
         ] {
             assert!(allowed_in_detached(a), "{a:?}");

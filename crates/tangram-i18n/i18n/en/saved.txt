@@ -6,14 +6,14 @@ save-tab = Save tab as …
 workspaces = Workspaces
 tabs = Saved tabs
 manage = Manage workspaces and tabs …
-# Greyed out: the active tab is the settings tab.
+# Grayed out: the active tab is the settings tab.
 settings-tab-not-saved = The settings tab cannot be saved.
 
 # Dialog "… save as".
 save-workspace-title = Save workspace
-save-workspace-text = Saves all tabs of this window with their blocks, connections and working folders, but without terminal content. Loading opens a new window.
+save-workspace-text = Saves all tabs of this window with their blocks, connections, and working folders, but without terminal content. Loading opens a new window.
 save-tab-title = Save tab
-save-tab-text = Saves the tab "{tab}" with its blocks, connections and working folders, but without terminal content. Loading adds it as a new tab to the active window.
+save-tab-text = Saves the tab "{tab}" with its blocks, connections, and working folders, but without terminal content. Loading adds it as a new tab to the active window.
 name = Name:
 save = Save
 name-empty = Please enter a name.

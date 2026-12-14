@@ -5,6 +5,10 @@ close-tab = Tab schließen
 new-tab = Neuer Tab
 menu = Menü
 
+# Kontextmenü eines Tabs: Umbenennen und Schließen wie am Tab selbst.
+menu-rename = Umbenennen
+menu-close = Schließen
+
 # Kontextmenü eines Tabs: Farbe und Symbol.
 color = Farbe
 red = Rot

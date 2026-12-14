@@ -29,6 +29,8 @@ struct Edit {
     /// The symbol chooser (search field and grid) is open.
     icon_open: bool,
     icon_query: String,
+    /// The form was just opened: scroll to it once (it lies below the list).
+    reveal: bool,
 }
 
 pub(crate) struct State {
@@ -99,7 +101,23 @@ fn save(cx: &mut Cx<'_>, state: &mut State, list: Vec<WidgetDef>) -> bool {
     }
 }
 
+/// Esc acts as "Cancel" of what is open here, also from a text field of the form (not while a
+/// list or menu is open: it takes Esc itself). One question or form per key press.
+fn escape(ui: &egui::Ui, state: &mut State) {
+    if egui::Popup::is_any_open(ui.ctx()) || !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return;
+    }
+    if state.confirm_reset {
+        state.confirm_reset = false;
+    } else if state.confirm_delete.is_some() {
+        state.confirm_delete = None;
+    } else {
+        state.edit = None;
+    }
+}
+
 pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
+    escape(ui, state);
     for def in settings_in_section("sidebar") {
         widgets::setting_row(ui, cx, def);
     }
@@ -255,6 +273,7 @@ fn apply(cx: &mut Cx<'_>, state: &mut State, mut list: Vec<WidgetDef>, op: Op) {
                     new: false,
                     icon_open: false,
                     icon_query: String::new(),
+                    reveal: true,
                 });
             }
         }
@@ -424,6 +443,8 @@ fn edit_form(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, list: &[Widg
         return;
     };
     let mut done = None; // Some(true) = apply
+    let reveal = std::mem::take(&mut edit.reveal);
+    let start = ui.cursor().min;
     widgets::row_frame(ui, |ui| {
         let title = if edit.new {
             t::settings_sidebar::new_widget()
@@ -635,6 +656,11 @@ fn edit_form(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, list: &[Widg
             }
         });
     });
+    if reveal {
+        // The form lies below the list: bring it into view (also when it is taller than the page).
+        let rect = egui::Rect::from_min_max(start, egui::pos2(start.x + 1.0, ui.cursor().top()));
+        ui.scroll_to_rect(rect, Some(Align::TOP));
+    }
     match done {
         Some(true) => {
             if let Some(mut edit) = state.edit.take() {
@@ -675,6 +701,7 @@ fn footer(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, list: &[WidgetD
                     new: true,
                     icon_open: false,
                     icon_query: String::new(),
+                    reveal: true,
                 });
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -743,5 +770,128 @@ mod tests {
         tangram_i18n::with_language(tangram_i18n::Lang::En, || {
             assert_eq!(summary(&w).resolve(), "Command: htop · Connection build");
         });
+    }
+
+    /// One frame of the section in a short scroll area, like the settings page; returns the
+    /// scroll offset.
+    fn page_frame(
+        ctx: &egui::Context,
+        t: f64,
+        events: Vec<egui::Event>,
+        cx: &mut Cx<'_>,
+        state: &mut State,
+    ) -> f32 {
+        let input = egui::RawInput {
+            time: Some(t),
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 300.0),
+            )),
+            ..Default::default()
+        };
+        let mut offset = 0.0;
+        let mut out = ctx.run_ui(input, |ui| {
+            let r = egui::ScrollArea::vertical()
+                .id_salt("page")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    super::ui(ui, cx, state);
+                });
+            offset = r.state.clamped_offset().y;
+        });
+        out.textures_delta.clear();
+        offset
+    }
+
+    #[test]
+    fn the_widget_form_is_revealed_and_the_wheel_scrolls_it() {
+        let dir = tangram_testutil::TestDir::new("rs-sidebar-scroll");
+        let paths = tangram_config::Paths::in_home(&dir);
+        let config = Config::defaults(&paths);
+        let mut rows = crate::settings::Rows::default();
+        let fonts = crate::settings::fontlist::FontList::default();
+        let mut effects = Vec::new();
+        let mut secrets = crate::secrets::AppSecrets::default();
+        let mut cx = Cx {
+            config: &config,
+            rows: &mut rows,
+            fonts: &fonts,
+            effects: &mut effects,
+            secrets: &mut secrets,
+        };
+        let mut state = State::default();
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut frame = |cx: &mut Cx<'_>, state: &mut State, events: Vec<egui::Event>| {
+            t += 0.016;
+            page_frame(&ctx, t, events, cx, state)
+        };
+        for _ in 0..3 {
+            assert_eq!(frame(&mut cx, &mut state, vec![]), 0.0);
+        }
+        state.edit = Some(Edit {
+            index: 0,
+            def: config.widgets[0].clone(),
+            new: false,
+            icon_open: false,
+            icon_query: String::new(),
+            reveal: true,
+        });
+        let mut revealed = 0.0;
+        for _ in 0..4 {
+            revealed = frame(&mut cx, &mut state, vec![]);
+        }
+        assert!(revealed > 0.0, "the form was not scrolled into view");
+        // The wheel over the form scrolls the page back up.
+        let pos = egui::pos2(300.0, 150.0);
+        let mut offset = revealed;
+        for i in 0..12 {
+            let mut ev = vec![egui::Event::PointerMoved(pos)];
+            if i == 1 {
+                ev.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, 120.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                });
+            }
+            offset = frame(&mut cx, &mut state, ev);
+        }
+        assert!(
+            offset < revealed,
+            "wheel did not scroll: {offset} vs {revealed}"
+        );
+
+        // Everywhere over the page (list rows, sliders, form fields) the wheel scrolls.
+        let mut blocked = Vec::new();
+        for y in (10..290).step_by(20) {
+            for x in [30.0_f32, 250.0, 500.0, 690.0] {
+                let pos = egui::pos2(x, y as f32);
+                let before = frame(&mut cx, &mut state, vec![egui::Event::PointerMoved(pos)]);
+                let mut after = before;
+                // Away from the nearer end of the page.
+                let dy = if before > 100.0 { 30.0 } else { -30.0 };
+                for i in 0..8 {
+                    let mut ev = vec![egui::Event::PointerMoved(pos)];
+                    if i == 0 {
+                        ev.push(egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, dy),
+                            modifiers: egui::Modifiers::NONE,
+                            phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Wheel,
+                        });
+                    }
+                    after = frame(&mut cx, &mut state, ev);
+                }
+                if after == before {
+                    blocked.push((x, y, before, after));
+                }
+            }
+        }
+        assert!(blocked.is_empty(), "wheel blocked at {blocked:?}");
     }
 }

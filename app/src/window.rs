@@ -134,6 +134,10 @@ pub(crate) struct WinState {
     pub about_doc: Option<crate::about_doc::AboutDoc>,
     /// Toggle full screen in this frame (`window:fullscreen`).
     pub fullscreen_toggle: bool,
+    /// Full screen of an RDP block of this window (`rdpfull.rs`); never saved.
+    pub rdp_full: Option<crate::rdpfull::RdpFull>,
+    /// Enter or leave the RDP full screen at the start of the next frame.
+    pub rdp_full_cmd: Option<crate::rdpfull::FullCmd>,
     /// Ctrl+wheel notches not yet applied as block zoom steps.
     pub zoom_wheel: f32,
     /// Horizontal scroll of the tab bar (when the tabs do not fit).
@@ -224,6 +228,8 @@ impl WinState {
             about_seen: false,
             about_doc: None,
             fullscreen_toggle: false,
+            rdp_full: None,
+            rdp_full_cmd: None,
             zoom_wheel: 0.0,
             tab_scroll: 0.0,
             scroll_to_active: true,
@@ -411,7 +417,10 @@ impl TangramApp {
         // Wayland tells no positions: size and maximized state only.
         let content = (!crate::winsys::has_positions()).then(|| ctx.content_rect().size());
         let saved_pos = placed_rect(outer, inner);
-        if let Some(w) = self.session.window_mut(self.win.id) {
+        // The full screen of an RDP block is not the window's size.
+        if self.win.rdp_full.is_none()
+            && let Some(w) = self.session.window_mut(self.win.id)
+        {
             let b = match content {
                 None => crate::persist::bounds_from(
                     w.bounds, saved_pos, inner, ppp, maximized, minimized,
@@ -450,9 +459,13 @@ impl TangramApp {
         }
 
         let full = ui.max_rect();
+        // The full screen of an RDP block (rdpfull.rs) shows only that block, without its header.
+        let rdp_full = self.rdp_full_frame(&ctx);
         // The slim window of a detached block shows only the block.
         let detached = self.in_detached_window();
-        let (bar, status_bar, area, sidebar_rect) = if detached {
+        let (bar, status_bar, area, sidebar_rect) = if rdp_full.is_some() {
+            (Rect::NOTHING, Rect::NOTHING, full, None)
+        } else if detached {
             (Rect::NOTHING, Rect::NOTHING, full.shrink(GAP), None)
         } else {
             self.window_layout(full)
@@ -471,7 +484,7 @@ impl TangramApp {
         // blocks are laid out (a translucent base leaves out bars and blocks, glass.rs).
         let base_slot = ui.painter().add(egui::Shape::Noop);
         let mut wait: Option<Duration> = None;
-        let tab_cmds = if detached {
+        let tab_cmds = if detached || rdp_full.is_some() {
             self.win.hit.bar = Rect::NOTHING;
             self.win.hit.tabs.clear();
             Vec::new()
@@ -479,8 +492,13 @@ impl TangramApp {
             self.tab_bar(ui, bar)
         };
 
-        self.dividers(ui, area, &m);
-        let geoms = self.geometry(&ctx, area, ppp);
+        let geoms = match rdp_full {
+            Some(id) => vec![self.full_screen_geom(&ctx, id, full, ppp)],
+            None => {
+                self.dividers(ui, area, &m);
+                self.geometry(&ctx, area, ppp)
+            }
+        };
         let mut holes: Vec<glass::Hole> = [Some(bar), Some(status_bar), sidebar_rect]
             .into_iter()
             .flatten()
@@ -537,7 +555,9 @@ impl TangramApp {
         let focused_block = self.focused();
         for g in &geoms {
             let is_focused = focused_block == Some(g.id);
-            self.header(ui, g, is_focused, &mut cmds);
+            if !g.full_screen {
+                self.header(ui, g, is_focused, &mut cmds);
+            }
             let number = self.tab().and_then(|t| t.number_of(g.id)).unwrap_or(0);
             let body_wait = if self.is_view_block(g.id) {
                 self.view_body(ui, g, is_focused, now)
@@ -546,6 +566,9 @@ impl TangramApp {
             };
             if let Some(w) = body_wait {
                 wait = Some(wait.map_or(w, |x| x.min(w)));
+            }
+            if g.full_screen {
+                continue; // no frames over the full screen
             }
             // Multiexec: a frame in its own colour around every participant; the focus
             // frame lies inside it.
@@ -587,12 +610,19 @@ impl TangramApp {
             .session
             .window(self.win.id)
             .and_then(|w| w.settings_tab());
-        self.win.hit.blocks = geoms.iter().map(|g| (g.id, g.rect)).collect();
+        // Nothing can be dropped onto a block in full screen.
+        self.win.hit.blocks = if rdp_full.is_some() {
+            Vec::new()
+        } else {
+            geoms.iter().map(|g| (g.id, g.rect)).collect()
+        };
         self.win.hit.detached = detached;
         self.win.hit.edge_strip = crate::dnd::EDGE_STRIP;
 
         // Block numbers while Ctrl+Shift is held (focus-by-number shortcuts).
-        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && !i.modifiers.alt) {
+        if rdp_full.is_none()
+            && ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && !i.modifiers.alt)
+        {
             self.paint_numbers(ui, &geoms);
         }
         self.paint_chord_hint(ui, area);
@@ -607,6 +637,11 @@ impl TangramApp {
         self.paint_durable_asks(ui, &geoms, &mut overlays);
         // Terminals as another user that wait for the user.
         self.paint_run_as_bars(ui, &geoms, &mut overlays);
+        if rdp_full.is_some()
+            && let Some(w) = self.paint_rdp_full_bar(ui, full, now, &mut overlays)
+        {
+            wait = Some(wait.map_or(w, |x| x.min(w)));
+        }
         self.paint_picker(ui, area, &m, ppp, &mut overlays);
         self.paint_dialogs(ui, &geoms, area, &m, ppp, &mut overlays);
         // The question in which tab a new block opens (over everything in the tile area).
@@ -623,7 +658,7 @@ impl TangramApp {
             ctx.request_repaint_of(ViewportId::ROOT);
         }
         // Status bar (connections) and its menu.
-        if !detached {
+        if !detached && rdp_full.is_none() {
             let open_rows = self.open_rows();
             self.paint_statusbar(ui, status_bar, &open_rows);
             if let Some(w) = self.paint_status_popup(ui, status_bar, area, now) {
@@ -640,6 +675,10 @@ impl TangramApp {
         self.run_pending_open(&ctx, area, &m, ppp);
         if let Some(t) = self.tab().filter(|t| t.holds_blocks()) {
             self.win.last_blocks_tab = Some(t.id);
+        }
+        // A shortcut or menu entry asked for the RDP full screen: the next frame starts or ends it.
+        if self.win.rdp_full_cmd.is_some() {
+            ctx.request_repaint_of(ViewportId::ROOT);
         }
         if std::mem::take(&mut self.win.fullscreen_toggle) {
             let now_full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -1051,7 +1090,7 @@ impl TangramApp {
             )
         });
         // The Enter that chose the menu entry arrives in the frame that opens the dialog.
-        let mut close = (enter || esc) && std::mem::replace(&mut self.win.about_seen, true);
+        let mut close = key_closes_dialog(enter || esc, &mut self.win.about_seen);
         // Small windows: the dialog and its notices shrink with the window.
         let screen = ctx.content_rect();
         let max_h = (screen.height() * 0.5).clamp(100.0, 360.0);
@@ -1299,10 +1338,29 @@ pub(crate) fn min_for_max(min: [f32; 2], max: Vec2) -> Vec2 {
     vec2(min[0].min(max.x), min[1].min(max.y))
 }
 
+/// Whether a key press that closes a dialog counts: not in the frame that opened it (`seen` is
+/// false then; the Enter that chose the menu entry arrives there). `seen` must be updated in
+/// every frame, not only on key presses: the first Esc after opening has to close the dialog.
+fn key_closes_dialog(pressed: bool, seen: &mut bool) -> bool {
+    let was_seen = std::mem::replace(seen, true);
+    pressed && was_seen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sidebar::split_area;
+
+    #[test]
+    fn the_first_esc_after_opening_closes_a_dialog() {
+        let mut seen = false;
+        // The opening frame: a key press there is the one that opened the dialog.
+        assert!(!key_closes_dialog(true, &mut seen));
+        let mut seen = false;
+        // A quiet opening frame, then the first Esc.
+        assert!(!key_closes_dialog(false, &mut seen));
+        assert!(key_closes_dialog(true, &mut seen));
+    }
     use tangram_config::SidebarSide;
 
     fn full() -> Rect {

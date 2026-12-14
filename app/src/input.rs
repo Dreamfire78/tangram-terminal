@@ -158,6 +158,7 @@ impl TangramApp {
                 !(field && v.section == crate::connview::Section::Secrets)
                     && v.form.is_none()
                     && v.confirm.is_none()
+                    && v.sessions.is_none()
                     && v.search.is_empty()
                     && v.focus == crate::connview::Focus::List
             });
@@ -440,6 +441,37 @@ impl TangramApp {
             && !self.win.saved.is_open()
             && !self.paste_ask_open()
             && !(self.settings_tab_active() && crate::settings::keybindings::capture_active())
+            && !self.esc_cancels_form()
+    }
+
+    /// Whether a form or dialog with a "Cancel" button owns the keyboard: the SSH/RDP form and
+    /// the questions over the focused block, the shell picker, the search bar, a form or
+    /// question of a connections view and the connections popup. Esc then acts as "Cancel" at
+    /// once, also from a text field; only the fields of the settings pages and of
+    /// views keep "Esc leaves the field first".
+    fn esc_cancels_form(&self) -> bool {
+        let focused = self.focused();
+        if self.win.picker.is_some() || self.win.status_popup {
+            return true;
+        }
+        if focused.is_some_and(|b| self.dialog_of(b).is_some()) {
+            return true;
+        }
+        if self
+            .win
+            .search
+            .as_ref()
+            .is_some_and(|b| b.focused && Some(b.block) == focused)
+        {
+            return true;
+        }
+        let in_form = |id: BlockId| {
+            self.conn_views
+                .get(&id)
+                .is_some_and(|v| v.form.is_some() || v.is_modal())
+        };
+        focused.is_some_and(in_form)
+            || (self.settings_tab_active() && in_form(crate::connui::SETTINGS_CONN))
     }
 
     pub(crate) fn handle_keyboard(

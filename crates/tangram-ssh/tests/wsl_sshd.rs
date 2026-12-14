@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use common::{Output, is_settled, manager, temp_dir, wait_exit, wait_prompt, wait_state};
+use common::{
+    Output, is_settled, manager, temp_dir, wait_exit, wait_prompt, wait_state, wait_state_event,
+};
 use russh::keys::PublicKey;
 use tangram_ssh::known_hosts;
 use tangram_ssh::*;
@@ -137,6 +139,32 @@ fn shell_io_resize_env_exit() {
     out.wait_eof();
 }
 
+/// The `shell` of a connection: the command runs on the terminal instead of the login shell (bash of the test
+/// user, which would report `-bash` as `$0`).
+#[test]
+#[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
+fn shell_command_replaces_the_login_shell() {
+    let dir = temp_dir("wsl-shell-cmd");
+    trust_all(&dir);
+    let mut p = params(&dir, &[AuthMethod::PublicKey]);
+    p.identity_files = vec![test_dir().join("id_ed25519")];
+    let m = manager();
+    let mut opts = ShellOptions::new(PtySize::cells(24, 80));
+    opts.command = Some("sh -i".into());
+    let (sh, out) = shell(&m, &p, opts);
+    sh.write(b"echo shell=$0 tty=$(tty | cut -c1-9); stty size\n");
+    out.wait_for("shell=sh tty=/dev/pts/");
+    out.wait_for("24 80");
+    sh.write(b"exit 3\n");
+    assert_eq!(wait_exit(&sh), ShellExit::Code(3));
+    // Without it: the login shell.
+    let (sh, out) = shell(&m, &p, ShellOptions::new(PtySize::cells(24, 80)));
+    sh.write(b"echo shell=$0\n");
+    out.wait_for("shell=-bash");
+    sh.write(b"exit\n");
+    wait_exit(&sh);
+}
+
 #[test]
 #[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
 fn unknown_host_key_saved_compatible_with_openssh() {
@@ -194,12 +222,18 @@ fn changed_host_key_rejected() {
     .unwrap();
     let mut p = params(&dir, &[AuthMethod::PublicKey]);
     p.identity_files = vec![test_dir().join("id_ed25519")];
+    let changed = |s: &ConnState| {
+        matches!(
+            s,
+            ConnState::Disconnected(DisconnectReason::HostKeyChanged(_))
+        )
+    };
     let m = manager();
     let key = m.connect(&p, PromptPolicy::Interactive);
-    assert!(matches!(
-        wait_state(&m, &key, is_settled),
-        ConnState::Disconnected(DisconnectReason::HostKeyChanged(_))
-    ));
+    // The app shows its dialog only for an attempt that could ask.
+    assert!(wait_state_event(&m, &key, changed).1);
+    m.connect(&p, PromptPolicy::NoPrompts);
+    assert!(!wait_state_event(&m, &key, changed).1);
 }
 
 #[test]

@@ -9,7 +9,7 @@ chip-waiting = Multi · waiting
 wait-ended-tip = Multiexec: this block is waiting – its program is not running.\nIt gets no typed keys until it runs again.\nClick: exclude it for now
 wait-connecting-tip = Multiexec: this block is waiting – the connection is being set up.\nIt gets the typed keys as soon as it is connected.\nClick: exclude it for now
 wait-disconnected-tip = Multiexec: this block is waiting – the connection is down.\nIt gets the typed keys as soon as it is connected again.\nClick: exclude it for now
-wait-question-tip = Multiexec: this block is waiting – a question is open in it (e.g. password, host key or certificate).\nIt gets the typed keys once the question is answered.\nClick: exclude it for now
+wait-question-tip = Multiexec: this block is waiting – a question is open in it (e.g. password, host key, or certificate).\nIt gets the typed keys once the question is answered.\nClick: exclude it for now
 
 # Status bar (only while the active tab has the mode on).
 count[one] = Multiexec: {n} block
@@ -17,7 +17,7 @@ count[other] = Multiexec: {n} blocks
 # Not all participants take input right now: {active} of {n}.
 count-active[one] = Multiexec: {active} of {n} block
 count-active[other] = Multiexec: {active} of {n} blocks
-count-tip = Typed keys go to all participating terminals and RDP blocks of this tab that are ready (not mouse, scrolling or pasting).\nWaiting ones (program ended, not connected, open question) show "Multi · waiting".\nExclude a block with the chip "Multi" in its title.
+count-tip = Typed keys go to all participating terminals and RDP blocks of this tab that are ready (not mouse, scrolling, or pasting).\nWaiting ones (program ended, not connected, open question) show "Multi · waiting".\nExclude a block with the chip "Multi" in its title.
 paste-all = Paste to all
 paste-all-tip = Paste the clipboard into all participating terminals and RDP blocks of this tab that are ready (asks first if the paste protection says so)
 end = End

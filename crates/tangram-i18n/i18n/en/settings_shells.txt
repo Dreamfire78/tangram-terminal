@@ -46,4 +46,4 @@ unknown-profile = There is no profile with the ID “{id}”; new terminals star
 search-profile = Shell profile {name}
 search-program = Program: {program}
 search-new = New shell profile
-search-new-description = Create your own profile with program, arguments, folder and environment variables
+search-new-description = Create your own profile with program, arguments, folder, and environment variables

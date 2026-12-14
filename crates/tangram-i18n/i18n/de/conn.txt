@@ -43,6 +43,8 @@ since-days[one] = seit {n} Tag
 since-days[other] = seit {n} Tagen
 menu-end-session = Beenden …
 menu-remove-helper = Helfer entfernen …
+menu-show-sessions = Dauerhafte Sitzungen anzeigen
+menu-end-all-sessions = Alle beenden …
 tip-no-helper = Auf diesem entfernten Rechner ist kein Helfer installiert.
 
 # Zeilen von „Verwalten“.
@@ -75,6 +77,10 @@ btn-cancel-install = Installation abbrechen
 btn-open-block = In neuem Block öffnen
 btn-to-block = Zum Block
 btn-end-session = Sitzung beenden
+btn-end-all = Alle beenden
+btn-end-all-remove = Alle beenden und entfernen
+btn-update = Aktualisieren
+btn-close = Schließen
 btn-reconnect = Neu verbinden
 btn-connect = Verbinden
 btn-edit = Bearbeiten
@@ -90,10 +96,17 @@ confirm-remove-overrides = Die Abweichungen für „{name}“ aus connections.to
 confirm-end-session = Die dauerhafte Sitzung „{title}“ auf {name} beenden?\nIhre Shell und alle Programme darin werden auf dem entfernten Rechner beendet. „{cancel}“ lässt sie weiterlaufen.
 confirm-remove-helper = Den Helfer von {name} entfernen?\n{running}\nDanach wird {dir} auf dem entfernten Rechner gelöscht; beim nächsten Verbinden fragt Tangram Terminal wieder, ob er installiert werden soll.
 running-none = Dauerhafte Sitzungen laufen dort nicht.
-running-one = Eine dauerhafte Sitzung läuft dort ({title}) und wird beendet, ebenso alle Programme darin.
-running-many[one] = {n} dauerhafte Sitzung läuft dort ({titles}) und wird beendet, ebenso alle Programme darin.
-running-many[other] = {n} dauerhafte Sitzungen laufen dort ({titles}) und werden beendet, ebenso alle Programme darin.
 running-unknown = Ob dauerhafte Sitzungen laufen, ließ sich nicht feststellen; laufende werden beendet.
+confirm-end-all[one] = Die dauerhafte Sitzung auf {name} beenden?\nIhre Shell und alle Programme darin werden auf dem entfernten Rechner beendet und gehen verloren, auch wenn ein Block sie gerade zeigt. „{cancel}“ lässt sie weiterlaufen.
+confirm-end-all[other] = Alle {n} dauerhaften Sitzungen auf {name} beenden?\nIhre Shells und alle Programme darin werden auf dem entfernten Rechner beendet und gehen verloren, auch wenn Blöcke sie gerade zeigen. „{cancel}“ lässt sie weiterlaufen.
+confirm-remove-busy[one] = Auf {name} läuft noch eine dauerhafte Sitzung ({titles}). Der Helfer lässt sich nur entfernen, wenn keine mehr läuft.\nDie Sitzung beenden und den Helfer entfernen? Alle Programme darin gehen verloren, danach wird {dir} auf dem entfernten Rechner gelöscht. „{cancel}“ ändert nichts.
+confirm-remove-busy[other] = Auf {name} laufen noch {n} dauerhafte Sitzungen ({titles}). Der Helfer lässt sich nur entfernen, wenn keine mehr läuft.\nAlle Sitzungen beenden und den Helfer entfernen? Alle Programme darin gehen verloren, danach wird {dir} auf dem entfernten Rechner gelöscht. „{cancel}“ ändert nichts.
+confirm-update-helper = Auf {name} ist eine andere Version des Helfers installiert. Dauerhafte Sitzungen lassen sich erst nach dem Aktualisieren abfragen.\nDen Helfer jetzt aktualisieren? Laufende Sitzungen bleiben erhalten. „{cancel}“ ändert nichts.
+
+# Liste der dauerhaften Sitzungen einer Verbindung.
+sessions-title = Dauerhafte Sitzungen auf {name}
+sessions-started = gestartet {when}
+sessions-attached = angehängt
 
 # Wahl des Tabs in einem abgedockten Block.
 tab-choice-title = In welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
@@ -160,6 +173,7 @@ ph-user-rdp = beim Verbinden fragen
 ph-identity = Standardschlüssel
 ph-proxy-jump = kein Sprung-Host
 ph-default = Standard
+ph-shell = Login-Shell (z. B. /bin/zsh, bash -l)
 ph-font = Terminalschrift
 ph-font-size = wie Terminal
 ph-theme-default = Standard (globales Schema)

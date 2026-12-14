@@ -10,4 +10,4 @@ connecting = {n} verbindet …
 tooltip = Verbindungen: öffnen, verbinden, verwalten\nGrün gezählt: {up} bestehende Verbindungen\nGelb: {busy} werden gerade aufgebaut (zählen nicht als verbunden)\nGetrennt: {down} (nicht mitgezählt, auch wenn Blöcke sie noch zeigen)
 
 # Rechts: globaler Zoom.
-zoom = Zoom {percent} %
+zoom = Zoom {percent} %

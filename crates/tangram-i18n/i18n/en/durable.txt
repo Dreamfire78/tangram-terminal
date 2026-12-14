@@ -48,7 +48,7 @@ toggle-esc = Esc = Cancel
 
 # The question at every new SSH shell.
 ask-question = Use a durable session?
-ask-hint = Durable: the shell keeps running on {host} when the connection drops or Tangram Terminal quits, and is attached again afterwards; there is the command “tt” there. Normal: an ordinary shell. “Don't ask again” remembers the answer for this connection (changeable in the connection settings). Enter: choose · ←/→: switch · Space: Don't ask again
+ask-hint = Durable: the shell keeps running on {host} when the connection drops or Tangram Terminal quits, and is attached again afterwards; the command “tt” is available there. Normal: an ordinary shell. “Don't ask again” remembers the answer for this connection (changeable in the connection settings). Enter: choose · ←/→: switch · Space: Don't ask again
 ask-normal = Normal
 ask-durable = Durable
 ask-remember = Don't ask again

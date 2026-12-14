@@ -117,11 +117,8 @@ impl Editor {
             r
         });
         let top_bar_h = if self.find.is_open() {
-            if self.find.replace {
-                2.0 * bar_h
-            } else {
-                bar_h
-            }
+            let replace = self.find.replace && !self.is_read_only();
+            crate::bars::find_bar_rows(full.width(), replace) as f32 * bar_h
         } else if self.goto.is_some() {
             bar_h
         } else {

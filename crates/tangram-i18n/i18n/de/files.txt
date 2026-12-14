@@ -126,8 +126,8 @@ svg-read-failed = Die SVG-Datei konnte nicht gelesen werden ({detail}).
 svg-too-large = Die SVG-Datei ist zu groß.
 pic-fitted = eingepasst
 pic-reduced = verkleinert angezeigt (größer als die maximale Texturgröße)
-pic-help = Strg+Mausrad Zoom · 1 = 100 % · 0 = einpassen
-pic-percent = {pct} %
+pic-help = Strg+Mausrad Zoom · 1 = 100 % · 0 = einpassen
+pic-percent = {pct} %
 
 key-alt-left = Alt+←
 

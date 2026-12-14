@@ -16,7 +16,7 @@ needs-kbd = Input for the sign-in is needed
 
 # Why a connection ended.
 reason-by-user = Disconnected
-reason-cancelled = Connection attempt cancelled
+reason-cancelled = Connection attempt canceled
 reason-resolve = Host “{host}” not found – check the name ({detail})
 reason-no-address = no address
 reason-unreachable = Host {host}:{port} not reachable – is an SSH server running there? ({detail})

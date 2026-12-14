@@ -67,7 +67,7 @@ font-family-missing = Please enter a font family. Not saved.
 font-unknown = “{font}” is not among the installed monospace fonts. If it is not installed at all, the terminal uses a fallback font (Hack Nerd Font Mono, Consolas).
 
 # Section Connections (connections.rs).
-connections-intro = Create, edit and delete SSH and RDP connections. Your own entries are stored in connections.toml; entries from ~/.ssh/config are only read (you can add your own overrides).
+connections-intro = Create, edit, and delete SSH and RDP connections. Your own entries are stored in connections.toml; entries from ~/.ssh/config are only read (you can add your own overrides).
 connections-search-description = SSH and RDP connections and WSL distributions: create, edit, delete, connect
 connections-own-ssh = Own SSH connection (connections.toml)
 connections-own-rdp = Own RDP connection (connections.toml)
@@ -78,7 +78,7 @@ windows-only = Only available on Windows.
 transparency-after-restart = Transparency takes effect after a restart; then this can be set.
 transparency-needed = Only available with transparency switched on (above).
 not-a-percentage = “{text}” is not a percentage; allowed: 0 to 100. Not saved.
-blur-needs-opacity = Only has an effect with an opacity below 100 %.
+blur-needs-opacity = Only has an effect with an opacity below 100%.
 
 # Shared buttons and phrases of the sections.
 no = No

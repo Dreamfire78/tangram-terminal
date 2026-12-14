@@ -1,5 +1,5 @@
 # Settings section App theme (app/src/settings/appthemes.rs).
-intro = Colors of the user interface: window, tabs, sidebar, blocks, menus, dialogs and settings. The colors of the terminals are set by the color scheme.
+intro = Colors of the user interface: window, tabs, sidebar, blocks, menus, dialogs, and settings. The colors of the terminals are set by the color scheme.
 all = All app themes
 missing = The app theme “{name}” does not exist; the interface uses “{fallback}”.
 chip-builtin = built-in
@@ -57,6 +57,6 @@ search-theme = App theme {name}
 search-builtin = built-in app theme
 search-own = custom app theme
 search-editor = App theme editor
-search-editor-description = Copy, edit with the color picker, rename and delete interface colors; light or dark
+search-editor-description = Copy, edit with the color picker, rename, and delete interface colors; light or dark
 search-color = Color: {name}
 search-color-group = App theme › {group}

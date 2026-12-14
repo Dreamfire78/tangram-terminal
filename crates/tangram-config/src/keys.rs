@@ -55,6 +55,8 @@ pub enum Key {
     ArrowDown,
     ArrowLeft,
     ArrowRight,
+    /// Pause/Break (with Ctrl Windows reports it as Break, VK_CANCEL: the same key here).
+    Pause,
 }
 
 /// One keystroke: modifiers plus key.
@@ -186,6 +188,7 @@ fn parse_key(token: &str) -> Result<Key, KeyParseError> {
         "arrowdown" | "down" => Key::ArrowDown,
         "arrowleft" | "left" => Key::ArrowLeft,
         "arrowright" | "right" => Key::ArrowRight,
+        "pause" | "break" => Key::Pause,
         "plus" => Key::Char('+'),
         "minus" => Key::Char('-'),
         "equal" | "equals" => Key::Char('='),
@@ -277,6 +280,7 @@ impl fmt::Display for Key {
             Self::ArrowDown => f.write_str("ArrowDown"),
             Self::ArrowLeft => f.write_str("ArrowLeft"),
             Self::ArrowRight => f.write_str("ArrowRight"),
+            Self::Pause => f.write_str("Pause"),
         }
     }
 }
@@ -324,6 +328,7 @@ impl Key {
             Self::ArrowDown => k::key_arrow_down(),
             Self::ArrowLeft => k::key_arrow_left(),
             Self::ArrowRight => k::key_arrow_right(),
+            Self::Pause => k::key_pause(),
         }
     }
 }
@@ -400,6 +405,9 @@ mod tests {
         );
         assert_eq!(combo("F2").key, Key::F(2));
         assert_eq!(combo("Shift+PageUp").key, Key::PageUp);
+        assert_eq!(combo("Ctrl+Alt+Pause").key, Key::Pause);
+        assert_eq!(combo("Ctrl+Break").key, Key::Pause);
+        assert_eq!(combo("Ctrl+Alt+Pause").to_string(), "Ctrl+Alt+Pause");
         assert_eq!(combo("Ctrl+Plus").key, Key::Char('+'));
         assert_eq!(combo("Ctrl++"), combo("Ctrl+Plus"));
         assert_eq!(combo("+").key, Key::Char('+'));

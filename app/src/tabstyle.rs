@@ -95,6 +95,10 @@ pub(crate) struct TabMenu {
 /// and merging, and the Multiexec switch.
 pub(crate) fn context_menu(ui: &mut egui::Ui, tab: TabId, menu: &TabMenu, cmds: &mut Vec<TabCmd>) {
     let (color, multiexec, can_arrange) = (menu.color, menu.multiexec, menu.can_arrange);
+    if ui.button_t(t::tabs::menu_rename()).clicked() {
+        cmds.push(TabCmd::StartRename(tab));
+        ui.close();
+    }
     ui.menu_button_t(t::tabs::color(), |ui| {
         // Low windows: the submenu scrolls instead of being cut off.
         let max_h = (ui.ctx().content_rect().height() - 40.0).max(120.0);
@@ -167,6 +171,12 @@ pub(crate) fn context_menu(ui: &mut egui::Ui, tab: TabId, menu: &TabMenu, cmds: 
             cmds.push(TabCmd::Multiexec(tab));
             ui.close();
         }
+    }
+    // Closing asks what the close button asks (running programs, transfers).
+    ui.separator();
+    if ui.button_t(t::tabs::menu_close()).clicked() {
+        cmds.push(TabCmd::Close(tab));
+        ui.close();
     }
 }
 

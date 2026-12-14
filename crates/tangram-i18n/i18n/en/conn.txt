@@ -43,6 +43,8 @@ since-days[one] = for {n} day
 since-days[other] = for {n} days
 menu-end-session = End …
 menu-remove-helper = Remove helper …
+menu-show-sessions = Show durable sessions
+menu-end-all-sessions = End all …
 tip-no-helper = No helper is installed on this remote host.
 
 # Rows of “Manage”.
@@ -75,6 +77,10 @@ btn-cancel-install = Cancel installation
 btn-open-block = Open in new block
 btn-to-block = Go to block
 btn-end-session = End session
+btn-end-all = End all
+btn-end-all-remove = End all and remove
+btn-update = Update
+btn-close = Close
 btn-reconnect = Reconnect
 btn-connect = Connect
 btn-edit = Edit
@@ -90,10 +96,17 @@ confirm-remove-overrides = Remove the overrides for “{name}” from connection
 confirm-end-session = End the durable session “{title}” on {name}?\nIts shell and all programs in it are ended on the remote host. “{cancel}” keeps it running.
 confirm-remove-helper = Remove the helper from {name}?\n{running}\nThen {dir} is deleted on the remote host; the next time you connect, Tangram Terminal asks again whether to install it.
 running-none = No durable sessions are running there.
-running-one = One durable session is running there ({title}) and will be ended, as will all programs in it.
-running-many[one] = {n} durable session is running there ({titles}) and will be ended, as will all programs in it.
-running-many[other] = {n} durable sessions are running there ({titles}) and will be ended, as will all programs in them.
 running-unknown = It could not be determined whether durable sessions are running; running ones will be ended.
+confirm-end-all[one] = End the durable session on {name}?\nIts shell and all programs in it are ended on the remote host and are lost, even if a block shows it right now. “{cancel}” keeps it running.
+confirm-end-all[other] = End all {n} durable sessions on {name}?\nTheir shells and all programs in them are ended on the remote host and are lost, even if blocks show them right now. “{cancel}” keeps them running.
+confirm-remove-busy[one] = A durable session is still running on {name} ({titles}). The helper can only be removed when none is running.\nEnd the session and remove the helper? All programs in it are lost; then {dir} is deleted on the remote host. “{cancel}” changes nothing.
+confirm-remove-busy[other] = {n} durable sessions are still running on {name} ({titles}). The helper can only be removed when none is running.\nEnd all sessions and remove the helper? All programs in them are lost; then {dir} is deleted on the remote host. “{cancel}” changes nothing.
+confirm-update-helper = A different version of the helper is installed on {name}. Durable sessions can only be listed after updating it.\nUpdate the helper now? Running sessions are kept. “{cancel}” changes nothing.
+
+# The list of the durable sessions of a connection.
+sessions-title = Durable sessions on {name}
+sessions-started = started {when}
+sessions-attached = attached
 
 # Choosing the tab in a detached block.
 tab-choice-title = Open in which tab? ({enter} chooses, {esc} cancels)
@@ -160,6 +173,7 @@ ph-user-rdp = ask when connecting
 ph-identity = default key
 ph-proxy-jump = no jump host
 ph-default = Default
+ph-shell = login shell (e.g. /bin/zsh, bash -l)
 ph-font = terminal font
 ph-font-size = same as terminal
 ph-theme-default = Default (global scheme)

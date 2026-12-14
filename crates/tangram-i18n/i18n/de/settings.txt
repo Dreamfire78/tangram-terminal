@@ -78,7 +78,7 @@ windows-only = Nur unter Windows verfügbar.
 transparency-after-restart = Transparenz wird nach einem Neustart wirksam; dann ist dies einstellbar.
 transparency-needed = Nur mit eingeschalteter Transparenz (oben) verfügbar.
 not-a-percentage = „{text}“ ist keine Prozentzahl; erlaubt: 0 bis 100. Nicht gespeichert.
-blur-needs-opacity = Wirkt erst bei einer Deckkraft unter 100 %.
+blur-needs-opacity = Wirkt erst bei einer Deckkraft unter 100 %.
 
 # Gemeinsame Schaltflächen und Wendungen der Abschnitte.
 no = Nein

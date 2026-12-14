@@ -13,6 +13,42 @@ use crate::indent::IndentUnit;
 use crate::style::EditorStyle;
 use crate::text::{Encoding, LineEnding};
 
+/// Width of the find and replace fields in a wide block.
+const FIELD_W: f32 = 220.0;
+/// Narrow block: width kept free for the buttons beside a field (case, regex, arrows, close and
+/// the spacing between them); the field gets the rest.
+const NARROW_FIELD_RESERVE: f32 = 230.0;
+/// Below this width of the block the find bar needs a second row (count and "Replace" toggle).
+const FIND_WIDE_MIN: f32 = 700.0;
+
+/// Whether the find bar of a block `width` wide is laid out in the narrow form.
+pub(crate) fn find_bar_is_narrow(width: f32) -> bool {
+    width < FIND_WIDE_MIN
+}
+
+/// Rows of the find bar: the find row, in a narrow block the row of count and "Replace" toggle,
+/// and the replace row while it is open.
+pub(crate) fn find_bar_rows(width: f32, replace: bool) -> u32 {
+    1 + u32::from(find_bar_is_narrow(width)) + u32::from(replace)
+}
+
+/// A switch of the find bar: normal text colour like the switches of the terminal search bar
+/// (egui's selectable label would use the dark text of the light buttons and look disabled),
+/// the selection colour behind it while it is on.
+fn toggle_button(ui: &mut Ui, style: &EditorStyle, on: bool, label: Text) -> egui::Response {
+    let fill = if on {
+        ui.visuals().selection.bg_fill
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let text = style.text;
+    ui.add(
+        tangram_i18n_egui::button_styled(label, |r| r.color(text))
+            .fill(fill)
+            .stroke(egui::Stroke::NONE),
+    )
+}
+
 impl Editor {
     fn field_id(&self, name: &str) -> Id {
         self.id.with(name)
@@ -112,8 +148,9 @@ impl Editor {
                 .max_rect(rect.shrink2(egui::vec2(6.0, 4.0)))
                 .layout(Layout::top_down(Align::Min)),
         );
+        let narrow = find_bar_is_narrow(rect.width());
         if self.find.is_open() {
-            self.find_bar(&mut child, style);
+            self.find_bar(&mut child, style, narrow);
         } else if self.goto.is_some() {
             self.goto_bar(&mut child, style);
         }
@@ -122,7 +159,7 @@ impl Editor {
         }
     }
 
-    fn find_bar(&mut self, ui: &mut Ui, style: &EditorStyle) {
+    fn find_bar(&mut self, ui: &mut Ui, style: &EditorStyle, narrow: bool) {
         let find_id = self.field_id("find-field");
         let replace_id = self.field_id("replace-field");
         let (enter, shift, escape, f3) = ui.input(|i| {
@@ -135,13 +172,20 @@ impl Editor {
         });
         let mut close = false;
         let field_fn = self.field_fn;
+        // Narrow block: the fields shrink to what the buttons leave, the match count and the
+        // "Replace" toggle go to a row of their own, so that nothing covers anything.
+        let field_w = if narrow {
+            (ui.available_width() - NARROW_FIELD_RESERVE).clamp(60.0, FIELD_W)
+        } else {
+            FIELD_W
+        };
         ui.horizontal(|ui| {
             let resp = add_field(
                 field_fn,
                 ui,
                 find_id,
                 hint_text(
-                    TextEdit::singleline(&mut self.find.pattern).desired_width(220.0),
+                    TextEdit::singleline(&mut self.find.pattern).desired_width(field_w),
                     t::editor::find_hint(),
                 ),
             );
@@ -163,15 +207,18 @@ impl Editor {
             if field_active && escape {
                 close = true;
             }
-            let case = ui
-                .selectable_label_t(self.find.case_sensitive, t::editor::find_case_label())
-                .on_hover_t(t::editor::find_case_tip());
+            let case = toggle_button(
+                ui,
+                style,
+                self.find.case_sensitive,
+                t::editor::find_case_label(),
+            )
+            .on_hover_t(t::editor::find_case_tip());
             if case.clicked() {
                 self.find.case_sensitive = !self.find.case_sensitive;
                 self.find_changed();
             }
-            let re = ui
-                .selectable_label_t(self.find.use_regex, Text::data(".*"))
+            let re = toggle_button(ui, style, self.find.use_regex, Text::data(".*"))
                 .on_hover_t(t::editor::find_regex_tip());
             if re.clicked() {
                 self.find.use_regex = !self.find.use_regex;
@@ -191,43 +238,34 @@ impl Editor {
             {
                 self.find_next(true);
             }
-            if let Some(err) = self.find.error() {
-                // The message of the regular expression parser, shown as it is.
-                ui.add(label_styled(Text::data(err), |r| r.color(style.error)));
-            } else if !self.find.pattern.is_empty() {
-                let text = match self.find.count() {
-                    Some(c) if c.capped => t::editor::count_capped(c.count),
-                    Some(c) if c.count == 0 => t::editor::count_none(),
-                    Some(c) => t::editor::count(c.count),
-                    None => Text::data("…"),
-                };
-                let color = if self.find.not_found {
-                    style.error
-                } else {
-                    style.weak_text
-                };
-                ui.add(label_styled(text, |r| r.color(color)));
+            if !narrow {
+                self.find_count_label(ui, style);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .button_t(Text::data("✕"))
+                    .button_t(Text::data("×"))
                     .on_hover_t(t::editor::close_tip())
                     .clicked()
                 {
                     close = true;
                 }
-                if !self.is_read_only() {
-                    let label = if self.find.replace {
-                        t::editor::replace_open()
-                    } else {
-                        t::editor::replace_closed()
-                    };
-                    if ui.selectable_label_t(self.find.replace, label).clicked() {
-                        self.find.replace = !self.find.replace;
-                    }
+                if !narrow {
+                    self.replace_toggle(ui, style);
                 }
             });
         });
+        if narrow {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                // The toggle first (right), the count takes what is left (long messages wrap).
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.replace_toggle(ui, style);
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        self.find_count_label(ui, style);
+                    });
+                });
+            });
+        }
         if self.find.replace && !self.is_read_only() {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -236,7 +274,7 @@ impl Editor {
                     ui,
                     replace_id,
                     hint_text(
-                        TextEdit::singleline(&mut self.find.replacement).desired_width(220.0),
+                        TextEdit::singleline(&mut self.find.replacement).desired_width(field_w),
                         t::editor::replace_hint(),
                     ),
                 );
@@ -259,6 +297,42 @@ impl Editor {
         if close {
             self.find.close();
             self.request_focus();
+        }
+    }
+
+    /// The match count (or the error of the pattern) of the find bar.
+    fn find_count_label(&self, ui: &mut Ui, style: &EditorStyle) {
+        if let Some(err) = self.find.error() {
+            // The message of the regular expression parser, shown as it is.
+            ui.add(label_styled(Text::data(err), |r| r.color(style.error)));
+        } else if !self.find.pattern.is_empty() {
+            let text = match self.find.count() {
+                Some(c) if c.capped => t::editor::count_capped(c.count),
+                Some(c) if c.count == 0 => t::editor::count_none(),
+                Some(c) => t::editor::count(c.count),
+                None => Text::data("…"),
+            };
+            let color = if self.find.not_found {
+                style.error
+            } else {
+                style.weak_text
+            };
+            ui.add(label_styled(text, |r| r.color(color)));
+        }
+    }
+
+    /// The toggle that opens the replace row (not in a read-only buffer).
+    fn replace_toggle(&mut self, ui: &mut Ui, style: &EditorStyle) {
+        if self.is_read_only() {
+            return;
+        }
+        let label = if self.find.replace {
+            t::editor::replace_open()
+        } else {
+            t::editor::replace_closed()
+        };
+        if toggle_button(ui, style, self.find.replace, label).clicked() {
+            self.find.replace = !self.find.replace;
         }
     }
 
@@ -312,7 +386,7 @@ impl Editor {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
-                        .button_t(Text::data("✕"))
+                        .button_t(Text::data("×"))
                         .on_hover_t(t::editor::close_tip())
                         .clicked()
                     {
@@ -659,6 +733,16 @@ pub(crate) fn parse_goto(input: &str, lines: usize) -> Option<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn find_bar_wraps_in_a_narrow_block() {
+        assert_eq!(find_bar_rows(900.0, false), 1);
+        assert_eq!(find_bar_rows(900.0, true), 2);
+        assert_eq!(find_bar_rows(300.0, false), 2);
+        assert_eq!(find_bar_rows(300.0, true), 3);
+        assert!(find_bar_is_narrow(FIND_WIDE_MIN - 1.0));
+        assert!(!find_bar_is_narrow(FIND_WIDE_MIN));
+    }
     use super::*;
 
     #[test]

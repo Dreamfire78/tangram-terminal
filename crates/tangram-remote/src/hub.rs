@@ -185,7 +185,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Name of the target in texts.
-fn host_of(key: &ConnectionKey) -> String {
+pub(crate) fn host_of(key: &ConnectionKey) -> String {
     if key.name.is_empty() {
         key.host.clone()
     } else {
@@ -670,8 +670,21 @@ impl Helpers {
     /// Blocks until the script ended (at most [`Options::install_timeout`]); not on the UI thread. `Err` says why
     /// (the program words it); the state is then checked again.
     pub fn remove_helper(&self, key: &ConnectionKey) -> Result<(), RemoveError> {
+        self.remove_helper_with(key, &[])
+    }
+
+    /// [`Helpers::remove_helper`], also ending `extra` (processes of this program the caller just learned of,
+    /// e.g. the session daemon's PID from a fresh status).
+    pub(crate) fn remove_helper_with(
+        &self,
+        key: &ConnectionKey,
+        extra: &[u32],
+    ) -> Result<(), RemoveError> {
         let host = host_of(key);
-        let pids = self.own_pids(key);
+        let mut pids = self.own_pids(key);
+        pids.extend_from_slice(extra);
+        pids.sort_unstable();
+        pids.dedup();
         let not_connected = || RemoveError {
             host: host.clone(),
             kind: RemoveKind::NotConnected,

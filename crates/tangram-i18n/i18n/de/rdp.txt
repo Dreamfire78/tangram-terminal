@@ -18,6 +18,14 @@ button-cancel = Abbrechen
 menu-disconnect = Trennen
 menu-reconnect = Neu verbinden
 menu-ctrl-alt-del = Strg+Alt+Entf senden
+menu-full-screen = Vollbild
+
+# Bar at the top edge of the full screen (app/src/rdpfull.rs).
+full-leave = Vollbild verlassen
+full-disconnect = Trennen
+full-leave-tip = Zurück zum Fenster ({keys})
+full-leave-tip-plain = Zurück zum Fenster
+full-disconnect-tip = Sitzung trennen und Vollbild verlassen
 menu-not-connected = Dieser Block ist nicht verbunden
 menu-after-connect = Erst nach dem Verbinden möglich
 

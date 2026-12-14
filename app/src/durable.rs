@@ -949,6 +949,19 @@ fn ssh_reason(state: Option<&ConnState>) -> Why {
     }
 }
 
+/// Whether the worker waits for the user in SSH state `s` instead of trying again by itself: input is needed,
+/// the user disconnected, or the host key changed. A changed key blocks until the user decides (dialog after
+/// Enter); trying again by itself would only meet the same key every few seconds.
+pub(crate) fn waits_for_user(s: &ConnState) -> bool {
+    matches!(
+        s,
+        ConnState::NeedsInput(_)
+            | ConnState::Disconnected(
+                DisconnectReason::ByUser | DisconnectReason::HostKeyChanged(_)
+            )
+    )
+}
+
 /// The worker of one durable start. Returns how the output ended.
 fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> ExitStatus {
     let mut backoff = Backoff::default();
@@ -987,13 +1000,10 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
                 let _ = d.wait(Some(Instant::now() + Duration::from_millis(50)));
                 continue;
             }
-            Some(ConnState::NeedsInput(_))
-            | Some(ConnState::Disconnected(DisconnectReason::ByUser))
-                if asked || connected_once || created =>
-            {
+            Some(s) if waits_for_user(s) && (asked || connected_once || created) => {
                 // Never ask by itself: the user presses Enter (or "Jetzt verbinden").
                 let reason = match &state {
-                    Some(ConnState::Disconnected(_)) => Why::Disconnected,
+                    Some(ConnState::Disconnected(DisconnectReason::ByUser)) => Why::Disconnected,
                     s => ssh_reason(s.as_ref()),
                 };
                 if !created {

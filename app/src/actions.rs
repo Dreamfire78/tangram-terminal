@@ -47,6 +47,8 @@ pub enum Action {
     Sidebar,
     /// Full screen on/off for the window (`window:fullscreen`).
     Fullscreen,
+    /// Full screen of the focused RDP block on/off (`block:rdp-fullscreen`, `rdpfull.rs`).
+    RdpFullscreen,
     /// Choose the shell of the focused block (`block:shell`).
     ChooseShell,
     /// Open (or focus) the connections block of the active tab (`block:connections`).
@@ -122,6 +124,7 @@ impl Action {
             "app:sidebar" => Sidebar,
             "app:settings" => Settings(None),
             "window:fullscreen" => Fullscreen,
+            "block:rdp-fullscreen" => RdpFullscreen,
             "block:shell" => ChooseShell,
             "term:find" => Find,
             "block:connections" => Connections,

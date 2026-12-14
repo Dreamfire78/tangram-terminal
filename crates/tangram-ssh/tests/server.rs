@@ -299,6 +299,30 @@ fn keyboard_interactive_login() {
     assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
 }
 
+/// The app shows the "host key changed" dialog only for an attempt the user waits for: the
+/// state event says whether the attempt could ask.
+#[test]
+fn changed_host_key_event_says_whether_the_attempt_could_ask() {
+    let srv = password_server();
+    let dir = temp_dir("changed-event");
+    trust(&dir, srv.port, new_key(Algorithm::Ed25519).public_key());
+    let p = params(srv.port, &dir);
+    let changed = |s: &ConnState| {
+        matches!(
+            s,
+            ConnState::Disconnected(DisconnectReason::HostKeyChanged(_))
+        )
+    };
+    let m = manager();
+    let key = m.connect(&p, PromptPolicy::NoPrompts);
+    assert!(
+        !wait_state_event(&m, &key, changed).1,
+        "restored: no dialog"
+    );
+    m.connect(&p, PromptPolicy::Interactive);
+    assert!(wait_state_event(&m, &key, changed).1, "interactive: dialog");
+}
+
 #[test]
 fn changed_host_key_is_rejected_and_old_entry_can_be_removed() {
     let srv = password_server();

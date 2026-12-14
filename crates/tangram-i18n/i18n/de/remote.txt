@@ -64,6 +64,9 @@ remove-symlink = {dir} auf {host} ist ein symbolischer Link. Aus Sicherheitsgrü
 remove-not-own = {dir} auf {host} ist kein Ordner oder gehört einem anderen Benutzer. Es wurde nichts gelöscht.
 remove-left = {dir} auf {host} konnte nicht vollständig gelöscht werden (keine Rechte oder Datei in Benutzung).
 remove-other = Das Entfernen des Helfers auf {host} ist fehlgeschlagen ({why}).
+remove-busy[one] = Auf {host} läuft noch {n} dauerhafte Sitzung; der Helfer wurde nicht entfernt.
+remove-busy[other] = Auf {host} laufen noch {n} dauerhafte Sitzungen; der Helfer wurde nicht entfernt.
+remove-sessions-unknown = Ob auf {host} dauerhafte Sitzungen laufen, ließ sich nicht feststellen; der Helfer wurde nicht entfernt.
 
 # Gemerktes Passwort vergessen.
 forget-no-run-as = Kein Benutzerwechsel.

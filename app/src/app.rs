@@ -1114,6 +1114,8 @@ impl TangramApp {
         };
         let params = remote::host_params(&resolved, self.ssh_dir().as_ref());
         let style = BlockStyle::of(&resolved.app);
+        // The connection's `shell` instead of the login shell (not for a command block, which runs its command).
+        let shell = remote::shell_command(&resolved.app).filter(|_| run.is_none());
         // Durable: a session to attach to; durable by the block's choice or the connection's
         // setting; or ask at every new interactive shell (not restored ones, not with the helper off). `tt` exists
         // only in durable sessions (they start through the helper's launcher); normal shells are plain.
@@ -1156,8 +1158,8 @@ impl TangramApp {
                     mode,
                     decide_wait: crate::durable::DECIDE_WAIT,
                     create_wait: crate::durable::CREATE_WAIT,
-                    command: None,
-                    plain_command: None,
+                    command: shell.as_deref().map(tangram_remote::shell_session_argv),
+                    plain_command: shell.clone(),
                 },
                 waker: Arc::clone(&self.waker),
                 current: Arc::default(),
@@ -1180,7 +1182,7 @@ impl TangramApp {
             mgr,
             slot: SshSlot::new(params, policy),
             name: name.to_owned(),
-            command: run.map(|r| r.line.clone()),
+            command: run.map(|r| r.line.clone()).or(shell),
         };
         let mut view = BlockView::ssh(
             starter,
@@ -1596,6 +1598,7 @@ impl TangramApp {
             .get(&id)
             .is_some_and(|b| b.connection().as_ref() == Some(key))
             || self.view_blocks_on(key).contains(&id)
+            || self.survey_block(key) == Some(id)
     }
 
     /// The block a dialog of connection `key` is shown over: the focused block of the focused
@@ -1623,6 +1626,8 @@ impl TangramApp {
         focused_window
             .or_else(visible)
             .or_else(|| on.first().copied())
+            // A connection made from the menu of a connections block asks over that block.
+            .or_else(|| self.survey_block(key))
     }
 
     /// Moves dialogs whose block is gone (or now runs something else) to another block of
@@ -1666,8 +1671,12 @@ impl TangramApp {
     pub(crate) fn poll_ssh(&mut self) {
         for ev in self.remote.drain() {
             match ev {
-                SshEvent::State { connection, state } => {
-                    self.connection_state(&connection, &state);
+                SshEvent::State {
+                    connection,
+                    state,
+                    prompts,
+                } => {
+                    self.connection_state(&connection, &state, prompts);
                     // After `connection_state`: a typed target is remembered there first.
                     self.helper_connection_state(&connection, &state);
                     self.remote.states.insert(connection, state);
@@ -1712,7 +1721,8 @@ impl TangramApp {
         self.poll_helpers();
     }
 
-    fn connection_state(&mut self, key: &ConnectionKey, state: &ConnState) {
+    /// `prompts`: the attempt could ask the user (the user is waiting for it).
+    fn connection_state(&mut self, key: &ConnectionKey, state: &ConnState, prompts: bool) {
         if !matches!(state, ConnState::Connected) {
             self.remote.since.remove(key);
         }
@@ -1737,14 +1747,10 @@ impl TangramApp {
             ConnState::Disconnected(DisconnectReason::HostKeyChanged(m)) => {
                 self.remote.remember.remove(key);
                 // Only for an attempt the user started (restored blocks show the reason in the
-                // block; Enter connects with questions and then shows this warning).
-                let interactive = self.blocks_on(key).iter().any(|b| {
-                    self.blocks
-                        .get(b)
-                        .and_then(|v| v.ssh.as_ref())
-                        .is_some_and(|s| s.slot.interactive())
-                });
-                if interactive && let Some(block) = self.anchor_block(key) {
+                // block; Enter connects with questions and then shows this warning). The
+                // manager knows it for every way of connecting: normal and durable terminals,
+                // terminals as another user and remote view blocks.
+                if prompts && let Some(block) = self.anchor_block(key) {
                     self.dialogs.retain(|d| &d.connection != key);
                     let id = self.next_dialog;
                     self.next_dialog += 1;
@@ -2372,7 +2378,16 @@ impl TangramApp {
                 self.win.menu_block = None;
             }
             Action::Sidebar => self.toggle_sidebar(),
+            // In the full screen of an RDP block the window's own full screen key leaves it.
+            Action::Fullscreen if self.win.rdp_full.is_some() => {
+                self.win.rdp_full_cmd = Some(crate::rdpfull::FullCmd::Leave);
+            }
             Action::Fullscreen => self.win.fullscreen_toggle = true,
+            Action::RdpFullscreen => {
+                if let Some(id) = focused {
+                    self.rdp_full_toggle(id);
+                }
+            }
             // Always the list for a new terminal block, whatever block is active; the
             // settings tab ignores it.
             Action::ChooseShell => {

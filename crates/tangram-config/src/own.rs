@@ -31,7 +31,8 @@ pub struct OwnSsh {
     pub identity_file: Option<String>,
     /// `ProxyJump` syntax: `jump1,user@jump2:2222`.
     pub proxy_jump: Option<String>,
-    /// Shell profile id for the local part (kept for later use).
+    /// Command run after signing in instead of the login shell (an exec request with a terminal, like
+    /// `ssh -t host cmd`); not set = the login shell.
     pub shell: Option<String>,
     /// Commands to run after login (kept for later use).
     pub init_script: Option<String>,

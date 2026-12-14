@@ -126,6 +126,10 @@ pub enum SshEvent {
         connection: ConnectionKey,
         /// New state.
         state: ConnState,
+        /// The attempt may ask the user: started with [`PromptPolicy::Interactive`] or joined
+        /// by such a connect. Tells the app whether the user is waiting for this attempt
+        /// (e.g. a changed host key is then shown as a dialog, not only in the block).
+        prompts: bool,
     },
     /// The user must answer a question (no time limit).
     Prompt(PromptRequest),
@@ -194,15 +198,16 @@ impl Shared {
                 // An ended attempt never comes back to life (late events of its tasks).
                 Some(e) if e.generation == generation && e.state != state && e.state.is_live() => {
                     e.state = state.clone();
-                    true
+                    Some(e.allow_prompts.load(Ordering::SeqCst))
                 }
-                _ => false,
+                _ => None,
             }
         };
-        if changed {
+        if let Some(prompts) = changed {
             self.push_event(SshEvent::State {
                 connection: key.clone(),
                 state,
+                prompts,
             });
         }
     }
@@ -385,6 +390,7 @@ impl SshManager {
         self.shared.push_event(SshEvent::State {
             connection: key.clone(),
             state: ConnState::Connecting,
+            prompts: policy == PromptPolicy::Interactive,
         });
         let prompter = Prompter {
             shared: self.shared.clone(),

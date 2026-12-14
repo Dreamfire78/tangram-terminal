@@ -243,6 +243,8 @@ pub(crate) fn detail(ui: &mut egui::Ui, text: &Text) {
 
 /// An error (input not saved) at a row.
 pub(crate) fn error_line(ui: &mut egui::Ui, text: &Text) {
+    // The warning sign of the catalog text is in neither Segoe UI nor Hack: load a symbol font.
+    crate::fontfallback::note_char('\u{26A0}');
     ui.label_rich(
         rich(t::settings::problem_line(text))
             .size(12.5)

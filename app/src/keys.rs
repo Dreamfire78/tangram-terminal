@@ -197,6 +197,7 @@ pub fn combo(
         E::ArrowDown => cfg::Key::ArrowDown,
         E::ArrowLeft => cfg::Key::ArrowLeft,
         E::ArrowRight => cfg::Key::ArrowRight,
+        E::Pause => cfg::Key::Pause,
         _ => match function_key(key) {
             Some(n) => cfg::Key::F(n),
             None => cfg::Key::Char(key_char(key)?),

@@ -532,6 +532,16 @@ pub fn definitions(family: &str, extra: &[String]) -> Loaded {
         defs.font_data.insert(key.to_owned(), Arc::new(data?));
         Some(key.to_owned())
     };
+    // The bundled Hack also backs the interface text (arrows, triangles, ☰ ... that Segoe UI
+    // lacks) when the terminal font is another one that may not have them.
+    let ui_symbols = match &chosen {
+        Some((used, _)) if is_bundled(used) => None,
+        _ => add(
+            &mut defs,
+            "ui-symbols",
+            Some(FontData::from_static(HACK_REGULAR)),
+        ),
+    };
     let (regular, bold, italic, bold_italic) = match chosen {
         Some((_, [r, b, i, bi])) => (
             add(&mut defs, "term-regular", r),
@@ -576,10 +586,12 @@ pub fn definitions(family: &str, extra: &[String]) -> Loaded {
     );
     defs.families.insert(
         FontFamily::Name(UI_BOLD.into()),
-        chain(&[ui_bold, ui.clone(), regular.clone()]),
+        chain(&[ui_bold, ui.clone(), regular.clone(), ui_symbols.clone()]),
     );
-    defs.families
-        .insert(FontFamily::Proportional, chain(&[ui, regular.clone()]));
+    defs.families.insert(
+        FontFamily::Proportional,
+        chain(&[ui, regular.clone(), ui_symbols]),
+    );
 
     // Own fonts of connections; without the files they fall back to the terminal font.
     let main = [

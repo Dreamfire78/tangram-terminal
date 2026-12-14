@@ -648,7 +648,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
                 }
                 if !v.query.is_empty()
                     && ui
-                        .add(tangram_i18n_egui::button(Text::data("✕")))
+                        .add(widgets::icon_only_button(ui, "xmark"))
                         .on_hover_t(t::settings::clear_search())
                         .clicked()
                 {

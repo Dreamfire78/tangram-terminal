@@ -123,6 +123,11 @@ been tested yet.
 
 ## Documentation
 
+The **[user manual](manual/README.md)** explains every feature from the user's point of view, with pictures. It is
+also published as a website; the link is in the "About" box of this repository.
+
+Short introductions:
+
 - [Installation and portable mode](docs/installation.md)
 - [Blocks and tabs](docs/blocks-and-tabs.md)
 - [SSH and the remote helper](docs/ssh.md)

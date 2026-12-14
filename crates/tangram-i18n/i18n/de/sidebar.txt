@@ -36,4 +36,4 @@ tip-target-local = Ziel: dieser Rechner
 tip-target-active = Ziel: der Rechner des aktiven Blocks
 tip-target-connection = Ziel: Verbindung {connection}
 target-unknown = Widget „{label}“: die Verbindung „{connection}“ gibt es nicht.
-this-machine = Dieser Rechner
+this-computer = Dieser Rechner

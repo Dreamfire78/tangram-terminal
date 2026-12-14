@@ -309,8 +309,9 @@ fn worker(
                 }
             }
             Cmd::Request(id, req) => {
-                if live.is_none() && matches!(req, Request::SessionStatus) {
-                    status_once(connector, app, owned, id, helper_version);
+                // Status and list only ask a daemon that runs: neither starts one.
+                if live.is_none() && matches!(req, Request::SessionStatus | Request::SessionList) {
+                    ask_daemon_once(connector, app, owned, id, req, helper_version);
                     continue;
                 }
                 if live.is_none() {
@@ -360,14 +361,15 @@ fn worker(
     }
 }
 
-/// `SESSION_STATUS` while no link is open: asks a running daemon over a connection of its own, on its own thread,
-/// and closes it again (a link left open would keep an idle daemon alive). No daemon (or none that answers the
-/// handshake): `None`. Never starts a daemon.
-fn status_once(
+/// `SESSION_STATUS` or `SESSION_LIST` while no link is open: asks a running daemon over a connection of its own,
+/// on its own thread, and closes it again (a link left open would keep an idle daemon alive). No daemon (or none
+/// that answers the handshake): no daemon status, or an empty list. Never starts a daemon.
+fn ask_daemon_once(
     connector: &Arc<dyn DaemonConnector>,
     app: &Outbox,
     owned: &Arc<Mutex<HashSet<u64>>>,
     id: u64,
+    req: Request,
     helper_version: &str,
 ) {
     let (c, a, o, v) = (
@@ -376,30 +378,39 @@ fn status_once(
         Arc::clone(owned),
         helper_version.to_owned(),
     );
-    let none = || encode_response(&Ok(Reply::SessionStatus(None)));
+    let none = no_daemon_reply(&req);
+    let fallback = none.clone();
     let spawned = std::thread::Builder::new()
         .name("tangram-helper-status".into())
         .spawn(move || {
             let payload = match c.connect(false).and_then(|io| handshake(io, &v)) {
-                Err(_) => none(),
-                Ok(mut link) => ask_once(&mut link).unwrap_or_else(none),
+                Err(_) => none,
+                Ok(mut link) => ask_once(&mut link, &req).unwrap_or(none),
             };
             lock(&o).remove(&id);
             a.send(Kind::Response, id, payload);
         });
     if spawned.is_err() {
         lock(owned).remove(&id);
-        app.send(Kind::Response, id, none());
+        app.send(Kind::Response, id, fallback);
     }
 }
 
-/// One `SESSION_STATUS` on a fresh link: the raw response payload.
-fn ask_once(link: &mut Link) -> Option<Vec<u8>> {
+/// The answer to `req` when no daemon runs: no status, or no sessions.
+fn no_daemon_reply(req: &Request) -> Vec<u8> {
+    encode_response(&Ok(match req {
+        Request::SessionList => Reply::Sessions(Vec::new()),
+        _ => Reply::SessionStatus(None),
+    }))
+}
+
+/// One request on a fresh link: the raw response payload.
+fn ask_once(link: &mut Link, req: &Request) -> Option<Vec<u8>> {
     frame::write_message(
         &mut link.writer,
         Kind::Request,
         1,
-        &Request::SessionStatus.to_bytes(),
+        &req.to_bytes(),
         DEFAULT_FRAGMENT,
     )
     .and_then(|()| link.writer.flush())

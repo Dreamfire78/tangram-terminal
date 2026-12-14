@@ -94,6 +94,10 @@ pub enum RemoveKind {
     Left { dir: String },
     /// Another end of the script.
     Other(ScriptEnd),
+    /// Durable sessions still run on the target (this many); nothing was removed.
+    Busy { sessions: usize },
+    /// Whether durable sessions run could not be asked; nothing was removed.
+    SessionsUnknown,
 }
 
 /// A failed removal of the helper from `host`.
@@ -118,6 +122,12 @@ impl fmt::Display for RemoveError {
                 write!(f, "{dir} on {host} could not be removed completely")
             }
             RemoveKind::Other(e) => write!(f, "removing the helper on {host} failed ({e})"),
+            RemoveKind::Busy { sessions } => {
+                write!(f, "{sessions} durable sessions still run on {host}")
+            }
+            RemoveKind::SessionsUnknown => {
+                write!(f, "the durable sessions on {host} could not be asked")
+            }
         }
     }
 }

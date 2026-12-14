@@ -34,8 +34,8 @@ offer-retry-hint = Versucht es noch einmal.
 # Unavailable source and host menu.
 unavailable = Die Quelle dieses Blocks ist in dieser Version nicht verfügbar.
 menu-open-dir-here = Verzeichnis hier öffnen
-menu-system-of-machine = System dieses Rechners
-menu-processes-of-machine = Prozesse dieses Rechners
+menu-system-of-computer = System dieses Rechners
+menu-processes-of-computer = Prozesse dieses Rechners
 not-all-saved = Nicht alle Dateien konnten gespeichert werden; es wurde nichts geschlossen.
 
 # Menu of an SSH or WSL block.

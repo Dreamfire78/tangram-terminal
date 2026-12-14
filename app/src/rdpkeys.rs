@@ -59,6 +59,8 @@ use tangram_rdp::InputEvent;
 
 /// Virtual-key codes (copies, so that the rules can be tested anywhere).
 pub(crate) mod vk {
+    /// Ctrl+Pause (Break).
+    pub const CANCEL: u16 = 0x03;
     pub const BACK: u16 = 0x08;
     pub const TAB: u16 = 0x09;
     pub const RETURN: u16 = 0x0D;
@@ -324,6 +326,8 @@ pub(crate) fn combo_of(vk: u16, mods: cfg::Modifiers, env: &dyn KeyEnv) -> Optio
         vk::DOWN => K::ArrowDown,
         vk::LEFT => K::ArrowLeft,
         vk::RIGHT => K::ArrowRight,
+        // With Ctrl, Pause comes as Break (VK_CANCEL).
+        vk::PAUSE | vk::CANCEL => K::Pause,
         vk::F1..=vk::F24 => K::F((vk - vk::F1 + 1) as u8),
         0x41..=0x5A => K::Char(char::from(vk as u8).to_ascii_lowercase()),
         0x30..=0x39 => K::Char(char::from(vk as u8)),

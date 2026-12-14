@@ -670,10 +670,15 @@ impl DirView {
         if targets.is_empty() {
             return;
         }
-        let reason = if targets.iter().any(|e| e.kind == tangram_fs::EntryKind::Dir) {
-            t::dir::reason_no_trash_folders()
-        } else {
-            t::dir::reason_no_trash()
+        let posix = self.model.style() == PathStyle::Posix;
+        let reason = match (
+            targets.iter().any(|e| e.kind == tangram_fs::EntryKind::Dir),
+            posix,
+        ) {
+            (true, false) => t::dir::reason_no_trash_folders(),
+            (true, true) => t::dir::reason_no_trash_folders_posix(),
+            (false, false) => t::dir::reason_no_trash(),
+            (false, true) => t::dir::reason_no_trash_posix(),
         };
         self.mode = Mode::Confirm(Confirm {
             kind: ConfirmKind::Delete {
@@ -961,7 +966,11 @@ impl DirView {
                 v.push(sep());
             }
             v.push(keyed(
-                t::dir::menu_trash(),
+                if self.model.style() == PathStyle::Posix {
+                    t::dir::menu_trash_posix()
+                } else {
+                    t::dir::menu_trash()
+                },
                 "trash",
                 item::TRASH,
                 t::dir::key_del(),
@@ -1297,10 +1306,15 @@ fn trash_all(fs: &dyn FileSystem, entries: &[Entry]) -> OpDone {
     let mut failed = Vec::new();
     let mut errors = Vec::new();
     let mut reason: Option<Text> = None;
+    let posix = fs.path_style() == PathStyle::Posix;
     for e in entries {
         // The drive check is about local drives; a remote file system decides itself in `trash`.
         if fs.is_local() && !platform::trash_available(&e.path) {
-            reason = Some(t::dir::reason_no_bin_drive());
+            reason = Some(if posix {
+                t::dir::reason_no_bin_drive_posix()
+            } else {
+                t::dir::reason_no_bin_drive()
+            });
             failed.push(e.clone());
             continue;
         }
@@ -1311,7 +1325,12 @@ fn trash_all(fs: &dyn FileSystem, entries: &[Entry]) -> OpDone {
             // permission) would fail there as well.
             Err(err) if err.kind() == ErrorKind::Unsupported => {
                 if reason.is_none() {
-                    reason = Some(format::error_text(t::dir::what_trash(), &err));
+                    let what = if posix {
+                        t::dir::what_trash_posix()
+                    } else {
+                        t::dir::what_trash()
+                    };
+                    reason = Some(format::error_text(what, &err));
                 }
                 failed.push(e.clone());
             }
@@ -1323,7 +1342,11 @@ fn trash_all(fs: &dyn FileSystem, entries: &[Entry]) -> OpDone {
     } else {
         OpDone::TrashFailed {
             failed,
-            reason: reason.unwrap_or_else(t::dir::reason_no_trash),
+            reason: reason.unwrap_or_else(if posix {
+                t::dir::reason_no_trash_posix
+            } else {
+                t::dir::reason_no_trash
+            }),
             errors,
         }
     }

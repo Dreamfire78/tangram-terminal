@@ -321,6 +321,10 @@ impl TableView {
                 if x + w >= view.min.x + num_w && x <= view.max.x {
                     let cell = Rect::from_min_size(pos2(x, y), vec2(w, self.row_h));
                     if let Some(v) = fields.get(c) {
+                        if v.contains('\n') {
+                            // The substitute for line breaks is not in the usual fonts.
+                            crate::fontfallback::note_char('\u{23CE}');
+                        }
                         let text: String = v
                             .chars()
                             .take(500)

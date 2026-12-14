@@ -235,6 +235,14 @@ impl SshConfig {
             .any(|a| a.eq_ignore_ascii_case(alias))
     }
 
+    /// Whether a `Host` line (also a pattern like `*.example.org`) applies to `host`. The global
+    /// part before the first `Host` and `Match` blocks do not count.
+    pub fn host_matches(&self, host: &str) -> bool {
+        self.blocks
+            .iter()
+            .any(|b| b.kind == BlockKind::Host && pattern_list_matches(&b.patterns, host))
+    }
+
     /// All options of the blocks that apply to `host` (the name as typed by the user).
     pub fn lookup(&self, host: &str) -> Lookup {
         let mut entries = Vec::new();

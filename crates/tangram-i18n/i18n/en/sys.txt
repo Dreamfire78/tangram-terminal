@@ -2,7 +2,7 @@
 
 # Block header: chip, title, tooltip.
 title-system = System
-tooltip-system = CPU, memory, network and disks of the last minute
+tooltip-system = CPU, memory, network, and disks of the last minute
 title-processes = Processes
 tooltip-processes = Running processes of this computer
 tooltip-processes-remote = Running processes on {host}
@@ -98,7 +98,7 @@ mode-detailed = Detailed
 tree-view = Tree view
 find-tip = Find (Ctrl+F)
 find-close-tip = Close search (Esc)
-filter-hint = Name, PID or command line …
+filter-hint = Name, PID, or command line …
 banner-close = Close
 status-processes[one] = {n} process
 status-processes[other] = {n} processes
@@ -120,7 +120,7 @@ menu-detailed = Detailed
 menu-tree-toggle = Tree view on/off
 shortcut-del = Del
 shortcut-find = Ctrl+F
-menu-own-remote = Belongs to Tangram Terminal: the helper and session service on this machine cannot be ended here.
+menu-own-remote = Belongs to Tangram Terminal: the helper and session service on this computer cannot be ended here.
 menu-own-self = This is Tangram Terminal itself; the process cannot be ended here.
 menu-own-tree = The process tree contains Tangram Terminal itself.
 
