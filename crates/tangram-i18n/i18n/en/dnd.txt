@@ -8,3 +8,7 @@ as-tab = As tab
 open-one = Open “{name}” as a tab
 open-many[one] = Open {n} file as a tab
 open-many[other] = Open {n} files as tabs
+# Preview while a block is dragged to the edge of the whole tab (full height or width).
+tab-edge = Dock to tab edge
+# Preview while a block is dragged onto the “+” of the tab bar.
+new-tab = Move to new tab

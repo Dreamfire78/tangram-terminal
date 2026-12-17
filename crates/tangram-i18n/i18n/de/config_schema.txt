@@ -47,7 +47,7 @@ terminal-prompt-marks-desc = Die Shell-Integration sendet unsichtbare Marken (OS
 
 # [shell]
 shell-default = Standard-Shell
-shell-default-desc = Kennung (id) des Shell-Profils für neue Terminals.
+shell-default-desc = Die Shell, die neue Terminals starten.
 
 # [window]
 window-language = Sprache
@@ -55,13 +55,15 @@ window-language-desc = Sprache der Oberfläche, der Fehlermeldungen und der Ausg
 window-zoom = Zoom
 window-zoom-desc = Globaler Zoomfaktor der Oberfläche (1.0 = 100 %).
 window-width = Fensterbreite
-window-width-desc = Breite des Fensters beim Start in Pixeln.
+window-width-desc = Breite des Fensters beim Start, in Pixeln bei 100 % Skalierung (bei 150 % Skalierung wird das Fenster 1,5-mal so breit).
 window-height = Fensterhöhe
-window-height-desc = Höhe des Fensters beim Start in Pixeln.
+window-height-desc = Höhe des Fensters beim Start, in Pixeln bei 100 % Skalierung (bei 150 % Skalierung wird das Fenster 1,5-mal so hoch).
 window-confirm-close-terminal = Rückfrage beim Schließen eines Terminals
 window-confirm-close-terminal-desc = Ob vor dem Schließen eines Terminal-Blocks gefragt wird, auch wenn er mit seinem Tab oder Fenster geschlossen wird: nie, nur wenn in der Shell noch ein Programm läuft (Standard), oder immer. Ein Terminal, dessen Shell schon beendet ist, fragt nie.
 window-restore-session = Sitzung wiederherstellen
 window-restore-session-desc = Beim Start Fenster, Tabs, Blöcke (Shell, Verzeichnis) und den Text der Terminals vom letzten Mal wiederherstellen. Gespeichert wird immer; wirkt beim nächsten Start.
+window-connect-on-start = Verbindungen beim Start herstellen
+window-connect-on-start-desc = Wiederhergestellte SSH- und RDP-Blöcke verbinden beim Start von selbst, ohne Rückfrage und mit genau einem Versuch. Braucht eine Verbindung eine Eingabe (Passwort, unbekanntes Zertifikat), wartet sie auf Klick oder Eingabe. Aus: Bis dahin entsteht keine Verbindung. Wirkt beim nächsten Start.
 window-second-start = Start bei laufendem Tangram Terminal
 window-second-start-desc = Was ein Start (Startmenü, Doppelklick) tut, während Tangram Terminal schon läuft: das zuletzt aktive Fenster nach vorn holen, ein neues Fenster der laufenden Instanz öffnen (wird mitgespeichert) oder eine zweite Instanz starten, die nichts speichert. Wirkt beim nächsten Start.
 window-new-blocks-in-tabs = Neue Blöcke immer in Tabs öffnen
@@ -70,6 +72,12 @@ window-files-in-new-block = Bearbeiten und Ansehen immer in neuem Block
 window-files-in-new-block-desc = Öffnen, Bearbeiten und „Als Log öffnen“ im Verzeichnis-Block zeigen die Datei als Tab im Datei-Block ihrer Verbindung (dem zuletzt benutzten; ohne einen in einem neuen Datei-Block daneben) statt im Verzeichnis-Block selbst. Das Kontextmenü bietet zusätzlich „Im selben Block öffnen“. Aus: Dateien öffnen im Verzeichnis-Block („Zurück“ führt zum Ordner), mit „In neuem Block ansehen“ und „In neuem Block bearbeiten“ im Kontextmenü.
 window-wrap-by-default = Zeilenumbruch standardmäßig
 window-wrap-by-default-desc = Neu geöffnete Dateien starten im Editor und in den Text-Ansichten (Log, Ausgabe von „tt view“) mit Zeilenumbruch. Der Umbruch lässt sich je Datei umschalten; dieser Zustand wird gemerkt und hat Vorrang. Bereits offene Tabs ändern sich nicht.
+window-connections-flat = Flache Verbindungsliste
+window-connections-flat-desc = Die Liste unter „Verwalten“ im Verbindungen-Block zeigt jede Verbindung einmal, die Tags als Chips (an), oder gruppiert die Verbindungen in Abschnitte je Tag (aus, Vorgabe). Der Umschalter über der Liste ändert diese Einstellung.
+window-putty-sessions = PuTTY- und SuperPuTTY-Sitzungen anzeigen
+window-putty-sessions-desc = In PuTTY und SuperPuTTY gespeicherte Sitzungen erscheinen in den Verbindungslisten mit dem Chip „PuTTY“ bzw. „SuperPuTTY“ und lassen sich direkt verbinden. Sie werden nur gelesen (im Hintergrund, beim Start und beim Öffnen der Liste); Passwörter werden nie übernommen. „Als eigene Verbindung übernehmen“ oder „Importieren …“ macht eigene Verbindungen daraus. Aus: Sie werden nicht gelesen.
+window-superputty-folder = SuperPuTTY-Ordner
+window-superputty-folder-desc = Ordner mit der Sessions.XML von SuperPuTTY (oder die Datei selbst). Leer: der Ordner aus der Einstellung von SuperPuTTY, sonst Dokumente\\SuperPuTTY; liegt er auf einem anderen Rechner, wird er übersprungen. Ein hier eingestellter Ordner wird auch auf einer Netzwerkfreigabe gelesen.
 window-app-theme = App-Design
 window-app-theme-desc = Farben der Oberfläche (nicht der Terminals): eingebautes Design („Tangram Dunkel“, „Tangram Hell“) oder Datei app-themes/<Name>.toml.
 window-accent-color = Akzentfarbe
@@ -93,7 +101,7 @@ sidebar-visible-desc = Seitenleiste mit den Widgets (Terminal, Verbindungen, Ein
 sidebar-side = Seite der Seitenleiste
 sidebar-side-desc = Auf welcher Fensterseite die Seitenleiste steht.
 sidebar-labels = Beschriftungen anzeigen
-sidebar-labels-desc = Symbol und Beschriftung zeigen (false: nur das Symbol).
+sidebar-labels-desc = An: Symbol und Beschriftung. Aus: nur das Symbol.
 
 # [system]
 system-show-network-fs = Netzwerk-Dateisysteme zeigen

@@ -8,7 +8,7 @@ checked, and what happens when a connection breaks. Finding and managing connect
 
 ## Where SSH connections come from
 
-Three sources feed the connection picker; all of them look the same once they are listed.
+Four sources feed the connection picker; all of them look the same once they are listed.
 
 - **Your `~/.ssh/config`.** Every named `Host` entry appears automatically in the picker (`Alt+G`) and in the
   Connections block. Tangram Terminal only reads this file and never changes it. Entries that consist of patterns only,
@@ -18,8 +18,12 @@ Three sources feed the connection picker; all of them look the same once they ar
   `Host` entry of `~/.ssh/config`: the connection then uses that entry (host name, jump hosts, keys, and so on), and
   the fields of your own connection take precedence over the entry. The **Shell** field can run a command instead of
   the login shell.
+- **Sessions of PuTTY and SuperPuTTY** (Windows; on Linux the sessions of PuTTY in `~/.putty/sessions`). They are
+  listed with the chip **PuTTY** or **SuperPuTTY** and only read; see
+  [Sessions from PuTTY and SuperPuTTY](connections.md#sessions-from-putty-and-superputty).
 - **Typed targets.** Type `user@host:port` in the picker and press `Enter`. After a successful connection, the target is
-  remembered and appears in the list from then on.
+  remembered and appears in the list from then on. A plain host name that matches nothing in the list connects as
+  well, but is not remembered.
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
@@ -73,6 +77,7 @@ Tangram Terminal tries the sign-in methods in this order:
    key file are used.
 2. **Key files.** The **Key file** of the connection first, then the `IdentityFile` entries of `~/.ssh/config`, then the
    default keys `id_rsa`, `id_ecdsa`, and `id_ed25519` in `~/.ssh`. If a key has a passphrase, a dialog asks for it.
+   Key files can be in OpenSSH format or in PuTTY format (`.ppk`); see [PuTTY key files](#putty-key-files-ppk).
 3. **Keyboard-interactive.** If the server asks questions (one-time codes, for example), a **Sign-in** dialog shows
    them.
 4. **Password.** A dialog asks for the password. Many servers ask for it as a keyboard-interactive question; then it
@@ -83,14 +88,29 @@ Tangram Terminal tries the sign-in methods in this order:
 In the dialogs, `Enter` confirms, `Esc` cancels (at once, even while the cursor is in the field), and `Tab` moves
 between the field, the checkbox, and the buttons. The title names the connection as `user@alias (hostname:port)` when
 you connect through an alias of `~/.ssh/config` whose host name is different; otherwise it shows `user@host`.
-**Cancel** ends the connection attempt. If the password is wrong, the dialog says so ("Wrong password. Password for …")
-and asks again.
+**Cancel** ends the connection attempt. If the password is wrong, the dialog asks again and says "Wrong password."
+directly above the field. A line at the bottom of the dialog names its keys.
 
 The checkbox **Remember in the Windows Credential Manager** (on Linux **Remember in the keyring**) stores the password
 or passphrase in the secret store of your system, so that the next sign-in to this target does not ask again. See
 [Secrets and remembered passwords](connections.md#secrets-and-remembered-passwords) for how to forget or share them. If
 a remembered password stops working, Tangram Terminal tells you and asks again. Instead of remembering by target, you
 can name a secret in the connection (**Password from secret**, **Passphrase from secret**).
+
+### PuTTY key files (`.ppk`)
+
+If your keys come from PuTTY, you do not need to convert them. Choose the `.ppk` file as **Key file** of the connection
+(the button **Choose …** next to the field shows all files) or name it in `IdentityFile`. Tangram Terminal reads PuTTY
+key files of versions 2 and 3, including keys with a passphrase; it then asks for the passphrase in the same dialog as
+for other keys, and you can remember it in the same way.
+
+A `.ppk` file that cannot be used is reported in the terminal ("The key file … cannot be used: …"), and the sign-in
+goes on with the next key. The reasons are an unsupported version, key type, or encryption, a damaged file, or a file
+that asks for too much memory or time to decrypt.
+
+**Example:** You used PuTTY with `C:\keys\admin.ppk` for years. Open the connection form, click **Choose …** next to
+**Key file**, and pick `admin.ppk`. The next connection signs in with it; if the key has a passphrase, check
+**Remember in the Windows Credential Manager** once.
 
 ## Host keys
 
@@ -105,8 +125,16 @@ and lets you decide before anything secret is sent:
 | **Only this time** | Connects without saving the key; the question comes again next time |
 | **Cancel** | Ends the connection attempt |
 
+The fingerprint has a line of its own. You can select it with the mouse and copy it with `Ctrl+C` or the **Copy** link
+next to it; `Tab` moves the keyboard to it. Selecting, copying, or pressing `Enter` in that line never trusts the key.
+Hover over the info symbol for more about the check. If the dialog is larger than the block, its content scrolls
+(mouse wheel, `PgUp`, `PgDn`); the title and the buttons stay in place.
+
 Compare the fingerprint with the one the server's administrator gave you. If keys of another type are already stored for
 the host, the dialog says so.
+
+To protect you from trusting a key by accident while you are typing, `Enter` and `Space` do nothing until the dialog has
+been visible for a moment and you have stopped typing. A key you hold down never confirms. Clicks work at once.
 
 Keys are stored in `~/.ssh/known_hosts`, the same file the OpenSSH tools use. In portable mode (see
 [Getting started](getting-started.md)) Tangram Terminal keeps its own `known_hosts` file instead and reads the shared
@@ -114,16 +142,17 @@ one without changing it.
 
 **When the key has changed**, the connection is refused and a dialog titled "WARNING: Host key changed" appears. It says
 that someone may be listening in (man-in-the-middle) or that the server was reinstalled, and it shows the new and the
-stored fingerprints and the file and line of the stored entry. No sign-in data is sent. The block also prints the
-warning.
+stored fingerprints, each in a line of its own, and the file and line of the stored entry. No sign-in data is sent. The
+block also prints the warning.
 
 ![The dialog WARNING: Host key changed with the new and the stored key and the buttons Remove old key … and Close](images/ssh-host-key-changed.png)
 
 The dialog appears every time you connect manually, for example when you press `Enter` in the block (the terminal says
 "Enter: reconnect") or choose **Reconnect**. **Close** leaves everything unchanged. In this case, a
-[durable session](remote-helper.md#durable-sessions) does not reconnect by itself; it waits until you press `Enter`.
+[durable session](remote-helper.md#durable-sessions) does not reconnect by itself; it names the reason and waits until
+you press `Enter`. It does the same when the key is revoked or unknown with `StrictHostKeyChecking yes`.
 
-Only if you are sure that the server was set up anew (ask the administrator when in doubt), click **Remove old key …**.
+Click **Remove old key …** only if you are sure that the server was set up again (ask the administrator when in doubt).
 A second question ("Really remove the old host key?") says which entry will be deleted; **Remove and reconnect** deletes
 it and connects again, and **Back** changes nothing. The new connection then asks about the new key as described above.
 In portable mode, the shared `known_hosts` file is only read; there the buttons are **Replace old key …** and
@@ -183,14 +212,17 @@ What the program does when a connection ends depends on how it ended. Blocks alw
 - **The block menu** (☰ in the block header) of an SSH block has **Disconnect** and **Reconnect**. They act on this
   block.
 - **The plug button** in the block header offers **End this session** (closes this shell on the remote host; the
-  connection and other blocks stay) and **Disconnect** (closes the whole connection with all its blocks). There are also
-  the buttons **Disconnect** and **Disconnect all** in the [Connections block](connections.md#open).
+  connection and other blocks stay) and **Disconnect** (closes the whole connection; the sessions in all its blocks end,
+  and the blocks stay). There are also the buttons **Disconnect** and **Disconnect all** in the
+  [Connections block](connections.md#open).
 - **Closing a block.** When the last block of a connection closes, the connection closes too.
 
 Blocks that were open when you quit the program connect again by themselves after the restart if they can do so
-without asking you (for example with a key or the SSH agent; durable sessions attach to the same shell). A block that
-would need a password, a passphrase, or a host key confirmation comes back as **waiting for input** instead:
-"Connection to demo-server – Enter: connect (…)". It asks nothing before you press `Enter` or click.
+without asking you (for example with a key or the SSH agent; durable sessions attach to the same shell). Turn off
+**Connect at startup** (`window.connect_on_start`) if they should wait until you click or press `Enter`; see
+[Restore the session](blocks-tabs-windows.md#restore-the-session). A block that would need a password, a passphrase,
+or a host key confirmation comes back as **waiting for input** instead: "Connection to demo-server – Enter: connect
+(…)". It asks nothing before you press `Enter` or click.
 
 ![An SSH block after Cancel with the chip disconnected, the reconnect button, and the note Connecting canceled – Enter: reconnect](images/ssh-disconnected.png)
 
@@ -209,8 +241,8 @@ would need a password, a passphrase, or a host key confirmation comes back as **
 
 These blocks can work on an SSH connection: terminals always; Directory, file, System, and Processes blocks need the
 [remote helper](remote-helper.md) on the SSH host. Right-click a sidebar widget (**Directory**, **System**, or
-**Processes**) and pick the connection, or use the block menu of a terminal (**Open directory here**, **System of this
-computer**, or **Processes of this computer**; in an SSH terminal, "this computer" is the SSH host).
+**Processes**) and pick the connection, or use the block menu of a terminal: in an SSH terminal, the entries name the
+host, for example **Open directory here (demo-server)**, **System of demo-server**, and **Processes of demo-server**.
 
 ## Settings of a connection
 

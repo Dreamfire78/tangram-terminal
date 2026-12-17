@@ -5,16 +5,20 @@
 //! `user@host[:port]` into a [`ResolvedHost`] the way OpenSSH would (first value wins), with own
 //! entries overriding the fields they set. Nothing here touches the network or runs programs.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tangram_i18n::t::config_issue as m;
 use tangram_i18n::{Lang, Text};
 
 use crate::error::ConfigIssue;
+use crate::mobaxterm::{self, ExistingTarget, ImportEntry, MxKind};
 use crate::own::{OwnConnections, OwnRdp, OwnSsh};
 use crate::paths::{PathMode, Paths};
+use crate::putty::{ForeignSession, ForeignSessions, ForeignSource};
 use crate::shell::ShellProfile;
 use crate::ssh_config::{Lookup, SshConfig, SshLocations, expand_tilde};
 use crate::wsl::WslDistribution;
@@ -38,6 +42,17 @@ pub enum ConnectionSource {
     Wsl,
     /// Local shell profile.
     Local,
+    /// Session of PuTTY (only read).
+    Putty,
+    /// Session of SuperPuTTY (only read).
+    SuperPutty,
+}
+
+impl ConnectionSource {
+    /// A session of PuTTY or SuperPuTTY: shown and connected, but never changed here.
+    pub fn is_foreign(self) -> bool {
+        matches!(self, Self::Putty | Self::SuperPutty)
+    }
 }
 
 /// What kind of session a list entry opens.
@@ -69,6 +84,8 @@ pub enum ResolveError {
     Empty,
     InvalidPort(String),
     ProxyChainTooDeep,
+    /// A session of PuTTY or SuperPuTTY (`putty:…`) that is not there (any more, or not read yet).
+    UnknownSession(String),
 }
 
 impl ResolveError {
@@ -78,6 +95,9 @@ impl ResolveError {
             Self::Empty => m::resolve_empty(),
             Self::InvalidPort(p) => m::resolve_invalid_port(p),
             Self::ProxyChainTooDeep => m::resolve_proxy_loop(),
+            Self::UnknownSession(id) => tangram_i18n::t::putty::resolve_unknown(Text::data(
+                crate::putty::display_name(id).to_owned(),
+            )),
         }
     }
 }
@@ -271,6 +291,50 @@ pub struct Connections {
     pub own_known_hosts: Option<PathBuf>,
     /// Problems to show to the user: skipped `Match` blocks, invalid `connections.toml`.
     pub warnings: Vec<ConfigIssue>,
+    /// Sessions of PuTTY and SuperPuTTY (read by the app on a thread of its own, see [`Connections::set_foreign`]).
+    pub foreign: ForeignList,
+}
+
+/// The sessions of PuTTY and SuperPuTTY of [`Connections`] and which of them are listed.
+#[derive(Debug, Clone, Default)]
+pub struct ForeignList {
+    sessions: Arc<ForeignSessions>,
+    /// Ids of the sessions that are not listed: same target as a connection before them, or not an SSH session
+    /// with a usable host.
+    hidden: HashSet<String>,
+}
+
+impl ForeignList {
+    /// Everything that was read.
+    pub fn sessions(&self) -> &Arc<ForeignSessions> {
+        &self.sessions
+    }
+}
+
+/// An own entry that only holds answers for a session of PuTTY or SuperPuTTY: named by the session's id, without
+/// a host (written by [`crate::set_ssh_helper`] or [`crate::set_ssh_durable`]). It is not a connection of its own.
+pub fn is_foreign_stub(e: &OwnSsh) -> bool {
+    e.host.is_none() && crate::putty::is_foreign_id(&e.name)
+}
+
+/// The values of a session (`session`) with the answers of its own entry `stub` above them.
+fn over_session(stub: Option<&OwnSsh>, session: OwnSsh) -> OwnSsh {
+    let Some(s) = stub else {
+        return session;
+    };
+    OwnSsh {
+        name: session.name,
+        host: session.host,
+        user: s.user.clone().or(session.user),
+        port: s.port.or(session.port),
+        identity_file: s.identity_file.clone().or(session.identity_file),
+        tags: if s.tags.is_empty() {
+            session.tags
+        } else {
+            s.tags.clone()
+        },
+        ..s.clone()
+    }
 }
 
 impl Connections {
@@ -290,6 +354,7 @@ impl Connections {
             locations: Some(loc.clone()),
             own_known_hosts: Self::own_known_hosts_for(paths),
             warnings,
+            ..Self::default()
         }
     }
 
@@ -319,7 +384,133 @@ impl Connections {
         v
     }
 
-    /// SSH and RDP entries: `ssh_config` hosts first (file order), then own entries.
+    /// The connections that exist: own SSH and RDP entries and the hosts of `~/.ssh/config` (as they resolve).
+    /// The import and the list of PuTTY sessions compare with them.
+    pub fn existing_targets(&self) -> Vec<ExistingTarget> {
+        let mut out = Vec::new();
+        for e in self.own.ssh.iter().filter(|e| !is_foreign_stub(e)) {
+            out.push(ExistingTarget {
+                name: e.name.clone(),
+                rdp: false,
+                host: e.host.clone().unwrap_or_else(|| e.name.clone()),
+                port: e.port.unwrap_or(DEFAULT_PORT),
+                user: e.user.clone(),
+            });
+        }
+        for alias in self.ssh_config.host_aliases() {
+            if let Ok(h) = self.resolve_ssh(&alias) {
+                out.push(ExistingTarget {
+                    name: alias,
+                    rdp: false,
+                    host: h.hostname,
+                    port: h.port,
+                    user: Some(h.user),
+                });
+            }
+        }
+        for r in &self.own.rdp {
+            out.push(ExistingTarget {
+                name: r.name.clone(),
+                rdp: true,
+                host: r.host.clone().unwrap_or_else(|| r.name.clone()),
+                port: r.port_or_default(),
+                user: r.user.clone(),
+            });
+        }
+        out
+    }
+
+    /// Takes the sessions of PuTTY and SuperPuTTY (call it again after every reload of the configuration). Listed
+    /// are the SSH sessions with a usable host whose target no connection before them has: own entries and
+    /// `~/.ssh/config` before PuTTY before SuperPuTTY. Hidden sessions still resolve by their id.
+    pub fn set_foreign(&mut self, foreign: Arc<ForeignSessions>) {
+        let mut existing = if foreign.is_empty() {
+            Vec::new()
+        } else {
+            self.existing_targets()
+        };
+        let mut hidden = HashSet::new();
+        for f in foreign.all() {
+            let entry = (f.session.kind == Some(MxKind::Ssh))
+                .then(|| mobaxterm::session_entry(&f.session))
+                .flatten();
+            let Some(entry) = entry else {
+                hidden.insert(f.id.clone());
+                continue;
+            };
+            if existing.iter().any(|e| mobaxterm::same_target(&entry, e)) {
+                hidden.insert(f.id.clone());
+                continue;
+            }
+            if let ImportEntry::Ssh(e) = &entry {
+                existing.push(ExistingTarget {
+                    name: f.id.clone(),
+                    rdp: false,
+                    host: e.host.clone().unwrap_or_default(),
+                    port: e.port.unwrap_or(DEFAULT_PORT),
+                    user: e.user.clone(),
+                });
+            }
+        }
+        self.foreign = ForeignList {
+            sessions: foreign,
+            hidden,
+        };
+    }
+
+    /// The sessions of PuTTY and SuperPuTTY that are listed.
+    pub fn foreign_listed(&self) -> impl Iterator<Item = &ForeignSession> {
+        self.foreign
+            .sessions
+            .all()
+            .filter(|f| !self.foreign.hidden.contains(&f.id))
+    }
+
+    /// What connecting to `id` leaves out of a session of PuTTY or SuperPuTTY (proxy, port forwardings, command
+    /// after signing in), as lines to show; empty when `id` connects to no such session (also when an own entry or
+    /// a host of `~/.ssh/config` has that name).
+    pub fn foreign_unused(&self, id: &str) -> Vec<tangram_i18n::Text> {
+        let id = id.trim();
+        if !crate::putty::is_foreign_id(id)
+            || self.own.find_ssh(id).is_some_and(|e| !is_foreign_stub(e))
+            || self.ssh_config.has_alias(id)
+        {
+            return Vec::new();
+        }
+        let Some(f) = self.foreign.sessions.find(id) else {
+            return Vec::new();
+        };
+        f.unused().into_iter().map(|u| u.text(f.source)).collect()
+    }
+
+    /// An own SSH entry with the values of session `id` of PuTTY or SuperPuTTY (name: the session's name).
+    pub fn foreign_as_own(&self, id: &str) -> Option<OwnSsh> {
+        let f = self.foreign.sessions.find(id)?;
+        let s = &f.session;
+        let host = s.host.trim();
+        if f.session.kind != Some(MxKind::Ssh) || host.is_empty() {
+            return None;
+        }
+        let port = s
+            .port
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0 && *p != DEFAULT_PORT);
+        let opt = |v: &str| Some(v.trim().to_owned()).filter(|v| !v.is_empty());
+        Some(OwnSsh {
+            name: f.name().to_owned(),
+            host: Some(host.to_owned()),
+            port,
+            user: opt(&s.user),
+            identity_file: opt(&s.key),
+            tags: f.tags(),
+            ..OwnSsh::default()
+        })
+    }
+
+    /// SSH and RDP entries: `ssh_config` hosts first (file order), then own entries, then the listed sessions of
+    /// PuTTY and SuperPuTTY.
     pub fn entries(&self) -> Vec<ConnectionEntry> {
         let mut out = Vec::new();
         let aliases = self.ssh_config.host_aliases();
@@ -342,7 +533,7 @@ impl Connections {
             });
         }
         for e in &self.own.ssh {
-            if aliases.iter().any(|a| a.eq_ignore_ascii_case(&e.name)) {
+            if is_foreign_stub(e) || aliases.iter().any(|a| a.eq_ignore_ascii_case(&e.name)) {
                 continue;
             }
             out.push(ConnectionEntry {
@@ -360,6 +551,18 @@ impl Connections {
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Rdp,
                 tags: r.tags.clone(),
+            });
+        }
+        for f in self.foreign_listed() {
+            out.push(ConnectionEntry {
+                id: f.id.clone(),
+                name: f.name().to_owned(),
+                source: match f.source {
+                    ForeignSource::Putty => ConnectionSource::Putty,
+                    ForeignSource::SuperPutty => ConnectionSource::SuperPutty,
+                },
+                kind: ConnectionKind::Ssh,
+                tags: f.tags(),
             });
         }
         out
@@ -418,8 +621,27 @@ impl Connections {
             return Err(ResolveError::Empty);
         }
         let loc = self.locations.clone().unwrap_or_else(SshLocations::none);
-        let own = self.own.find_ssh(input);
+        let found = self.own.find_ssh(input);
         let in_ssh_config = self.ssh_config.has_alias(input);
+        // An own entry without a host named like a session only holds answers given for that session (helper,
+        // durable sessions); the session supplies the target.
+        let stub = found.filter(|e| is_foreign_stub(e));
+        let own_entry = found.filter(|e| !is_foreign_stub(e));
+        // A session of PuTTY or SuperPuTTY: like an own entry with its values (a name of `connections.toml` or
+        // `~/.ssh/config` comes first).
+        let foreign = if own_entry.is_none() && !in_ssh_config && crate::putty::is_foreign_id(input)
+        {
+            match (
+                self.foreign_as_own(input),
+                self.foreign.sessions.find(input),
+            ) {
+                (Some(o), Some(f)) => Some((over_session(stub, o), f.source)),
+                _ => return Err(ResolveError::UnknownSession(input.to_owned())),
+            }
+        } else {
+            None
+        };
+        let own = own_entry.or(foreign.as_ref().map(|(o, _)| o));
 
         let (typed_user, typed_port, host_key) = if own.is_some() || in_ssh_config {
             // An own entry written like `user@host:port` (remembered) matches on its host.
@@ -584,9 +806,11 @@ impl Connections {
             _ => StrictHostKeyChecking::Ask,
         };
 
-        let source = match (own.is_some(), in_ssh_config) {
-            (true, true) => ConnectionSource::SshConfigWithOverrides,
-            (false, true) => ConnectionSource::SshConfig,
+        let source = match (own.is_some(), in_ssh_config, &foreign) {
+            (_, _, Some((_, ForeignSource::Putty))) => ConnectionSource::Putty,
+            (_, _, Some((_, ForeignSource::SuperPutty))) => ConnectionSource::SuperPutty,
+            (true, true, _) => ConnectionSource::SshConfigWithOverrides,
+            (false, true, _) => ConnectionSource::SshConfig,
             _ => ConnectionSource::Own,
         };
 
@@ -732,6 +956,176 @@ mod tests {
         fn conns(&self) -> Connections {
             Connections::load(&self.paths, &self.loc)
         }
+    }
+
+    fn foreign(list: &[(&str, &[(&str, &str)])], sp: &str) -> Arc<ForeignSessions> {
+        let raws: Vec<crate::putty::PuttyRaw> = list
+            .iter()
+            .map(|(n, v)| crate::putty::PuttyRaw {
+                name: (*n).to_owned(),
+                values: v
+                    .iter()
+                    .map(|(k, x)| ((*k).to_owned(), (*x).to_owned()))
+                    .collect(),
+            })
+            .collect();
+        let sp = crate::putty::parse_superputty(sp).unwrap_or_default();
+        Arc::new(ForeignSessions {
+            putty: crate::putty::putty_list(&raws),
+            superputty: crate::putty::superputty_list(&sp, &raws),
+            putty_found: true,
+            ..ForeignSessions::default()
+        })
+    }
+
+    #[test]
+    fn putty_sessions_are_listed_resolved_and_never_push_anything_aside() {
+        let e = env(
+            "foreign",
+            "Host web\n  HostName web.example.test\n  User deploy\n",
+            "[[ssh]]\nname = \"db\"\nhost = \"db.example.test\"\nuser = \"pg\"\n",
+        );
+        let mut c = e.conns();
+        c.set_foreign(foreign(
+            &[
+                // Same target as `web` of ~/.ssh/config: not listed twice.
+                ("web-copy", &[("HostName", "deploy@web.example.test")]),
+                // Same name as the own `db`, another target: listed (own first when typed).
+                ("db", &[("HostName", "db2.example.test"), ("PortNumber", "2222")]),
+                ("jump", &[("HostName", "j.example.test"), ("PublicKeyFile", r"C:\Keys\j.ppk"), ("UserName", "ops")]),
+                ("tel", &[("HostName", "t.example.test"), ("Protocol", "telnet")]),
+            ],
+            "<ArrayOfSessionData><SessionData SessionId=\"A/j2\" SessionName=\"j2\" Host=\"j.example.test\" Port=\"22\" Proto=\"SSH\" Username=\"ops\" /><SessionData SessionId=\"B/x\" SessionName=\"x\" Host=\"x.example.test\" Proto=\"SSH\" /></ArrayOfSessionData>",
+        ));
+        let entries = c.entries();
+        let ids: Vec<(&str, ConnectionSource)> =
+            entries.iter().map(|e| (e.id.as_str(), e.source)).collect();
+        assert_eq!(
+            ids,
+            [
+                ("web", ConnectionSource::SshConfig),
+                ("db", ConnectionSource::Own),
+                ("putty:db", ConnectionSource::Putty),
+                ("putty:jump", ConnectionSource::Putty),
+                ("superputty:B/x", ConnectionSource::SuperPutty),
+            ]
+        );
+        let x = entries.iter().find(|e| e.id == "superputty:B/x").unwrap();
+        assert_eq!(
+            (x.name.as_str(), x.tags.as_slice()),
+            ("x", &["B".to_owned()][..])
+        );
+        // The own name comes first; the session resolves by its id.
+        assert_eq!(c.resolve_ssh("db").unwrap().hostname, "db.example.test");
+        let h = c.resolve_ssh("putty:db").unwrap();
+        assert_eq!((h.hostname.as_str(), h.port), ("db2.example.test", 2222));
+        assert_eq!(h.source, ConnectionSource::Putty);
+        let j = c.resolve_ssh("putty:jump").unwrap();
+        assert_eq!(j.user, "ops");
+        assert_eq!(j.identity_files, [PathBuf::from(r"C:\Keys\j.ppk")]);
+        // Hidden sessions (same target, other protocol) still resolve or say why not.
+        assert_eq!(
+            c.resolve_ssh("putty:web-copy").unwrap().hostname,
+            "web.example.test"
+        );
+        assert_eq!(
+            c.resolve_ssh("superputty:A/j2").unwrap().source,
+            ConnectionSource::SuperPutty
+        );
+        assert_eq!(
+            c.resolve_ssh("putty:tel"),
+            Err(ResolveError::UnknownSession("putty:tel".into()))
+        );
+        assert_eq!(
+            c.resolve_ssh("putty:gone"),
+            Err(ResolveError::UnknownSession("putty:gone".into()))
+        );
+        // Nothing left out: no lines.
+        assert!(c.foreign_unused("putty:jump").is_empty());
+        assert!(c.foreign_unused("db").is_empty());
+        // As an own entry: the values of the session, its name.
+        let o = c.foreign_as_own("putty:db").unwrap();
+        assert_eq!((o.name.as_str(), o.port), ("db", Some(2222)));
+        // Nothing read: nothing listed, the ids say they are unknown.
+        let plain = e.conns();
+        assert_eq!(plain.entries().len(), 2);
+        assert!(matches!(
+            plain.resolve_ssh("putty:db"),
+            Err(ResolveError::UnknownSession(_))
+        ));
+    }
+
+    #[test]
+    fn what_a_direct_connection_leaves_out_is_said() {
+        let e = env("foreign-unused", "", "");
+        let mut c = e.conns();
+        c.set_foreign(foreign(
+            &[(
+                "office",
+                &[
+                    ("HostName", "office.example.test"),
+                    ("ProxyMethod", "2"),
+                    ("PortForwardings", "L8080=localhost:80"),
+                    ("RemoteCommand", "tmux attach"),
+                ],
+            )],
+            "<ArrayOfSessionData><SessionData SessionId=\"A/via\" SessionName=\"via\" Host=\"v.example.test\" Proto=\"SSH\" PuttySession=\"office\" /></ArrayOfSessionData>",
+        ));
+        let de = |id: &str| -> Vec<String> {
+            c.foreign_unused(id)
+                .iter()
+                .map(|t| t.resolve_in(tangram_i18n::Lang::De))
+                .collect()
+        };
+        assert_eq!(
+            de("putty:office"),
+            [
+                "Der in PuTTY eingestellte Proxy wird nicht verwendet, die Verbindung geht direkt.",
+                "Die in PuTTY eingestellten Port-Weiterleitungen werden nicht eingerichtet.",
+                "Der in PuTTY eingestellte Befehl nach der Anmeldung wird nicht ausgeführt, es startet die Login-Shell.",
+            ]
+        );
+        // A SuperPuTTY session takes them from the PuTTY session it names.
+        let via = de("superputty:A/via");
+        assert_eq!(via.len(), 3);
+        assert!(via[0].contains("SuperPuTTY"), "{via:?}");
+        // It still connects, directly.
+        let h = c.resolve_ssh("putty:office").unwrap();
+        assert_eq!((h.hostname.as_str(), h.port), ("office.example.test", 22));
+        assert!(h.proxy_jump.is_empty());
+    }
+
+    #[test]
+    fn answers_for_a_putty_session_stay_with_the_session() {
+        // Written when the user answered the helper or durable question for the session.
+        let e = env(
+            "foreign-stub",
+            "",
+            "[[ssh]]\nname = \"putty:db\"\ndurable = false\nhelper = true\n",
+        );
+        let mut c = e.conns();
+        c.set_foreign(foreign(
+            &[("db", &[("HostName", "pg@db.example.test")])],
+            "",
+        ));
+        let entries = c.entries();
+        let ids: Vec<(&str, ConnectionSource)> =
+            entries.iter().map(|e| (e.id.as_str(), e.source)).collect();
+        assert_eq!(ids, [("putty:db", ConnectionSource::Putty)]);
+        let h = c.resolve_ssh("putty:db").unwrap();
+        assert_eq!(
+            (h.hostname.as_str(), h.user.as_str(), h.source),
+            ("db.example.test", "pg", ConnectionSource::Putty)
+        );
+        assert!(c.existing_targets().is_empty());
+        assert!(c.foreign_unused("putty:db").is_empty());
+        // Without the session the answers alone are no connection.
+        let plain = e.conns();
+        assert!(plain.entries().is_empty());
+        assert!(matches!(
+            plain.resolve_ssh("putty:db"),
+            Err(ResolveError::UnknownSession(_))
+        ));
     }
 
     #[test]

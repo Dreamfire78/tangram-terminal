@@ -44,6 +44,9 @@ tip-filter-close = Close filter (Esc)
 count-of = {shown} of {total} lines
 tip-level-shown = Shown – click to hide
 tip-level-hidden = Hidden – click to show
+tip-level-compact = {level}: {state}
+tip-levels-more[one] = {n} more level – click to show or hide it
+tip-levels-more[other] = {n} more levels – click to show or hide them
 label-show = Show
 hint-show = only lines with …
 label-hide = Hide
@@ -56,6 +59,11 @@ no-hit = no match
 context = Context
 tip-ctx-less = Fewer context lines
 tip-ctx-more = More context lines (before and after)
+tip-fold = Fold away the input fields (the filter keeps working)
+tip-unfold = Show the input fields (Ctrl+F)
+tip-fold-summary = {summary}\nClick to show the input fields
+# One filled field in the folded bar: "Show: db".
+fold-part = {label}: {text}
 new-lines = {n} new lines ↓
 to-end = To end ↓
 # Output of a command or a pipe (`tt view`).

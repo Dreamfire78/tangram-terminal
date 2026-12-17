@@ -5,4 +5,3 @@ target-server = the server “{server}”
 target-drive = the server of this network drive
 button-there = Start there
 button-home = Start in the home folder
-hint = {enter}: selected button · {esc}: home folder

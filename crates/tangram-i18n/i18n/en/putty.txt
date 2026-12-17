@@ -1,0 +1,50 @@
+# Sessions of PuTTY and SuperPuTTY (crates/tangram-config/src/putty.rs, app/src/foreign.rs, the connection lists
+# and the import). The product names "PuTTY" and "SuperPuTTY" are never translated.
+
+# Source chips and their tooltips.
+chip-putty = PuTTY
+chip-superputty = SuperPuTTY
+tip-chip-putty = Saved in PuTTY (only read; "Take over as own connection" makes an own connection of it)
+tip-chip-superputty = Saved in SuperPuTTY (only read; "Take over as own connection" makes an own connection of it)
+
+# Take a session over as an own connection (button and context menu of "Manage", the form's title).
+adopt = Take over as own connection
+title-adopt = New connection from "{name}"
+
+# Notes of the import preview.
+note-password-argument = A password in the extra arguments (-pw) is not taken over.
+note-extra-arguments = The extra arguments are not taken over.
+note-port-forwarding = Port forwardings are not taken over.
+
+# A saved block names a session that is not there (any more).
+resolve-unknown = Session "{name}" of PuTTY or SuperPuTTY not found
+
+# SuperPuTTY's Sessions.XML could not be read.
+err-read = SuperPuTTY's sessions cannot be read ({path}): {error}
+err-too-large = SuperPuTTY's sessions file is too large ({path}, {size} MB).
+err-broken = SuperPuTTY's sessions file is damaged and was not read: {path}
+err-not-sessions = This is not a SuperPuTTY sessions file: {path}
+
+# "Import …": where from.
+choose-title = Import from
+choose-mobaxterm = MobaXterm file …
+choose-putty[one] = PuTTY ({n} session)
+choose-putty[other] = PuTTY ({n} sessions)
+choose-superputty[one] = SuperPuTTY ({n} session)
+choose-superputty[other] = SuperPuTTY ({n} sessions)
+choose-superputty-broken = SuperPuTTY (cannot be read)
+choose-cancel = Cancel
+choose-hint = {up}/{down} chooses · {enter} opens · {esc} cancels
+choose-wait = Looking for PuTTY and SuperPuTTY …
+
+# The preview of PuTTY and SuperPuTTY.
+title-putty = Import from PuTTY
+title-superputty = Import from SuperPuTTY
+source = Source: {place}
+tip-folder = Folder in SuperPuTTY: {folder}
+info-none-putty = PuTTY has no sessions.
+info-none-superputty = SuperPuTTY has no sessions.
+# Not used when connecting directly ({source}: PuTTY or SuperPuTTY); in the row's tooltip and in the terminal.
+unused-proxy = The proxy set in {source} is not used; the connection is made directly.
+unused-port-forwarding = The port forwardings set in {source} are not set up.
+unused-start-command = The command set in {source} to run after signing in is not run; the login shell starts.

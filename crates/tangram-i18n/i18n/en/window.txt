@@ -14,11 +14,5 @@ dont-save = Don't save
 close = Close
 disconnect = Disconnect
 
-# Key hints under the questions.
-hint-cursor = Enter = {button}, Esc = {keep}
-hint-keep = Enter or Esc = {keep}, Tab = other button
-disconnect-hint = Enter = Disconnect, Esc = Cancel
-open-all-hint = Enter = Open all, Esc = Cancel
-
 # About dialog.
 about-notices = Fonts, icons, and license notices

@@ -22,6 +22,8 @@ pub(crate) enum FileTabOp {
     ToNewBlock,
     /// "Verschieben nach ▸ …": into the tabs of that file block.
     MoveTo(BlockId),
+    /// An entry of the list of all files: shows that file.
+    Show,
 }
 
 /// Where a moved file tab goes.
@@ -194,7 +196,24 @@ impl TangramApp {
                 });
             }
             FileTabOp::ToNewBlock => {
-                self.move_file_tab(block, uid, TabDest::Beside(block, Direction::Right));
+                // Beside the block, or below it when it is narrow (`opening::split_direction`).
+                let dir = self
+                    .win
+                    .hit
+                    .blocks
+                    .iter()
+                    .find(|(b, _)| *b == block)
+                    .map_or(Direction::Right, |(_, r)| {
+                        crate::opening::split_direction(to_layout(*r))
+                    });
+                self.move_file_tab(block, uid, TabDest::Beside(block, dir));
+            }
+            FileTabOp::Show => {
+                self.with_view(block, |st, _| {
+                    if let Some(ft) = st.file_tabs_mut() {
+                        ft.show(uid);
+                    }
+                });
             }
             FileTabOp::MoveTo(to) => {
                 self.move_file_tab(block, uid, TabDest::Into(to));

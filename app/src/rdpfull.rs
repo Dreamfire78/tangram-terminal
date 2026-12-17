@@ -19,10 +19,23 @@
 //! - It ends by itself when the session ends or is disconnected, when the block loses the focus of its tab, is
 //!   closed or moved away, when the settings tab is shown, and when the system takes the window out of full
 //!   screen. Nothing of it is saved.
+//!
+//! # Detached blocks
+//!
+//! The slim window of a detached block goes into full screen the same way, on the monitor it stands on, while the
+//! main window stays usable on another monitor. It does not end when another window or program gets the focus:
+//! nothing here looks at the window focus. The key capture does (`rdpkeys.rs`): it and the keyboard hook end with
+//! `WM_KILLFOCUS` and release every held key in the session; a click into the full screen focuses the window and
+//! arms the capture again. The window is an ordinary one, not "always on top": a window brought to the front
+//! covers it. Besides the cases above it ends when the block is docked (the window is no longer a detached one)
+//! and when the screens change under it ([`Screens`]: monitors added or removed, resolution or scaling changed),
+//! so that it never hangs off a monitor that is gone; winit then restores the window's place, size and
+//! maximized state, and Windows moves a place off every monitor onto one.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText};
 use tangram_layout::BlockId;
@@ -62,6 +75,103 @@ pub(crate) struct RdpFull {
     /// The window has been seen in full screen since (afterwards leaving it from outside ends this).
     pub seen_full: bool,
     pub bar: Bar,
+    /// The block is detached: its own slim window went into full screen.
+    pub detached: bool,
+    /// The screens when it started (a detached block's full screen ends when they change).
+    pub screens: Screens,
+}
+
+/// Changes of the monitors (count, resolution) reported by the system (`winguard.rs`: `WM_DISPLAYCHANGE`).
+static DISPLAYS: AtomicU32 = AtomicU32::new(0);
+
+/// The system reports that monitors came, went or changed their resolution.
+#[cfg(windows)]
+pub(crate) fn note_display_change() {
+    DISPLAYS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What a window knows of the screens it is on.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Screens {
+    /// [`note_display_change`] count.
+    pub generation: u32,
+    /// The window's scale (native pixels per point), if known.
+    pub ppp: Option<f32>,
+    /// Size of the window's monitor (points), if known.
+    pub monitor: Option<Vec2>,
+}
+
+impl Screens {
+    /// The screens of the window now.
+    pub(crate) fn now(ctx: &egui::Context) -> Self {
+        let (ppp, monitor) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.native_pixels_per_point, v.monitor_size)
+        });
+        Self {
+            generation: DISPLAYS.load(Ordering::Relaxed),
+            ppp,
+            monitor,
+        }
+    }
+
+    /// Whether the screens differ from these now (`now`); a value not known before is taken over.
+    pub(crate) fn follow(&mut self, now: Self) -> bool {
+        let ppp_changed =
+            matches!((self.ppp, now.ppp), (Some(a), Some(b)) if (a - b).abs() > 0.001);
+        let monitor_changed =
+            matches!((self.monitor, now.monitor), (Some(a), Some(b)) if (a - b).length() > 0.5);
+        if self.ppp.is_none() {
+            self.ppp = now.ppp;
+        }
+        if self.monitor.is_none() {
+            self.monitor = now.monitor;
+        }
+        self.generation != now.generation || ppp_changed || monitor_changed
+    }
+}
+
+/// Why a full screen ends by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    /// The system took the window out of full screen (nothing to restore).
+    Outside,
+    /// The block lost the focus of its tab, its session ended, or the settings tab came ([`keeps`]).
+    Lost,
+    /// The detached block was docked.
+    Docked,
+    /// The screens of the detached block's window changed.
+    Screens,
+}
+
+/// Whether full screen `f` ends now, and why. `fullscreen`: what the window reports; `allowed`: [`keeps`];
+/// `detached_now`: the window is still a detached block's; `screens`: the screens now. The window focus is no
+/// reason: a detached block's full screen stays when another window or program gets the focus.
+pub(crate) fn ends(
+    f: &mut RdpFull,
+    fullscreen: Option<bool>,
+    allowed: bool,
+    detached_now: bool,
+    screens: Screens,
+) -> Option<End> {
+    if fullscreen == Some(true) {
+        f.seen_full = true;
+    }
+    if left_from_outside(f.seen_full, fullscreen) {
+        return Some(End::Outside);
+    }
+    if !allowed {
+        return Some(End::Lost);
+    }
+    if f.detached {
+        if !detached_now {
+            return Some(End::Docked);
+        }
+        if f.screens.follow(screens) {
+            return Some(End::Screens);
+        }
+    }
+    None
 }
 
 /// The bar at the top edge.
@@ -179,32 +289,34 @@ impl TangramApp {
                 if !was_full {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
                 }
-                crate::rdptrace::rdp_trace!("full screen on (block {})", id.0);
+                let detached = self.in_detached_window();
+                crate::rdptrace::rdp_trace!("full screen on (block {}, detached {detached})", id.0);
                 self.win.rdp_full = Some(RdpFull {
                     block: id,
                     was_full,
                     seen_full: was_full,
                     bar: Bar::Hidden,
+                    detached,
+                    screens: Screens::now(ctx),
                 });
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
             Some(FullCmd::Leave) => self.rdp_full_end(ctx, true),
             _ => {}
         }
+        let block = self.win.rdp_full.as_ref()?.block;
+        let allowed = self.rdp_full_allowed(block);
+        let detached_now = self.in_detached_window();
+        let screens = Screens::now(ctx);
         let f = self.win.rdp_full.as_mut()?;
-        if fullscreen == Some(true) {
-            f.seen_full = true;
+        match ends(f, fullscreen, allowed, detached_now, screens) {
+            None => Some(block),
+            Some(why) => {
+                crate::rdptrace::rdp_trace!("full screen ends: {why:?}");
+                self.rdp_full_end(ctx, why != End::Outside);
+                None
+            }
         }
-        let block = f.block;
-        if left_from_outside(f.seen_full, fullscreen) {
-            self.rdp_full_end(ctx, false);
-            return None;
-        }
-        if !self.rdp_full_allowed(block) {
-            self.rdp_full_end(ctx, true);
-            return None;
-        }
-        Some(block)
     }
 
     /// Ends the full screen; `restore`: take the window out of full screen (unless it was in it before).
@@ -451,5 +563,104 @@ mod tests {
         assert!(!left_from_outside(true, Some(true)));
         assert!(!left_from_outside(true, None));
         assert!(left_from_outside(true, Some(false)));
+    }
+
+    fn screens(generation: u32, ppp: f32, w: f32) -> Screens {
+        Screens {
+            generation,
+            ppp: Some(ppp),
+            monitor: Some(vec2(w, 1080.0)),
+        }
+    }
+
+    fn state(detached: bool) -> RdpFull {
+        RdpFull {
+            block: BlockId(1),
+            was_full: false,
+            seen_full: false,
+            bar: Bar::Hidden,
+            detached,
+            screens: screens(0, 1.5, 1920.0),
+        }
+    }
+
+    #[test]
+    fn a_detached_full_screen_stays_while_it_holds() {
+        let s = screens(0, 1.5, 1920.0);
+        let mut f = state(true);
+        // Asked for, the window does not report full screen yet; then it does.
+        assert_eq!(ends(&mut f, Some(false), true, true, s), None);
+        assert_eq!(ends(&mut f, Some(true), true, true, s), None);
+        assert!(f.seen_full);
+        // Nothing about the window focus: it goes on frame after frame.
+        assert_eq!(ends(&mut f, Some(true), true, true, s), None);
+    }
+
+    #[test]
+    fn a_detached_full_screen_ends_when_docked_or_lost() {
+        let s = screens(0, 1.5, 1920.0);
+        let mut f = state(true);
+        assert_eq!(ends(&mut f, Some(true), true, false, s), Some(End::Docked));
+        let mut f = state(true);
+        assert_eq!(ends(&mut f, Some(true), false, true, s), Some(End::Lost));
+        let mut f = state(true);
+        ends(&mut f, Some(true), true, true, s);
+        assert_eq!(ends(&mut f, Some(false), true, true, s), Some(End::Outside));
+    }
+
+    #[test]
+    fn a_detached_full_screen_ends_when_the_screens_change() {
+        let s = screens(0, 1.5, 1920.0);
+        // A monitor came or went (the system's count changed).
+        let mut f = state(true);
+        assert_eq!(
+            ends(&mut f, Some(true), true, true, screens(1, 1.5, 1920.0)),
+            Some(End::Screens)
+        );
+        // The scaling changed.
+        let mut f = state(true);
+        assert_eq!(
+            ends(&mut f, Some(true), true, true, screens(0, 1.0, 1920.0)),
+            Some(End::Screens)
+        );
+        // The window's monitor has another size (another monitor or resolution).
+        let mut f = state(true);
+        assert_eq!(
+            ends(&mut f, Some(true), true, true, screens(0, 1.5, 1280.0)),
+            Some(End::Screens)
+        );
+        // Unchanged: goes on.
+        let mut f = state(true);
+        assert_eq!(ends(&mut f, Some(true), true, true, s), None);
+    }
+
+    #[test]
+    fn screens_not_known_at_the_start_are_taken_over() {
+        let mut then = Screens::default();
+        assert!(!then.follow(screens(0, 1.5, 1920.0)));
+        assert_eq!(then, screens(0, 1.5, 1920.0));
+        // Unknown now: no change.
+        assert!(!then.follow(Screens::default()));
+        assert!(then.follow(screens(0, 2.0, 1920.0)));
+    }
+
+    #[test]
+    fn a_docked_full_screen_ignores_docking_and_screens() {
+        // As before detached full screens came: only the block, its session and the system end it.
+        let mut f = state(false);
+        assert_eq!(
+            ends(&mut f, Some(true), true, false, screens(7, 1.0, 800.0)),
+            None
+        );
+        assert_eq!(
+            ends(&mut f, Some(true), false, false, screens(7, 1.0, 800.0)),
+            Some(End::Lost)
+        );
+        let mut f = state(false);
+        ends(&mut f, Some(true), true, false, screens(0, 1.5, 1920.0));
+        assert_eq!(
+            ends(&mut f, Some(false), true, false, screens(0, 1.5, 1920.0)),
+            Some(End::Outside)
+        );
     }
 }

@@ -394,17 +394,7 @@ fn toolbar(
             Sense::click_and_drag(),
         );
         crate::view::lineedit::context_menu(&resp, edit);
-        if let Some(pos) = resp.interact_pointer_pos()
-            && (resp.clicked() || resp.dragged())
-        {
-            let shift = ui.input(|i| i.modifiers.shift) || resp.dragged();
-            edit.click(
-                p,
-                &font(13.0),
-                pos.x - inner.min.x - sc(2.0) + *scroll,
-                shift && !resp.drag_started(),
-            );
-        }
+        crate::view::lineedit::mouse(ui, &resp, edit, p, &font(13.0), inner, *scroll);
         edit.paint(
             p,
             inner,
@@ -582,18 +572,19 @@ fn filter_bar(
         StrokeKind::Inside,
     );
     let inner = field.shrink2(vec2(sc(6.0), 0.0));
-    let resp = ui.interact(field, Id::unique(("dir-filter-field", block)), Sense::CLICK);
+    let resp = ui.interact(
+        field,
+        Id::unique(("dir-filter-field", block)),
+        Sense::click_and_drag(),
+    );
     let mut scroll = v.filter_scroll;
     if let Some(f) = &mut v.filter {
         if crate::view::lineedit::context_menu(&resp, f) {
             let t = f.text().to_owned();
             v.model.set_filter(&t);
         }
-        if resp.clicked()
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
+        if crate::view::lineedit::mouse(ui, &resp, f, p, &font(13.0), inner, scroll) {
             v.filter_focus = true;
-            f.click(p, &font(13.0), pos.x - inner.min.x - 2.0 + scroll, false);
         }
         if f.text().is_empty() && !focused {
             p.text_t(
@@ -770,12 +761,9 @@ fn list_rows(
                 at: pointer_menu(ui),
             });
         }
-        let hovered = ui.input(|i| i.pointer.hover_pos().is_some_and(|pos| list.contains(pos)));
-        if hovered {
-            let d = ui.input(|i| i.smooth_scroll_delta.y);
-            if d != 0.0 {
-                v.scroll -= d;
-            }
+        let d = crate::inputs::view_wheel(ui, list).y;
+        if d != 0.0 {
+            v.scroll -= d;
         }
     }
     if v.model.reveal {
@@ -851,11 +839,20 @@ fn list_rows(
         let cy = r.center().y;
         let e = &row.entry;
         let dim = e.hidden;
-        let text_color = if dim { ui::DIM.c() } else { ui::TEXT.c() };
-        let icon_color = if e.is_dir_like() {
-            ui::ACCENT.c()
+        let text_color = if dim {
+            ui::dim_on(selected)
         } else {
-            ui::DIM.c()
+            ui::TEXT.c()
+        };
+        let icon_color = if e.is_dir_like() {
+            // On the tinted selected row the readable accent text colour is used.
+            if selected {
+                ui::ACCENT_TEXT.c()
+            } else {
+                crate::style::accent_icon()
+            }
+        } else {
+            ui::dim_on(selected)
         };
         crate::icons::paint(
             &lp,
@@ -915,7 +912,7 @@ fn list_rows(
                     }
                 }
                 lp.with_clip_rect(clip)
-                    .text_t(pos, align, text, font(12.5), ui::DIM.c());
+                    .text_t(pos, align, text, font(12.5), ui::dim_on(selected));
             }
         }
         if let (Some((x0, x1)), Some(perm)) = (layout.cols[3], e.permissions.as_ref()) {
@@ -925,7 +922,7 @@ fn list_rows(
                 Align2::LEFT_CENTER,
                 Text::data(&perm.text),
                 mono(12.0),
-                ui::DIM.c(),
+                ui::dim_on(selected),
             );
         }
         if let (Some((x0, x1)), Some(perm)) = (layout.cols[3], e.permissions.as_ref())
@@ -1015,6 +1012,15 @@ type Lines = Vec<(Text, egui::Color32)>;
 /// Buttons of a question: label, dangerous.
 type Buttons = Vec<(Text, bool)>;
 
+/// The hints of the name prompt: Enter creates or renames, Esc cancels (what `LineEdit::key` answers with
+/// `Submit` and `Cancel`; see the test).
+fn prompt_hints(ok: &Text, cancel: &Text) -> Vec<crate::dialog_keys::KeyHint> {
+    vec![
+        crate::dialog_keys::KeyHint::new(egui::Key::Enter, ok.clone()),
+        crate::dialog_keys::KeyHint::new(egui::Key::Escape, cancel.clone()),
+    ]
+}
+
 /// The name prompt or the delete question over the list.
 fn overlay(v: &mut DirView, ui: &egui::Ui, body: Rect, block: tangram_layout::BlockId) {
     let p = ui.painter_at(body);
@@ -1095,7 +1101,14 @@ fn overlay(v: &mut DirView, ui: &egui::Ui, body: Rect, block: tangram_layout::Bl
         .map(|(text, c)| (p.layout_t(&text, font(13.0), c, inner_w), c))
         .collect();
     let text_h: f32 = galleys.iter().map(|(g, _)| g.size().y + sc(6.0)).sum();
-    let h = sc(16.0 + 24.0 + 46.0) + text_h + if field { sc(38.0) } else { 0.0 };
+    // The keys of the question, from the table its key handling reads (`DirView::key`).
+    let hints = match &v.mode {
+        Mode::Confirm(c) => crate::dialog_keys::two_hints(&buttons[0].0, &buttons[1].0, c.focus),
+        _ => prompt_hints(&buttons[0].0, &buttons[1].0),
+    };
+    let hint = crate::dialog_keys::layout(&p, &hints, ui::DIM.c(), inner_w);
+    let hint_h = hint.as_ref().map_or(0.0, |h| h.size().y + sc(6.0));
+    let h = sc(16.0 + 24.0 + 46.0) + text_h + hint_h + if field { sc(38.0) } else { 0.0 };
     let rect = Rect::from_center_size(body.center(), vec2(w, h.min(body.height() - sc(8.0))));
     let shape = style::round(style::RADIUS);
     p.add(
@@ -1134,18 +1147,13 @@ fn overlay(v: &mut DirView, ui: &egui::Ui, body: Rect, block: tangram_layout::Bl
             StrokeKind::Inside,
         );
         let inner = f.shrink2(vec2(sc(6.0), 0.0));
-        let resp = ui.interact(f, Id::unique(("dir-prompt-field", block)), Sense::CLICK);
+        let resp = ui.interact(
+            f,
+            Id::unique(("dir-prompt-field", block)),
+            Sense::click_and_drag(),
+        );
         crate::view::lineedit::context_menu(&resp, &mut pr.edit);
-        if resp.clicked()
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            pr.edit.click(
-                &pp,
-                &font(13.0),
-                pos.x - inner.min.x - sc(2.0) + pr.scroll,
-                false,
-            );
-        }
+        crate::view::lineedit::mouse(ui, &resp, &mut pr.edit, &pp, &font(13.0), inner, pr.scroll);
         let mut scroll = pr.scroll;
         pr.edit.paint(
             &pp,
@@ -1163,6 +1171,9 @@ fn overlay(v: &mut DirView, ui: &egui::Ui, body: Rect, block: tangram_layout::Bl
         let gh = g.size().y;
         pp.galley(pos2(rect.min.x + sc(16.0), y), g, c);
         y += gh + sc(6.0);
+    }
+    if let Some(h) = hint {
+        pp.galley(pos2(rect.min.x + sc(16.0), y), h, ui::DIM.c());
     }
     // Buttons right-aligned at the bottom.
     let focus = match &v.mode {
@@ -1217,6 +1228,25 @@ fn names_text(entries: &[super::Entry]) -> Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_prompt_hints_are_what_the_line_edit_answers() {
+        use crate::view::lineedit::{EditOutcome, LineEdit};
+        let hints = prompt_hints(&Text::data("Create"), &Text::data("Cancel"));
+        let line = crate::dialog_keys::line(&hints)
+            .expect("hints")
+            .resolve_in(tangram_i18n::Lang::En);
+        assert_eq!(line, "Enter: Create · Esc: Cancel");
+        let mut edit = LineEdit::new("name");
+        assert_eq!(
+            edit.key(egui::Key::Enter, egui::Modifiers::NONE),
+            EditOutcome::Submit
+        );
+        assert_eq!(
+            edit.key(egui::Key::Escape, egui::Modifiers::NONE),
+            EditOutcome::Cancel
+        );
+    }
 
     #[cfg(windows)]
     #[test]

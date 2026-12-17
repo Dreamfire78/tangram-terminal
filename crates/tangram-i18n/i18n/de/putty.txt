@@ -1,0 +1,50 @@
+# Sitzungen aus PuTTY und SuperPuTTY (crates/tangram-config/src/putty.rs, app/src/foreign.rs, die Verbindungslisten
+# und der Import). Die Produktnamen „PuTTY“ und „SuperPuTTY“ werden nie übersetzt.
+
+# Quellen-Chips und ihre Tooltips.
+chip-putty = PuTTY
+chip-superputty = SuperPuTTY
+tip-chip-putty = In PuTTY gespeichert (nur gelesen; „Als eigene Verbindung übernehmen“ macht eine eigene Verbindung daraus)
+tip-chip-superputty = In SuperPuTTY gespeichert (nur gelesen; „Als eigene Verbindung übernehmen“ macht eine eigene Verbindung daraus)
+
+# Eine Sitzung als eigene Verbindung übernehmen (Knopf und Kontextmenü in „Verwalten“, Titel des Formulars).
+adopt = Als eigene Verbindung übernehmen
+title-adopt = Neue Verbindung aus „{name}“
+
+# Hinweise der Import-Vorschau.
+note-password-argument = Ein Passwort in den Zusatzargumenten (-pw) wird nicht übernommen.
+note-extra-arguments = Die Zusatzargumente werden nicht übernommen.
+note-port-forwarding = Port-Weiterleitungen werden nicht übernommen.
+
+# Ein gespeicherter Block nennt eine Sitzung, die es (nicht mehr) gibt.
+resolve-unknown = Sitzung „{name}“ aus PuTTY oder SuperPuTTY nicht gefunden
+
+# Die Sessions.XML von SuperPuTTY ließ sich nicht lesen.
+err-read = Die Sitzungen von SuperPuTTY lassen sich nicht lesen ({path}): {error}
+err-too-large = Die Sitzungsdatei von SuperPuTTY ist zu groß ({path}, {size} MB).
+err-broken = Die Sitzungsdatei von SuperPuTTY ist beschädigt und wurde nicht gelesen: {path}
+err-not-sessions = Das ist keine Sitzungsdatei von SuperPuTTY: {path}
+
+# „Importieren …“: woher.
+choose-title = Importieren aus
+choose-mobaxterm = MobaXterm-Datei …
+choose-putty[one] = PuTTY ({n} Sitzung)
+choose-putty[other] = PuTTY ({n} Sitzungen)
+choose-superputty[one] = SuperPuTTY ({n} Sitzung)
+choose-superputty[other] = SuperPuTTY ({n} Sitzungen)
+choose-superputty-broken = SuperPuTTY (nicht lesbar)
+choose-cancel = Abbrechen
+choose-hint = {up}/{down} wählt · {enter} öffnet · {esc} bricht ab
+choose-wait = PuTTY und SuperPuTTY werden gesucht …
+
+# Die Vorschau für PuTTY und SuperPuTTY.
+title-putty = Aus PuTTY importieren
+title-superputty = Aus SuperPuTTY importieren
+source = Quelle: {place}
+tip-folder = Ordner in SuperPuTTY: {folder}
+info-none-putty = PuTTY hat keine Sitzungen.
+info-none-superputty = SuperPuTTY hat keine Sitzungen.
+# Beim direkten Verbinden nicht verwendet ({source}: PuTTY oder SuperPuTTY); im Tooltip der Zeile und im Terminal.
+unused-proxy = Der in {source} eingestellte Proxy wird nicht verwendet, die Verbindung geht direkt.
+unused-port-forwarding = Die in {source} eingestellten Port-Weiterleitungen werden nicht eingerichtet.
+unused-start-command = Der in {source} eingestellte Befehl nach der Anmeldung wird nicht ausgeführt, es startet die Login-Shell.

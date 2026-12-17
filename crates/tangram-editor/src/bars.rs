@@ -424,8 +424,6 @@ impl Editor {
         let pos_text = t::editor::status_position(col + 1, line + 1);
         let sel = self.selection();
         let sel_text = t::editor::status_selected(sel.len());
-        let zoom = (self.zoom() * 100.0).round();
-        let zoom_text = t::editor::status_zoom(zoom);
         let enc = self.encoding();
         let le = self.line_ending();
         let le_label = if self.has_mixed_line_endings() {
@@ -464,7 +462,6 @@ impl Editor {
                     StatusPart::Selection => sel_text.clone(),
                     StatusPart::Modified => t::editor::status_modified(),
                     StatusPart::ReadOnly => t::editor::status_read_only(),
-                    StatusPart::Zoom => zoom_text.clone(),
                     StatusPart::Wrap => t::editor::status_wrap(),
                     StatusPart::Encoding => enc.label(),
                     StatusPart::LineEnding => le_label.clone(),
@@ -503,14 +500,6 @@ impl Editor {
             }));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if show(StatusPart::Zoom)
-                && ui
-                    .small_button_t(&zoom_text)
-                    .on_hover_t(t::editor::status_zoom_tip())
-                    .clicked()
-            {
-                self.set_zoom(1.0);
-            }
             if show(StatusPart::Wrap) {
                 let mut wrap = self.wrap();
                 if ui
@@ -626,7 +615,6 @@ pub(crate) enum StatusPart {
     Encoding,
     Wrap,
     Indent,
-    Zoom,
     Selection,
 }
 
@@ -634,9 +622,9 @@ impl StatusPart {
     /// By importance, most important first: when the bar is too narrow, parts are left out from
     /// the end of this list. The cursor position always stays; unsaved changes and read-only
     /// state are warnings and come next; then the file's format (syntax, line ending, encoding),
-    /// then the display options (wrap, indent, zoom - also reachable by keys); the size of the
+    /// then the display options (wrap, indent - also reachable by keys); the size of the
     /// selection is least important.
-    pub(crate) const ALL: [StatusPart; 10] = [
+    pub(crate) const ALL: [StatusPart; 9] = [
         StatusPart::Position,
         StatusPart::Modified,
         StatusPart::ReadOnly,
@@ -645,7 +633,6 @@ impl StatusPart {
         StatusPart::Encoding,
         StatusPart::Wrap,
         StatusPart::Indent,
-        StatusPart::Zoom,
         StatusPart::Selection,
     ];
 }
@@ -764,7 +751,7 @@ mod tests {
             (StatusPart::Position, 80.0),
             (StatusPart::Modified, 60.0),
             (StatusPart::Syntax, 70.0),
-            (StatusPart::Zoom, 50.0),
+            (StatusPart::Wrap, 50.0),
         ];
         assert_eq!(visible_parts(&parts, 300.0).len(), 4);
         assert_eq!(
@@ -784,7 +771,7 @@ mod tests {
     #[test]
     fn importance_order_has_the_position_first_and_the_selection_last() {
         assert_eq!(StatusPart::ALL[0], StatusPart::Position);
-        assert_eq!(StatusPart::ALL[9], StatusPart::Selection);
+        assert_eq!(StatusPart::ALL[8], StatusPart::Selection);
     }
 
     #[test]

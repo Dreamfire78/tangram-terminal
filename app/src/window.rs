@@ -17,6 +17,7 @@ use tangram_term::CellPos;
 use crate::actions::ChordState;
 use crate::app::{ACCENT, GAP, GAP_COLOR, TangramApp};
 use crate::closing::{CloseTarget, Confirm};
+use crate::dialog_keys::KeyHint;
 use crate::dnd::HitInfo;
 use crate::glass;
 use crate::input::Capture;
@@ -70,6 +71,10 @@ pub(crate) struct WinState {
     pub chord: ChordState,
     /// The key press was handled: drop the text event that follows it.
     pub suppress_text: bool,
+    /// When keys were pressed in this window (for the guard of the trust dialogs).
+    pub key_clock: crate::trustguard::KeyClock,
+    /// Timing of the key press being handled.
+    pub key_timing: crate::trustguard::KeyTiming,
     /// Multiexec: the terminals that did not take the last key press as a key of their own
     /// (their key modes differ) and get the text that follows it; `None` after other keys.
     pub text_targets: Option<Vec<BlockId>>,
@@ -117,6 +122,8 @@ pub(crate) struct WinState {
     /// The open menu belongs to this block (connection menu, block menu, context menu of a
     /// view), below this rectangle; its rows are `menu_rows`.
     pub menu_block: Option<(BlockId, Rect)>,
+    /// "Andocken" chosen in a block menu: the frame loop docks this block.
+    pub dock_request: Option<BlockId>,
     /// The chip "+N" whose list of hidden header chips was opened last (a chosen chip opens its menu there).
     pub overflow_anchor: Option<Rect>,
     pub menu_rows: Vec<crate::menu::MenuRow>,
@@ -177,6 +184,10 @@ pub(crate) struct WinState {
     pub open_choice: Option<crate::opentabs::OpenChoice>,
     /// Bring the window to the front in its next frame.
     pub bring_to_front: bool,
+    /// Whether the sidebar of this window shows labels this frame (the setting, but off in a
+    /// narrow window) and the width of its bar (`sidebar.rs`).
+    pub sidebar_labels: bool,
+    pub sidebar_w: f32,
 }
 
 impl Default for WinState {
@@ -196,6 +207,8 @@ impl WinState {
             initial_maximized: false,
             chord: ChordState::default(),
             suppress_text: false,
+            key_clock: Default::default(),
+            key_timing: Default::default(),
             text_targets: None,
             text_alt: false,
             field_focus: false,
@@ -219,6 +232,7 @@ impl WinState {
             search: None,
             menu: None,
             menu_block: None,
+            dock_request: None,
             overflow_anchor: None,
             menu_rows: Vec::new(),
             status_popup: false,
@@ -247,6 +261,8 @@ impl WinState {
             pending_route: Vec::new(),
             open_choice: None,
             bring_to_front: false,
+            sidebar_labels: false,
+            sidebar_w: crate::sidebar::ICON_BAR_W,
         }
     }
 
@@ -335,6 +351,19 @@ pub(crate) fn window_rects(
     );
     let area = Rect::from_min_max(main.min, pos2(main.max.x, status.min.y)).shrink(GAP);
     (bar, status, area, side)
+}
+
+/// The key that answers a yes/no question over the window (disconnect, open all) with "yes", and the key that
+/// answers "no". The key handling and [`question_hints`] both read them.
+const QUESTION_YES: egui::Key = egui::Key::Enter;
+const QUESTION_NO: egui::Key = egui::Key::Escape;
+
+/// The hints beside the buttons of a yes/no question: Enter does `ok`, Esc cancels.
+fn question_hints(ok: Text) -> Vec<KeyHint> {
+    vec![
+        KeyHint::new(QUESTION_YES, ok),
+        KeyHint::new(QUESTION_NO, t::window::cancel()),
+    ]
 }
 
 impl TangramApp {
@@ -463,6 +492,7 @@ impl TangramApp {
         let rdp_full = self.rdp_full_frame(&ctx);
         // The slim window of a detached block shows only the block.
         let detached = self.in_detached_window();
+        self.measure_sidebar(ui.painter(), full.width());
         let (bar, status_bar, area, sidebar_rect) = if rdp_full.is_some() {
             (Rect::NOTHING, Rect::NOTHING, full, None)
         } else if detached {
@@ -479,6 +509,8 @@ impl TangramApp {
         self.guard_egui_navigation(&ctx);
         // Keyboard actions may have changed the zoom.
         let m = self.metrics(&ctx);
+        // The views read the wheel themselves: not under overlays (inputs::view_wheel).
+        crate::inputs::set_wheel_covers(&ctx, self.win.overlays.clone());
 
         // The window base (gap colour) goes under everything; its shape is known once the
         // blocks are laid out (a translucent base leaves out bars and blocks, glass.rs).
@@ -487,6 +519,7 @@ impl TangramApp {
         let tab_cmds = if detached || rdp_full.is_some() {
             self.win.hit.bar = Rect::NOTHING;
             self.win.hit.tabs.clear();
+            self.win.hit.plus = Rect::NOTHING;
             Vec::new()
         } else {
             self.tab_bar(ui, bar)
@@ -529,6 +562,8 @@ impl TangramApp {
             && !self.win.about
             && !self.win.saved.is_open()
             && !self.paste_ask_open()
+            // Any other modal dialog (egui::Modal) takes the mouse as well.
+            && ctx.memory(|m| m.top_modal_layer()).is_none()
         {
             self.handle_mouse(&ctx, &geoms, &m, now);
             self.restore_on_backdrop_click(&ctx, area, &geoms);
@@ -540,8 +575,10 @@ impl TangramApp {
         let mut cmds = Vec::new();
         if self.settings_tab_active() {
             self.settings_frame(ui, area);
-        } else if geoms.is_empty() {
-            self.paint_empty(ui, area);
+        } else if geoms.is_empty()
+            && let Some(action) = self.paint_empty(ui, area)
+        {
+            self.run_action(action, area, &m, ppp);
         }
         // A magnified block floats over the others, which are blurred.
         let magnified = geoms.iter().find(|g| g.magnified).copied();
@@ -619,11 +656,19 @@ impl TangramApp {
         self.win.hit.detached = detached;
         self.win.hit.edge_strip = crate::dnd::EDGE_STRIP;
 
-        // Block numbers while Ctrl+Shift is held (focus-by-number shortcuts).
-        if rdp_full.is_none()
-            && ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && !i.modifiers.alt)
-        {
-            self.paint_numbers(ui, &geoms);
+        // Block numbers while the modifiers of the focus-by-number shortcuts are held; only
+        // numbers whose shortcut is actually assigned (crate::keys::overlay_numbers).
+        if rdp_full.is_none() {
+            let held = ctx.input(|i| tangram_config::Modifiers {
+                ctrl: i.modifiers.ctrl,
+                alt: i.modifiers.alt,
+                shift: i.modifiers.shift,
+                meta: false,
+            });
+            let shown = crate::keys::overlay_numbers(&self.config.keymap, held);
+            if !shown.is_empty() {
+                self.paint_numbers(ui, &geoms, &shown);
+            }
         }
         self.paint_chord_hint(ui, area);
         self.paint_notices(ui, area);
@@ -669,6 +714,9 @@ impl TangramApp {
         if let Some(cmd) = self.paint_menu(ui, bar, full) {
             self.run_menu(cmd, area, &m, ppp);
             ctx.request_repaint_of(ViewportId::ROOT);
+        }
+        if let Some(id) = self.win.dock_request.take() {
+            self.dock(&ctx, id);
         }
         self.run_conn_cmds(&ctx, area, &m, ppp);
         self.run_view_actions(area, &m, ppp);
@@ -735,6 +783,17 @@ impl TangramApp {
                     self.win.menu_rows = rows;
                 }
                 HeaderCmd::ChipMenu(id, button, kind) => self.open_chip_menu(id, button, kind),
+                HeaderCmd::MoreMenu(id, button) => {
+                    if let Some(t) = self.tab_mut() {
+                        let _ = t.focus(id);
+                    }
+                    let rows = self.more_menu_rows(id);
+                    if !rows.is_empty() {
+                        self.win.menu = Some(Menu::new(&rows));
+                        self.win.menu_block = Some((id, button));
+                        self.win.menu_rows = rows;
+                    }
+                }
                 HeaderCmd::OverflowMenu(id, button) => {
                     if let Some(t) = self.tab_mut() {
                         let _ = t.focus(id);
@@ -753,6 +812,7 @@ impl TangramApp {
                 HeaderCmd::Back(id) => self.view_back(id),
                 HeaderCmd::ViewItem(id, item) => self.view_menu_item(id, item),
                 HeaderCmd::Multiexec(id) => self.toggle_multiexec_block(id),
+                HeaderCmd::ZoomReset(id) => self.reset_block_zoom(id),
                 HeaderCmd::Detach(id) => self.detach_in_place(id),
                 HeaderCmd::Dock(id) => self.dock(&ctx, id),
                 HeaderCmd::ToggleMaximize => {
@@ -843,7 +903,10 @@ impl TangramApp {
     fn paint_menu(&mut self, ui: &egui::Ui, bar: Rect, full: Rect) -> Option<crate::menu::MenuCmd> {
         let (rows, button) = match self.win.menu_block {
             Some((_, button)) => (self.win.menu_rows.clone(), button),
-            None => (self.app_menu_rows(), crate::tabbar::menu_button(bar)),
+            None => (
+                self.app_menu_rows_in(self.win.menu.as_ref().and_then(crate::menu::Menu::sub)),
+                crate::tabbar::menu_button(bar),
+            ),
         };
         let menu = self.win.menu.as_mut()?;
         let (outcome, rect) = menu.paint(ui, button, full, &rows);
@@ -1007,13 +1070,9 @@ impl TangramApp {
         let text = c.text.clone();
         let opens = c.open_many.is_some();
         let seen = std::mem::replace(&mut c.seen, true);
-        let (enter, esc) = ctx.input(|i| {
-            (
-                i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Escape),
-            )
-        });
-        let (enter, esc) = (enter && seen, esc && seen);
+        // The keys and what they answer: the constants the hints beside the buttons read.
+        let pressed = |key| ctx.input(|i| i.key_pressed(key));
+        let (enter, esc) = (seen && pressed(QUESTION_YES), seen && pressed(QUESTION_NO));
         let mut answer: Option<bool> = None;
         let modal =
             egui::Modal::new(Id::unique(("confirm-disconnect", self.win.id.0))).show(ctx, |ui| {
@@ -1043,14 +1102,16 @@ impl TangramApp {
                     {
                         answer = Some(false);
                     }
-                    ui.add(tangram_i18n_egui::label_styled(
-                        if opens {
-                            t::window::open_all_hint()
-                        } else {
-                            t::window::disconnect_hint()
-                        },
-                        |r| r.size(12.0).color(crate::app::DIM_TEXT),
-                    ));
+                    let ok_label = if opens {
+                        t::conn::btn_open_all()
+                    } else {
+                        t::window::disconnect()
+                    };
+                    if let Some(hint) = crate::dialog_keys::line(&question_hints(ok_label)) {
+                        ui.add(tangram_i18n_egui::label_styled(hint, |r| {
+                            r.size(12.0).color(crate::app::DIM_TEXT)
+                        }));
+                    }
                 });
             });
         if enter {
@@ -1157,19 +1218,8 @@ impl TangramApp {
         if !seen || n == 0 {
             return None;
         }
-        c.cursor = c.cursor.min(n - 1);
-        if next {
-            c.cursor = (c.cursor + 1) % n;
-        } else if prev {
-            c.cursor = (c.cursor + n - 1) % n;
-        }
-        if esc {
-            Some(n - 1)
-        } else if enter {
-            Some(c.cursor)
-        } else {
-            None
-        }
+        // The table the key hints under the question read (`confirm_buttons`).
+        crate::dialog_keys::step_index(&mut c.cursor, n, (next, prev, enter, esc))
     }
 
     /// The buttons of a close question (`danger`: the one that ends something) with the button
@@ -1180,6 +1230,19 @@ impl TangramApp {
         labels: &[Text],
         danger: &[usize],
         cursor: usize,
+    ) -> Option<usize> {
+        let hints = crate::dialog_keys::index_hints(labels, cursor);
+        Self::confirm_buttons_with(ui, labels, danger, cursor, &hints)
+    }
+
+    /// [`Self::confirm_buttons`] with the key hints of the caller (a question whose keyboard is not a row of
+    /// buttons, e.g. a name field with "Speichern" and "Abbrechen").
+    pub(crate) fn confirm_buttons_with(
+        ui: &mut egui::Ui,
+        labels: &[Text],
+        danger: &[usize],
+        cursor: usize,
+        hints: &[KeyHint],
     ) -> Option<usize> {
         let mut clicked = None;
         ui.horizontal_wrapped(|ui| {
@@ -1196,16 +1259,13 @@ impl TangramApp {
                     clicked = Some(i);
                 }
             }
-            let last = labels.len().saturating_sub(1);
-            // The last button is the one that keeps everything as it is ("Abbrechen", "Weiterlaufen lassen").
-            let keep = labels.get(last).cloned().unwrap_or_else(t::window::cancel);
-            let hint = match labels.get(cursor) {
-                Some(l) if cursor != last => t::window::hint_cursor(l, keep),
-                _ => t::window::hint_keep(keep),
-            };
-            ui.add(tangram_i18n_egui::label_styled(hint, |r| {
-                r.size(12.0).color(crate::app::DIM_TEXT)
-            }));
+            // Enter, Esc and Tab with what each does now; the last button is the one that keeps everything as it
+            // is ("Abbrechen", "Weiterlaufen lassen").
+            if let Some(hint) = crate::dialog_keys::line(hints) {
+                ui.add(tangram_i18n_egui::label_styled(hint, |r| {
+                    r.size(12.0).color(crate::app::DIM_TEXT)
+                }));
+            }
         });
         clicked
     }
@@ -1352,6 +1412,16 @@ mod tests {
     use crate::sidebar::split_area;
 
     #[test]
+    fn the_yes_no_question_hints_name_the_answers() {
+        let line = crate::dialog_keys::line(&question_hints(t::window::disconnect()))
+            .expect("hints")
+            .resolve_in(tangram_i18n::Lang::En);
+        assert_eq!(line, "Enter: Disconnect · Esc: Cancel");
+        assert_eq!(QUESTION_YES, egui::Key::Enter);
+        assert_eq!(QUESTION_NO, egui::Key::Escape);
+    }
+
+    #[test]
     fn the_first_esc_after_opening_closes_a_dialog() {
         let mut seen = false;
         // The opening frame: a key press there is the one that opened the dialog.
@@ -1370,7 +1440,7 @@ mod tests {
     #[test]
     fn sidebar_reaches_the_bottom_and_the_status_bar_ends_at_it() {
         for side in [SidebarSide::Right, SidebarSide::Left] {
-            let (bar, status, area, sb) = window_rects(full(), |b| split_area(b, true, side, true));
+            let (bar, status, area, sb) = window_rects(full(), |b| split_area(b, true, side, 56.0));
             let Some(sb) = sb else {
                 panic!("sidebar expected");
             };
@@ -1397,7 +1467,7 @@ mod tests {
     #[test]
     fn hidden_sidebar_gives_a_full_width_status_bar() {
         let (_, status, area, sb) =
-            window_rects(full(), |b| split_area(b, false, SidebarSide::Right, true));
+            window_rects(full(), |b| split_area(b, false, SidebarSide::Right, 56.0));
         assert!(sb.is_none());
         assert_eq!(status.width(), 1000.0);
         assert_eq!(area.width(), 1000.0 - 2.0 * GAP);

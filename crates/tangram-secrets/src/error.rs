@@ -37,6 +37,8 @@ pub enum SecretError {
     AlreadyExists,
     /// The platform store reported an error (Win32 error code).
     Os { code: u32 },
+    /// Delete: the entry is still readable after the store reported the delete (and repeated tries).
+    StillPresent,
     /// No store on this platform yet.
     Unavailable,
     /// No Secret Service (keyring) answers on the session bus (Linux).
@@ -82,6 +84,9 @@ impl fmt::Display for SecretError {
                 f,
                 "Windows credential store not reachable (error 0x{code:08X})."
             ),
+            Self::StillPresent => {
+                f.write_str("The credential store did not delete the entry; it may still be there (after a rename, both entries).")
+            }
             Self::Unavailable => f.write_str("The secret store is not available on this system."),
             Self::NoService => f.write_str("No Secret Service answers on the session bus."),
             Self::Locked => f.write_str("The keyring is locked."),

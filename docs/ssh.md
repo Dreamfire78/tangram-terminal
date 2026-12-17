@@ -3,8 +3,12 @@
 ## Connecting
 
 Press `Alt+G` in a block and pick a connection, or type `user@host:port`. The **Connections** block (`Alt+Shift+G`)
-lists open connections under *Open* and all known ones under *Manage*, where you can create, edit and delete SSH and
-RDP connections. Own entries are stored in `connections.toml` in the configuration folder.
+lists all known connections under *Manage*, where you can create, edit and delete SSH and RDP connections, and the open
+ones under *Open*. Own entries are stored in `connections.toml` in the configuration folder.
+
+Sessions saved in PuTTY and SuperPuTTY are listed as well (read only, chip *PuTTY* or *SuperPuTTY*), and *Import …*
+takes over sessions of MobaXterm, PuTTY or SuperPuTTY as own connections; passwords are never taken over. PuTTY keys
+(`.ppk`, versions 2 and 3) work as key files.
 
 Tangram Terminal reads `~/.ssh/config` (it never changes that file): `HostName`, `User`, `Port`, `IdentityFile`,
 `ProxyJump` and `ServerAliveInterval` / `ServerAliveCountMax` are honored. Entries in `connections.toml` with the

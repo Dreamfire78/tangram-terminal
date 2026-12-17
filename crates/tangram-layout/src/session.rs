@@ -290,6 +290,19 @@ impl Session {
         NewWindow { window, tab, block }
     }
 
+    /// Creates a window with one empty tab (no block): where the program starts without a
+    /// saved session and what a new window shows. `tab_name = None` gives "Tab 1".
+    pub fn new_empty_window(&mut self, tab_name: Option<&str>) -> (WindowId, TabId) {
+        let window = self.alloc_window_id();
+        let tab = self.alloc_tab_id();
+        let name = tab_name.map_or_else(|| "Tab 1".to_string(), str::to_string);
+        let mut w = Window::new(window);
+        w.tabs.push(Tab::empty(tab, name, TabKind::Blocks));
+        w.active_tab = Some(tab);
+        self.windows.push(w);
+        (window, tab)
+    }
+
     /// Adds a tab with one block to a window. `name = None` gives "Tab N".
     pub fn add_tab(
         &mut self,
@@ -633,6 +646,64 @@ impl Session {
         Ok(())
     }
 
+    /// Whether [`Session::move_block_to_new_tab`] would change anything: `window` is a normal
+    /// window, and the block is not already alone in a tab of that window.
+    pub fn can_move_block_to_new_tab(&self, id: BlockId, window: WindowId) -> bool {
+        let Some((wa, a)) = self.locate_block(id) else {
+            return false;
+        };
+        if self.window(window).is_none_or(Window::is_detached) {
+            return false;
+        }
+        !(wa == window && self.tab(a).is_some_and(|t| t.blocks() == [id]))
+    }
+
+    /// Moves `id` into a new tab at the end of `window` and activates it; the block keeps its
+    /// identity, so whatever runs in it goes on. A block that is alone in a tab of another normal
+    /// window moves with that tab (no empty tab stays behind; its window goes if that was its
+    /// last tab). Alone in a tab of `window` itself, nothing changes. Otherwise the source tab
+    /// keeps its other blocks; a detached window that loses its block is removed.
+    /// Returns the tab now holding the block and the source window that went away, if any.
+    pub fn move_block_to_new_tab(
+        &mut self,
+        id: BlockId,
+        window: WindowId,
+        name: Option<&str>,
+    ) -> Result<(TabId, Option<WindowId>), SessionError> {
+        let (wa, a) = self
+            .locate_block(id)
+            .ok_or(SessionError::UnknownBlock(id))?;
+        let count = {
+            let w = self
+                .window(window)
+                .ok_or(SessionError::UnknownWindow(window))?;
+            if w.is_detached() {
+                return Err(SessionError::Detached(window));
+            }
+            w.tabs.len()
+        };
+        let alone = self.tab(a).is_some_and(|t| t.blocks() == [id]);
+        let source_detached = self.window(wa).is_some_and(Window::is_detached);
+        if alone && !source_detached {
+            if wa == window {
+                return Ok((a, None));
+            }
+            // The tab itself moves: its name, colour and layout stay.
+            let end = self.window(window).map_or(0, |w| w.tabs.len());
+            let emptied = self.move_tab_to_window(a, window, end)?;
+            return Ok((a, emptied));
+        }
+        let tab = self.alloc_tab_id();
+        let name = name.map_or_else(|| format!("Tab {}", count + 1), str::to_string);
+        self.tab_mut(a)
+            .ok_or(SessionError::UnknownTab(a))?
+            .close_block(id)?;
+        self.window_mut(window)
+            .ok_or(SessionError::UnknownWindow(window))?
+            .add_tab(Tab::new(tab, name, id), true)?;
+        Ok((tab, self.drop_if_emptied(a)))
+    }
+
     /// Moves a tab into another window at `index` (clamped) and activates it there. Within the
     /// same window this reorders. If the source window ends up without tabs it is removed and
     /// its id returned. A settings tab moved into a window that already has one is dropped and
@@ -859,6 +930,21 @@ mod tests {
         assert_eq!(s.locate_block(nw.block), Some((nw.window, nw.tab)));
         assert_eq!(s.window_of_tab(nw.tab), Some(nw.window));
         assert_eq!(s.locate_block(BlockId(999)), None);
+    }
+
+    #[test]
+    fn new_empty_window_has_one_empty_tab() {
+        let mut s = Session::new();
+        let (w, t) = s.new_empty_window(Some("Tab 1"));
+        assert!(s.is_valid());
+        assert!(s.blocks.is_empty());
+        let tab = s.tab(t).unwrap();
+        assert!(tab.is_empty() && tab.holds_blocks());
+        assert_eq!(s.window(w).unwrap().active_tab, Some(t));
+        // A block opened into it fills the empty tab (no extra tab).
+        s.add_block_balanced(t, term(), area(), 4.0).unwrap();
+        assert_eq!(s.window(w).unwrap().tabs.len(), 1);
+        assert!(s.is_valid());
     }
 
     #[test]
@@ -1133,6 +1219,67 @@ mod tests {
             s.move_block_to_tab(a2, TabId(999), area(), 4.0),
             Err(SessionError::UnknownTab(TabId(999)))
         );
+        assert!(s.is_valid(), "{:?}", s.validate());
+    }
+
+    #[test]
+    fn a_block_moves_into_a_new_tab() {
+        let mut s = Session::new();
+        let a = s.new_window(None, term());
+        let a2 = s.split_block(a.block, Direction::Right, term()).unwrap();
+        let b = s.new_window(None, term());
+
+        // One of two blocks: a new tab at the end, active; the block keeps its spec.
+        assert!(s.can_move_block_to_new_tab(a2, a.window));
+        let (t, gone) = s.move_block_to_new_tab(a2, a.window, None).unwrap();
+        assert_eq!(gone, None);
+        let w = s.window(a.window).unwrap();
+        assert_eq!(w.tabs.iter().map(|x| x.id).collect::<Vec<_>>(), [a.tab, t]);
+        assert_eq!(w.active_tab, Some(t));
+        assert_eq!(s.tab(t).map(Tab::blocks), Some(vec![a2]));
+        assert_eq!(s.tab(t).map(|x| x.name.as_str()), Some("Tab 2"));
+        assert_eq!(s.tab(a.tab).map(Tab::blocks), Some(vec![a.block]));
+        assert_eq!(s.spec(a2), Some(&term()));
+
+        // Alone in a tab of that window: nothing changes.
+        assert!(!s.can_move_block_to_new_tab(a2, a.window));
+        let (same, gone) = s.move_block_to_new_tab(a2, a.window, None).unwrap();
+        assert_eq!((same, gone), (t, None));
+        assert_eq!(s.window(a.window).map(|w| w.tabs.len()), Some(2));
+
+        // Alone in a tab, to another window: the tab moves along, no empty tab stays behind.
+        assert!(s.can_move_block_to_new_tab(a2, b.window));
+        let (moved, gone) = s.move_block_to_new_tab(a2, b.window, Some("X")).unwrap();
+        assert_eq!((moved, gone), (t, None));
+        assert_eq!(s.window(a.window).map(|w| w.tabs.len()), Some(1));
+        assert_eq!(s.window(b.window).map(|w| w.tabs.len()), Some(2));
+        assert_eq!(s.window(b.window).and_then(|w| w.active_tab), Some(t));
+
+        // Its last tab: the source window goes with it.
+        let (_, gone) = s.move_block_to_new_tab(a.block, b.window, None).unwrap();
+        assert_eq!(gone, Some(a.window));
+        assert_eq!(s.windows.len(), 1);
+        assert!(s.is_valid(), "{:?}", s.validate());
+    }
+
+    #[test]
+    fn a_detached_block_moves_into_a_new_tab_and_its_window_goes() {
+        let mut s = Session::new();
+        let a = s.new_window(None, term());
+        let a2 = s.split_block(a.block, Direction::Right, term()).unwrap();
+        let d = s.detach_block(a2).unwrap();
+        assert!(s.can_move_block_to_new_tab(a2, a.window));
+        // No target in a detached window.
+        assert!(!s.can_move_block_to_new_tab(a.block, d.window));
+        assert_eq!(
+            s.move_block_to_new_tab(a.block, d.window, None),
+            Err(SessionError::Detached(d.window))
+        );
+        let (t, gone) = s.move_block_to_new_tab(a2, a.window, None).unwrap();
+        assert_eq!(gone, Some(d.window));
+        assert_eq!(s.tab(t).map(Tab::blocks), Some(vec![a2]));
+        assert_eq!(s.windows.len(), 1);
+        assert_eq!(s.window(a.window).map(|w| w.tabs.len()), Some(2));
         assert!(s.is_valid(), "{:?}", s.validate());
     }
 

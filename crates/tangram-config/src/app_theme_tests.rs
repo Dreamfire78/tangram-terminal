@@ -412,3 +412,244 @@ fn retired_chip_colours_of_old_designs_load_without_a_warning() {
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(t.get(AppColor::ChipFiles), Some(Rgba::rgb(0x778899)));
 }
+
+/// Surfaces that are not the selected-row tint (a text on a plain surface).
+fn plain_surfaces() -> impl Iterator<Item = AppColor> {
+    ACCENT_TEXT_SURFACES.into_iter().filter(|c| {
+        !matches!(
+            c,
+            AppColor::SelectionBg | AppColor::TabActiveBg | AppColor::BlockHeaderFocused
+        )
+    })
+}
+
+fn worst_contrast(p: &AppPalette, fg: AppColor, surfaces: impl Iterator<Item = AppColor>) -> f32 {
+    surfaces
+        .map(|s| p.get(fg).contrast(p.get(s)))
+        .fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn contrast_of_known_pairs() {
+    assert!((Rgba::rgb(0x000000).contrast(Rgba::rgb(0xFFFFFF)) - 21.0).abs() < 0.01);
+    assert!((Rgba::rgb(0x777777).contrast(Rgba::rgb(0x777777)) - 1.0).abs() < 0.001);
+}
+
+#[test]
+fn builtin_texts_reach_aa_on_their_surfaces() {
+    let dark = builtin_app_theme(DEFAULT_APP_THEME).unwrap().resolve(None);
+    let light = builtin_app_theme(LIGHT_APP_THEME).unwrap().resolve(None);
+    for (name, p) in [("dark", &dark), ("light", &light)] {
+        for fg in [AppColor::Text, AppColor::TextSecondary] {
+            let w = worst_contrast(p, fg, plain_surfaces());
+            assert!(w >= MIN_TEXT_CONTRAST, "{name} {fg:?} {w:.2}");
+        }
+        // Accent text also on the peach selected-row tint.
+        let w = worst_contrast(p, AppColor::AccentText, ACCENT_TEXT_SURFACES.into_iter());
+        assert!(w >= MIN_TEXT_CONTRAST, "{name} accent text {w:.2}");
+        let w = p
+            .get(AppColor::StatusbarText)
+            .contrast(p.get(AppColor::StatusbarBg));
+        assert!(w >= MIN_TEXT_CONTRAST, "{name} statusbar text {w:.2}");
+    }
+    // Dimmed text (hints, placeholders): on the surfaces text stands on (not on hover/control
+    // fills, and not on the gap between the blocks).
+    for (name, p) in [("dark", &dark), ("light", &light)] {
+        let calm = plain_surfaces().filter(|c| {
+            !matches!(
+                c,
+                AppColor::MenuHover | AppColor::ControlBg | AppColor::WindowBg
+            )
+        });
+        let w = worst_contrast(p, AppColor::TextMuted, calm);
+        assert!(w >= MIN_TEXT_CONTRAST, "{name} dimmed text {w:.2}");
+    }
+}
+
+#[test]
+fn accent_text_is_readable_for_any_accent() {
+    let accents = [
+        0xFFFFFF, 0x000000, 0xFFFF00, 0x000080, 0x808080, 0xFF0000, 0x00FF00, 0xE0700F, 0xF58A2A,
+        0xFFE9D0, 0x1A0A00, 0x777777,
+    ];
+    for t in builtin_app_themes() {
+        for a in accents {
+            let accent = Rgb::from_u32(a);
+            let p = t.resolve(Some(accent));
+            let w = worst_contrast(&p, AppColor::AccentText, ACCENT_TEXT_SURFACES.into_iter());
+            assert!(
+                w >= MIN_TEXT_CONTRAST - 0.02,
+                "{} accent {a:06x}: text {} only {w:.2}",
+                t.name,
+                p.get(AppColor::AccentText).to_hex()
+            );
+            assert_eq!(p.get(AppColor::AccentText).a, 255);
+        }
+    }
+}
+
+#[test]
+fn accent_text_keeps_a_readable_accent() {
+    // White accent on the dark design is readable as it is.
+    let p = default_app_theme().resolve(Some(Rgb::from_u32(0xFFFFFF)));
+    assert_eq!(p.get(AppColor::AccentText), Rgba::rgb(0xFFFFFF));
+    // A dark accent on the light design too.
+    let light = builtin_app_theme(LIGHT_APP_THEME).unwrap();
+    let p = light.resolve(Some(Rgb::from_u32(0x7A2E00)));
+    assert_eq!(p.get(AppColor::AccentText), p.get(AppColor::Accent));
+}
+
+#[test]
+fn accent_text_follows_the_light_accent_darker_and_stays_orange() {
+    let light = builtin_app_theme(LIGHT_APP_THEME).unwrap();
+    let p = light.resolve(None);
+    let t = p.get(AppColor::AccentText);
+    assert!(t.luminance() < p.get(AppColor::Accent).luminance());
+    assert!(t.r > t.g && t.g > t.b, "hue kept: {}", t.to_hex());
+}
+
+#[test]
+fn accent_text_can_be_set_by_a_design_and_old_files_still_load() {
+    let (t, w) = parse("base = \"Tangram Light\"\naccent = \"#00aa00\"\n").unwrap();
+    assert!(w.is_empty());
+    assert_eq!(t.get(AppColor::AccentText), None);
+    let (t, w) = parse("accent_text = \"#112233\"\n").unwrap();
+    assert!(w.is_empty());
+    assert_eq!(
+        t.resolve(None).get(AppColor::AccentText),
+        Rgba::rgb(0x112233)
+    );
+    assert!(AppColor::AccentText.is_derived() == AppColor::AccentText.derived_from().is_some());
+}
+
+const ACCENTS: [u32; 12] = [
+    0xFFFFFF, 0x000000, 0xFFFF00, 0x000080, 0x808080, 0xFF0000, 0x00FF00, 0xE0700F, 0xF58A2A,
+    0xFFE9D0, 0x1A0A00, 0x777777,
+];
+
+#[test]
+fn accent_icon_is_only_changed_where_the_accent_is_too_faint() {
+    for t in builtin_app_themes() {
+        for a in ACCENTS {
+            let p = t.resolve(Some(Rgb::from_u32(a)));
+            let w = worst_contrast(&p, AppColor::AccentIcon, ACCENT_ICON_SURFACES.into_iter());
+            assert!(
+                w >= MIN_ICON_CONTRAST - 0.02,
+                "{} accent {a:06x}: icon only {w:.2}",
+                t.name
+            );
+            let own = worst_contrast(&p, AppColor::Accent, ACCENT_ICON_SURFACES.into_iter());
+            if own >= MIN_ICON_CONTRAST {
+                assert_eq!(p.get(AppColor::AccentIcon), p.get(AppColor::Accent));
+            } else {
+                assert_ne!(p.get(AppColor::AccentIcon), p.get(AppColor::Accent));
+            }
+        }
+    }
+    // The default accents are kept where they reach 3:1 on the plain surfaces. Measured worst
+    // contrast of the standard accent: dark 3.7+ (kept), light see below.
+    let dark = default_app_theme().resolve(None);
+    assert_eq!(dark.get(AppColor::AccentIcon), dark.get(AppColor::Accent));
+    let light = builtin_app_theme(LIGHT_APP_THEME).unwrap().resolve(None);
+    let own = worst_contrast(&light, AppColor::Accent, ACCENT_ICON_SURFACES.into_iter());
+    eprintln!("light accent worst on plain surfaces: {own:.2}");
+    if own >= MIN_ICON_CONTRAST {
+        assert_eq!(light.get(AppColor::AccentIcon), light.get(AppColor::Accent));
+    } else {
+        assert_ne!(light.get(AppColor::AccentIcon), light.get(AppColor::Accent));
+    }
+}
+
+#[test]
+fn selected_text_has_a_fixed_readable_colour_for_any_accent() {
+    for t in builtin_app_themes() {
+        for a in ACCENTS {
+            let p = t.resolve(Some(Rgb::from_u32(a)));
+            let w = worst_contrast(
+                &p,
+                AppColor::SelectionText,
+                [AppColor::TextSelection].into_iter(),
+            );
+            assert!(
+                w >= MIN_TEXT_CONTRAST - 0.02,
+                "{} accent {a:06x}: selected text only {w:.2}",
+                t.name
+            );
+            let w = worst_contrast(
+                &p,
+                AppColor::TextOnSelection,
+                [AppColor::SelectionBg].into_iter(),
+            );
+            assert!(
+                w >= MIN_TEXT_CONTRAST - 0.02,
+                "{} accent {a:06x}: secondary text on the selected entry only {w:.2}",
+                t.name
+            );
+            assert_eq!(p.get(AppColor::SelectionText).a, 255);
+        }
+    }
+    // Without a need the colour stays the text colour of the design.
+    let light = builtin_app_theme(LIGHT_APP_THEME).unwrap().resolve(None);
+    assert_eq!(
+        light.get(AppColor::SelectionText),
+        light.get(AppColor::Text)
+    );
+    assert_eq!(
+        light.get(AppColor::TextOnSelection),
+        light.get(AppColor::TextSecondary)
+    );
+}
+
+#[test]
+fn changed_mark_is_readable_on_the_selected_entry() {
+    // The "changed" chip: warn text over the chip fill over the surface it stands on.
+    fn on(p: &AppPalette, surface: AppColor) -> f32 {
+        let alpha = f32::from(p.get(AppColor::ChipFillOpacity).a) / 255.0;
+        let fill = p
+            .get(surface)
+            .mix(p.get(AppColor::ChipWarn).with_alpha(255), alpha);
+        p.get(AppColor::ChipWarnText).contrast(fill)
+    }
+    for t in builtin_app_themes() {
+        let p = t.resolve(None);
+        let c = on(&p, AppColor::SelectionBg);
+        assert!(c >= MIN_TEXT_CONTRAST, "{} changed mark {c:.2}", t.name);
+        // Not worse than before (dark #e5c07b, light #8a6200) on the plain surfaces.
+        let old = if t.name == LIGHT_APP_THEME {
+            Rgba::rgb(0x8A6200)
+        } else {
+            Rgba::rgb(0xE5C07B)
+        };
+        for s in plain_surfaces() {
+            let alpha = f32::from(p.get(AppColor::ChipFillOpacity).a) / 255.0;
+            let fill = p
+                .get(s)
+                .mix(p.get(AppColor::ChipWarn).with_alpha(255), alpha);
+            assert!(
+                on(&p, s) >= old.contrast(fill) - 0.001,
+                "{} changed mark worse on {s:?}",
+                t.name
+            );
+        }
+    }
+}
+
+#[test]
+fn new_readable_colours_can_be_set_and_old_files_still_load() {
+    let (t, w) = parse("base = \"Tangram Light\"\nwindow_bg = \"#ffffff\"\n").unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(t.get(AppColor::AccentIcon), None);
+    assert_eq!(t.get(AppColor::SelectionText), None);
+    let (t, w) = parse("accent_icon = \"#102030\"\nselection_text = \"#010203\"\ntext_on_selection = \"#040506\"\n").unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    let p = t.resolve(None);
+    assert_eq!(p.get(AppColor::AccentIcon), Rgba::rgb(0x102030));
+    assert_eq!(p.get(AppColor::SelectionText), Rgba::rgb(0x010203));
+    assert_eq!(p.get(AppColor::TextOnSelection), Rgba::rgb(0x040506));
+    // derived colours are not written to a design file
+    let src = default_app_theme().copy_as("X").to_toml();
+    assert!(
+        !src.contains("accent_icon") && !src.contains("selection_text"),
+        "{src}"
+    );
+}

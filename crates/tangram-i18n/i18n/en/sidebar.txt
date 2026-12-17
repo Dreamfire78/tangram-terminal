@@ -29,6 +29,9 @@ settings-unknown = This settings tab is not available yet.
 # Context menu of the sidebar.
 customize = Customize sidebar …
 hide = Hide
+hide-labels = Hide labels
+show-labels = Show labels
+labels-narrow = Window too narrow: labels are hidden for now
 
 # Target of the widgets Directory, System and Processes.
 tip-open-local-folder = Open the folder of the active local terminal, otherwise the home folder

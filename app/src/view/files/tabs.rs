@@ -37,6 +37,34 @@ const TAB_MIN_W: f32 = 90.0;
 const TAB_MAX_W: f32 = 190.0;
 const PAD: f32 = 4.0;
 const CLOSE_SIZE: f32 = 16.0;
+/// Width of the "all files" button at the right of a bar whose tabs do not fit.
+const LIST_W: f32 = 24.0;
+
+/// `text` shortened with "…" so that it is at most `max_w` wide (`width` measures a string);
+/// unchanged when it fits. Cuts at character boundaries.
+fn fit_text(text: &str, max_w: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(text) <= max_w {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |n: usize| -> String { chars[..n].iter().collect::<String>() + "\u{2026}" };
+    // Longest prefix that fits with the ellipsis (binary search; widths grow with length).
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if width(&cut(mid)) <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}
+
+/// Whether the tabs (`n` of width `tab_w`) do not fit in `avail`.
+fn overflows(n: usize, tab_w: f32, avail: f32) -> bool {
+    tab_w * n as f32 > avail + 0.5
+}
 
 /// One file of the block.
 struct FileTab {
@@ -56,6 +84,8 @@ enum BarCmd {
     Activate(usize),
     Close(u64),
     Menu(u64, Rect),
+    /// The "all files" button: its menu opens at this point.
+    List(Rect),
     Drag(u64, Pos2),
 }
 
@@ -87,6 +117,32 @@ fn reorder_target(from: usize, slot: usize, n: usize) -> Option<usize> {
 
 /// Whether closing `view` (a tab) asks first because its command still runs (output of
 /// `tt view`), as a terminal with a running program would (`window.confirm_close_terminal`).
+/// The keys of the question before a running output stream closes and what each answers (`true`: close the
+/// tab): the one table of the key handling ([`close_key`]) and of the key hints ([`close_key_hints`]).
+const CLOSE_KEYS: [(egui::Key, bool); 2] = [(egui::Key::Enter, true), (egui::Key::Escape, false)];
+
+/// The answer a key gives (Enter only without modifiers).
+fn close_key(key: egui::Key, no_mods: bool) -> Option<bool> {
+    CLOSE_KEYS
+        .iter()
+        .find(|(k, close)| *k == key && (no_mods || !*close))
+        .map(|(_, close)| *close)
+}
+
+fn close_key_hints() -> Vec<crate::dialog_keys::KeyHint> {
+    CLOSE_KEYS
+        .iter()
+        .map(|(k, close)| {
+            let does = if *close {
+                t::closing::close()
+            } else {
+                t::window::cancel()
+            };
+            crate::dialog_keys::KeyHint::new(*k, does)
+        })
+        .collect()
+}
+
 fn asks_running(host: &Host, view: &dyn BlockContent) -> bool {
     view.running_command().is_some_and(|p| {
         crate::closing::asks(
@@ -219,6 +275,13 @@ impl FileTabs {
                     && super::kind::resolve(f.view, &name, None) == wanted
             })
         })
+    }
+
+    /// Shows tab `uid` (an entry of the list of all files).
+    pub(crate) fn show(&mut self, uid: u64) {
+        if let Some(i) = self.index_of(uid) {
+            self.activate(i);
+        }
     }
 
     /// Shows tab `i`.
@@ -422,7 +485,9 @@ impl FileTabs {
         p.rect_filled(body, 0.0, egui::Color32::from_black_alpha(90));
         let w = (body.width() - 32.0).clamp(160.0, 460.0);
         let galley = p.layout_t(&text, vui::font(14.0), vui::TEXT.c(), w - 32.0);
-        let h = galley.size().y + 32.0 + 40.0;
+        let hint = crate::dialog_keys::layout(&p, &close_key_hints(), vui::DIM.c(), w - 32.0);
+        let hint_h = hint.as_ref().map_or(0.0, |h| h.size().y + 8.0);
+        let h = galley.size().y + 32.0 + 40.0 + hint_h;
         let card = Rect::from_center_size(body.center(), vec2(w, h));
         let radius = crate::style::round(crate::style::RADIUS);
         p.rect_filled(card, radius, vui::PANEL.c());
@@ -440,7 +505,7 @@ impl FileTabs {
         );
         p.galley(card.min + vec2(16.0, 16.0), galley, vui::TEXT.c());
         let mut x = card.min.x + 16.0;
-        let y = card.max.y - 16.0 - 28.0;
+        let y = card.max.y - 16.0 - 28.0 - hint_h;
         let mut chosen = None;
         let buttons = [(true, t::closing::close()), (false, t::window::cancel())];
         for (i, (close, label)) in buttons.iter().enumerate() {
@@ -459,6 +524,13 @@ impl FileTabs {
             ) {
                 chosen = Some(*close);
             }
+        }
+        if let Some(h) = hint {
+            p.galley(
+                pos2(card.min.x + 16.0, card.max.y - 16.0 - h.size().y),
+                h,
+                vui::DIM.c(),
+            );
         }
         if let Some(close) = chosen {
             self.answer_close(host, close);
@@ -639,22 +711,35 @@ impl FileTabs {
         rows
     }
 
+    /// Menu of all files of the block (for the bar that overflows): the shown one has a check mark.
+    fn list_rows(&self, block: BlockId) -> Vec<MenuRow> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| MenuRow {
+                label: Some(Text::data(tab.view.title())),
+                icon: if i == self.active { "check" } else { "" },
+                shortcut: String::new(),
+                cmd: Some(MenuCmd::FileTab(block, tab.uid, FileTabOp::Show)),
+            })
+            .collect()
+    }
+
     /// Draws the tab bar in `bar` and returns what the user did.
     fn paint_bar(&mut self, host: &Host, ui: &egui::Ui, bar: Rect, block: BlockId) -> Vec<BarCmd> {
         let mut cmds = Vec::new();
         let p = ui.painter().with_clip_rect(bar);
         p.rect_filled(bar, 0.0, Tok(AppColor::TitlebarBg));
         let n = self.tabs.len();
-        let avail = (bar.width() - 2.0 * PAD).max(0.0);
-        let tab_w = (avail / n.max(1) as f32).clamp(TAB_MIN_W, TAB_MAX_W);
+        let full = (bar.width() - 2.0 * PAD).max(0.0);
+        let tab_w = (full / n.max(1) as f32).clamp(TAB_MIN_W, TAB_MAX_W);
+        // Tabs that do not fit: a button at the right lists all files.
+        let list = overflows(n, tab_w, full);
+        let avail = if list { (full - LIST_W).max(0.0) } else { full };
         let max_scroll = (tab_w * n as f32 - avail).max(0.0);
         // The wheel over the bar scrolls it when the tabs do not fit.
-        let over = ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|q| bar.contains(q));
-        if max_scroll > 0.0 && over {
-            let d = ui.ctx().input(|i| i.smooth_scroll_delta);
+        if max_scroll > 0.0 {
+            let d = crate::inputs::view_wheel(ui, bar);
             let delta = if d.x != 0.0 { d.x } else { d.y };
             self.scroll -= delta;
         }
@@ -669,7 +754,7 @@ impl FileTabs {
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         let clip = Rect::from_min_max(
             pos2(bar.min.x + PAD, bar.min.y),
-            pos2(bar.max.x - PAD, bar.max.y),
+            pos2(clip_right(bar, list), bar.max.y),
         );
         // A tab of this block dragged over its bar: the gap where it would go gets a mark.
         self.drop_slot = None;
@@ -689,6 +774,34 @@ impl FileTabs {
             );
         }
         let font = FontId::new(12.5, FontFamily::Proportional);
+        if list {
+            let r = Rect::from_min_max(
+                pos2(bar.max.x - PAD - LIST_W, bar.min.y + 3.0),
+                pos2(bar.max.x - PAD, bar.max.y),
+            );
+            let resp = ui
+                .interact(r, Id::unique(("file-tab-list", block.0)), Sense::CLICK)
+                .on_hover_t(t::files::tab_list_tip());
+            if resp.hovered() {
+                p.rect_filled(r, 3.0, BUTTON_HOVER);
+            }
+            let c = r.center() + vec2(0.0, 1.0);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(c.x - 4.5, c.y - 2.5),
+                    pos2(c.x + 4.5, c.y - 2.5),
+                    pos2(c.x, c.y + 3.0),
+                ],
+                HEADER_TEXT.c(),
+                egui::Stroke::NONE,
+            ));
+            if resp.clicked() {
+                cmds.push(BarCmd::List(Rect::from_min_size(
+                    pos2(r.min.x, r.max.y),
+                    egui::Vec2::ZERO,
+                )));
+            }
+        }
         let host_name = self.src.host().map(str::to_owned);
         for (i, tab) in self.tabs.iter().enumerate() {
             let x = clip.min.x + i as f32 * tab_w - self.scroll;
@@ -769,10 +882,16 @@ impl FileTabs {
             .intersect(clip);
             // The title of a file view is data: its name, "● " in front with unsaved changes.
             let color = if active { STRONG_TEXT } else { HEADER_TEXT };
+            let title = fit_text(&tab.view.title(), text_clip.width(), |t| {
+                ui.painter()
+                    .layout_no_wrap_t(Text::data(t.to_owned()), font.clone(), color.c())
+                    .size()
+                    .x
+            });
             p.with_clip_rect(text_clip).text_t(
                 pos2(rect.min.x + 8.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                Text::data(tab.view.title()),
+                Text::data(title),
                 font.clone(),
                 color.c(),
             );
@@ -807,6 +926,11 @@ impl FileTabs {
                     let rows = self.menu_rows(host, host.block, uid);
                     host.act(ViewAction::Menu { rows, at });
                 }
+                BarCmd::List(at) => {
+                    let block = host.block;
+                    let rows = self.list_rows(block);
+                    host.act(ViewAction::Menu { rows, at });
+                }
                 BarCmd::Drag(uid, pos) => {
                     if self.tabs.len() > 1 {
                         let name = self.name_of(uid).unwrap_or_default();
@@ -817,6 +941,11 @@ impl FileTabs {
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// Right edge of the area of the tabs: before the "all files" button when there is one.
+fn clip_right(bar: Rect, list: bool) -> f32 {
+    bar.max.x - PAD - if list { LIST_W } else { 0.0 }
 }
 
 /// What the view of a tab asked for, sorted ([`FileTabs::forward`]).
@@ -965,10 +1094,8 @@ impl BlockContent for FileTabs {
     fn key(&mut self, host: &mut Host, k: &KeyPress) -> bool {
         if self.ask_close.is_some() {
             // The question has the keyboard: Enter closes, Escape keeps the tab.
-            match k.key {
-                egui::Key::Enter if k.mods.is_none() => self.answer_close(host, true),
-                egui::Key::Escape => self.answer_close(host, false),
-                _ => {}
+            if let Some(close) = close_key(k.key, k.mods.is_none()) {
+                self.answer_close(host, close);
             }
             return true;
         }

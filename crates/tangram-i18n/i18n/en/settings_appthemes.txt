@@ -1,6 +1,7 @@
 # Settings section App theme (app/src/settings/appthemes.rs).
 intro = Colors of the user interface: window, tabs, sidebar, blocks, menus, dialogs, and settings. The colors of the terminals are set by the color scheme.
 all = All app themes
+terminal-colors-hint = Terminals have their own color scheme and keep it when you change the app theme.
 missing = The app theme “{name}” does not exist; the interface uses “{fallback}”.
 chip-builtin = built-in
 chip-own = custom

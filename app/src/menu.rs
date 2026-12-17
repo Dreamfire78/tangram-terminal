@@ -24,9 +24,23 @@ const ROW_H: f32 = 26.0;
 const SEP_H: f32 = 9.0;
 const MENU_W: f32 = 320.0;
 
+/// A submenu of the app menu. It replaces the rows of the menu in place (drill-down): its first row
+/// is [`MenuCmd::Back`], Left/Esc go back as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sub {
+    /// "Ansicht ›": zoom, full screen, sidebar, arrange.
+    View,
+    /// "Konfiguration ›": settings file, configuration folder.
+    Config,
+}
+
 /// What a menu entry does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuCmd {
+    /// Opens a submenu; handled by the [`Menu`] itself, never reported as a chosen command.
+    Submenu(Sub),
+    /// First row of a submenu: back to the main rows; handled by the [`Menu`] itself.
+    Back,
     /// Run the action with this ID of the key map.
     Action(&'static str),
     /// Close the window like its X button (same questions).
@@ -67,9 +81,32 @@ pub(crate) enum MenuCmd {
     /// "Als Tab zu ▸ …" in the block menu of a file block: all its files become tabs of the
     /// other file block (from, into; `filetabs.rs`).
     DockFileBlock(tangram_layout::BlockId, tangram_layout::BlockId),
+    /// A command of the block with this ID from the block menu (never of whatever block has the focus).
+    Block(tangram_layout::BlockId, BlockOp),
     /// A greyed-out row that does nothing; the reason is its tooltip. Built with
     /// [`MenuRow::disabled`]; never reported as a chosen command.
     Disabled(DisabledReason),
+}
+
+/// What a [`MenuCmd::Block`] row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockOp {
+    SplitRight,
+    SplitDown,
+    /// Magnify, or un-magnify a magnified block.
+    Magnify,
+    /// Opens the search bar of the block (terminals).
+    Find,
+    /// Clears the terminal of the block.
+    Clear,
+    /// Closes the whole block (with the questions of the close button of the header).
+    Close,
+    /// Into a window of its own.
+    Undock,
+    /// Back into a tab (from the window of its own).
+    Dock,
+    /// Into a new tab at the end of the bar.
+    ToNewTab,
 }
 
 /// The mark of a [`MenuCmd::Toggle`] row.
@@ -99,6 +136,8 @@ pub(crate) enum DisabledReason {
     OwnProcessTree,
     /// "Tab speichern unter …" while the settings tab is active.
     SettingsTabNotSaved,
+    /// "Move to new tab" of a block that is alone in its tab.
+    OnlyBlockOfTab,
 }
 
 impl DisabledReason {
@@ -111,6 +150,7 @@ impl DisabledReason {
             Self::OwnProcessSelf => t::sys::menu_own_self(),
             Self::OwnProcessTree => t::sys::menu_own_tree(),
             Self::SettingsTabNotSaved => t::saved::settings_tab_not_saved(),
+            Self::OnlyBlockOfTab => t::block::to_new_tab_disabled(),
         }
     }
 }
@@ -192,6 +232,15 @@ fn row_h(r: &MenuRow) -> f32 {
     }
 }
 
+/// A canonical shortcut ("Ctrl+Shift+C") as shown: key names per language ("Strg+Umschalt+C").
+pub(crate) fn shortcut_text(canonical: &str) -> Text {
+    match canonical.parse::<tangram_config::Chord>() {
+        Ok(c) => c.label(),
+        // Not a shortcut we know (never stored that way); shown as written.
+        Err(_) => Text::data(canonical.to_string()),
+    }
+}
+
 fn action_row(keymap: &Keymap, icon: &'static str, label: Text, id: &'static str) -> MenuRow {
     MenuRow {
         label: Some(label),
@@ -224,51 +273,52 @@ pub(crate) fn conn_rows(keymap: &Keymap) -> Vec<MenuRow> {
 }
 
 /// The rows of the menu; shortcut texts come from the current key map. `multiexec`: state of Multiexec in
-/// the active tab (`None`: the tab cannot use it, the entry is left out). `arrange`: show "Blöcke automatisch anordnen".
-pub(crate) fn rows(keymap: &Keymap, multiexec: Option<bool>, arrange: bool) -> Vec<MenuRow> {
+/// the active tab (`None`: the tab cannot use it, the entry is left out). The rarely used entries sit in
+/// the submenus of [`sub_rows`].
+pub(crate) fn rows(keymap: &Keymap, multiexec: Option<bool>) -> Vec<MenuRow> {
     use t::menu as m;
     let action = |icon, label, id: &'static str| action_row(keymap, icon, label, id);
-    let plain = |icon, label, cmd| MenuRow {
+    let sub = |icon, label, s| MenuRow {
         label: Some(label),
         icon,
         shortcut: String::new(),
-        cmd: Some(cmd),
+        cmd: Some(MenuCmd::Submenu(s)),
     };
     let mut rows = vec![
-        action("window-restore", m::new_window(), "window:new"),
-        action("plus", m::new_tab(), "tab:new"),
-        plain("xmark", m::close_window(), MenuCmd::CloseWindow),
-        MenuRow::sep(),
-        action("copy", m::copy(), "term:copy"),
-        action("paste", m::paste(), "term:paste"),
-        action("magnifying-glass", m::find(), "term:find"),
-        MenuRow::sep(),
-        action("magnifying-glass-plus", m::zoom_in(), "app:zoom-in"),
-        action("magnifying-glass-minus", m::zoom_out(), "app:zoom-out"),
-        action("arrow-rotate-left", m::zoom_reset(), "app:zoom-reset"),
-        action("expand", m::fullscreen(), "window:fullscreen"),
-        action("table-columns", m::toggle_sidebar(), "app:sidebar"),
-        MenuRow::sep(),
         MenuRow::heading(m::open()),
+        action("terminal", m::terminal(), "block:new"),
+        action("computer", m::shell_or_connection(), "block:shell"),
         action("folder-open", m::directory(), "block:directory"),
         action("chart-line", m::system(), "block:system"),
         action("list", m::processes(), "block:processes"),
         action("plug", m::connections(), "block:connections"),
         MenuRow::sep(),
-        action("gear", m::settings(), "app:settings"),
-        plain("file-lines", m::open_settings_file(), MenuCmd::OpenSettings),
-        plain("folder-open", m::open_config_dir(), MenuCmd::OpenConfigDir),
+        action("window-restore", m::new_window(), "window:new"),
+        action("plus", m::new_tab(), "tab:new"),
+        MenuRow {
+            label: Some(m::close_window()),
+            icon: "xmark",
+            shortcut: String::new(),
+            cmd: Some(MenuCmd::CloseWindow),
+        },
         MenuRow::sep(),
-        plain("circle-info", m::about(), MenuCmd::About),
+        action("copy", m::copy(), "term:copy"),
+        action("paste", m::paste(), "term:paste"),
+        action("magnifying-glass", m::find(), "term:find"),
+        MenuRow::sep(),
+        sub("eye", m::view(), Sub::View),
+        sub("sliders", m::configuration(), Sub::Config),
+        MenuRow::sep(),
+        action("gear", m::settings(), "app:settings"),
+        MenuRow::sep(),
+        MenuRow {
+            label: Some(m::about()),
+            icon: "circle-info",
+            shortcut: String::new(),
+            cmd: Some(MenuCmd::About),
+        },
         action("power-off", m::quit(), "app:quit"),
     ];
-    if arrange
-        && let Some(at) = rows
-            .iter()
-            .position(|r| r.cmd == Some(MenuCmd::Action("app:sidebar")))
-    {
-        rows.insert(at + 1, action("table-cells", m::arrange(), "tab:arrange"));
-    }
     if let Some(on) = multiexec
         && let Some(at) = rows
             .iter()
@@ -280,6 +330,53 @@ pub(crate) fn rows(keymap: &Keymap, multiexec: Option<bool>, arrange: bool) -> V
     }
     rows
 }
+
+/// The rows of a submenu, starting with "Zurück". `arrange`: show "Blöcke automatisch anordnen".
+pub(crate) fn sub_rows(keymap: &Keymap, sub: Sub, arrange: bool) -> Vec<MenuRow> {
+    use t::menu as m;
+    let action = |icon, label, id: &'static str| action_row(keymap, icon, label, id);
+    let mut rows = vec![
+        MenuRow {
+            label: Some(m::back()),
+            icon: "chevron-left",
+            shortcut: String::new(),
+            cmd: Some(MenuCmd::Back),
+        },
+        MenuRow::sep(),
+    ];
+    match sub {
+        Sub::View => {
+            rows.extend([
+                action("magnifying-glass-plus", m::zoom_in(), "app:zoom-in"),
+                action("magnifying-glass-minus", m::zoom_out(), "app:zoom-out"),
+                action("arrow-rotate-left", m::zoom_reset(), "app:zoom-reset"),
+                action("expand", m::fullscreen(), "window:fullscreen"),
+                action("table-columns", m::toggle_sidebar(), "app:sidebar"),
+            ]);
+            if arrange {
+                rows.push(action("table-cells", m::arrange(), "tab:arrange"));
+            }
+        }
+        Sub::Config => rows.extend([
+            MenuRow {
+                label: Some(m::open_settings_file()),
+                icon: "file-lines",
+                shortcut: String::new(),
+                cmd: Some(MenuCmd::OpenSettings),
+            },
+            MenuRow {
+                label: Some(m::open_config_dir()),
+                icon: "folder-open",
+                shortcut: String::new(),
+                cmd: Some(MenuCmd::OpenConfigDir),
+            },
+        ]),
+    }
+    rows
+}
+
+/// Index of the first entry after "Zurück" in a submenu (where the highlight starts).
+const SUB_FIRST: usize = 2;
 
 /// What the menu wants after an input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,6 +395,10 @@ pub(crate) struct Menu {
     scroll: f32,
     /// The highlight was moved by the keyboard: scroll it into view in the next paint.
     reveal: bool,
+    /// The open submenu (its rows replace the main rows), `None`: the main rows.
+    sub: Option<Sub>,
+    /// Index of the main row that opened the submenu.
+    from: usize,
 }
 
 /// Width of the scroll bar of a menu that does not fit.
@@ -315,7 +416,38 @@ impl Menu {
             selected: first_item(rows).unwrap_or(0),
             scroll: 0.0,
             reveal: true,
+            sub: None,
+            from: 0,
         }
+    }
+
+    /// The open submenu: the caller shows [`sub_rows`] instead of [`rows`].
+    pub fn sub(&self) -> Option<Sub> {
+        self.sub
+    }
+
+    /// Opens a submenu (highlight on its first entry) or, with `None`, goes back to the main rows
+    /// (highlight on the entry that opened the submenu).
+    fn go(&mut self, sub: Option<Sub>) {
+        self.scroll = 0.0;
+        self.reveal = true;
+        if sub.is_some() {
+            self.from = self.selected;
+            self.selected = SUB_FIRST;
+        } else {
+            self.selected = self.from;
+        }
+        self.sub = sub;
+    }
+
+    /// Does what the menu does itself with `cmd` (opening a submenu, going back); `false`: not ours.
+    fn own(&mut self, cmd: MenuCmd) -> bool {
+        match cmd {
+            MenuCmd::Submenu(s) => self.go(Some(s)),
+            MenuCmd::Back => self.go(None),
+            _ => return false,
+        }
+        true
     }
 
     /// Moves the highlight by `step` (±1) over the entries, wrapping around.
@@ -334,10 +466,22 @@ impl Menu {
 
     pub fn key(&mut self, key: egui::Key, rows: &[MenuRow]) -> MenuOutcome {
         match key {
+            egui::Key::Escape if self.sub.is_some() => self.go(None),
             egui::Key::Escape => return MenuOutcome::Close,
+            egui::Key::ArrowLeft if self.sub.is_some() => self.go(None),
+            egui::Key::ArrowRight => {
+                if let Some(MenuCmd::Submenu(s)) = rows
+                    .get(self.selected)
+                    .filter(|r| r.selectable())
+                    .and_then(|r| r.cmd)
+                {
+                    self.go(Some(s));
+                }
+            }
             egui::Key::Enter | egui::Key::Space => {
                 if let Some(row) = rows.get(self.selected).filter(|r| r.selectable())
                     && let Some(cmd) = row.cmd
+                    && !self.own(cmd)
                 {
                     return MenuOutcome::Choose(cmd);
                 }
@@ -388,6 +532,7 @@ impl Menu {
         let font = FontId::new(13.0, FontFamily::Proportional);
         let small = FontId::new(12.0, FontFamily::Proportional);
         let mut outcome = MenuOutcome::None;
+        let mut switch_to = None;
         // The menu is painted on the same egui layer as the views (editor, log, ...) below it, so
         // their widgets would take the pointer through it (cursor jump in the editor). A widget
         // over the whole menu, registered before the rows, takes press and drag first.
@@ -482,9 +627,12 @@ impl Menu {
             if let MenuCmd::Disabled(reason) = cmd {
                 resp.clone().on_hover_t(reason.text());
             }
-            if enabled && self.selected == i {
+            let chosen = enabled && self.selected == i;
+            if chosen {
                 p.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
             }
+            // On the tinted selected row the secondary text would be too faint.
+            let side = if chosen { TEXT } else { DIM };
             let mut label_x = 34.0;
             if let MenuCmd::Toggle(_, _, mark) = cmd {
                 // Check mark, colour dot (or its space), then the label: all switches line up.
@@ -508,7 +656,7 @@ impl Menu {
                     row.icon,
                     r.left_center() + vec2(18.0, 0.0),
                     13.0,
-                    DIM.c(),
+                    if chosen { TEXT.c() } else { DIM.c() },
                 );
             }
             p.text_t(
@@ -537,14 +685,31 @@ impl Menu {
                 p.text_t(
                     r.right_center() - vec2(right, 0.0),
                     Align2::RIGHT_CENTER,
-                    Text::data(row.shortcut.clone()),
+                    shortcut_text(&row.shortcut),
                     small.clone(),
-                    DIM.c(),
+                    side.c(),
+                );
+            }
+            if let MenuCmd::Submenu(_) = cmd {
+                crate::icons::paint(
+                    p,
+                    "angle-right",
+                    r.right_center() - vec2(16.0, 0.0),
+                    12.0,
+                    side.c(),
                 );
             }
             if enabled && resp.clicked() {
-                outcome = MenuOutcome::Choose(cmd);
+                if matches!(cmd, MenuCmd::Submenu(_) | MenuCmd::Back) {
+                    switch_to = Some(cmd);
+                } else {
+                    outcome = MenuOutcome::Choose(cmd);
+                }
             }
+        }
+        if let Some(cmd) = switch_to {
+            self.own(cmd);
+            ui.ctx().request_repaint();
         }
         // A press outside the menu and its button closes it (the button toggles itself).
         let pressed_outside = ui.input(|i| {
@@ -740,19 +905,35 @@ mod tests {
 
     #[test]
     fn rows_are_translated() {
-        let r = rows(&Keymap::defaults(), Some(false), false);
+        let r = rows(&Keymap::defaults(), Some(false));
         let en = |r: &MenuRow| r.label.as_ref().map(|l| l.resolve_in(Lang::En));
-        assert_eq!(en(&r[0]).as_deref(), Some("New window"));
-        assert_eq!(de(&r[0]), "Neues Fenster");
+        assert_eq!(en(&r[0]).as_deref(), Some("Open"));
+        assert_eq!(en(&r[1]).as_deref(), Some("Terminal"));
+        let new_window = r.iter().find(|r| de(r) == "Neues Fenster").unwrap();
+        assert_eq!(en(new_window).as_deref(), Some("New window"));
+    }
+
+    #[test]
+    fn shortcuts_are_shown_with_the_key_names_of_the_language() {
+        let s = shortcut_text("Ctrl+Shift+C");
+        assert_eq!(s.resolve_in(Lang::De), "Strg+Umschalt+C");
+        assert_eq!(s.resolve_in(Lang::En), "Ctrl+Shift+C");
+        assert_eq!(shortcut_text("Ctrl+Plus").resolve_in(Lang::De), "Strg+Plus");
+        assert_eq!(shortcut_text("").resolve_in(Lang::De), "");
+        // The key of "Rename tab" and "Close tab" in the tab menu.
+        let k = crate::tabstyle::TabKeys::from_keymap(&Keymap::defaults());
+        assert_eq!(k.rename, "F2");
+        assert_eq!(k.close, "Alt+Shift+W");
+        assert_eq!(k.arrange, "");
     }
 
     #[test]
     fn rows_show_bound_shortcuts() {
-        let r = rows(&Keymap::defaults(), Some(false), false);
+        let r = rows(&Keymap::defaults(), Some(false));
         let by = |l: &str| r.iter().find(|r| de(r) == l).unwrap().shortcut.clone();
         assert_eq!(by("Neues Fenster"), "Alt+Shift+N");
         assert_eq!(by("Kopieren"), "Ctrl+Shift+C");
-        assert_eq!(by("Vollbild"), "F11");
+        assert_eq!(by("Einstellungen"), "Ctrl+,");
         assert_eq!(by("Beenden"), "", "quit has no default shortcut");
         assert_eq!(by("Fenster schließen"), "");
         assert_eq!(by("Verbindungen"), "Alt+Shift+G");
@@ -764,7 +945,7 @@ mod tests {
         o.insert("app:quit".to_string(), vec!["Ctrl+Alt+F4".to_string()]);
         o.insert("tab:new".to_string(), vec![]);
         let (km, _) = Keymap::with_overrides(&o).unwrap();
-        let r = rows(&km, None, false);
+        let r = rows(&km, None);
         let by = |l: &str| r.iter().find(|r| de(r) == l).unwrap().shortcut.clone();
         assert_eq!(by("Beenden"), "Ctrl+Alt+F4");
         assert_eq!(by("Neuer Tab"), "");
@@ -772,13 +953,16 @@ mod tests {
 
     #[test]
     fn every_menu_action_exists_and_structure_is_sane() {
-        let r = rows(&Keymap::defaults(), Some(false), false);
+        let r = rows(&Keymap::defaults(), Some(false));
         for row in &r {
             if let Some(MenuCmd::Action(id) | MenuCmd::Switch(id, _)) = row.cmd {
                 assert!(crate::actions::Action::from_id(id).is_some(), "{id}");
             }
         }
-        assert!(r.first().is_some_and(|r| r.cmd.is_some()));
+        assert!(
+            r.first()
+                .is_some_and(|r| r.cmd.is_none() && !r.is_separator())
+        );
         assert!(r.last().is_some_and(|r| r.cmd.is_some()));
         assert!(
             r.windows(2)
@@ -801,16 +985,16 @@ mod tests {
         let km = Keymap::defaults();
         let find = |r: &[MenuRow]| r.iter().position(|r| de(r) == "Multiexec ein/aus");
         assert_eq!(
-            find(&rows(&km, None, false)),
+            find(&rows(&km, None)),
             None,
             "a tab without blocks has none"
         );
-        let off = rows(&km, Some(false), false);
+        let off = rows(&km, Some(false));
         let at = find(&off).unwrap();
         assert_eq!(de(&off[at - 1]), "Suchen");
         assert_eq!(off[at].cmd, Some(MenuCmd::Switch("tab:multiexec", false)));
         assert!(!MenuCmd::Switch("tab:multiexec", false).keeps_menu_open());
-        let on = rows(&km, Some(true), false);
+        let on = rows(&km, Some(true));
         assert_eq!(on[at].cmd, Some(MenuCmd::Switch("tab:multiexec", true)));
     }
 
@@ -821,20 +1005,107 @@ mod tests {
             r.iter()
                 .any(|r| r.cmd == Some(MenuCmd::Action("tab:arrange")))
         };
-        assert!(!has(&rows(&km, None, false)));
-        let r = rows(&km, Some(false), true);
-        assert!(has(&r));
+        assert!(!has(&sub_rows(&km, Sub::View, false)));
+        let r = sub_rows(&km, Sub::View, true);
         let at = r
             .iter()
             .position(|r| r.cmd == Some(MenuCmd::Action("tab:arrange")))
             .unwrap();
         assert_eq!(de(&r[at]), "Blöcke automatisch anordnen");
+        assert!(!has(&rows(&km, Some(false))), "not in the main rows");
+    }
+
+    #[test]
+    fn rarely_used_entries_sit_in_submenus() {
+        let km = Keymap::defaults();
+        let main = rows(&km, Some(false));
+        let ids = |r: &[MenuRow]| r.iter().filter_map(|r| r.cmd).collect::<Vec<_>>();
+        let m = ids(&main);
+        for gone in [
+            MenuCmd::Action("app:zoom-in"),
+            MenuCmd::Action("app:zoom-out"),
+            MenuCmd::Action("app:zoom-reset"),
+            MenuCmd::Action("window:fullscreen"),
+            MenuCmd::Action("app:sidebar"),
+            MenuCmd::OpenSettings,
+            MenuCmd::OpenConfigDir,
+        ] {
+            assert!(!m.contains(&gone), "{gone:?} belongs in a submenu");
+        }
+        assert!(m.contains(&MenuCmd::Submenu(Sub::View)));
+        assert!(m.contains(&MenuCmd::Submenu(Sub::Config)));
+        let view = sub_rows(&km, Sub::View, false);
+        assert_eq!(view[0].cmd, Some(MenuCmd::Back));
+        assert!(view[1].is_separator());
+        assert!(view[SUB_FIRST].selectable());
+        let labels: Vec<_> = view.iter().map(de).collect();
+        assert_eq!(
+            labels[SUB_FIRST..],
+            [
+                "Zoom vergrößern",
+                "Zoom verkleinern",
+                "Zoom zurücksetzen",
+                "Vollbild",
+                "Seitenleiste ein-/ausblenden"
+            ]
+        );
+        assert_eq!(view[SUB_FIRST].shortcut, "Ctrl+Plus");
+        let cfg = sub_rows(&km, Sub::Config, true);
+        assert_eq!(
+            cfg.iter().filter_map(|r| r.cmd).collect::<Vec<_>>(),
+            [MenuCmd::Back, MenuCmd::OpenSettings, MenuCmd::OpenConfigDir]
+        );
+        // Everything fits a window of 1000 points without scrolling (also with saved entries: a
+        // handful of rows).
+        assert!(
+            height(&main) + 5.0 * ROW_H < 1000.0 - 40.0,
+            "{}",
+            height(&main)
+        );
+    }
+
+    #[test]
+    fn the_menu_opens_and_leaves_submenus_itself() {
+        let km = Keymap::defaults();
+        let main = rows(&km, Some(false));
+        let mut m = Menu::new(&main);
+        let at = main
+            .iter()
+            .position(|r| r.cmd == Some(MenuCmd::Submenu(Sub::Config)))
+            .unwrap();
+        while m.selected != at {
+            m.key(egui::Key::ArrowDown, &main);
+        }
+        // Right opens it without reporting a command.
+        assert_eq!(m.key(egui::Key::ArrowRight, &main), MenuOutcome::None);
+        assert_eq!(m.sub(), Some(Sub::Config));
+        let cfg = sub_rows(&km, Sub::Config, false);
+        assert_eq!(
+            m.key(egui::Key::Enter, &cfg),
+            MenuOutcome::Choose(MenuCmd::OpenSettings),
+            "the highlight starts on the first entry, not on Back"
+        );
+        // Esc goes back one level (highlight on "Konfiguration"), a second Esc closes the menu.
+        assert_eq!(m.key(egui::Key::Escape, &cfg), MenuOutcome::None);
+        assert_eq!(m.sub(), None);
+        assert_eq!(m.selected, at);
+        assert_eq!(m.key(egui::Key::Escape, &main), MenuOutcome::Close);
+        // Enter on the entry opens it too; Left and the Back row leave it.
+        assert_eq!(m.key(egui::Key::Enter, &main), MenuOutcome::None);
+        assert_eq!(m.sub(), Some(Sub::Config));
+        m.key(egui::Key::ArrowLeft, &cfg);
+        assert_eq!(m.sub(), None);
+        m.key(egui::Key::Enter, &main);
+        m.key(egui::Key::Home, &cfg);
+        assert_eq!(m.key(egui::Key::Enter, &cfg), MenuOutcome::None);
+        assert_eq!(m.sub(), None, "Back");
     }
 
     #[test]
     fn open_section_groups_the_block_kinds() {
-        let r = rows(&Keymap::defaults(), Some(false), false);
+        let r = rows(&Keymap::defaults(), Some(false));
         let start = r.iter().position(|r| de(r) == "Öffnen").unwrap();
+        assert_eq!(start, 0, "the menu begins with the group");
         assert!(r[start].cmd.is_none(), "the heading is not selectable");
         let ids: Vec<_> = r[start + 1..]
             .iter()
@@ -847,18 +1118,28 @@ mod tests {
         assert_eq!(
             ids,
             [
+                "block:new",
+                "block:shell",
                 "block:directory",
                 "block:system",
                 "block:processes",
                 "block:connections"
             ]
         );
-        // No shortcut from the factory; a bound one is shown.
-        assert!(r[start + 1].shortcut.is_empty());
+        assert_eq!(de(&r[1]), "Terminal");
+        assert_eq!(r[1].shortcut, "Alt+N");
+        assert_eq!(de(&r[2]), "Shell oder Verbindung …");
+        assert_eq!(r[2].shortcut, "Alt+G");
+        assert_eq!(
+            r[2].label.as_ref().unwrap().resolve_in(Lang::En),
+            "Shell or connection …"
+        );
+        // No shortcut from the factory for System; a bound one is shown.
+        assert!(r[start + 4].shortcut.is_empty());
         let mut o = BTreeMap::new();
         o.insert("block:system".to_string(), vec!["Alt+Shift+Y".to_string()]);
         let (km, _) = Keymap::with_overrides(&o).unwrap();
-        let r = rows(&km, Some(false), false);
+        let r = rows(&km, Some(false));
         let sys = r.iter().find(|r| de(r) == "System").unwrap();
         assert_eq!(sys.shortcut, "Alt+Shift+Y");
         assert_eq!(row_h(&r[start]), HEADING_H);
@@ -866,11 +1147,11 @@ mod tests {
 
     #[test]
     fn keys_skip_separators_and_wrap() {
-        let r = rows(&Keymap::defaults(), Some(false), false);
+        let r = rows(&Keymap::defaults(), Some(false));
         let mut m = Menu::new(&r);
         assert_eq!(
             m.key(egui::Key::Enter, &r),
-            MenuOutcome::Choose(MenuCmd::Action("window:new"))
+            MenuOutcome::Choose(MenuCmd::Action("block:new"))
         );
         m.key(egui::Key::ArrowUp, &r); // wraps to the last entry
         assert_eq!(
@@ -881,10 +1162,10 @@ mod tests {
         for _ in 0..3 {
             m.key(egui::Key::ArrowDown, &r);
         }
-        // New window, new tab, close window, [sep], copy
+        // Terminal, shell, directory, system
         assert_eq!(
             m.key(egui::Key::Enter, &r),
-            MenuOutcome::Choose(MenuCmd::Action("term:copy"))
+            MenuOutcome::Choose(MenuCmd::Action("block:system"))
         );
         m.key(egui::Key::End, &r);
         assert_eq!(

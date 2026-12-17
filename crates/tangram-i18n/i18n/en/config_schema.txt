@@ -47,7 +47,7 @@ terminal-prompt-marks-desc = The shell integration sends invisible marks (OSC 13
 
 # [shell]
 shell-default = Default shell
-shell-default-desc = ID of the shell profile for new terminals.
+shell-default-desc = The shell that new terminals start.
 
 # [window]
 window-language = Language
@@ -55,13 +55,15 @@ window-language-desc = Language of the user interface, the error messages, and t
 window-zoom = Zoom
 window-zoom-desc = Global zoom factor of the user interface (1.0 = 100%).
 window-width = Window width
-window-width-desc = Width of the window at start in pixels.
+window-width-desc = Width of the window at start, in pixels at 100% scaling (at 150% scaling the window becomes 1.5 times as wide).
 window-height = Window height
-window-height-desc = Height of the window at start in pixels.
+window-height-desc = Height of the window at start, in pixels at 100% scaling (at 150% scaling the window becomes 1.5 times as high).
 window-confirm-close-terminal = Ask before closing a terminal
 window-confirm-close-terminal-desc = Whether to ask before closing a terminal block, also when it is closed with its tab or window: never, only if a program is still running in the shell (default), or always. A terminal whose shell has already exited never asks.
 window-restore-session = Restore session
 window-restore-session-desc = At start, restore the windows, tabs, blocks (shell, directory) and the text of the terminals from last time. Always saved; takes effect at the next start.
+window-connect-on-start = Connect at startup
+window-connect-on-start-desc = At start, restored SSH and RDP blocks connect by themselves, without asking and with exactly one attempt. A connection that needs input (password, unknown certificate) waits for a click or Enter. Off: nothing connects before that. Takes effect at the next start.
 window-second-start = Start while Tangram Terminal is running
 window-second-start-desc = What a start (Start menu, double-click) does while Tangram Terminal is already running: bring the last active window to the front, open a new window of the running instance (saved with it) or start a second instance that saves nothing. Takes effect at the next start.
 window-new-blocks-in-tabs = Always open new blocks in tabs
@@ -70,6 +72,12 @@ window-files-in-new-block = Always edit and view in a new block
 window-files-in-new-block-desc = Opening, editing and "Open as log" in a Directory block show the file as a tab in the file block of its connection (the one used last; without one, a new file block next to it) instead of in the Directory block itself. The context menu also offers "Open in the same block". Off: files open in the Directory block ("Back" leads to the folder), with "View in new block" and "Edit in new block" in the context menu.
 window-wrap-by-default = Wrap lines by default
 window-wrap-by-default-desc = Files opened from now on start with line wrapping in the editor and the text views (log, output of "tt view"). Wrapping can be switched per file; that state is remembered and takes precedence. Tabs that are already open do not change.
+window-connections-flat = Flat connection list
+window-connections-flat-desc = The list under "Manage" in the connections block shows every connection once, with its tags as chips (on), or groups the connections in sections per tag (off, the default). The switch above the list changes this setting.
+window-putty-sessions = Show PuTTY and SuperPuTTY sessions
+window-putty-sessions-desc = Sessions saved in PuTTY and SuperPuTTY appear in the connection lists with the chip "PuTTY" or "SuperPuTTY" and can be connected directly. They are only read (in the background, when the program starts and when the list opens); passwords are never taken over. "Take over as own connection" or "Import …" makes an own connection of them. Off: they are not read.
+window-superputty-folder = SuperPuTTY folder
+window-superputty-folder-desc = Folder with SuperPuTTY's Sessions.XML (or the file itself). Empty: the folder of SuperPuTTY's own setting, else Documents\\SuperPuTTY; such a folder is skipped if it is on another computer. A folder set here is read even on a network share.
 window-app-theme = App theme
 window-app-theme-desc = Colors of the user interface (not of the terminals): built-in theme ("Tangram Dark", "Tangram Light") or file app-themes/<name>.toml.
 window-accent-color = Accent color
@@ -93,7 +101,7 @@ sidebar-visible-desc = Show the sidebar with the widgets (terminal, connections,
 sidebar-side = Side of the sidebar
 sidebar-side-desc = On which side of the window the sidebar is.
 sidebar-labels = Show labels
-sidebar-labels-desc = Show icon and label (false: only the icon).
+sidebar-labels-desc = On: icon and label. Off: only the icon.
 
 # [system]
 system-show-network-fs = Show network file systems

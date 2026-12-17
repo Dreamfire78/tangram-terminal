@@ -35,7 +35,7 @@ pub(crate) fn section_heading(ui: &mut egui::Ui, section: super::SectionId) {
         ui.label_rich(
             icons::resolve_or_fallback(section.icon())
                 .rich(if narrow { 15.0 } else { 18.0 })
-                .color(crate::style::accent()),
+                .color(crate::style::accent_icon()),
         );
         ui.add(
             tangram_i18n_egui::label_styled(section.title(), |r| {
@@ -231,6 +231,24 @@ pub(crate) fn description(ui: &mut egui::Ui, text: &Text) {
     ui.label_rich(rich(text).size(13.0).color(HEADER_TEXT));
 }
 
+/// A hint with a button that leads to another section (`cx.goto`).
+pub(crate) fn hint_with_link(
+    ui: &mut egui::Ui,
+    cx: &mut Cx<'_>,
+    text: &Text,
+    to: super::SectionId,
+) {
+    ui.horizontal_wrapped(|ui| {
+        description(ui, text);
+        if ui
+            .add(tangram_i18n_egui::button(t::settings::go_to(to.title())))
+            .clicked()
+        {
+            cx.goto(to);
+        }
+    });
+}
+
 /// Metadata (default value, TOML key, file names): grey and monospaced.
 pub(crate) fn detail_text(text: &Text) -> RichText {
     rich(text).monospace().size(11.5).color(DIM_TEXT)
@@ -357,6 +375,20 @@ pub(crate) fn value_text(def: &SettingDef, v: &SettingValue) -> Text {
     }
 }
 
+/// The default of a setting as shown. The default shell is shown by its name, not by its ID.
+fn default_text(cx: &Cx<'_>, def: &SettingDef) -> Text {
+    let value = SettingValue::from(def.default);
+    if def.key == "shell.default"
+        && let Some(p) = cx.config.shells.iter().find(|p| p.id == value.display())
+    {
+        return p.title();
+    }
+    if def.key == "window.app_theme" {
+        return tangram_config::app_theme_title(&value.display());
+    }
+    value_text(def, &value)
+}
+
 /// No hint in an empty field.
 pub(crate) fn no_hint() -> Text {
     Text::data("")
@@ -395,7 +427,7 @@ pub(crate) fn setting_row(ui: &mut egui::Ui, cx: &mut Cx<'_>, def: &'static Sett
             cx.reset(def);
         }
         description(ui, &setting_description(def));
-        let default = value_text(def, &SettingValue::from(def.default));
+        let default = default_text(cx, def);
         // The key is data.
         detail(
             ui,

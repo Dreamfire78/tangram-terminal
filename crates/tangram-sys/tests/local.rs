@@ -10,29 +10,30 @@ use tangram_sys::*;
 #[cfg(windows)]
 fn long_sleep() -> Command {
     let mut c = Command::new("ping");
-    c.args(["-n", "30", "127.0.0.1"]);
+    c.args(["-n", "300", "127.0.0.1"]);
     c
 }
 
 #[cfg(unix)]
 fn long_sleep() -> Command {
     let mut c = Command::new("sleep");
-    c.arg("30");
+    c.arg("300");
     c
 }
 
-/// Shell that starts a long-running grandchild and waits for it.
+/// Shell that starts a long-running grandchild and waits for it. Far longer than the tests need: a process list took
+/// over a minute on a fully loaded machine, and the processes must still be there then (the tests end them).
 #[cfg(windows)]
 fn shell_with_grandchild() -> Command {
     let mut c = Command::new("cmd");
-    c.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
+    c.args(["/c", "ping -n 300 127.0.0.1 >nul"]);
     c
 }
 
 #[cfg(unix)]
 fn shell_with_grandchild() -> Command {
     let mut c = Command::new("sh");
-    c.args(["-c", "sleep 30; true"]);
+    c.args(["-c", "sleep 300; true"]);
     c
 }
 
@@ -45,7 +46,8 @@ fn spawn(mut c: Command) -> Child {
 }
 
 fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(10);
+    // Only a hang may trip this: one process list took half a minute on a fully loaded machine (debug build).
+    let end = Instant::now() + Duration::from_secs(120);
     while Instant::now() < end {
         if f() {
             return;
@@ -238,6 +240,7 @@ fn sampler_keeps_history_length_and_stops_without_subscribers() {
     });
     assert!(consistent, "latest matches the newest history entry");
 
+    let newest_before = sub.history().last().map(|s| s.timestamp_ms);
     drop(sub);
     assert!(sampler.is_running(), "one subscriber left");
     drop(sub2);
@@ -252,7 +255,12 @@ fn sampler_keeps_history_length_and_stops_without_subscribers() {
 
     // Restart works and starts with an empty history.
     let sub = sampler.subscribe().expect("resubscribe");
-    assert!(sub.history().len() <= 1);
+    // Nothing of the old run is left (judged by the entries, not by how few have come in the meantime).
+    assert!(
+        sub.history()
+            .iter()
+            .all(|s| Some(s.timestamp_ms) > newest_before)
+    );
     wait_until("samples again", || !sub.history().is_empty());
 }
 
@@ -314,7 +322,7 @@ fn local_disks_and_io() {
     let t = Instant::now();
     let disks = sys.disks().expect("disks");
     assert!(
-        t.elapsed() < DEFAULT_DISK_TIMEOUT + Duration::from_secs(3),
+        t.elapsed() < DEFAULT_DISK_TIMEOUT + Duration::from_secs(20),
         "bounded by the time limit"
     );
     for d in &disks {
@@ -449,8 +457,11 @@ fn sampler_queries_disks_at_start_and_then_less_often() {
     assert!(last.is_some_and(|l| l[0].mount.starts_with("/m")));
     fake.fail.store(false, Ordering::SeqCst);
     wait_until("ready again", || matches!(sub.disks(), DiskData::Ready(_)));
-    // Ten samples per disk query at 50 ms / 400 ms (allow for slow machines).
-    assert!(fake.samples.load(Ordering::SeqCst) > fake.calls.load(Ordering::SeqCst) * 2);
+    // Ten samples per disk query at 50 ms / 400 ms: the samples must come to outnumber the queries by more than two
+    // to one (waited for, not read at one instant: a loaded machine can starve the sampling thread for a while).
+    wait_until("far more samples than disk queries", || {
+        fake.samples.load(Ordering::SeqCst) > fake.calls.load(Ordering::SeqCst) * 2
+    });
     drop(sub);
     wait_until("both threads stop", || !sampler.is_running());
     let calls = fake.calls.load(Ordering::SeqCst);
@@ -496,7 +507,7 @@ fn hanging_disk_query_blocks_nothing_and_is_not_multiplied() {
     let sub2 = sampler.subscribe().unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(fake.calls.load(Ordering::SeqCst), 1, "still one query");
-    assert!(sub.history().len() >= 2, "samples run again");
+    wait_until("samples run again", || sub.history().len() >= 2);
 
     // The query returns: the same thread goes on (the gate stays closed for the next query).
     release.send(()).unwrap();

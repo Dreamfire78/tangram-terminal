@@ -18,14 +18,14 @@ create) and the **state folder** (what the program remembers by itself). Where t
 
 `TANGRAM_HOME` takes precedence over portable mode, and portable mode over the standard folders. The About dialog
 (*☰ menu › About Tangram Terminal*; ☰ is the app menu in the tab bar) shows the folders in use;
-*☰ menu › Open configuration folder* opens the first one. See
+*☰ menu › Configuration › Open configuration folder* opens the first one. See
 [Where your data is kept](getting-started.md#where-your-data-is-kept) and [Portable mode](getting-started.md#portable-mode).
 
 Outside these folders, Tangram Terminal uses:
 
 | What | Where |
 |---|---|
-| Remembered passwords and named secrets | Windows Credential Manager, or the keyring of your Linux desktop (also in portable mode) |
+| Remembered passwords and named secrets | Windows Credential Manager, or the keyring of your Linux desktop (even in portable mode) |
 | SSH hosts and host keys | `~/.ssh/config` (read-only) and `~/.ssh/known_hosts`; in portable mode its own `known_hosts` in the configuration folder |
 | The helper on an SSH host (only if you allow it) | `~/.tangram` in your home folder on that host |
 
@@ -40,7 +40,7 @@ once, without a restart. If a file has an error, it keeps the last valid configu
 | `settings.toml` | All settings, including `[keybindings]` and `[rdp_shortcuts]`; every setting is listed with its default value as a comment | [Settings](settings.md), [Keyboard shortcuts](keyboard-shortcuts.md) |
 | `connections.toml` | Your own SSH, RDP, and WSL connections and the changes you made to hosts of `~/.ssh/config`; never passwords | The Connections block; see [Connection files](connections.md#connection-files) |
 | `widgets.toml` | The buttons of the sidebar | *Settings › Sidebar*; see [Appearance](appearance.md) |
-| `logview.toml` | Which files open as a log (sections `[[open]]`) and the highlighting rules of the log view (sections `[[rule]]`) | *Settings › Log view*; see [Editor and viewers](editor-and-viewers.md) |
+| `logview.toml` | Which files open as a log (sections `[[open]]`), your own log levels (sections `[[level]]`), and the highlighting rules of the log view (sections `[[rule]]`) | *Settings › Log view*; see [Editor and viewers](editor-and-viewers.md) |
 | `themes/<name>.toml` | Your own color schemes for terminals | *Settings › Color schemes*; see [Appearance](appearance.md) |
 | `app-themes/<name>.toml` | Your own app themes (colors of the interface) | *Settings › App theme*; see [Appearance](appearance.md) |
 | `workspaces/`, `tabs/` | Saved workspaces and saved tabs | *☰ menu › Save workspace as …*; see [Blocks, tabs, and windows](blocks-tabs-windows.md) |
@@ -138,6 +138,7 @@ which is shown in small type under each action in *Settings › Keyboard shortcu
 | `block:system` | Open system |
 | `block:processes` | Open processes |
 | `block:magnify` | Magnify block |
+| `block:to-new-tab` | Move block to new tab |
 | `block:rdp-fullscreen` | RDP full screen |
 | `block:focus-1` … `block:focus-9` | Focus on block 1 … 9 |
 | `block:focus-left` | Focus left |

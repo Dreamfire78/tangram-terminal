@@ -238,6 +238,14 @@ pub fn kind_of_command(command: Option<&CommandSpec>) -> BlockKind {
     }
 }
 
+/// The distribution a `wsl.exe` command line names (`-d` / `--distribution`).
+fn wsl_distro(args: &[std::ffi::OsString]) -> Option<String> {
+    let at = args
+        .iter()
+        .position(|a| a == "-d" || a == "--distribution")?;
+    args.get(at + 1).map(|d| d.to_string_lossy().into_owned())
+}
+
 /// State of a remote block's link (small symbol in the header).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkState {
@@ -525,6 +533,18 @@ impl BlockView {
         }
     }
 
+    /// The name the location tooltip adds to the kind: the SSH connection, or the WSL distribution
+    /// (`-d` / `--distribution`) when the command names one.
+    pub fn location_name(&self) -> Option<String> {
+        if let Some(s) = &self.ssh {
+            return Some(s.slot.key().name.clone());
+        }
+        if self.kind() != BlockKind::Wsl {
+            return None;
+        }
+        wsl_distro(&self.command.as_ref()?.args)
+    }
+
     /// The SSH connection of this block.
     pub fn connection(&self) -> Option<ConnectionKey> {
         self.ssh.as_ref().map(|s| s.slot.key())
@@ -713,6 +733,25 @@ mod tests {
             BlockKind::Local.label().resolve_in(tangram_i18n::Lang::En),
             "Local"
         );
+    }
+
+    #[test]
+    fn wsl_distribution_from_the_arguments() {
+        let a = |v: &[&str]| {
+            v.iter()
+                .map(Into::into)
+                .collect::<Vec<std::ffi::OsString>>()
+        };
+        assert_eq!(
+            wsl_distro(&a(&["-d", "Ubuntu", "--cd", "~"])),
+            Some("Ubuntu".to_owned())
+        );
+        assert_eq!(
+            wsl_distro(&a(&["--distribution", "Debian"])),
+            Some("Debian".to_owned())
+        );
+        assert_eq!(wsl_distro(&a(&["--cd", "~"])), None);
+        assert_eq!(wsl_distro(&a(&["-d"])), None);
     }
 
     #[test]

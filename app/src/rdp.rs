@@ -56,7 +56,8 @@ pub(crate) struct RdpBlocks {
     pub typed: BTreeMap<String, tangram_config::OwnRdp>,
     /// Names of `typed` that are saved once a session of theirs is up.
     pub remember: BTreeSet<String>,
-    /// The program draws with a software adapter (WARP): image uploads are bundled.
+    /// The program draws with a software adapter (WARP): image uploads are bundled, the wheel is
+    /// not smoothed (`direct_wheel.rs`) and the cursor waits for the echo (`cursor_hold.rs`).
     pub software: bool,
     /// Stored passwords the server refused: the next connect asks instead of sending them again.
     pub rejected: crate::rdpcred::Rejected,
@@ -64,6 +65,12 @@ pub(crate) struct RdpBlocks {
     pub one_shot_passwords: crate::rdpcred::OneShotPasswords,
     /// Text clipboard shared by all sessions.
     pub clip: crate::rdpclip::ClipSync,
+    /// Sign-ins ([`crate::rdpstart::login_key`]) the server refused at program start: the other restored blocks
+    /// of them do not send the password again.
+    pub refused_logins: BTreeSet<String>,
+    /// Restored blocks wait to connect by themselves (`window.connect_on_start`): since when, and whether the
+    /// windows were drawn once since then.
+    pub start: Option<(std::time::Instant, bool)>,
 }
 
 /// One RDP block.
@@ -80,6 +87,10 @@ pub(crate) struct RdpBlock {
     pub render: crate::view::rdp::Render,
     /// How the running login got its password; settled when the session is up or has failed.
     pub attempt: Option<LoginAttempt>,
+    /// The automatic connect at program start (`rdpstart.rs`).
+    pub auto: crate::rdpstart::Auto,
+    /// The view drew the block at least once (`size` is measured, not estimated).
+    pub painted: bool,
 }
 
 /// Where a block stands.
@@ -87,11 +98,12 @@ pub(crate) enum Phase {
     /// Not connected: "Connect". `reason`: why the last session ended (a [`Text`], resolved when drawn, so it
     /// follows the language), `None` before the first one;
     /// `error`: the session ended by a failure (shown as an error), not by "Disconnect".
-    /// `logoff`: the user logged off in the session (neutral text, button "Connect").
+    /// `first`: the button reads "Connect", not "Reconnect" (the user logged off in the session, or a restored
+    /// block that did not connect by itself at start says why).
     Idle {
         reason: Option<Text>,
         error: bool,
-        logoff: bool,
+        first: bool,
     },
     /// A session exists (connecting, waiting for the certificate decision, logging in or connected).
     Live(Box<Live>),
@@ -124,12 +136,14 @@ impl RdpBlock {
             phase: Phase::Idle {
                 reason: None,
                 error: false,
-                logoff: false,
+                first: false,
             },
             size: DEFAULT_SIZE,
             connect_soon: false,
             render: Default::default(),
             attempt: None,
+            auto: crate::rdpstart::Auto::Off,
+            painted: false,
         }
     }
 
@@ -383,9 +397,12 @@ impl TangramApp {
     /// "Verbinden" (button, Enter, block menu): asks for the login, then connects. A running session is
     /// replaced (its handle is dropped: clean disconnect in the background).
     pub(crate) fn rdp_connect(&mut self, id: BlockId) {
-        let Some(name) = self.rdp.blocks.get(&id).map(|b| b.connection.clone()) else {
+        let Some(b) = self.rdp.blocks.get_mut(&id) else {
             return;
         };
+        // The user connects: an automatic connect at start that did not run yet is dropped.
+        b.auto = crate::rdpstart::Auto::Off;
+        let name = b.connection.clone();
         let (entry, host) = match self.rdp_host(&name) {
             Ok(v) => v,
             Err(e) => {
@@ -439,6 +456,158 @@ impl TangramApp {
         self.dialogs
             .push(Dialog::rdp(did, id, key, DialogKind::RdpLogin, form));
         (self.waker)();
+    }
+
+    /// Program start with `window.connect_on_start`: every RDP block of the restored session connects by itself,
+    /// once, without asking (`rdpstart.rs`). Nothing happens before the windows were drawn.
+    pub(crate) fn rdp_mark_start(&mut self) {
+        let mut any = false;
+        for b in self.rdp.blocks.values_mut() {
+            b.auto = crate::rdpstart::Auto::Pending;
+            any = true;
+        }
+        if any {
+            self.rdp.start = Some((std::time::Instant::now(), false));
+        }
+    }
+
+    /// Each frame, before the windows: starts the pending automatic connects whose window is ready. Returns when
+    /// to look again (a window that opens maximized is not yet).
+    pub(crate) fn poll_rdp_start(
+        &mut self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Duration> {
+        let (since, drawn) = self.rdp.start?;
+        if !drawn {
+            // The windows draw in this frame for the first time: the blocks they show measure their size.
+            self.rdp.start = Some((since, true));
+            return Some(std::time::Duration::ZERO);
+        }
+        let pending: Vec<BlockId> = self
+            .rdp
+            .blocks
+            .iter()
+            .filter(|(_, b)| b.auto == crate::rdpstart::Auto::Pending)
+            .map(|(id, _)| *id)
+            .collect();
+        if pending.is_empty() {
+            self.rdp.start = None;
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(since);
+        let mut again = None;
+        for id in pending {
+            let place = self.session.locate_block(id).and_then(|(wid, tab)| {
+                let ws = self.windows.get(&wid)?;
+                Some((ws, tab))
+            });
+            let ready = place.is_some_and(|(ws, _)| {
+                crate::rdpstart::window_ready(
+                    ws.hit.area.is_positive(),
+                    ws.initial_maximized,
+                    ws.maximized,
+                    elapsed,
+                )
+            }) || elapsed >= crate::rdpstart::SETTLE;
+            if !ready {
+                again = Some(std::time::Duration::from_millis(100));
+                continue;
+            }
+            // A block in a hidden tab: the size its tab gives it in its window.
+            let estimate = place.and_then(|(ws, tab)| {
+                let rect = self
+                    .session
+                    .tab(tab)?
+                    .compute(crate::app::to_layout(ws.hit.area), crate::app::GAP)
+                    .0
+                    .into_iter()
+                    .find(|(b, _)| *b == id)
+                    .map(|(_, r)| crate::app::from_layout(r))?;
+                crate::rdpstart::body_size(rect, ws.ppp)
+            });
+            if let Some(b) = self.rdp.blocks.get_mut(&id)
+                && !b.painted
+                && let Some(size) = estimate
+            {
+                b.size = size;
+            }
+            self.rdp_connect_auto(id);
+        }
+        again
+    }
+
+    /// The automatic connect of block `id` at start: like "Verbinden", but it never asks and sends a stored
+    /// password only once per sign-in (`rdpstart.rs`). Otherwise the block waits and says why.
+    fn rdp_connect_auto(&mut self, id: BlockId) {
+        use crate::rdpstart::{Auto, Step};
+        let Some(name) = self.rdp.blocks.get(&id).map(|b| b.connection.clone()) else {
+            return;
+        };
+        let hold_with = |app: &mut Self, text: Text, error: bool| {
+            if let Some(b) = app.rdp.blocks.get_mut(&id) {
+                b.auto = Auto::Off;
+            }
+            app.rdp_set_idle(id, Some(text), error, true);
+        };
+        let entry = match self.rdp_host(&name) {
+            Ok((entry, _)) => entry,
+            Err(e) => return hold_with(self, e, true),
+        };
+        if self.dialog_of(id).is_some() {
+            if let Some(b) = self.rdp.blocks.get_mut(&id) {
+                b.auto = Auto::Off;
+            }
+            return;
+        }
+        let key = crate::rdpstart::login_key(&entry);
+        let in_flight = self
+            .rdp
+            .blocks
+            .iter()
+            .any(|(other, b)| *other != id && b.auto == Auto::Running(key.clone()));
+        let refused_here = crate::rdpcred::refused_source(&self.rdp.rejected, &name);
+        match crate::rdpstart::first_step(&key, refused_here, &self.rdp.refused_logins, in_flight) {
+            // Settled by the other block's events; this one stays pending.
+            Step::Wait => return,
+            Step::Hold(h) => return hold_with(self, h.text(), false),
+            Step::Go => {}
+        }
+        let store = self.remote.secrets.store();
+        // A password typed into the editor without "merken" is not used: it is for an attempt the user starts.
+        let creds = match crate::rdpcred::rdp_credentials(&entry, store.as_deref(), None) {
+            Ok(c) => c,
+            Err(e) => return hold_with(self, e, true),
+        };
+        let user = login_user(&creds.user, creds.domain.as_deref());
+        if let Err(h) = crate::rdpstart::credentials_step(&creds, &user) {
+            return hold_with(self, h.text(), false);
+        }
+        let Some(pw) = creds.password else {
+            return;
+        };
+        if let Some(b) = self.rdp.blocks.get(&id) {
+            crate::rdptrace::rdp_trace!(
+                "automatic connect at start: block {} {}x{} at {}%, measured {}",
+                id.0,
+                b.size.width,
+                b.size.height,
+                b.size.scale_percent,
+                b.painted
+            );
+        }
+        self.rdp_start(
+            id,
+            &user,
+            Password::new(pw.as_str()),
+            LoginAttempt::stored(creds.source),
+        );
+        if let Some(b) = self.rdp.blocks.get_mut(&id)
+            && b.live().is_some()
+        {
+            b.auto = Auto::Running(key);
+        } else if let Some(b) = self.rdp.blocks.get_mut(&id) {
+            b.auto = Auto::Off;
+        }
     }
 
     /// Starts the session of block `id` with these credentials.
@@ -511,13 +680,13 @@ impl TangramApp {
     }
 
     /// The block becomes idle ("Verbinden") with `reason`; a session is dropped.
-    fn rdp_set_idle(&mut self, id: BlockId, reason: Option<Text>, error: bool, logoff: bool) {
+    fn rdp_set_idle(&mut self, id: BlockId, reason: Option<Text>, error: bool, first: bool) {
         self.rdp_drop_dialogs(id);
         if let Some(b) = self.rdp.blocks.get_mut(&id) {
             b.phase = Phase::Idle {
                 reason,
                 error,
-                logoff,
+                first,
             };
             b.render = Default::default();
             b.attempt = None;
@@ -543,7 +712,7 @@ impl TangramApp {
             b.phase = Phase::Idle {
                 reason: None,
                 error: false,
-                logoff: false,
+                first: false,
             };
             b.render = Default::default();
         }
@@ -694,6 +863,46 @@ impl TangramApp {
             RdpEvent::State(SessionState::Connected(_) | SessionState::Disconnected(_))
         );
         let attempt = if settled { b.attempt.take() } else { None };
+        // An automatic attempt at start never asks: a question ends it before the login, the block says why.
+        let auto_key = match &b.auto {
+            crate::rdpstart::Auto::Running(key) => Some(key.clone()),
+            _ => None,
+        };
+        let Phase::Live(l) = &mut b.phase else {
+            return;
+        };
+        if let Some(key) = &auto_key {
+            let hold = match &ev {
+                RdpEvent::State(SessionState::AwaitingTrust(prompt)) => {
+                    l.session
+                        .answer_certificate(tangram_rdp::TrustDecision::Reject);
+                    Some(crate::rdpstart::certificate_hold(prompt))
+                }
+                RdpEvent::LegacySecurity(prompt) if legacy_step(prompt) != LegacyStep::Continue => {
+                    l.session
+                        .answer_legacy_security(tangram_rdp::TrustDecision::Reject);
+                    Some(crate::rdpstart::Hold::Legacy)
+                }
+                RdpEvent::State(SessionState::Disconnected(reason)) => {
+                    let refused = matches!(reason, DisconnectReason::AuthenticationFailed { .. });
+                    crate::rdpstart::settle(key, refused, &mut self.rdp.refused_logins);
+                    None
+                }
+                _ => None,
+            };
+            if settled || hold.is_some() {
+                b.auto = crate::rdpstart::Auto::Off;
+            }
+            if let Some(hold) = hold {
+                // Nothing was sent: the stored password is not marked as refused.
+                drop(b.attempt.take());
+                self.rdp_set_idle(id, Some(hold.text()), false, true);
+                return;
+            }
+        }
+        let Some(b) = self.rdp.blocks.get_mut(&id) else {
+            return;
+        };
         let Phase::Live(l) = &mut b.phase else {
             return;
         };

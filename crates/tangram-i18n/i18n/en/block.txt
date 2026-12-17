@@ -7,6 +7,8 @@ magnify = Magnify
 unmagnify = Un-magnify
 undock = Undock (own window)
 dock = Dock (back into the tab)
+to-new-tab = Move to new tab
+to-new-tab-disabled = The block is already alone in its tab
 split-down = Split down
 split-right = Split right
 connection-menu = Connection: end the session or disconnect
@@ -14,14 +16,19 @@ reconnect = Reconnect (Enter)
 restart = Restart (Enter)
 switch-user = Switch user …
 menu = Menu
+# The "⋯" button of a narrow block header: the folded buttons.
+more-commands = More commands (split, magnify, undock)
 back = Back (Alt+←)
 # Window buttons of an undocked block.
 restore-window = Restore
 maximize-window = Maximize
 minimize-window = Minimize
 
-# Title with the zoom of the block.
-title-zoom = {title}  · {percent}%
+# Chip with the zoom of the block (only when not 100 %); a click resets it.
+zoom = {percent}%
+zoom-tip = Reset zoom to 100%
+# Row of the hidden zoom chip in the list of "+N".
+zoom-row = Reset zoom ({zoom})
 
 # Chips: kind and status.
 local = Local
@@ -35,6 +42,8 @@ connecting = connecting …
 connected = connected
 # Chip "+N": N chips do not fit into the header (tooltip: the chips; click: list).
 more-chips = +{n}
+# Tooltip of the location symbol (narrow header): kind and connection.
+location-tip = {kind}: {name}
 ended = ended
 
 # Errors when a block cannot start.

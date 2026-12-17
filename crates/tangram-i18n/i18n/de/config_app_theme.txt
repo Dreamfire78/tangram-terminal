@@ -60,8 +60,12 @@ color-control-text = Text auf Schaltflächen
 color-label-text = Beschriftungen
 color-scrollbar = Scrollbalken
 color-accent = Akzent
+color-accent-text = Akzent als Textfarbe
+color-accent-icon = Akzent als Symbolfarbe
 color-selection-bg = Ausgewählter Eintrag
 color-text-selection = Markierter Text und Auswahl in Listen
+color-selection-text = Text auf markiertem Text
+color-text-on-selection = Sekundärtext auf ausgewähltem Eintrag
 color-drop-zone = Ablagefläche beim Ziehen
 color-drop-edge = Ablagefläche am Rand des Tabs
 color-search-match = Treffer
@@ -114,6 +118,10 @@ derived-accent-over-window = Akzent über „Fensterhintergrund“ gemischt
 derived-accent-dark = abgedunkelter Akzent
 derived-accent = Akzent
 derived-accent-translucent = Akzent, durchscheinend
+derived-accent-readable = Akzent, bis zum lesbaren Kontrast abgedunkelt oder aufgehellt
+derived-accent-icon = Akzent, bis zur sichtbaren Symbolfarbe abgedunkelt oder aufgehellt
+derived-selection-text = Textfarbe, bis die Markierung lesbar ist angepasst
+derived-text-on-selection = Sekundärtext, bis er auf dem ausgewählten Eintrag lesbar ist aufgehellt oder abgedunkelt
 
 # Messages.
 app-theme-invalid-file = Ungültiges App-Design: {detail}

@@ -325,12 +325,8 @@ impl TangramApp {
             strip_end(bar),
             self.win.tab_scroll,
         );
-        let over_bar = ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| bar.contains(p));
-        if strip.overflow && over_bar {
-            let d = ui.ctx().input(|i| i.smooth_scroll_delta);
+        if strip.overflow {
+            let d = crate::inputs::view_wheel(ui, bar);
             let delta = if d.x != 0.0 { d.x } else { d.y };
             if delta != 0.0 {
                 strip = Strip::new(
@@ -472,6 +468,7 @@ impl TangramApp {
                         .get(i)
                         .filter(|_| can_arrange)
                         .and_then(|r| r.1.clone()),
+                    keys: crate::tabstyle::TabKeys::from_keymap(&self.config.keymap),
                 };
                 resp.context_menu(|ui| crate::tabstyle::context_menu(ui, *tab, &menu, &mut cmds));
             }
@@ -664,6 +661,11 @@ impl TangramApp {
         }
         self.win.hit.bar = bar;
         self.win.hit.tabs = rects;
+        // The drop target of a dragged block: the whole button cell, up to the right edge of the bar.
+        self.win.hit.plus = Rect::from_min_max(
+            pos2(strip.plus_x, bar.min.y),
+            pos2(strip.plus_x + PLUS_W, bar.max.y),
+        );
         cmds
     }
 

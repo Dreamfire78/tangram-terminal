@@ -85,6 +85,8 @@ pub enum Action {
     DistributeBlocks,
     /// Merge the selected tabs into the first of them (`tab:merge`).
     MergeTabs,
+    /// The focused block into a new tab at the end of the bar (`block:to-new-tab`).
+    BlockToNewTab,
 }
 
 impl Action {
@@ -143,6 +145,7 @@ impl Action {
             "tab:arrange" => ArrangeBlocks,
             "tab:distribute" => DistributeBlocks,
             "tab:merge" => MergeTabs,
+            "block:to-new-tab" => BlockToNewTab,
             _ => {
                 if let Some(n) = id.strip_prefix("block:focus-") {
                     return parse_digit(n).map(FocusNumber);
@@ -306,6 +309,10 @@ mod tests {
             Some(Action::DistributeBlocks)
         );
         assert_eq!(Action::from_id("tab:merge"), Some(Action::MergeTabs));
+        assert_eq!(
+            Action::from_id("block:to-new-tab"),
+            Some(Action::BlockToNewTab)
+        );
         assert_eq!(Action::from_id("nope"), None);
     }
 

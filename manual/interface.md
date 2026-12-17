@@ -15,7 +15,7 @@ know them, the other chapters are easy to follow.
 | 4 | Directory block | Another block type: a folder of this computer or of a remote host |
 | 5 | System block | Charts of CPU, memory, network, and disks |
 | 6 | Sidebar | Buttons (widgets) that open new blocks |
-| 7 | Status bar | Open connections, Multiexec, the shell of the active block, and the zoom |
+| 7 | Status bar | Open connections, Multiexec, the shell of the active block, and the zoom (when it is not 100%) |
 
 A window shows one tab at a time. Each tab holds any number of **blocks** side by side, like tiles. You can have
 several windows, and you can take single blocks out into windows of their own. How to arrange all this is described
@@ -27,13 +27,17 @@ The tab bar at the top shows the tabs of the window. Click a tab to show it.
 
 | To … | Do this |
 |---|---|
-| Open a new tab | Click **+** or press `Alt+T`. A new tab starts empty and shows the hint "Alt+N: new terminal". |
+| Open a new tab | Click **+** or press `Alt+T`. A new tab starts empty and offers start actions (see below). |
 | Rename a tab | Press `F2` and type the new name, then `Enter`. |
 | Close a tab | Click the **×** on the tab or press `Alt+Shift+W`. |
 | Switch tabs | `Ctrl+Alt+Right` and `Ctrl+Alt+Left`, or `Alt+1` … `Alt+9` for the first nine tabs. |
 | Reorder tabs | Drag a tab along the tab bar. |
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
+
+An empty tab lists start actions with their keys: **New terminal** (`Alt+N`), **Shell or connection …** (`Alt+G`),
+**Connections** (`Alt+Shift+G`), **Directory**, and **Settings** (`Ctrl+,`). Click one or press its key. The first
+window after the program starts and every new window begin with such an empty tab.
 
 Right-click a tab for more: **Color** and **Icon …** to mark it, **Save tab as …**, **Arrange blocks automatically**,
 **Distribute blocks onto tabs**, and **Multiexec on/off**. In the overview picture above, the tab "Servers" is
@@ -55,11 +59,14 @@ A block is the area where you work. Tangram Terminal has these block types:
 
 One block always has the keyboard focus. It has a frame in the accent color (orange in "Tangram Dark"); what you
 type goes there. Click into a block to focus it, or use `Ctrl+Shift+Left`, `Right`, `Up`, and `Down`. Each block in a
-tab has a number in its header; `Ctrl+Shift+1` … `Ctrl+Shift+9` jump to the block with that number.
+tab has a number in its header; `Ctrl+Shift+1` … `Ctrl+Shift+9` jump to the block with that number. While you hold
+`Ctrl+Shift`, each block shows its number in large digits. The large digits appear only for numbers that have such a
+key; if you change or remove these keys, they follow.
 
 To open a new block, press `Alt+N` (a terminal next to the current one, in the same folder and on the same
 connection), press `Alt+G` (choose a shell or a connection), or use a button in the [sidebar](#the-sidebar) or the
-**Open** section of the [app menu](#the-app-menu).
+**Open** section of the [app menu](#the-app-menu). The new block opens next to the active block, or below it when the
+active block is taller than wide.
 
 ## The block header
 
@@ -74,6 +81,7 @@ Every block has a header line. From left to right:
 | Title | Name of the block; for terminals the title the shell sets, usually user, host, and folder |
 | Chips | Small labels that show where and how the block works (see below) |
 | Plug button | Only for remote terminals: **End this session** or **Disconnect** |
+| Zoom chip | Only when the block is zoomed, for example "110%"; click it to go back to 100% |
 | Split right, Split down | Open a new block next to or below this one |
 | Undock (own window) | Move the block into a window of its own |
 | Magnify | Show the block large in front of the others (`Alt+M`); click again to un-magnify |
@@ -85,7 +93,7 @@ Chips tell you at a glance where a block works and in which state it is. Common 
 
 | Chip | Meaning |
 |---|---|
-| **Local**, **SSH**, **WSL**, **RDP** | Where the block works. Hover over it to see the connection name. |
+| **Local**, **SSH**, **WSL**, **RDP** | Where the block works. Hover over it to see the connection name or distribution. |
 | **connecting …**, **connected**, **disconnected**, **ended** | State of the connection or session |
 | **start failed** | The shell or program of the block could not be started; the block says why, and `Enter` tries again |
 | **waiting for input**, **waiting for Enter** | The block needs you: a password, a confirmation, or `Enter` to connect |
@@ -95,38 +103,53 @@ Chips tell you at a glance where a block works and in which state it is. Common 
 | **Multi** | The block takes part in Multiexec; see [Terminals](terminals.md) |
 | **RDP · insecure** | A remote desktop with old, insecure encryption; see [Remote desktop (RDP)](rdp.md) |
 
-You can click some chips, for example the user chip (to switch the user) or the **Multi** chip (to leave
-Multiexec for this block). If the header is too narrow for all chips, a chip **+N** says how many are hidden; hover
-over it to list them, or click it to open them as a menu.
+You can click some chips, for example the user chip (to switch the user), the **Multi** chip (to leave
+Multiexec for this block), or the zoom chip (to reset the zoom of the block).
 
-When a block is zoomed (`Ctrl` + mouse wheel), the title shows the zoom, for example "· 120%".
+### A narrow block header
+
+When a block is narrow, its header makes room step by step:
+
+1. The buttons **Split right**, **Split down**, **Undock (own window)**, and **Magnify** move into one button **⋯**.
+   Click it to get them as a menu. The **×** always stays.
+2. Chips with a long text get a short one, and then chips move into a chip **+N** that says how many are hidden;
+   hover over it to list them, or click it to open them as a menu.
+3. The title is shortened and ends with "…"; hover over it to read the whole title.
+4. The location chip (**Local**, **SSH**, …) becomes a colored symbol; hover over it to see the connection.
 
 ### The block menu
 
-Click ☰ in the header to open the block menu. It has the commands that belong to this block only, so its content
-depends on the block type. For an SSH terminal it looks like this:
+Click ☰ in the header, or right-click the header, to open the block menu. Its upper part has the commands that belong
+to this block type; below them, every block menu has the same block commands with their keys: **Split right**,
+**Split down**, **Magnify**, **Undock (own window)**, **Move to new tab**, **Find**, **Clear terminal** (terminals),
+and **Close block**. For an SSH terminal it looks like this:
 
-![The block menu of an SSH terminal with Open directory here, System of this computer, Processes of this computer, Turn durable session off, Switch user …, Disconnect, and Reconnect](images/block-menu.png)
+![The block menu of an SSH terminal with Open directory here (demo-server), System of demo-server, Processes of demo-server, Turn durable session off, Switch user …, Disconnect, Reconnect, and below them the block commands with their keys](images/block-menu.png)
 
-A local terminal offers **Open directory here** and, on Windows, **New terminal here as administrator**; an RDP block
-offers **Disconnect**, **Reconnect**, **Full screen**, and **Send Ctrl+Alt+Del**; a file block offers the views and
-**Add as tab to**. The chapters of the block types describe their menus.
+For a remote terminal, the entries for the directory, System, and Processes name the host. A local terminal offers
+**Open directory here** and, on Windows, **New terminal here as administrator**; an RDP block offers **Disconnect**,
+**Reconnect**, **Full screen**, and **Send Ctrl+Alt+Del**; a file block offers the views and **Add as tab to**. The
+chapters of the block types describe their menus.
 
 ## The app menu
 
 The app menu holds the commands for the whole program. Open it with the ☰ button at the left end of the tab bar.
 
-![The app menu with the groups for windows and tabs, editing, view, Open, saving workspaces and tabs, settings, and About](images/app-menu.png)
+![The app menu with the groups Open, windows and tabs, editing, the submenus View and Configuration, saving workspaces and tabs, Settings, About, and Quit](images/app-menu.png)
 
 | Group | Items |
 |---|---|
+| Open | **Terminal** (`Alt+N`), **Shell or connection …** (`Alt+G`), **Directory**, **System**, **Processes**, and **Connections** (`Alt+Shift+G`) |
 | Windows and tabs | **New window** (`Alt+Shift+N`), **New tab** (`Alt+T`), and **Close window** |
 | Editing | **Copy**, **Paste**, **Find** in the focused block, and **Multiexec on/off** for the current tab |
-| View | **Zoom in**, **Zoom out**, **Reset zoom** (`Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`), **Full screen** (`F11`), **Show/hide sidebar** (`Ctrl+Shift+B`), and **Arrange blocks automatically** |
-| Open | **Directory**, **System**, **Processes**, and **Connections** (`Alt+Shift+G`) |
+| View › | **Zoom in**, **Zoom out**, **Reset zoom** (`Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`), **Full screen** (`F11`), **Show/hide sidebar** (`Ctrl+Shift+B`), and **Arrange blocks automatically** |
+| Configuration › | **Open settings file** and **Open configuration folder** |
 | Saving | **Save workspace as …** (all tabs of the window) and **Save tab as …** (the current tab). Once you have saved something, the menu lists your workspaces and tabs (click one to load it) and **Manage workspaces and tabs …** (see [Blocks, tabs, and windows](blocks-tabs-windows.md)) |
-| Configuration | **Settings** (`Ctrl+,`), **Open settings file**, and **Open configuration folder** |
-| Program | **About Tangram Terminal** (version, folders, licenses, and the button **Fonts, icons, and license notices**) and **Quit** |
+| Program | **Settings** (`Ctrl+,`), **About Tangram Terminal** (version, folders, licenses, and the button **Fonts, icons, and license notices**), and **Quit** |
+
+**View** and **Configuration** are submenus: click them, or press `Right` or `Enter`, to show their items in the same
+menu. **Back** at the top, `Left`, or `Esc` returns to the main menu. In this manual, a path such as
+*☰ menu › View › Full screen* means this.
 
 The zoom commands of the app menu change the content of all blocks (terminals, editors, lists, and charts); the tab bar,
 the block headers, and the menus keep their size. Remote desktops are not zoomed.
@@ -154,10 +177,14 @@ Hover over a widget to see what it does. Right-click a widget:
   connections whose helper is running).
 - **Customize sidebar …** opens *Settings › Sidebar*, where you add, change, reorder, and delete widgets, for example
   a button that runs a command on a remote host; see [Appearance](appearance.md).
-- **Hide** hides the sidebar. Show it again with `Ctrl+Shift+B` or *☰ menu › Show/hide sidebar*.
+- **Hide labels** (or **Show labels**) switches the labels under the widgets off or on. This menu entry is also there
+  when you right-click the free space of the sidebar.
+- **Hide** hides the sidebar. Show it again with `Ctrl+Shift+B` or *☰ menu › View › Show/hide sidebar*.
 
 The side (left or right) and whether the labels are shown are settings in *Settings › Sidebar*: **Side of the sidebar**
-(`sidebar.side`) and **Show labels** (`sidebar.labels`).
+(`sidebar.side`) and **Show labels** (`sidebar.labels`). The sidebar is as wide as its longest label. In a narrow
+window (less than about 700 pixels at 100% scaling) it shows only the symbols; the menu then says "Window too narrow:
+labels are hidden for now", and the setting itself stays as it is.
 
 ## The status bar
 
@@ -169,7 +196,8 @@ The status bar at the bottom of the window shows current information:
 - **Multiexec**, next to it, while Multiexec is on in the current tab: how many blocks take part, **Paste to all**,
   and **End**.
 - On the right: the shell or connection of the focused terminal (for example "Windows PowerShell",
-  "ssh: demo-server", or "wsl: Ubuntu") and, if you zoomed the window, the zoom in percent.
+  "ssh: demo-server", or "wsl: Ubuntu") and, if you zoomed the window, the zoom in percent ("Zoom 120%"). Click the
+  zoom to go back to 100%.
 
 Click the connections chip to open the connection overview. It is the same as in the Connections block: the open
 connections with their blocks and sessions, and buttons to open a new block, reconnect, disconnect, and
@@ -177,7 +205,8 @@ distribute the connections onto tabs.
 
 ![The connection overview from the status bar with the open connection demo-server, its terminal, and the buttons Open in new block, Reconnect, Disconnect, Disconnect all, and Distribute connections onto tabs](images/connections-popup.png)
 
-Press `Esc` or click the chip again to close it. See [Connections](connections.md) for everything you can do there.
+Press `Esc` or click the chip again to close it. Without open connections, it offers the button **Open a connection …**
+instead. See [Connections](connections.md) for everything you can do there.
 
 ## The Settings tab
 
@@ -189,19 +218,24 @@ choose *☰ menu › Settings*. Each window has at most one Settings tab.
 On the left are the sections: **Terminal**, **Shells**, **Connections**, **Window**, **App theme**,
 **Color schemes**, **Keyboard shortcuts**, **Sidebar**, **System**, **Secrets**, and **Log view**. The search field at
 the top (`Ctrl+F`) searches all sections. Each setting shows a short description, its default value, and its name in
-the settings file; **Reset** sets it back to the default. Changes take effect at once and are saved in
-`settings.toml` (shown at the bottom, with **Open file** and **Open folder**). Every setting is described in
+the settings file; **Reset** sets it back to the default. Changes take effect at once and are saved to a file; the
+footer names the file of the section (`settings.toml` for most sections, `connections.toml` for **Connections**, and
+`logview.toml` for **Log view**), with **Open file** and **Open folder**. Every setting is described in
 [Settings](settings.md).
 
 ## Dialogs, menus, and pop-up messages
 
-- **Dialogs** (questions, passwords, and confirmations) show which keys they accept: usually `Enter` for the
-  highlighted button, `Esc` to cancel or keep things as they are, and `Tab` to move to the other button. Every
-  question says what happens when you cancel. `Esc` cancels forms and questions at once, even while the cursor is in
-  a text field, and the About dialog closes at the first `Esc`.
+- **Dialogs** (questions, passwords, and confirmations) name the keys they accept in a line at the bottom, for
+  example "Enter: Save · Esc: Cancel": usually `Enter` for the highlighted button, `Esc` to cancel or keep things as
+  they are, and `Tab` to move to the other button. Every question says what happens when you cancel. `Esc` cancels
+  forms and questions at once, even while the cursor is in a text field, and the About dialog closes at the first
+  `Esc`. If a dialog does not fit into its block, its content scrolls (mouse wheel, `PgUp`, `PgDn`); an arrow at
+  the bottom shows that there is more.
 - **Menus and lists** can be used with the keyboard: arrow keys to choose, `Enter` to select, `Esc` to close. In the
   connection picker (`Alt+G`), typing filters the entries.
 - **Text fields** have a context menu with **Undo**, **Cut**, **Copy**, **Paste**, **Delete**, and **Select all**.
+  You can select text in them with the mouse: drag over it, double-click a word, triple-click to select everything,
+  or `Shift`+click to extend the selection.
 - **Pop-up messages** appear at the bottom of the window, for example when a configuration file has an error or a
   file could not be opened. Close them with the **×**.
 

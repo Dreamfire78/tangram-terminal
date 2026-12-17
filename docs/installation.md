@@ -66,7 +66,7 @@ and does not touch the standard folders above. The About dialog says "Portable m
 In portable mode host keys of SSH servers are kept in the program's own `known_hosts` file (`data/config`) instead of
 `~/.ssh/known_hosts`. Passwords that you let the program remember stay in the Windows Credential Manager or the
 keyring of your account on this computer; they do not move with the folder. Leave "Remember password" off if the
-program should leave nothing on the machine. On Linux the menu entry is an exception: if you create it, it is
+program should leave nothing on the computer. On Linux the menu entry is an exception: if you create it, it is
 written to your user folder even in portable mode.
 
 To go back to the normal mode, delete `portable.txt`. The data in `data` is not moved automatically.

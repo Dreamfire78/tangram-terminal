@@ -40,6 +40,8 @@ pub mod winit;
 // tangram patch (see TANGRAM-PATCH.md): skip unchanged frames on software adapters.
 #[cfg(any(feature = "winit", test))]
 mod tangram_skip;
+// tangram patch (see TANGRAM-PATCH.md): vertex/index data in mapped buffers (WARP).
+mod tangram_mapped;
 // tangram patch (see TANGRAM-PATCH.md): how a skipped frame waits for its pace.
 #[cfg(feature = "winit")]
 pub use tangram_skip::set_pace_wait;
@@ -257,9 +259,13 @@ impl RenderState {
 
                 let (device, queue) = {
                     profiling::scope!("request_device");
-                    adapter
-                        .request_device(&(*device_descriptor)(&adapter))
-                        .await?
+                    let mut descriptor = (*device_descriptor)(&adapter);
+                    // tangram patch (see TANGRAM-PATCH.md, point 8): on WARP draw from
+                    // mapped vertex/index buffers (`tangram_mapped`).
+                    if tangram_mapped_buffers(&adapter) {
+                        descriptor.required_features |= wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
+                    }
+                    adapter.request_device(&descriptor).await?
                 };
 
                 (instance.clone(), adapter, device, queue)
@@ -308,6 +314,17 @@ impl RenderState {
             renderer: Arc::new(RwLock::new(renderer)),
         })
     }
+}
+
+/// tangram patch (see TANGRAM-PATCH.md, point 8): draw from mapped vertex/index buffers?
+/// Only on the DX12 software adapter (WARP), where uploading them is what costs.
+fn tangram_mapped_buffers(adapter: &wgpu::Adapter) -> bool {
+    let info = adapter.get_info();
+    info.device_type == wgpu::DeviceType::Cpu
+        && info.backend == wgpu::Backend::Dx12
+        && adapter
+            .features()
+            .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
 }
 
 fn describe_adapters(adapters: &[wgpu::Adapter]) -> String {

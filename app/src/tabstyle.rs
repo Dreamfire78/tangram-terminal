@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, Id, Sense, Stroke, StrokeKind, vec2};
 use tangram_i18n::{Text, t};
-use tangram_i18n_egui::{ResponseText, UiText};
+use tangram_i18n_egui::{PainterText, ResponseText, UiText};
 use tangram_layout::TabId;
 
 use crate::app::{DIM_TEXT, TangramApp};
@@ -89,19 +89,93 @@ pub(crate) struct TabMenu {
     pub distribute: Option<Vec<TabId>>,
     /// "Tabs zusammenfassen" for these tabs (`None`: not offered).
     pub merge: Option<Vec<TabId>>,
+    /// Canonical shortcut texts of the entries ("" = none), see [`TabKeys`].
+    pub keys: TabKeys,
+}
+
+/// The keys bound to the actions of the entries of a tab menu (canonical names, shown per language).
+#[derive(Default)]
+pub(crate) struct TabKeys {
+    pub rename: String,
+    pub arrange: String,
+    pub distribute: String,
+    pub merge: String,
+    pub close: String,
+}
+
+impl TabKeys {
+    pub(crate) fn from_keymap(km: &tangram_config::Keymap) -> Self {
+        let k = |id: &str| {
+            km.bindings_for(id)
+                .first()
+                .map(ToString::to_string)
+                .unwrap_or_default()
+        };
+        Self {
+            rename: k("tab:rename"),
+            arrange: k("tab:arrange"),
+            distribute: k("tab:distribute"),
+            merge: k("tab:merge"),
+            close: k("tab:close"),
+        }
+    }
+}
+
+/// The text of a menu entry: icon and label in the colour of the button's state. PLACEHOLDER makes the
+/// button take normal, hovered or disabled itself; a fixed colour (once the dimmed `text_color` of a
+/// plain label) made active entries look disabled.
+fn item_job(icon: &str, label: &Text) -> egui::text::LayoutJob {
+    crate::icons::with_text(icon, label, 13.0, Color32::PLACEHOLDER)
+}
+
+/// An entry of the tab menu: icon, label and the grey shortcut on its right (like the app menu).
+pub(crate) fn item(ui: &mut egui::Ui, icon: &str, label: Text, keys: &str) -> egui::Response {
+    let job = item_job(icon, &label);
+    ui.add(tangram_i18n_egui::button_job_shortcut(
+        job,
+        crate::menu::shortcut_text(keys),
+    ))
+}
+
+/// Width of the "Color" submenu: the longest entry (colour name with its swatch, "Own colour ..." with the
+/// submenu arrow) plus the room of the menu's scroll bar and padding.
+fn color_menu_width(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text_w = |text: Text| {
+        ui.painter()
+            .layout_no_wrap_t(text, font.clone(), Color32::WHITE)
+            .size()
+            .x
+    };
+    let spacing = ui.spacing();
+    let pad =
+        spacing.button_padding.x * 2.0 + spacing.item_spacing.x + spacing.scroll.bar_width + 4.0;
+    let names = PRESETS
+        .iter()
+        .map(|(name, _)| text_w(name()) + 12.0 + spacing.item_spacing.x);
+    // The submenu arrow of "Own colour ..." needs about 20 points.
+    let own = text_w(t::tabs::own_color()) + 20.0;
+    names
+        .chain([own, text_w(t::tabs::no_color())])
+        .fold(0.0, f32::max)
+        + pad
 }
 
 /// The context menu of a tab: "Farbe", "Symbol" and, for a tab with blocks, arranging, distributing
 /// and merging, and the Multiexec switch.
 pub(crate) fn context_menu(ui: &mut egui::Ui, tab: TabId, menu: &TabMenu, cmds: &mut Vec<TabCmd>) {
     let (color, multiexec, can_arrange) = (menu.color, menu.multiexec, menu.can_arrange);
-    if ui.button_t(t::tabs::menu_rename()).clicked() {
+    if item(ui, "pen", t::tabs::menu_rename(), &menu.keys.rename).clicked() {
         cmds.push(TabCmd::StartRename(tab));
         ui.close();
     }
     ui.menu_button_t(t::tabs::color(), |ui| {
         // Low windows: the submenu scrolls instead of being cut off.
         let max_h = (ui.ctx().content_rect().height() - 40.0).max(120.0);
+        // No line breaks, and wide enough for the longest entry in the current language (a scroll
+        // area would otherwise shrink the submenu to the first entries and wrap the others).
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        ui.set_min_width(color_menu_width(ui));
         egui::ScrollArea::vertical()
             .max_height(max_h)
             .show(ui, |ui| {
@@ -134,29 +208,35 @@ pub(crate) fn context_menu(ui: &mut egui::Ui, tab: TabId, menu: &TabMenu, cmds: 
                 }
             });
     });
-    if ui.button_t(t::tabs::icon()).clicked() {
+    if item(ui, "icons", t::tabs::icon(), "").clicked() {
         cmds.push(TabCmd::PickIcon(tab));
         ui.close();
     }
-    if menu.can_save && ui.button_t(t::saved::save_tab()).clicked() {
+    if menu.can_save && item(ui, "floppy-disk", t::saved::save_tab(), "").clicked() {
         cmds.push(TabCmd::SaveAs(tab));
         ui.close();
     }
     // Arranging the blocks and Multiexec of this tab (only tabs with blocks).
     if can_arrange {
         ui.separator();
-        if ui.button_t(t::menu::arrange()).clicked() {
+        if item(ui, "table-cells", t::menu::arrange(), &menu.keys.arrange).clicked() {
             cmds.push(TabCmd::Arrange(tab));
             ui.close();
         }
         if let Some(tabs) = &menu.distribute
-            && ui.button_t(t::tabs::distribute_blocks()).clicked()
+            && item(
+                ui,
+                "share-nodes",
+                t::tabs::distribute_blocks(),
+                &menu.keys.distribute,
+            )
+            .clicked()
         {
             cmds.push(TabCmd::Distribute(tabs.clone()));
             ui.close();
         }
         if let Some(tabs) = &menu.merge
-            && ui.button_t(t::tabs::merge_tabs()).clicked()
+            && item(ui, "object-group", t::tabs::merge_tabs(), &menu.keys.merge).clicked()
         {
             cmds.push(TabCmd::Merge(tabs.clone()));
             ui.close();
@@ -174,7 +254,7 @@ pub(crate) fn context_menu(ui: &mut egui::Ui, tab: TabId, menu: &TabMenu, cmds: 
     }
     // Closing asks what the close button asks (running programs, transfers).
     ui.separator();
-    if ui.button_t(t::tabs::menu_close()).clicked() {
+    if item(ui, "xmark", t::tabs::menu_close(), &menu.keys.close).clicked() {
         cmds.push(TabCmd::Close(tab));
         ui.close();
     }
@@ -312,6 +392,46 @@ impl TangramApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tangram_i18n::Lang;
+
+    #[test]
+    fn active_entries_take_the_colour_of_their_state() {
+        let job = item_job("pen", &t::tabs::menu_rename());
+        assert!(!job.sections.is_empty());
+        assert!(
+            job.sections
+                .iter()
+                .all(|s| s.format.color == Color32::PLACEHOLDER),
+            "{:?}",
+            job.sections
+        );
+    }
+
+    #[test]
+    fn colour_submenu_fits_the_longest_entry() {
+        let ctx = egui::Context::default();
+        for lang in [Lang::De, Lang::En] {
+            tangram_i18n::with_language(lang, || {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    {
+                        let w = color_menu_width(ui);
+                        let own = ui
+                            .painter()
+                            .layout_no_wrap_t(
+                                t::tabs::own_color(),
+                                egui::TextStyle::Button.resolve(ui.style()),
+                                Color32::WHITE,
+                            )
+                            .size()
+                            .x;
+                        // The text, the submenu arrow and the padding of the button.
+                        assert!(w > own + 20.0 + 8.0, "{lang:?}: {w} vs {own}");
+                    }
+                });
+                out.textures_delta.clear();
+            });
+        }
+    }
 
     #[test]
     fn selection_stays_inside_the_list() {

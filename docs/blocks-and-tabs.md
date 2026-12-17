@@ -10,9 +10,9 @@ you decide how the space is shared.
 - **New block** (a terminal in the same folder as the active one): `Alt+N`.
 - **Split** the active block: `Alt+D` (new block on the right), `Alt+Shift+D` (new block below), or the split
   buttons in the block header. `Ctrl+Shift+S` followed by an arrow key splits in that direction.
-- **Choose a connection or shell** for the active block: `Alt+G` opens a picker with local shells, WSL
-  distributions (Windows) and SSH and RDP connections. Typing filters the list; `user@host:port` or `rdp://host` connects to
-  a new target.
+- **Choose a connection or shell** for a new block: `Alt+G` opens a picker with local shells, WSL
+  distributions (Windows) and SSH and RDP connections. The choice always opens in a new block; it never changes an
+  existing one. Typing filters the list; `user@host:port` or `rdp://host` connects to a new target.
 - **Directory**, **System**, **Processes** and **Connections** blocks are in the app menu under *Open*. The same
   views also exist as widgets in the sidebar (`Ctrl+Shift+B` shows or hides it).
 
@@ -22,9 +22,9 @@ If you prefer tabs to tiling, turn on **Always open new blocks in tabs** (Settin
 off by default). New blocks then no longer split the active block. A new block goes to the tab of its connection:
 
 - a tab of the window that already shows a block of that connection (SSH connection, WSL distribution, RDP
-  connection, or this machine) takes it, and the tab is arranged automatically;
+  connection, or this computer) takes it, and the tab is arranged automatically;
 - if several tabs show that connection, Tangram asks which one (`Esc` cancels and opens nothing);
-- otherwise a new tab opens, named after the connection (**Local** for this machine).
+- otherwise a new tab opens, named after the connection (**Local** for this computer).
 
 The new block is focused and its tab becomes active. An empty tab you just made with `Alt+T` takes the first block
 itself. This applies to widgets, `Alt+N`, the `Alt+G` picker, opening from the Connections block, "open here" and
@@ -118,7 +118,7 @@ Linux this feature does not exist; use `sudo` or `su` in the shell.
 ## Other blocks
 
 - **Directory**: sorting, history, create, rename and delete, folders with progress and conflict handling for
-  copy, upload and download. Works on this machine and, with the helper, on SSH servers.
+  copy, upload and download. Works on this computer and, with the helper, on SSH servers.
 - **System**: CPU, memory, network and disk charts. The disk I/O chart (and the network chart with more than one
   interface) can show the total, one device or all devices at once; the list shows each device's current value, the
   legend appears when the mouse is over the chart. **Processes**: process list with the option to end a process.

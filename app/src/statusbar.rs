@@ -97,22 +97,42 @@ impl TangramApp {
         cx = self.paint_multiexec_status(ui, &p, bar, cx.max(r.max.x + 6.0));
         // Right side: shell of the focused block and the global zoom.
         let mut right = bar.max.x - 6.0;
-        let mut right_chips: Vec<(&str, Text)> = Vec::new();
+        let mut right_chips: Vec<(&str, Text, bool)> = Vec::new();
         if let Some(v) = self.focused_view().filter(|v| !v.profile_name.is_empty()) {
             // The name of the shell profile: data (from the configuration), shown as it is.
-            right_chips.push(("terminal", Text::data(v.profile_name.clone())));
+            right_chips.push(("terminal", Text::data(v.profile_name.clone()), false));
         }
         let zoom = (self.zoom * 100.0).round() as i32;
         if zoom != 100 {
-            right_chips.push(("magnifying-glass", t::statusbar::zoom(zoom)));
+            right_chips.push(("magnifying-glass", t::statusbar::zoom(zoom), true));
         }
-        for (icon, text) in right_chips.iter().rev() {
+        let mut zoom_reset = false;
+        for (icon, text, is_zoom) in right_chips.iter().rev() {
             if right - style::chip_width_icon(&p, text) < cx + 8.0 {
                 break;
             }
             let cr =
                 style::paint_chip_right_icon(&p, right, bar.center().y, icon, text, Tone::Neutral);
             right = cr.min.x - style::CHIP_GAP;
+            if *is_zoom {
+                // The global zoom chip: a click sets the zoom back to 100 %.
+                let hit = Rect::from_min_max(pos2(cr.min.x, bar.min.y), pos2(cr.max.x, bar.max.y));
+                let resp = ui
+                    .interact(
+                        hit,
+                        Id::unique(("status-zoom", self.win.id.0)),
+                        Sense::CLICK,
+                    )
+                    .on_hover_t(t::statusbar::zoom_tip());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    p.rect_filled(cr, style::RADIUS, egui::Color32::from_white_alpha(28));
+                }
+                zoom_reset |= resp.clicked();
+            }
+        }
+        if zoom_reset {
+            self.set_global_zoom(1.0);
         }
         if resp.clicked() {
             if self.win.status_popup {

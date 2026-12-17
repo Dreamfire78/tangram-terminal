@@ -29,7 +29,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Label of a connection in the block header and in texts: `ssh: web`, `wsl: Ubuntu`.
 pub(crate) fn ssh_label(name: &str) -> String {
-    format!("ssh: {name}")
+    // A session of PuTTY or SuperPuTTY shows its name, not its id.
+    format!("ssh: {}", tangram_config::putty::display_name(name))
 }
 
 pub(crate) fn wsl_label(distro: &str) -> String {
@@ -133,6 +134,8 @@ impl BlockStyle {
 /// The end of a shell as terminal status, with the line shown in the block. `name` is the
 /// connection name, `got_output`: the server sent something (the connection was up).
 pub(crate) fn exit_status(exit: &ShellExit, name: &str, got_output: bool) -> ExitStatus {
+    // PuTTY sessions are named as the user knows them, without the internal prefix.
+    let name = tangram_config::putty::display_name(name);
     match exit {
         ShellExit::Code(c) => ExitStatus::exited(Some(*c as i32)),
         ShellExit::Signal { name: sig, .. } => ExitStatus::signaled(sig.clone()),
@@ -232,6 +235,16 @@ pub(crate) struct SshStarter {
     /// Run this command instead of the login shell (sidebar `command` widget). A normal shell never gets `tt`
     /// (only durable sessions start through the helper's launcher).
     pub command: Option<String>,
+    /// Lines shown dim at every start (a session of PuTTY or SuperPuTTY: what connecting to it leaves out).
+    pub notes: Vec<Text>,
+}
+
+/// `notes` as dim terminal lines (CR LF after each).
+pub(crate) fn note_lines(notes: &[Text]) -> String {
+    notes
+        .iter()
+        .map(|n| format!("\x1b[2m{}\x1b[0m\r\n", n.resolve()))
+        .collect()
 }
 
 impl tangram_term::Starter for SshStarter {
@@ -248,16 +261,18 @@ impl tangram_term::Starter for SshStarter {
         opts.command = self.command.clone();
         let shell = Arc::new(self.mgr.open_shell(&params, opts, policy));
         *lock(&self.slot.current) = Some(Arc::clone(&shell));
-        let prefix = if up {
-            Vec::new()
-        } else {
+        let mut prefix = note_lines(&self.notes);
+        if !up {
             // Dim line so the user sees what the block waits for.
-            format!(
+            prefix.push_str(&format!(
                 "\x1b[2m{}\x1b[0m\r\n",
-                t::term_end::connecting(Text::data(self.name.as_str())).resolve()
-            )
-            .into_bytes()
-        };
+                t::term_end::connecting(Text::data(tangram_config::putty::display_name(
+                    &self.name
+                )))
+                .resolve()
+            ));
+        }
+        let prefix = prefix.into_bytes();
         Ok(Arc::new(SshBackend::new(shell, prefix, self.name.clone())))
     }
 }
@@ -509,6 +524,16 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn notes_are_dim_lines() {
+        use tangram_i18n::Text;
+        assert_eq!(super::note_lines(&[]), "");
+        assert_eq!(
+            super::note_lines(&[Text::data("a".to_owned()), Text::data("b".to_owned())]),
+            "\x1b[2ma\x1b[0m\r\n\x1b[2mb\x1b[0m\r\n"
+        );
+    }
+
+    #[test]
     fn banner_gets_terminal_line_ends() {
         assert_eq!(super::banner_bytes("a\nb\n"), b"a\r\nb\r\n");
         assert_eq!(super::banner_bytes("x"), b"x\r\n");
@@ -737,6 +762,7 @@ mod tests {
             slot: Arc::clone(&slot),
             name: "test".into(),
             command: None,
+            notes: Vec::new(),
         };
         // Whether the attempt that ended could ask the user (the app's dialogs depend on it).
         let ended_with_prompts = || {

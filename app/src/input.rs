@@ -115,7 +115,7 @@ impl TangramApp {
         let rows = if self.win.menu_block.is_some() {
             self.win.menu_rows.clone()
         } else {
-            self.app_menu_rows()
+            self.app_menu_rows_in(self.win.menu.as_ref().and_then(crate::menu::Menu::sub))
         };
         let Some(menu) = self.win.menu.as_mut() else {
             return;
@@ -220,6 +220,7 @@ impl TangramApp {
         ppp: f32,
         now: Instant,
     ) {
+        let timing = self.win.key_timing;
         if self.win.field_focus {
             // A text field of the dialog has the keyboard: egui edits it; the dialog
             // gets the keys that move between fields, answer or scroll.
@@ -244,7 +245,7 @@ impl TangramApp {
                 let action = self
                     .dialogs
                     .get_mut(idx)
-                    .and_then(|d| d.form.key(key, mods));
+                    .and_then(|d| d.form.key_at(key, mods, timing, now));
                 if let Some(a) = action {
                     self.dialog_action(idx, a, area, m, ppp);
                 }
@@ -288,6 +289,9 @@ impl TangramApp {
                     | egui::Key::ArrowRight
                     | egui::Key::ArrowUp
                     | egui::Key::ArrowDown
+                    // A long question scrolls (the hint "PgDn: more" under it).
+                    | egui::Key::PageUp
+                    | egui::Key::PageDown
             );
         if form_key {
             // The space key also arrives as text: the form handles the key, not the text.
@@ -295,7 +299,7 @@ impl TangramApp {
             let action = self
                 .dialogs
                 .get_mut(idx)
-                .and_then(|d| d.form.key(key, mods));
+                .and_then(|d| d.form.key_at(key, mods, timing, now));
             if let Some(a) = action {
                 self.dialog_action(idx, a, area, m, ppp);
             }
@@ -520,6 +524,14 @@ impl TangramApp {
             crate::inputs::reclaim_fields(ctx);
         }
         for (ev, bare_text) in events {
+            if let Event::Key {
+                pressed: true,
+                repeat,
+                ..
+            } = &ev
+            {
+                self.win.key_timing = self.win.key_clock.press(now, *repeat);
+            }
             if bare_text {
                 // Text without a key press in front (VK_PACKET): an earlier handled key must not
                 // suppress it.
@@ -716,6 +728,10 @@ impl TangramApp {
                     self.win.text_targets = None;
                     self.win.text_alt = modifiers.alt;
                     self.blink_start = now;
+                    if self.rdp.software {
+                        // Only where every picture is rastered on the CPU (`cursor_hold.rs`).
+                        self.cursor_hold.key(now);
+                    }
                     self.key_press(key, physical_key, modifiers, area, m, ppp, now);
                 }
                 Event::Text(text) => {
@@ -1028,6 +1044,8 @@ impl TangramApp {
             match self
                 .win
                 .pointer
+                // Not under a menu, picker or popup (as with the wheel below).
+                .filter(|pos| !self.win.overlays.iter().any(|r| r.contains(*pos)))
                 .and_then(|pos| geoms.iter().find(|g| g.rect.contains(pos)))
             {
                 Some(g) => {

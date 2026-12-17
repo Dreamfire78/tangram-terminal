@@ -13,7 +13,7 @@ tab-secrets = Geheimnisse
 hint-keys-long = ←/→ Bereich · {tab} Schaltflächen · {enter} öffnet
 hint-keys-short = ←/→ Bereich · {enter} öffnet
 search-hint = Tippen, um zu suchen (Name, Ziel, Quelle, #Tag) …
-list-empty-open = Keine Verbindung offen. Unter „Verwalten“ lässt sich eine öffnen.
+list-empty-open = Keine Verbindung offen.
 list-empty-manage = Keine Verbindungen.
 list-nothing-found = Nichts gefunden.
 
@@ -44,15 +44,15 @@ since-days[other] = seit {n} Tagen
 menu-end-session = Beenden …
 menu-remove-helper = Helfer entfernen …
 menu-show-sessions = Dauerhafte Sitzungen anzeigen
-menu-end-all-sessions = Alle beenden …
+menu-end-all-sessions = Alle dauerhaften Sitzungen beenden …
 tip-no-helper = Auf diesem entfernten Rechner ist kein Helfer installiert.
 
 # Zeilen von „Verwalten“.
 chip-ssh-config = ssh/config
-chip-own = eigen
-chip-ssh-config-own = ssh/config + eigen
+chip-own = connections.toml
+chip-ssh-config-own = ssh/config + connections.toml
 chip-wsl = WSL
-chip-local = lokal
+chip-local = Lokal
 detail-unresolvable = nicht auflösbar
 detail-wsl = WSL-Distribution
 detail-local = lokale Shell
@@ -164,9 +164,9 @@ label-certificate = Server-Zertifikat
 label-legacy-security = Altverschlüsselung
 label-send-user-name = Verbindungsbroker
 
-ph-name-ssh = z. B. build
-ph-name-rdp = z. B. buero-pc
-ph-host = wie der Name
+ph-name-ssh = wie der Host
+ph-name-rdp = wie der Host
+ph-host = Rechnername oder Adresse
 ph-host-rdp = Rechnername oder Adresse
 ph-user = lokaler Benutzername
 ph-user-rdp = beim Verbinden fragen
@@ -240,3 +240,40 @@ many-choice-title[one] = {n} Verbindung in welchem Tab öffnen? ({enter} wählt,
 many-choice-title[other] = {n} Verbindungen in welchem Tab öffnen? ({enter} wählt, {esc} bricht ab)
 tab-new = Neuer Tab
 info-tag-empty = Keine Verbindung hat dieses Tag.
+
+# Kontextmenü einer Verbindung, Listenumschalter, leeres Popup.
+menu-connect = Verbinden
+menu-connect-new-tab = In neuem Tab verbinden
+menu-edit = Bearbeiten …
+menu-duplicate = Duplizieren
+menu-delete = Löschen …
+menu-remove-overrides = Abweichungen entfernen …
+menu-open-block = In neuem Block öffnen
+menu-reconnect = Neu verbinden
+menu-disconnect = Trennen
+view-grouped = Nach Tags gruppiert
+view-flat = Flache Liste
+view-grouped-short = Nach Tags
+view-flat-short = Flach
+tip-view-grouped = Die Verbindungen in Abschnitten je Tag gruppieren (eine Verbindung mit mehreren Tags steht in jedem).
+tip-view-flat = Eine flache Liste: jede Verbindung einmal, die Tags als Chips.
+tip-chip-ssh-config = Host aus ~/.ssh/config
+tip-chip-own = Gespeichert in connections.toml
+tip-chip-ssh-config-own = Host aus ~/.ssh/config; Abweichungen gespeichert in connections.toml
+tip-chip-wsl = In Windows installierte WSL-Distribution
+tip-chip-local = Lokale Shell (Profil)
+title-duplicate = {name} duplizieren
+duplicate-suffix = kopie
+btn-open-connection = Verbindung öffnen …
+panel-end-all = Alle beenden …
+list-view-not-saved = Die Wahl der Listenansicht konnte nicht gespeichert werden: {error}
+
+# Gliederung der Formulare für SSH- und RDP-Verbindungen.
+group-connection = Verbindung
+group-sign-in = Anmeldung
+group-advanced = Erweitert
+btn-choose-key = Auswählen …
+pick-key-title = Schlüsseldatei wählen
+err-host-or-name-missing = Trage einen Host oder einen Namen ein.
+err-name-host-chars = Der Host ist als Name ungeeignet. Trage einen Namen ein.
+err-name-taken-host = „{name}“ gibt es schon. Trage einen anderen Namen ein.

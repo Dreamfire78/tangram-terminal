@@ -13,6 +13,7 @@ fn item(name: &str, kind: ConnectionKind, tags: &[&str]) -> ManageItem {
         },
         detail: Text::data(String::new()),
         remembered: false,
+        unused: Vec::new(),
     }
 }
 
@@ -65,7 +66,7 @@ fn without_tags_the_list_is_flat_as_before() {
             i
         })
         .collect();
-    let rows = rows(&flat, &all(&flat), &BTreeSet::new(), &q(""), false);
+    let rows = rows(&flat, &all(&flat), &BTreeSet::new(), &q(""), false, false);
     assert_eq!(rows.len(), flat.len());
     assert!(
         rows.iter()
@@ -76,7 +77,7 @@ fn without_tags_the_list_is_flat_as_before() {
 #[test]
 fn a_connection_with_two_tags_is_in_both_sections() {
     let it = items();
-    let r = rows(&it, &all(&it), &BTreeSet::new(), &q(""), false);
+    let r = rows(&it, &all(&it), &BTreeSet::new(), &q(""), false, false);
     assert_eq!(
         show(&it, &r),
         vec![
@@ -98,12 +99,12 @@ fn a_connection_with_two_tags_is_in_both_sections() {
 fn a_folded_section_hides_its_connections_unless_searching() {
     let it = items();
     let folded: BTreeSet<String> = ["kundea".to_owned()].into();
-    let r = rows(&it, &all(&it), &folded, &q(""), false);
+    let r = rows(&it, &all(&it), &folded, &q(""), false, false);
     let s = show(&it, &r);
     assert!(s.contains(&"T:kundeA(3)+".to_owned()));
     assert!(!s.contains(&" dev".to_owned()));
     // While searching nothing is hidden.
-    let r = rows(&it, &all(&it), &folded, &q(""), true);
+    let r = rows(&it, &all(&it), &folded, &q(""), true, false);
     assert!(show(&it, &r).contains(&" dev".to_owned()));
 }
 
@@ -111,11 +112,18 @@ fn a_folded_section_hides_its_connections_unless_searching() {
 fn a_tag_filter_lists_only_the_named_sections() {
     let it = items();
     let vis = filter(&it, "#prod", no_chip);
-    let r = rows(&it, &vis, &BTreeSet::new(), &q("#prod"), true);
+    let r = rows(&it, &vis, &BTreeSet::new(), &q("#prod"), true, false);
     assert_eq!(show(&it, &r), vec!["T:prod(2)", " web", " db"]);
     // Two filters are an OR.
     let vis = filter(&it, "#kundeB #prod", no_chip);
-    let r = rows(&it, &vis, &BTreeSet::new(), &q("#kundeB #prod"), true);
+    let r = rows(
+        &it,
+        &vis,
+        &BTreeSet::new(),
+        &q("#kundeB #prod"),
+        true,
+        false,
+    );
     assert_eq!(
         show(&it, &r),
         vec!["T:kundeB(1)", " pc", "T:prod(2)", " web", " db"]

@@ -8,3 +8,7 @@ as-tab = Als Tab
 open-one = „{name}“ als Tab öffnen
 open-many[one] = {n} Datei als Tab öffnen
 open-many[other] = {n} Dateien als Tabs öffnen
+# Vorschau beim Ziehen eines Blocks an den Rand des ganzen Tabs (volle Höhe bzw. Breite).
+tab-edge = Am Tab-Rand andocken
+# Vorschau beim Ziehen eines Blocks auf das „+“ der Tableiste.
+new-tab = In neuen Tab verschieben

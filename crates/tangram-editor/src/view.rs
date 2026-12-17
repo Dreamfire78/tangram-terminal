@@ -14,6 +14,7 @@ use tangram_i18n_egui::PainterText;
 use crate::buffer::Selection;
 use crate::editor::{Editor, EditorEvent, Reveal};
 use crate::highlight::LineSpans;
+use crate::marks;
 use crate::motion;
 use crate::style::EditorStyle;
 use crate::wrap::{self, Wrap, char_cols};
@@ -573,7 +574,9 @@ impl Editor {
         let mut matches: Option<(usize, Vec<std::ops::Range<usize>>)> = None;
         let mut cursor_rect = None;
         let radius = f32::from(style.corner_radius).min(m.row_h / 4.0);
+        let mut row_marks: Vec<(Rect, marks::MarkKind)> = Vec::new();
         for row in rows {
+            row_marks.clear();
             let y = row.y;
             let line_start = rope.line_to_char(row.line);
             let abs = line_start + row.start..line_start + row.end;
@@ -595,14 +598,30 @@ impl Editor {
                 }
                 if let Some((_, ms)) = &matches {
                     for mr in ms {
-                        let a = mr.start.max(row.start);
-                        let b = mr.end.min(row.end);
-                        if a < b {
+                        if let Some(part) = marks::in_row(mr, &(row.start..row.end)) {
                             let r = row_rect(
-                                origin_x + row.x_of(a - row.start),
-                                origin_x + row.x_of(b - row.start),
+                                origin_x + row.x_of(part.start - row.start),
+                                origin_x + row.x_of(part.end - row.start),
                             );
-                            painter.rect_filled(r, radius, style.search_match);
+                            let whole = line_start + mr.start..line_start + mr.end;
+                            let kind = marks::kind(&whole, &sel);
+                            // Fill first (under the selection and the text).
+                            let (fill, border) = match kind {
+                                marks::MarkKind::Other => (style.search_match, None),
+                                marks::MarkKind::Current => {
+                                    (style.search_current, Some(style.search_current_border))
+                                }
+                            };
+                            painter.rect_filled(r, radius, fill);
+                            if let Some(c) = border {
+                                painter.rect_stroke(
+                                    r,
+                                    radius,
+                                    Stroke::new(1.0, c),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            row_marks.push((r, kind));
                         }
                     }
                 }
@@ -611,15 +630,59 @@ impl Editor {
             let through_break = row.last && sel.start <= abs.end && sel.end > abs.end;
             let a = sel.start.max(abs.start);
             let b = sel.end.min(abs.end);
-            if a < b || (through_break && sel.start <= abs.end) {
+            let current_mark = marks::skip_selection(row_marks.iter().map(|(_, k)| *k));
+            // The x range of selected text on this row (the text there gets a fixed colour).
+            let mut selected_x: Option<(f32, f32)> = None;
+            if (a < b || (through_break && sel.start <= abs.end)) && !current_mark {
                 let x0 = origin_x + row.x_of(a.min(abs.end) - abs.start);
                 let mut x1 = origin_x + row.x_of(b.max(a.min(abs.end)) - abs.start);
                 if through_break {
                     x1 += m.char_w * 0.6;
                 }
                 painter.rect_filled(row_rect(x0, x1), 0.0, style.selection);
+                if a < b {
+                    selected_x = Some((x0, x1));
+                }
             }
-            painter.galley(pos2(origin_x, y), Arc::clone(&row.galley), style.text);
+            // Text: syntax colours outside the matches and the selection, a fixed colour inside
+            // (the match text on a match, the selection text on selected text), so both are
+            // readable on any syntax colour in both designs.
+            let galley_at = pos2(origin_x, y);
+            if row_marks.is_empty() && selected_x.is_none() {
+                painter.galley(galley_at, Arc::clone(&row.galley), style.text);
+            } else {
+                // Only rows with matches or a selection are split (each clip is a draw call of
+                // its own); a fully selected row stays one draw call.
+                let mut holes: Vec<(f32, f32, Color32)> = row_marks
+                    .iter()
+                    .map(|(r, _)| (r.min.x, r.max.x, style.search_match_text))
+                    .collect();
+                if let Some((x0, x1)) = selected_x {
+                    // A match keeps its own text colour where it lies under the selection.
+                    let match_x: Vec<(f32, f32)> = holes.iter().map(|h| (h.0, h.1)).collect();
+                    for (a, b) in marks::gaps(x0, x1, &match_x) {
+                        holes.push((a, b, style.selection_text));
+                    }
+                    holes.sort_by(|p, q| p.0.total_cmp(&q.0));
+                }
+                let spans: Vec<(f32, f32)> = holes.iter().map(|h| (h.0, h.1)).collect();
+                for (x0, x1) in marks::gaps(text_rect.left(), text_rect.right(), &spans) {
+                    painter.with_clip_rect(row_rect(x0, x1)).galley(
+                        galley_at,
+                        Arc::clone(&row.galley),
+                        style.text,
+                    );
+                }
+                for (x0, x1, color) in &holes {
+                    painter
+                        .with_clip_rect(row_rect(*x0, *x1))
+                        .galley_with_override_text_color(
+                            galley_at,
+                            Arc::clone(&row.galley),
+                            *color,
+                        );
+                }
+            }
 
             if (row.line, row.row) == (cur.line, cur.row) {
                 let col = (head - line_start).saturating_sub(row.start);

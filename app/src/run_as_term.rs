@@ -327,6 +327,7 @@ impl Runner {
                     slot: Arc::clone(slot),
                     name: name.clone(),
                     command: Some(command),
+                    notes: Vec::new(),
                 };
                 Ok((tangram_term::Starter::start(&mut s, size)?, None))
             }

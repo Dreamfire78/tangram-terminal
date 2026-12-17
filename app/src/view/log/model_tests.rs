@@ -58,19 +58,23 @@ fn texts(m: &LogLines) -> Vec<String> {
 }
 
 fn filter(show: &str, hide: &str, hidden: &[&str], context: u8) -> Filter {
-    Filter::new(&LogFilter {
-        open: true,
-        hidden_levels: hidden.iter().map(|s| s.to_string()).collect(),
-        show: LogPattern {
-            text: show.into(),
-            ..Default::default()
+    Filter::new(
+        &LogFilter {
+            open: true,
+            folded: false,
+            hidden_levels: hidden.iter().map(|s| s.to_string()).collect(),
+            show: LogPattern {
+                text: show.into(),
+                ..Default::default()
+            },
+            hide: LogPattern {
+                text: hide.into(),
+                ..Default::default()
+            },
+            context,
         },
-        hide: LogPattern {
-            text: hide.into(),
-            ..Default::default()
-        },
-        context,
-    })
+        &RuleSet::default(),
+    )
     .unwrap()
 }
 
@@ -121,9 +125,10 @@ INFO next
     let levels: Vec<_> = (m.first_seq()..m.end_seq())
         .map(|s| m.get(s).and_then(|l| l.level))
         .collect();
-    use LogLevel::*;
-    assert_eq!(levels, [Some(Info), Some(Error), None, None, Some(Info)]);
-    assert_eq!(m.counts(), [1, 0, 2, 0, 2]);
+    // 0 error, 2 info
+    assert_eq!(levels, [Some(2), Some(0), None, None, Some(2)]);
+    assert_eq!(m.counts()[..4], [1, 0, 2, 0]);
+    assert_eq!(m.counts()[filter::NO_LEVEL], 2);
     // Appended lines: no level from the line above either.
     m.append(
         lines(
@@ -147,10 +152,7 @@ fn open_last_line_is_continued() {
     let n = m.append(lines("o ERROR\nthree\n", 6), &r, None);
     assert_eq!(n, 2);
     assert_eq!(texts(&m), ["one", "two ERROR", "three"]);
-    assert_eq!(
-        m.get(m.first_seq() + 1).and_then(|l| l.level),
-        Some(LogLevel::Error)
-    );
+    assert_eq!(m.get(m.first_seq() + 1).and_then(|l| l.level), Some(0));
     // Data already in the window (e.g. after reading the end again) is skipped.
     m.append(lines("three\n", 14), &r, None);
     assert_eq!(m.len(), 3);
@@ -184,10 +186,7 @@ fn loading_above_keeps_numbers_and_fixes_levels() {
         None,
         "the continuation line does not inherit"
     );
-    assert_eq!(
-        m.get(first_seq - 1).and_then(|l| l.level),
-        Some(LogLevel::Error)
-    );
+    assert_eq!(m.get(first_seq - 1).and_then(|l| l.level), Some(0));
     assert!(m.above_range().is_none(), "start of the file reached");
     // Line numbers once the lines before the window are counted.
     m.set_first_number(0, 0, 0);
@@ -396,7 +395,7 @@ fn new_rules_relevel_everything() {
     m.reset(lines("ALARM a\n  b\nINFO c\n", 0), 20);
     assert_eq!(m.counts()[filter::NO_LEVEL], 2);
     let rules = RuleSet::new(&[tangram_config::LogRule {
-        level: Some(LogLevel::Error),
+        level: Some("error".into()),
         ..tangram_config::LogRule::new("alarm", "ALARM")
     }]);
     assert!(m.set_rules(&rules).is_none());
@@ -404,8 +403,9 @@ fn new_rules_relevel_everything() {
         .map(|s| m.get(s).and_then(|l| l.level))
         .collect();
     // INFO is no rule any more: no level (and nothing is inherited).
-    assert_eq!(levels, [Some(LogLevel::Error), None, None]);
-    assert_eq!(m.counts(), [1, 0, 0, 0, 2]);
+    assert_eq!(levels, [Some(0), None, None]);
+    assert_eq!(m.counts()[..4], [1, 0, 0, 0]);
+    assert_eq!(m.counts()[filter::NO_LEVEL], 2);
 }
 
 #[test]

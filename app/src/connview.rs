@@ -14,11 +14,18 @@ use tangram_config::{
 use tangram_i18n::{Text, t};
 use tangram_ssh::{ConnState, ConnectionKey};
 
+mod import;
 mod rdp_form;
 mod tags;
 
+pub(crate) use import::{
+    ChoiceAct, ImportAct, ImportChoice, ImportPanel, ImportSource, ImportState, LoadOutcome,
+    start as start_import, start_probe,
+};
+
 pub(crate) use tags::{MRow, OPEN_ALL_ASK_ABOVE, fold_key};
 
+use crate::dialog_keys::{KeyHint, TwoKey};
 use crate::picker::Choice;
 use crate::sesslist::{PanelAct, SessionsPanel};
 use crate::sessmanage::Purpose;
@@ -381,6 +388,8 @@ pub(crate) fn chip_text(source: ConnectionSource) -> Text {
         ConnectionSource::SshConfigWithOverrides => t::conn::chip_ssh_config_own(),
         ConnectionSource::Wsl => t::conn::chip_wsl(),
         ConnectionSource::Local => t::conn::chip_local(),
+        ConnectionSource::Putty => t::putty::chip_putty(),
+        ConnectionSource::SuperPutty => t::putty::chip_superputty(),
     }
 }
 
@@ -392,9 +401,40 @@ pub(crate) struct ManageItem {
     pub detail: Text,
     /// An SSH host with a remembered password: "Passwort gemerkt", "Vergessen".
     pub remembered: bool,
+    /// A session of PuTTY or SuperPuTTY: what connecting to it leaves out (tooltip of the row).
+    pub unused: Vec<Text>,
 }
 
 impl ManageItem {
+    /// The entries of the context menu of the row, first the usual commands: connect (here, in a new tab), edit,
+    /// duplicate, delete (or remove the overrides), forget the password. The menu of an SSH connection adds the
+    /// durable sessions and the helper below.
+    pub fn menu_acts(&self) -> Vec<BtnAct> {
+        let ssh = self.entry.kind == ConnectionKind::Ssh;
+        let rdp = self.entry.kind == ConnectionKind::Rdp;
+        let own = self.entry.source == ConnectionSource::Own;
+        let mut v = vec![BtnAct::Connect, BtnAct::ConnectNewTab];
+        if self.entry.source.is_foreign() {
+            // PuTTY and SuperPuTTY are only read: no edit, duplicate or delete, but take over.
+            v.push(BtnAct::Adopt);
+            return v;
+        }
+        if ssh || rdp || self.entry.kind == ConnectionKind::Wsl {
+            v.push(BtnAct::Edit);
+        }
+        if (ssh || rdp) && own {
+            v.push(BtnAct::Duplicate);
+            v.push(BtnAct::Delete);
+        }
+        if ssh && self.entry.source == ConnectionSource::SshConfigWithOverrides {
+            v.push(BtnAct::RemoveOverrides);
+        }
+        if (ssh || rdp) && self.remembered {
+            v.push(BtnAct::ForgetPassword);
+        }
+        v
+    }
+
     pub fn target(&self) -> Option<Target> {
         match self.entry.kind {
             ConnectionKind::Ssh => Some(Target::Ssh {
@@ -445,13 +485,28 @@ pub(crate) fn manage_items(
                 ConnectionKind::Wsl => t::conn::detail_wsl(),
                 ConnectionKind::Local => t::conn::detail_local(),
             };
+            let unused = connections.foreign_unused(&entry.id);
             ManageItem {
                 entry,
                 detail,
                 remembered: false,
+                unused,
             }
         })
         .collect()
+}
+
+/// The lines of `unused` as one tooltip text (`None`: nothing to say).
+pub(crate) fn unused_tip(unused: &[Text]) -> Option<Text> {
+    (!unused.is_empty()).then(|| {
+        Text::data(
+            unused
+                .iter()
+                .map(|t| t.resolve())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    })
 }
 
 /// Detail text of an RDP entry: `RDP · [domain\]user@host[:port]`.
@@ -595,6 +650,102 @@ pub(crate) enum FieldId {
     LegacySecurity,
     /// RDP form: send the user name before TLS (for a connection broker).
     SendUserName,
+    /// Not a value: the row "Erweitert" that folds the rarely needed fields of the form in and out.
+    Advanced,
+}
+
+/// The groups of the SSH and RDP forms, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FormGroup {
+    /// Host, user, port, name, tags.
+    Connection,
+    /// Key file, domain, password and secrets.
+    SignIn,
+    /// Folded away until it is opened (or holds values or an error).
+    Advanced,
+}
+
+impl FieldId {
+    /// The group of the field and its place in it (the order of the form).
+    fn slot(self) -> (FormGroup, u8) {
+        use FormGroup::{Advanced, Connection, SignIn};
+        match self {
+            Self::Host => (Connection, 0),
+            Self::User => (Connection, 1),
+            Self::Port => (Connection, 2),
+            Self::Name => (Connection, 3),
+            Self::Tags => (Connection, 4),
+            Self::Identity => (SignIn, 0),
+            Self::Domain => (SignIn, 1),
+            Self::Password => (SignIn, 2),
+            Self::Remember => (SignIn, 3),
+            Self::PasswordSecret => (SignIn, 4),
+            Self::PassphraseSecret => (SignIn, 5),
+            Self::Advanced => (Advanced, 0),
+            Self::ProxyJump => (Advanced, 1),
+            Self::Shell => (Advanced, 2),
+            Self::Font => (Advanced, 3),
+            Self::FontSize => (Advanced, 4),
+            Self::Theme => (Advanced, 5),
+            Self::Helper => (Advanced, 6),
+            Self::HelperUpdate => (Advanced, 7),
+            Self::Durable => (Advanced, 8),
+            Self::DurableOrphan => (Advanced, 9),
+            Self::Keyboard => (Advanced, 10),
+            Self::Clipboard => (Advanced, 11),
+            Self::NavKeys => (Advanced, 12),
+            Self::LegacySecurity => (Advanced, 13),
+            Self::SendUserName => (Advanced, 14),
+            Self::OpenInTab => (Advanced, 15),
+            Self::Fingerprint => (Advanced, 16),
+        }
+    }
+
+    pub(crate) fn group(self) -> FormGroup {
+        self.slot().0
+    }
+}
+
+/// The pseudo field that opens and closes the group "Erweitert".
+fn advanced_field() -> FormField {
+    FormField {
+        id: FieldId::Advanced,
+        label: t::conn::group_advanced(),
+        value: String::new(),
+        placeholder: Text::data(String::new()),
+        error: None,
+        choices: None,
+        switch: None,
+    }
+}
+
+/// Whether a field holds a value the user set (then the group "Erweitert" starts open).
+fn field_is_set(f: &FormField) -> bool {
+    match f.id {
+        FieldId::Advanced => false,
+        // "Forget the certificate" is an action, off by default.
+        FieldId::Fingerprint => f.value == SWITCH_ON,
+        _ => !f.value.trim().is_empty(),
+    }
+}
+
+type PickRx = std::sync::mpsc::Receiver<crate::filedlg::Answer>;
+
+/// The file dialog of the key file: its answer arrives on a channel (shared by the clones of the form).
+#[derive(Clone)]
+pub(crate) struct KeyPick(pub std::sync::Arc<std::sync::Mutex<PickRx>>);
+
+impl std::fmt::Debug for KeyPick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeyPick")
+    }
+}
+
+impl KeyPick {
+    /// The answer, once it is there.
+    pub fn poll(&self) -> Option<crate::filedlg::Answer> {
+        self.0.lock().ok()?.try_recv().ok()
+    }
 }
 
 /// Values of the helper fields (language-neutral keys; the labels come from the catalog). The empty
@@ -868,6 +1019,12 @@ pub(crate) struct EditForm {
     pub wsl: Option<String>,
     /// The tags in use: suggestions for the field "Tags".
     pub known_tags: Vec<String>,
+    /// The fields are shown in groups (`arrange`); not so for the form of a WSL distribution.
+    pub grouped: bool,
+    /// The group "Erweitert" is open.
+    pub advanced_open: bool,
+    /// The file dialog for the key file is open.
+    pub key_pick: Option<KeyPick>,
 }
 
 impl Drop for EditForm {
@@ -883,6 +1040,19 @@ impl Drop for EditForm {
 }
 
 const NAME_FORBIDDEN: &[char] = &['*', '?', '!', ','];
+
+/// The name of a copy of `id`: `id-copy`, `id-copy-2` … the first one not in `taken` (ignoring case). Names take no
+/// blanks, so the word is attached with a hyphen.
+fn copy_name(id: &str, taken: &[String]) -> String {
+    let base = format!("{id}-{}", t::conn::duplicate_suffix().resolve());
+    let mut name = base.clone();
+    let mut n = 2;
+    while taken.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+        name = format!("{base}-{n}");
+        n += 1;
+    }
+    name
+}
 
 impl EditForm {
     fn fields(values: [(FieldId, Text, String, Text); 12]) -> Vec<FormField> {
@@ -988,6 +1158,9 @@ impl EditForm {
             rdp: None,
             wsl: Some(entry.id.clone()),
             known_tags: Vec::new(),
+            grouped: false,
+            advanced_open: false,
+            key_pick: None,
         }
     }
 
@@ -1153,7 +1326,11 @@ impl EditForm {
             rdp: None,
             wsl: None,
             known_tags: Vec::new(),
+            grouped: false,
+            advanced_open: false,
+            key_pick: None,
         }
+        .arrange()
     }
 
     /// Edits an SSH entry of the list: an own one, or a host of `~/.ssh/config` (then the
@@ -1277,12 +1454,124 @@ impl EditForm {
             rdp: None,
             wsl: None,
             known_tags: Vec::new(),
+            grouped: false,
+            advanced_open: false,
+            key_pick: None,
         }
-        .with_helper();
-        if !form.name_locked() {
-            form.cursor = 0;
-        }
+        .with_helper()
+        .arrange();
+        form.cursor = 0;
         form
+    }
+
+    /// A new own SSH connection with the values of the own entry `entry` ("Duplizieren"): the name is free
+    /// (`taken`: the names in use), nothing is written until the form is saved.
+    pub fn duplicate(entry: &ConnectionEntry, connections: &Connections, taken: &[String]) -> Self {
+        let mut form = Self::edit(entry, connections);
+        let name = copy_name(&entry.id, taken);
+        form.title = t::conn::title_duplicate(Text::data(entry.name.clone()));
+        form.original = None;
+        form.source = None;
+        form.base.name = name.clone();
+        if let Some(f) = form.fields.iter_mut().find(|f| f.id == FieldId::Name) {
+            f.value = name;
+        }
+        form.cursor = 0;
+        form
+    }
+
+    /// A new own SSH connection with the values of a session of PuTTY or SuperPuTTY ("Als eigene Verbindung
+    /// übernehmen"): its name if free (`taken`: the names in use), else a free one; nothing is written until the
+    /// form is saved. `None`: not such a session (any more).
+    pub fn adopt(
+        entry: &ConnectionEntry,
+        connections: &Connections,
+        taken: &[String],
+    ) -> Option<Self> {
+        let mut own = connections.foreign_as_own(&entry.id)?;
+        if taken.iter().any(|t| t.eq_ignore_ascii_case(&own.name)) {
+            own.name = copy_name(&own.name, taken);
+        }
+        let name = own.name.clone();
+        let mut plain = connections.clone();
+        plain.own.ssh.push(own);
+        let new_entry = ConnectionEntry {
+            id: name.clone(),
+            name: name.clone(),
+            source: ConnectionSource::Own,
+            kind: ConnectionKind::Ssh,
+            tags: Vec::new(),
+        };
+        let mut form = Self::edit(&new_entry, &plain);
+        form.title = t::putty::title_adopt(Text::data(entry.name.clone()));
+        form.original = None;
+        form.source = None;
+        Some(form)
+    }
+
+    /// Puts the fields in the order of the groups and adds the row "Erweitert"; the group starts open if it holds a
+    /// value. Call it when the fields are filled.
+    fn arrange(mut self) -> Self {
+        self.fields.push(advanced_field());
+        self.fields.sort_by_key(|f| f.id.slot());
+        self.grouped = true;
+        self.advanced_open = self.advanced_has_values();
+        self.cursor = 0;
+        self
+    }
+
+    /// Whether a field of the group "Erweitert" holds a value or an error.
+    fn advanced_has_values(&self) -> bool {
+        self.fields.iter().any(|f| {
+            f.id.group() == FormGroup::Advanced
+                && f.id != FieldId::Advanced
+                && (field_is_set(f) || f.error.is_some())
+        })
+    }
+
+    /// Whether field `i` is shown (the fields of "Erweitert" only while it is open).
+    pub fn is_shown(&self, i: usize) -> bool {
+        let Some(f) = self.fields.get(i) else {
+            return false;
+        };
+        !self.grouped
+            || self.advanced_open
+            || f.id.group() != FormGroup::Advanced
+            || f.id == FieldId::Advanced
+    }
+
+    /// Opens or closes the group "Erweitert". A field of it has the keyboard position only while it is open.
+    pub fn set_advanced(&mut self, open: bool) {
+        self.advanced_open = open;
+        if !open
+            && let Some(at) = self.fields.iter().position(|f| f.id == FieldId::Advanced)
+            && self.cursor > at
+            && self.cursor < self.fields.len()
+        {
+            self.cursor = at;
+        }
+    }
+
+    /// Whether the keyboard position is on the row "Erweitert".
+    pub fn on_advanced(&self) -> bool {
+        self.fields
+            .get(self.cursor)
+            .is_some_and(|f| f.id == FieldId::Advanced)
+    }
+
+    /// Takes over the answer of the file dialog for the key file, if it came.
+    pub fn poll_key_pick(&mut self) {
+        let Some(answer) = self.key_pick.as_ref().and_then(KeyPick::poll) else {
+            return;
+        };
+        self.key_pick = None;
+        if let Ok(paths) = answer
+            && let Some(p) = paths.first()
+            && let Some(f) = self.fields.iter_mut().find(|f| f.id == FieldId::Identity)
+        {
+            f.value = p.display().to_string();
+            f.error = None;
+        }
     }
 
     /// The name of an entry from `~/.ssh/config` cannot be changed.
@@ -1313,6 +1602,14 @@ impl EditForm {
         self.fields.len() + 2
     }
 
+    /// Whether the keyboard can stop at position `i` (a shown field that is not the fixed name, or a button).
+    fn can_focus(&self, i: usize) -> bool {
+        match self.fields.get(i) {
+            Some(f) => self.is_shown(i) && !(f.id == FieldId::Name && self.name_locked()),
+            None => true,
+        }
+    }
+
     fn step(&mut self, forward: bool) {
         let n = self.positions();
         for _ in 0..n {
@@ -1321,7 +1618,7 @@ impl EditForm {
             } else {
                 (self.cursor + n - 1) % n
             };
-            if !(self.name_locked() && self.cursor == 0) {
+            if self.can_focus(self.cursor) {
                 return;
             }
         }
@@ -1332,6 +1629,7 @@ impl EditForm {
         (i < self.fields.len()
             && self.fields[i].choices.is_none()
             && self.fields[i].switch.is_none()
+            && self.fields[i].id != FieldId::Advanced
             && !(self.fields[i].id == FieldId::Name && self.name_locked()))
         .then_some(i)
     }
@@ -1355,6 +1653,12 @@ impl EditForm {
         let on_buttons = self.cursor >= self.fields.len();
         match key {
             egui::Key::Escape => return Some(FormOutcome::Cancel),
+            // The row "Erweitert": Space and Enter fold it, Right opens, Left closes.
+            egui::Key::Space | egui::Key::Enter if self.on_advanced() => {
+                self.set_advanced(!self.advanced_open);
+            }
+            egui::Key::ArrowRight if self.on_advanced() => self.set_advanced(true),
+            egui::Key::ArrowLeft if self.on_advanced() => self.set_advanced(false),
             egui::Key::Space | egui::Key::ArrowRight if self.on_choice().is_some() => {
                 self.cycle(self.cursor, true);
             }
@@ -1381,15 +1685,32 @@ impl EditForm {
                 if self.cursor == self.save_position() + 1 {
                     return Some(FormOutcome::Cancel);
                 }
-                if self.cursor + 1 == self.fields.len() {
-                    return Some(FormOutcome::Save);
-                }
-                self.step(true);
+                // Enter in a field saves (the fields are checked then; errors stay in the form).
+                return Some(FormOutcome::Save);
             }
             // Space and Backspace in a text field are egui's.
             _ => {}
         }
         None
+    }
+    /// Opens "Erweitert" when one of its fields has an error (it must not stay hidden).
+    pub(crate) fn open_advanced_for_errors(&mut self) {
+        if self.grouped
+            && self
+                .fields
+                .iter()
+                .any(|f| f.id.group() == FormGroup::Advanced && f.error.is_some())
+        {
+            self.advanced_open = true;
+        }
+    }
+
+    /// The name the entry is saved under: the typed one, or the host if the name is empty (`true`: derived).
+    pub(super) fn effective_name(&self) -> (String, bool) {
+        match self.value(FieldId::Name) {
+            "" => (self.value(FieldId::Host).to_owned(), true),
+            n => (n.to_owned(), false),
+        }
     }
 
     /// Checks the fields; on success the entry to write. Errors go into the fields (the
@@ -1400,20 +1721,34 @@ impl EditForm {
         }
         self.error = None;
         let mut errors: Vec<(FieldId, Text)> = Vec::new();
-        let name = self.value(FieldId::Name).to_owned();
+        let (name, derived) = self.effective_name();
         if name.is_empty() {
-            errors.push((FieldId::Name, t::conn::err_name_missing()));
-        } else if name.chars().any(|c| c.is_whitespace() || c.is_control())
+            errors.push((FieldId::Host, t::conn::err_host_or_name_missing()));
+        } else if (!derived && name.chars().any(|c| c.is_whitespace() || c.is_control()))
             || name.contains(NAME_FORBIDDEN)
         {
-            errors.push((FieldId::Name, t::conn::err_name_chars()));
+            errors.push((
+                FieldId::Name,
+                if derived {
+                    t::conn::err_name_host_chars()
+                } else {
+                    t::conn::err_name_chars()
+                },
+            ));
         } else {
             let renamed = self
                 .original
                 .as_ref()
                 .is_none_or(|o| !o.eq_ignore_ascii_case(&name));
             if renamed && cx.own_names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                errors.push((FieldId::Name, t::conn::err_name_taken()));
+                errors.push((
+                    FieldId::Name,
+                    if derived {
+                        t::conn::err_name_taken_host(Text::data(name.clone()))
+                    } else {
+                        t::conn::err_name_taken()
+                    },
+                ));
             }
         }
         let host = self.value(FieldId::Host).to_owned();
@@ -1452,6 +1787,7 @@ impl EditForm {
                 f.error = Some(e.clone());
             }
         }
+        self.open_advanced_for_errors();
         if let Some((id, _)) = errors.first() {
             if let Some(i) = self.fields.iter().position(|f| f.id == *id) {
                 self.cursor = i;
@@ -1710,17 +2046,18 @@ impl Confirm {
 
     /// `Some(true)`: do it, `Some(false)`: cancel.
     pub fn key(&mut self, key: egui::Key) -> Option<bool> {
-        match key {
-            egui::Key::Escape => return Some(false),
-            egui::Key::Tab
-            | egui::Key::ArrowLeft
-            | egui::Key::ArrowRight
-            | egui::Key::ArrowUp
-            | egui::Key::ArrowDown => self.cursor = 1 - self.cursor,
-            egui::Key::Enter | egui::Key::Space => return Some(self.cursor == 0),
-            _ => {}
+        match crate::dialog_keys::two_key(key, self.cursor)? {
+            TwoKey::Answer(yes) => Some(yes),
+            TwoKey::Switch => {
+                self.cursor = 1 - self.cursor;
+                None
+            }
         }
-        None
+    }
+
+    /// The hints under the question, from the table [`Confirm::key`] reads.
+    pub fn key_hints(&self) -> Vec<KeyHint> {
+        crate::dialog_keys::two_hints(&self.ok_label, &t::conn::btn_cancel(), self.cursor)
     }
 }
 
@@ -1736,12 +2073,13 @@ pub(crate) enum Section {
 
 impl Section {
     /// The section left (`false`) or right (`true`) of this one; `secrets`: the tab "Geheimnisse" exists.
+    /// The order of the tabs is "Verwalten", "Offen", "Geheimnisse".
     fn neighbour(self, forward: bool, secrets: bool) -> Section {
         match (self, forward) {
-            (Section::Open, true) => Section::Manage,
-            (Section::Manage, true) if secrets => Section::Secrets,
-            (Section::Manage, false) => Section::Open,
-            (Section::Secrets, false) => Section::Manage,
+            (Section::Manage, true) => Section::Open,
+            (Section::Open, true) if secrets => Section::Secrets,
+            (Section::Open, false) => Section::Manage,
+            (Section::Secrets, false) => Section::Open,
             (s, _) => s,
         }
     }
@@ -1783,6 +2121,37 @@ pub(crate) enum BtnAct {
     CancelBackground,
     /// All blocks of the window onto tabs, one per connection ("Verbindungen auf Tabs verteilen").
     Spread,
+    /// Connect the selected connection in a tab of its own (menu only).
+    ConnectNewTab,
+    /// A new own connection from the values of the selected one (menu only).
+    Duplicate,
+    /// To the tab "Verwalten" (the button of the empty list "Offen").
+    GoManage,
+    /// "Importieren …": connections from a MobaXterm file, PuTTY or SuperPuTTY.
+    Import,
+    /// "Als eigene Verbindung übernehmen": the form of a new own connection with the values of the selected
+    /// session of PuTTY or SuperPuTTY.
+    Adopt,
+}
+
+impl BtnAct {
+    /// The text of the entry in the context menu of a row; `None`: not offered there.
+    pub fn menu_label(self) -> Option<Text> {
+        Some(match self {
+            BtnAct::Connect => t::conn::menu_connect(),
+            BtnAct::ConnectNewTab => t::conn::menu_connect_new_tab(),
+            BtnAct::Edit => t::conn::menu_edit(),
+            BtnAct::Duplicate => t::conn::menu_duplicate(),
+            BtnAct::Adopt => t::putty::adopt(),
+            BtnAct::Delete => t::conn::menu_delete(),
+            BtnAct::RemoveOverrides => t::conn::menu_remove_overrides(),
+            BtnAct::ForgetPassword => t::conn::btn_forget(),
+            BtnAct::OpenBlock => t::conn::menu_open_block(),
+            BtnAct::Reconnect => t::conn::menu_reconnect(),
+            BtnAct::Disconnect => t::conn::menu_disconnect(),
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1810,6 +2179,10 @@ pub(crate) struct ListCtx<'a> {
     pub rdp_one_shot_passwords: &'a [String],
     /// The window of the view holds a block: "Verbindungen auf Tabs verteilen" is offered.
     pub spread: bool,
+    /// The setting `window.connections_flat`: the list of "Verwalten" is flat (no sections per tag).
+    pub flat: bool,
+    /// The setting `window.superputty_folder` (where "Importieren …" looks for SuperPuTTY).
+    pub superputty_folder: &'a str,
 }
 
 impl ListCtx<'_> {
@@ -1829,6 +2202,10 @@ pub(crate) enum ConnCmd {
     DisconnectAll,
     /// All blocks of the block's window (detached ones too) onto tabs, one per connection.
     Spread,
+    /// A new block with this connection in a new tab ("In neuem Tab verbinden").
+    OpenNewTab(Target),
+    /// Remember the choice of the list view of "Verwalten": `true` flat, `false` grouped by tags.
+    SetFlat(bool),
     /// Write the entry; `original` is the name before (rename), `remove`: write nothing but
     /// remove the entry (it only repeats `~/.ssh/config`).
     Save {
@@ -1912,6 +2289,8 @@ pub(crate) enum ConnCmd {
         what: OpenWhat,
         dest: TabDest,
     },
+    /// Append the checked sessions of the import preview to `connections.toml`.
+    ImportApply(Vec<tangram_config::mobaxterm::ImportEntry>),
 }
 
 /// State of one connections block.
@@ -1944,12 +2323,19 @@ pub(crate) struct ConnView {
     pub no_secrets_tab: bool,
     /// The list of the durable sessions of one connection ("Dauerhafte Sitzungen anzeigen").
     pub sessions: Option<SessionsPanel>,
+    /// The choice of the list view just made with the switch; it counts until the setting shows the same.
+    pub flat_local: Option<bool>,
+    /// An entry of "Verwalten" to select as soon as the list shows it (after saving), and how many frames to wait.
+    pub select_pending: Option<(String, u8)>,
+    /// "Importieren …": the file dialog, then the preview.
+    pub import: Option<ImportState>,
 }
 
 impl Default for ConnView {
     fn default() -> Self {
         Self {
-            section: Section::Open,
+            // "Verwalten" comes first and is what a new block shows.
+            section: Section::Manage,
             open_sel: 0,
             manage_sel: 0,
             search: String::new(),
@@ -1966,6 +2352,9 @@ impl Default for ConnView {
             tab_choice: None,
             no_secrets_tab: false,
             sessions: None,
+            flat_local: None,
+            select_pending: None,
+            import: None,
         }
     }
 }
@@ -1992,7 +2381,64 @@ impl ConnView {
             &self.folded_tags,
             &tangram_config::TagQuery::parse(&self.search),
             !self.search.trim().is_empty(),
+            self.flat(cx),
         )
+    }
+
+    /// The list of "Verwalten" is flat: the choice just made, else the setting.
+    pub fn flat(&self, cx: &ListCtx) -> bool {
+        self.flat_local.unwrap_or(cx.flat)
+    }
+
+    /// The switch of the list view: shows the list in the new view with the same connection selected, and
+    /// asks the app to remember the choice.
+    pub fn set_flat(&mut self, flat: bool, cx: &ListCtx) -> Option<ConnCmd> {
+        if self.flat(cx) == flat {
+            return None;
+        }
+        let keep = self.selected_manage(cx).map(|i| i.entry.id.clone());
+        self.flat_local = Some(flat);
+        if let Some(id) = keep {
+            self.select_entry(&id, cx);
+        } else {
+            self.manage_sel = 0;
+        }
+        Some(ConnCmd::SetFlat(flat))
+    }
+
+    /// Selects the connection `id` in "Verwalten" and scrolls it into view: opens the tag section it is in and
+    /// clears a search that hides it (then `false`: the list shows it with the next frame).
+    pub fn select_entry(&mut self, id: &str, cx: &ListCtx) -> bool {
+        let Some(item) = cx
+            .manage
+            .iter()
+            .position(|i| i.entry.id.eq_ignore_ascii_case(id))
+        else {
+            return false;
+        };
+        if !cx.visible.contains(&item) {
+            self.search.clear();
+            return false;
+        }
+        for tag in &cx.manage[item].entry.tags {
+            self.folded_tags.remove(&tags::fold_key(tag));
+        }
+        let rows = self.manage_rows(cx);
+        let Some(row) = rows
+            .iter()
+            .position(|r| matches!(r, MRow::Entry { idx, .. } if *idx == item))
+        else {
+            return false;
+        };
+        self.manage_sel = row;
+        self.reveal = true;
+        true
+    }
+
+    /// After saving: `id` is selected as soon as the changed list shows it.
+    pub fn select_after_save(&mut self, id: &str) {
+        self.section = Section::Manage;
+        self.select_pending = Some((id.to_owned(), 3));
     }
 
     /// The name of the selected tag row of "Verwalten".
@@ -2052,6 +2498,16 @@ impl ConnView {
     /// Keeps the selection inside the lists (they change under it). In "Offen" it stays on the same connection
     /// or session when sessions come and go; when that one is gone, on its connection, else at its place.
     pub fn clamp(&mut self, cx: &ListCtx) {
+        if self.flat_local == Some(cx.flat) {
+            // The setting shows what the switch chose.
+            self.flat_local = None;
+        }
+        if let Some((id, tries)) = self.select_pending.take()
+            && !self.select_entry(&id, cx)
+            && tries > 0
+        {
+            self.select_pending = Some((id, tries - 1));
+        }
         let items = self.items(cx);
         if let Some(a) = &self.anchor {
             let found = items
@@ -2149,6 +2605,10 @@ impl ConnView {
         };
         match self.section {
             Section::Secrets => Vec::new(),
+            Section::Open if cx.open.is_empty() => {
+                // Nothing to act on: the next step is to open a connection.
+                vec![btn(t::conn::btn_open_connection(), BtnAct::GoManage, true)]
+            }
             Section::Open => {
                 let row = self.selected_open(cx);
                 let can_end =
@@ -2223,6 +2683,7 @@ impl ConnView {
                             BtnAct::ToggleTag,
                             true,
                         ),
+                        btn(t::import::btn_import(), BtnAct::Import, true),
                     ];
                 }
                 let item = self.selected_manage(cx);
@@ -2243,20 +2704,27 @@ impl ConnView {
                         danger: true,
                     };
                 }
-                let mut v = vec![
-                    btn(t::conn::btn_new_ssh(), BtnAct::New, true),
-                    btn(t::conn::btn_new_rdp(), BtnAct::NewRdp, true),
+                let foreign = source.is_some_and(ConnectionSource::is_foreign);
+                let edit = if foreign {
+                    btn(t::putty::adopt(), BtnAct::Adopt, true)
+                } else {
                     btn(
                         t::conn::btn_edit(),
                         BtnAct::Edit,
                         ssh || rdp || item.is_some_and(|i| i.entry.kind == ConnectionKind::Wsl),
-                    ),
+                    )
+                };
+                let mut v = vec![
+                    btn(t::conn::btn_new_ssh(), BtnAct::New, true),
+                    btn(t::conn::btn_new_rdp(), BtnAct::NewRdp, true),
+                    edit,
                     btn(
                         t::conn::btn_connect(),
                         BtnAct::Connect,
                         item.is_some_and(|i| i.target().is_some()),
                     ),
                     delete,
+                    btn(t::import::btn_import(), BtnAct::Import, true),
                 ];
                 if (ssh || rdp) && item.is_some_and(|i| i.remembered) {
                     v.push(btn(t::conn::btn_forget(), BtnAct::ForgetPassword, true));
@@ -2281,6 +2749,43 @@ impl ConnView {
                 .map(|r| ConnCmd::Disconnect(r.target.clone())),
             BtnAct::DisconnectAll => Some(ConnCmd::DisconnectAll),
             BtnAct::Spread => Some(ConnCmd::Spread),
+            BtnAct::GoManage => self.set_section(Section::Manage),
+            BtnAct::ConnectNewTab => self
+                .selected_manage(cx)
+                .and_then(ManageItem::target)
+                .map(ConnCmd::OpenNewTab),
+            BtnAct::Duplicate => {
+                let item = self.selected_manage(cx)?;
+                if item.entry.source != ConnectionSource::Own {
+                    return None;
+                }
+                let taken: Vec<String> = cx
+                    .validate
+                    .own_names
+                    .iter()
+                    .chain(&cx.validate.rdp_names)
+                    .cloned()
+                    .collect();
+                match item.entry.kind {
+                    ConnectionKind::Ssh => {
+                        self.form = Some(
+                            EditForm::duplicate(&item.entry, cx.connections, &taken)
+                                .with_tags(cx.tags())
+                                .with_secrets(cx.secret_names)
+                                .with_themes(&cx.validate.themes),
+                        );
+                    }
+                    ConnectionKind::Rdp => {
+                        self.form = Some(
+                            EditForm::duplicate_rdp(&item.entry, cx.connections, &taken)
+                                .with_tags(cx.tags())
+                                .with_secrets(cx.secret_names),
+                        );
+                    }
+                    ConnectionKind::Wsl | ConnectionKind::Local => {}
+                }
+                None
+            }
             BtnAct::CancelBackground => {
                 let r = self.selected_open(cx).filter(|r| r.in_background())?;
                 match &r.target {
@@ -2311,6 +2816,10 @@ impl ConnView {
                 );
                 None
             }
+            BtnAct::Import => {
+                self.import = Some(ImportState::Start);
+                None
+            }
             BtnAct::NewRdp => {
                 self.form = Some(
                     EditForm::new_rdp()
@@ -2319,8 +2828,29 @@ impl ConnView {
                 );
                 None
             }
+            BtnAct::Adopt => {
+                let item = self.selected_manage(cx)?;
+                let taken: Vec<String> = cx
+                    .validate
+                    .own_names
+                    .iter()
+                    .chain(&cx.validate.rdp_names)
+                    .cloned()
+                    .chain(cx.connections.ssh_config.host_aliases())
+                    .collect();
+                let form = EditForm::adopt(&item.entry, cx.connections, &taken)?;
+                self.form = Some(
+                    form.with_tags(cx.tags())
+                        .with_secrets(cx.secret_names)
+                        .with_themes(&cx.validate.themes),
+                );
+                None
+            }
             BtnAct::Edit => {
                 let item = self.selected_manage(cx)?;
+                if item.entry.source.is_foreign() {
+                    return None;
+                }
                 match item.entry.kind {
                     ConnectionKind::Ssh => {
                         self.form = Some(
@@ -2475,7 +3005,101 @@ impl ConnView {
     /// Runs the answer of the confirmation.
     /// A question or the choice of a tab covers the lists (they take no input).
     pub fn is_modal(&self) -> bool {
-        self.confirm.is_some() || self.tab_choice.is_some() || self.sessions.is_some()
+        self.confirm.is_some()
+            || self.tab_choice.is_some()
+            || self.sessions.is_some()
+            || self.import.is_some()
+    }
+
+    /// The preview of the import, if it is shown.
+    pub fn import_panel(&mut self) -> Option<&mut ImportPanel> {
+        match &mut self.import {
+            Some(ImportState::Ready(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// The choice "Importieren aus", if it is shown.
+    pub fn import_choice(&mut self) -> Option<&mut ImportChoice> {
+        match &mut self.import {
+            Some(ImportState::Choose(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// A line of the choice "Importieren aus": the file dialog, the preview of PuTTY or SuperPuTTY (or a
+    /// message below the list), or nothing.
+    pub fn choice_act(&mut self, act: ChoiceAct, connections: &Connections) {
+        let Some(c) = self.import_choice() else {
+            return;
+        };
+        let outcome = match act {
+            ChoiceAct::Cancel => LoadOutcome::Cancelled,
+            ChoiceAct::Pick(ImportSource::MobaXterm) => {
+                self.import = Some(ImportState::PickFile);
+                return;
+            }
+            ChoiceAct::Pick(source) => c.outcome(source, connections),
+        };
+        self.take_outcome(outcome);
+    }
+
+    fn take_outcome(&mut self, outcome: LoadOutcome) {
+        match outcome {
+            LoadOutcome::Pending => {}
+            LoadOutcome::Cancelled => self.import = None,
+            LoadOutcome::Info(text, error) => {
+                self.import = None;
+                self.info = Some((text, error));
+            }
+            LoadOutcome::Ready(p) => self.import = Some(ImportState::Ready(p)),
+        }
+    }
+
+    /// Takes the answer of the search for PuTTY and SuperPuTTY (the choice, or at once the file dialog if
+    /// neither is there) and of the file dialog and the read: the preview, a message below the list, or
+    /// nothing.
+    pub fn poll_import(&mut self, connections: &Connections) {
+        if let Some(ImportState::Probing(rx)) = &self.import {
+            if let Some(choice) = import::poll_probe(rx) {
+                self.import = Some(if choice.is_needed() {
+                    ImportState::Choose(choice)
+                } else {
+                    ImportState::PickFile
+                });
+            }
+            return;
+        }
+        let Some(ImportState::Waiting(rx)) = &self.import else {
+            return;
+        };
+        match import::poll(rx, connections) {
+            LoadOutcome::Pending => {}
+            LoadOutcome::Cancelled => self.import = None,
+            LoadOutcome::Info(text, error) => {
+                self.import = None;
+                self.info = Some((text, error));
+            }
+            LoadOutcome::Ready(p) => self.import = Some(ImportState::Ready(p)),
+        }
+    }
+
+    /// A button or key of the import preview.
+    pub fn import_act(&mut self, act: ImportAct) -> Option<ConnCmd> {
+        let p = self.import_panel()?;
+        if !p.enabled(act) {
+            return None;
+        }
+        match act {
+            ImportAct::All => p.set_all(true),
+            ImportAct::None => p.set_all(false),
+            ImportAct::Apply => {
+                p.error = None;
+                return Some(ConnCmd::ImportApply(p.entries()));
+            }
+            ImportAct::Cancel => self.import = None,
+        }
+        None
     }
 
     /// A button or key of the list of sessions: the command to run, or a question.
@@ -2589,10 +3213,19 @@ impl ConnView {
         if let Some(p) = &mut self.sessions {
             return p.key(key).and_then(|a| self.panel_act(a));
         }
+        if self.import.is_some() {
+            if let Some(act) = self.import_choice().and_then(|c| c.key(key)) {
+                self.choice_act(act, cx.connections);
+                return None;
+            }
+            // While the dialog is open or the file is read, the keys wait.
+            let act = self.import_panel().and_then(|p| p.key(key, mods));
+            return act.and_then(|a| self.import_act(a));
+        }
         if self.section == Section::Secrets {
             // The content belongs to egui's widgets; only the tab switch is ours.
             return match key {
-                egui::Key::ArrowLeft => self.set_section(Section::Manage),
+                egui::Key::ArrowLeft => self.set_section(Section::Open),
                 _ => None,
             };
         }
@@ -2638,6 +3271,7 @@ impl ConnView {
                         Section::Open if self.selected_session(cx).is_some() => {
                             Some(BtnAct::SessionOpen)
                         }
+                        Section::Open if cx.open.is_empty() => Some(BtnAct::GoManage),
                         Section::Open => Some(BtnAct::OpenBlock),
                         Section::Manage if self.selected_tag(cx).is_some() => {
                             Some(BtnAct::ToggleTag)
@@ -2790,15 +3424,50 @@ mod tests {
         // The empty choice shows the placeholder, also in the language of the moment.
         let none = &field.choices.as_ref().unwrap()[0];
         assert_eq!(field.choice_text(none).en(), "Ask for every new shell");
-        f.fields[0].value = "web".into();
+        set(&mut f, FieldId::Name, "web");
         let saved = f.validate(&vctx()).unwrap();
         assert_eq!(saved.durable, Some(true));
         // An error shown before the switch is the same text in the other language afterwards.
-        f.fields[0].value = "a b".into();
+        set(&mut f, FieldId::Name, "a b");
         assert!(f.validate(&vctx()).is_none());
-        let e = f.fields[0].error.clone().unwrap();
+        let e = f
+            .fields
+            .iter()
+            .find(|x| x.id == FieldId::Name)
+            .unwrap()
+            .error
+            .clone()
+            .unwrap();
         assert!(e.de().starts_with("Der Name darf keine Leerzeichen"));
         assert!(e.en().starts_with("The name must not contain spaces"));
+    }
+
+    #[test]
+    fn confirmation_hints_name_what_the_keys_do() {
+        let line = |c: &Confirm, lang| {
+            crate::dialog_keys::line(&c.key_hints())
+                .expect("hints")
+                .resolve_in(lang)
+        };
+        let mut c = Confirm::delete("web");
+        // The default is "Abbrechen"; Enter there keeps everything.
+        assert_eq!(c.cursor, 1);
+        assert_eq!(
+            line(&c, tangram_i18n::Lang::En),
+            "Enter: Cancel · Esc: Cancel · Tab: next"
+        );
+        assert_eq!(c.key(egui::Key::Enter), Some(false));
+        assert_eq!(c.key(egui::Key::Tab), None);
+        assert_eq!(
+            line(&c, tangram_i18n::Lang::En),
+            "Enter: Delete · Esc: Cancel · Tab: next"
+        );
+        assert_eq!(
+            line(&c, tangram_i18n::Lang::De),
+            "Eingabe: Löschen · Esc: Abbrechen · Tab: weiter"
+        );
+        assert_eq!(c.key(egui::Key::Enter), Some(true));
+        assert_eq!(c.key(egui::Key::Escape), Some(false));
     }
 
     #[test]
@@ -2836,13 +3505,13 @@ mod tests {
     #[test]
     fn chips_name_the_source() {
         assert_eq!(chip_text(ConnectionSource::SshConfig).de(), "ssh/config");
-        assert_eq!(chip_text(ConnectionSource::Own).de(), "eigen");
+        assert_eq!(chip_text(ConnectionSource::Own).de(), "connections.toml");
         assert_eq!(
             chip_text(ConnectionSource::SshConfigWithOverrides).de(),
-            "ssh/config + eigen"
+            "ssh/config + connections.toml"
         );
         assert_eq!(chip_text(ConnectionSource::Wsl).de(), "WSL");
-        assert_eq!(chip_text(ConnectionSource::Local).de(), "lokal");
+        assert_eq!(chip_text(ConnectionSource::Local).de(), "Lokal");
         // The list takes the source from the connections: web only in ssh_config, db in both,
         // build only own.
         let c = connections();
@@ -2856,8 +3525,8 @@ mod tests {
             )
         };
         assert_eq!(chip("web").de(), "ssh/config");
-        assert_eq!(chip("db").de(), "ssh/config + eigen");
-        assert_eq!(chip("build").de(), "eigen");
+        assert_eq!(chip("db").de(), "ssh/config + connections.toml");
+        assert_eq!(chip("build").de(), "connections.toml");
         assert_eq!(chip("Ubuntu").de(), "WSL");
     }
 
@@ -2883,15 +3552,28 @@ mod tests {
         assert_eq!(names("").len(), it.len());
         // The filter matches the texts as shown: the search follows the language.
         tangram_i18n::with_language(Lang::De, || {
-            assert_eq!(names("ssh/config + eigen"), ["db"]);
+            assert_eq!(names("ssh/config + connections.toml"), ["db"]);
             assert_eq!(names("ssh/config web"), ["web"]);
             assert_eq!(names("WSL"), ["Ubuntu"]);
             assert!(names("gibtesnicht").is_empty());
         });
         tangram_i18n::with_language(Lang::En, || {
-            assert_eq!(names("ssh/config + own"), ["db"]);
+            assert_eq!(names("ssh/config + connections.toml"), ["db"]);
             assert!(names("eigen").is_empty());
+            assert!(names("own").is_empty());
         });
+    }
+
+    /// A view on the tab "Offen" (a new view starts on "Verwalten").
+    fn open_view() -> ConnView {
+        ConnView {
+            section: Section::Open,
+            ..ConnView::default()
+        }
+    }
+
+    fn field(f: &EditForm, id: FieldId) -> &FormField {
+        f.fields.iter().find(|x| x.id == id).unwrap()
     }
 
     fn set(f: &mut EditForm, id: FieldId, v: &str) {
@@ -2902,10 +3584,10 @@ mod tests {
     fn form_validation() {
         let cx = vctx();
         let mut f = EditForm::new_entry();
-        // Nothing typed: the name is missing.
+        // Nothing typed: host or name is missing (reported at the host, the first field).
         assert!(f.validate(&cx).is_none());
-        assert!(f.fields[0].error.is_some());
-        assert_eq!(f.cursor, 0);
+        assert!(field(&f, FieldId::Host).error.is_some());
+        assert_eq!(f.fields[f.cursor].id, FieldId::Host);
 
         set(&mut f, FieldId::Name, "my host");
         assert!(f.validate(&cx).is_none(), "spaces in the name");
@@ -2914,15 +3596,16 @@ mod tests {
         set(&mut f, FieldId::Name, "new");
         set(&mut f, FieldId::Port, "0");
         assert!(f.validate(&cx).is_none());
-        // The port is the fifth field (name, tags, host, user, port).
-        assert!(f.fields[4].error.is_some());
-        assert_eq!(f.cursor, 4);
+        assert!(field(&f, FieldId::Port).error.is_some());
+        assert_eq!(f.fields[f.cursor].id, FieldId::Port);
         set(&mut f, FieldId::Port, "70000");
         assert!(f.validate(&cx).is_none());
         set(&mut f, FieldId::Port, "2222");
+        assert!(!f.advanced_open);
         set(&mut f, FieldId::Theme, "Unbekannt");
         assert!(f.validate(&cx).is_none());
-        assert!(f.fields[10].error.is_some());
+        assert!(field(&f, FieldId::Theme).error.is_some());
+        assert!(f.advanced_open, "an error opens the group Erweitert");
         set(&mut f, FieldId::Theme, "one half dark");
         set(&mut f, FieldId::User, "a@b");
         assert!(f.validate(&cx).is_none());
@@ -2937,6 +3620,110 @@ mod tests {
         assert!(f.fields.iter().all(|x| x.error.is_none()));
     }
 
+    #[test]
+    fn an_empty_name_is_the_host() {
+        let cx = vctx();
+        let mut f = EditForm::new_entry();
+        set(&mut f, FieldId::Host, "srv.example.org");
+        let e = f.validate(&cx).expect("host alone is enough");
+        assert_eq!(e.name, "srv.example.org");
+        assert_eq!(e.host.as_deref(), Some("srv.example.org"));
+        // The host is already a name of an entry: say so at the name.
+        set(&mut f, FieldId::Host, "build");
+        assert!(f.validate(&cx).is_none());
+        let err = field(&f, FieldId::Name).error.clone().unwrap();
+        assert!(err.en().contains("\u{201c}") || err.en().contains("\"build\""));
+        assert_eq!(f.fields[f.cursor].id, FieldId::Name);
+        // A typed name wins.
+        set(&mut f, FieldId::Name, "other");
+        assert_eq!(f.validate(&cx).unwrap().name, "other");
+        // A host with a forbidden character cannot become a name.
+        set(&mut f, FieldId::Name, "");
+        set(&mut f, FieldId::Host, "a*b");
+        assert!(f.validate(&cx).is_none());
+        assert!(field(&f, FieldId::Name).error.is_some());
+    }
+
+    #[test]
+    fn the_form_has_groups_and_folds_the_rare_fields() {
+        let mut f = EditForm::new_entry();
+        let order: Vec<FieldId> = f.fields.iter().map(|x| x.id).collect();
+        assert_eq!(
+            &order[..8],
+            &[
+                FieldId::Host,
+                FieldId::User,
+                FieldId::Port,
+                FieldId::Name,
+                FieldId::Tags,
+                FieldId::Identity,
+                FieldId::PasswordSecret,
+                FieldId::PassphraseSecret,
+            ]
+        );
+        assert_eq!(order[8], FieldId::Advanced);
+        assert!(!f.advanced_open, "an empty form starts folded");
+        let at = |f: &EditForm, id| f.fields.iter().position(|x| x.id == id).unwrap();
+        let shell = at(&f, FieldId::Shell);
+        assert!(!f.is_shown(shell) && f.is_shown(at(&f, FieldId::Advanced)));
+        // Tab skips the folded fields: from the last field of "Anmeldung" to the row "Erweitert", then the buttons.
+        f.cursor = at(&f, FieldId::PassphraseSecret);
+        f.key(egui::Key::Tab, egui::Modifiers::NONE);
+        assert!(f.on_advanced());
+        f.key(egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(f.cursor, f.save_position());
+        // Shift+Tab, Space opens "Erweitert", then Tab goes into it.
+        f.key(egui::Key::Tab, egui::Modifiers::SHIFT);
+        assert!(f.on_advanced());
+        f.key(egui::Key::Space, egui::Modifiers::NONE);
+        assert!(f.advanced_open);
+        f.key(egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(f.fields[f.cursor].id, FieldId::ProxyJump);
+        // Folding while inside moves the keyboard to the row.
+        f.set_advanced(false);
+        assert!(f.on_advanced());
+        // A value in the group opens it at the start.
+        let mut c = connections();
+        c.own
+            .ssh
+            .iter_mut()
+            .find(|e| e.name == "build")
+            .unwrap()
+            .shell = Some("zsh".into());
+        let it = items(&c);
+        let build = &it.iter().find(|i| i.entry.name == "build").unwrap().entry;
+        assert!(EditForm::edit(build, &c).advanced_open);
+        // Enter on the row folds, it does not save.
+        let mut g = EditForm::new_entry();
+        g.cursor = at(&g, FieldId::Advanced);
+        assert_eq!(g.key(egui::Key::Enter, egui::Modifiers::NONE), None);
+        assert!(g.advanced_open);
+    }
+
+    #[test]
+    fn the_answer_of_the_key_file_dialog_fills_the_field() {
+        let mut f = EditForm::new_entry();
+        let (tx, rx) = std::sync::mpsc::channel();
+        f.key_pick = Some(KeyPick(std::sync::Arc::new(std::sync::Mutex::new(rx))));
+        // Nothing yet: the dialog is still open.
+        f.poll_key_pick();
+        assert!(f.key_pick.is_some() && field(&f, FieldId::Identity).value.is_empty());
+        tx.send(Ok(vec![std::path::PathBuf::from("keys/id_test")]))
+            .unwrap();
+        f.poll_key_pick();
+        assert!(f.key_pick.is_none());
+        assert_eq!(
+            field(&f, FieldId::Identity).value,
+            std::path::Path::new("keys/id_test").display().to_string()
+        );
+        // A cancelled dialog (no path) leaves the field alone.
+        let (tx, rx) = std::sync::mpsc::channel();
+        f.key_pick = Some(KeyPick(std::sync::Arc::new(std::sync::Mutex::new(rx))));
+        tx.send(Ok(Vec::new())).unwrap();
+        f.poll_key_pick();
+        assert!(f.key_pick.is_none());
+        assert!(!field(&f, FieldId::Identity).value.is_empty());
+    }
     #[test]
     fn font_size_is_checked() {
         let cx = vctx();
@@ -2953,9 +3740,9 @@ mod tests {
     #[test]
     fn port_field_takes_digits_only() {
         let mut f = EditForm::new_entry();
-        f.cursor = 4;
+        f.cursor = f.fields.iter().position(|x| x.id == FieldId::Port).unwrap();
         f.text("22a2 ");
-        assert_eq!(f.fields[4].value, "222");
+        assert_eq!(field(&f, FieldId::Port).value, "222");
     }
 
     #[test]
@@ -2984,7 +3771,11 @@ mod tests {
         let web = &it.iter().find(|i| i.entry.name == "web").unwrap().entry;
         let mut f = EditForm::edit(web, &c);
         assert!(f.name_locked());
-        assert_eq!(f.cursor, 1, "the name cannot be edited");
+        assert_eq!(
+            f.fields[f.cursor].id,
+            FieldId::Host,
+            "the name cannot be edited"
+        );
         let ph = |f: &EditForm, id| {
             f.fields
                 .iter()
@@ -3006,9 +3797,13 @@ mod tests {
         assert!(!is_empty_override(&e));
         assert_eq!(e.name, "web");
         // Text never goes into the locked name field.
-        f.cursor = 0;
+        f.cursor = f.fields.iter().position(|x| x.id == FieldId::Name).unwrap();
         f.text("x");
-        assert_eq!(f.fields[0].value, "web");
+        assert_eq!(field(&f, FieldId::Name).value, "web");
+        // The keyboard skips it.
+        f.cursor = f.fields.len() + 1;
+        f.key(egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(f.fields[f.cursor].id, FieldId::Host);
 
         // db: deviation already stored, shown in the field.
         let db = &it.iter().find(|i| i.entry.name == "db").unwrap().entry;
@@ -3331,12 +4126,14 @@ mod tests {
     fn form_keyboard() {
         let mut f = EditForm::new_entry();
         let none = egui::Modifiers::NONE;
+        // The keyboard starts on the host, the first field.
+        assert_eq!(f.fields[f.cursor].id, FieldId::Host);
         f.text("abc");
         // Editing keys of a text field are egui's: the form leaves them alone.
         assert_eq!(f.key(egui::Key::Backspace, none), None);
-        assert_eq!(f.fields[0].value, "abc");
-        assert_eq!(f.key(egui::Key::Enter, none), None, "Enter: next field");
-        assert_eq!(f.cursor, 1);
+        assert_eq!(field(&f, FieldId::Host).value, "abc");
+        assert_eq!(f.key(egui::Key::Tab, none), None);
+        assert_eq!(f.fields[f.cursor].id, FieldId::User);
         assert_eq!(f.key(egui::Key::Tab, egui::Modifiers::SHIFT), None);
         assert_eq!(f.cursor, 0);
         // Shift+Tab from the first field wraps to the last button.
@@ -3346,8 +4143,14 @@ mod tests {
         f.key(egui::Key::ArrowLeft, none);
         assert_eq!(f.key(egui::Key::Enter, none), Some(FormOutcome::Save));
         assert_eq!(f.key(egui::Key::Escape, none), Some(FormOutcome::Cancel));
-        // Enter in the last field saves.
-        f.cursor = f.fields.len() - 1;
+        // Enter in any field saves (a text field, a selection).
+        f.cursor = 1;
+        assert_eq!(f.key(egui::Key::Enter, none), Some(FormOutcome::Save));
+        f.cursor = f
+            .fields
+            .iter()
+            .position(|x| x.id == FieldId::PasswordSecret)
+            .unwrap();
         assert_eq!(f.key(egui::Key::Enter, none), Some(FormOutcome::Save));
     }
 
@@ -3491,6 +4294,7 @@ mod tests {
         open: Vec<OpenRow>,
         v: ValidateCtx,
         secrets: Vec<String>,
+        flat: bool,
     }
 
     impl Fx {
@@ -3505,6 +4309,7 @@ mod tests {
                 open: vec![open_row(true, true), open_row(false, true)],
                 v: vctx(),
                 secrets: vec!["db-pw".into(), "key".into()],
+                flat: false,
             }
         }
 
@@ -3519,6 +4324,8 @@ mod tests {
                 rdp_known_hosts: std::path::Path::new("nonexistent-rdp-known-hosts.toml"),
                 rdp_one_shot_passwords: &[],
                 spread: false,
+                flat: self.flat,
+                superputty_folder: "",
             }
         }
     }
@@ -3543,7 +4350,7 @@ mod tests {
         fx.open[0].children = vec![session("a", "top", false), session("b", "bash", true)];
         fx.open.push(open_row(true, false));
         let cx = fx.cx();
-        let mut v = ConnView::default();
+        let mut v = open_view();
         assert_eq!(
             v.items(&cx),
             vec![
@@ -3590,7 +4397,7 @@ mod tests {
             "In neuem Block öffnen"
         );
         assert_eq!(fx.open[0].children[1].click_label().de(), "Zum Block");
-        let mut v = ConnView::default();
+        let mut v = open_view();
         // Down to "top": Enter acts on it, the buttons name it, the connection's buttons stay.
         v.key(egui::Key::ArrowDown, NONE, &cx);
         assert_eq!(v.open_sel, 1);
@@ -3647,7 +4454,7 @@ mod tests {
     fn the_selection_follows_its_line() {
         let mut fx = Fx::new("");
         fx.open[0].children = vec![session("a", "top", false), session("b", "bash", false)];
-        let mut v = ConnView::default();
+        let mut v = open_view();
         {
             let cx = fx.cx();
             v.clamp(&cx);
@@ -3831,7 +4638,7 @@ mod tests {
     #[test]
     fn background_work_of_a_connection_without_blocks_can_be_cancelled() {
         let mut fx = Fx::new("");
-        let mut v = ConnView::default();
+        let mut v = open_view();
         let acts = |v: &ConnView, fx: &Fx| -> Vec<BtnAct> {
             v.buttons(&fx.cx()).iter().map(|b| b.act).collect()
         };
@@ -3880,7 +4687,7 @@ mod tests {
     fn open_section_keys() {
         let fx = Fx::new("");
         let cx = fx.cx();
-        let mut v = ConnView::default();
+        let mut v = open_view();
         // Enter opens the selected connection in a new block.
         assert!(matches!(
             v.key(egui::Key::Enter, NONE, &cx),
@@ -3910,17 +4717,18 @@ mod tests {
         assert_eq!(v.focus, Focus::Buttons(3));
         assert_eq!(v.key(egui::Key::Escape, NONE, &cx), None);
         assert_eq!(v.focus, Focus::List);
-        // Right switches to "Verwalten" and asks for the WSL list.
+        // Left switches to "Verwalten" (the first tab) and asks for the WSL list.
         assert_eq!(
-            v.key(egui::Key::ArrowRight, NONE, &cx),
+            v.key(egui::Key::ArrowLeft, NONE, &cx),
             Some(ConnCmd::RefreshWsl)
         );
         assert_eq!(v.section, Section::Manage);
-        assert_eq!(v.key(egui::Key::ArrowLeft, NONE, &cx), None);
+        // Right is "Offen" again.
+        assert_eq!(v.key(egui::Key::ArrowRight, NONE, &cx), None);
         assert_eq!(v.section, Section::Open);
     }
 
-    /// The arrows walk through Offen, Verwalten and Geheimnisse; without the tab they stop at Verwalten.
+    /// The arrows walk through Verwalten, Offen and Geheimnisse; without the tab they stop at Offen.
     #[test]
     fn arrows_reach_the_secrets_tab() {
         let fx = Fx::new("");
@@ -3934,14 +4742,86 @@ mod tests {
         // In the tab only the left arrow is the view's.
         assert_eq!(v.key(egui::Key::Enter, NONE, &cx), None);
         v.key(egui::Key::ArrowLeft, NONE, &cx);
-        assert_eq!(v.section, Section::Manage);
+        assert_eq!(v.section, Section::Open);
         let mut w = ConnView {
             no_secrets_tab: true,
             ..ConnView::default()
         };
         w.key(egui::Key::ArrowRight, NONE, &cx);
         w.key(egui::Key::ArrowRight, NONE, &cx);
-        assert_eq!(w.section, Section::Manage);
+        assert_eq!(w.section, Section::Open);
+    }
+
+    #[test]
+    fn import_opens_the_dialog_and_the_preview_takes_the_keys() {
+        let fx = Fx::new("");
+        let cx = fx.cx();
+        let mut v = ConnView::default();
+        assert!(v.buttons(&cx).iter().any(|b| b.act == BtnAct::Import));
+        assert_eq!(v.activate(BtnAct::Import, &cx), None);
+        assert!(matches!(v.import, Some(ImportState::Start)) && v.is_modal());
+        // While the dialog is open, keys do nothing.
+        assert_eq!(v.key(egui::Key::Enter, NONE, &cx), None);
+        let file =
+            tangram_config::mobaxterm::parse("[Bookmarks]\nnew-one=#1#0%n.example.test\n", "C");
+        let items = tangram_config::mobaxterm::plan(&file, &[], &|_| {
+            tangram_config::mobaxterm::KeyState::Present
+        });
+        v.import = Some(ImportState::Ready(ImportPanel::new("f".into(), items)));
+        v.text("x");
+        assert!(
+            v.search.is_empty(),
+            "typing does not search under the preview"
+        );
+        match v.key(egui::Key::Enter, NONE, &cx) {
+            Some(ConnCmd::ImportApply(e)) => assert_eq!(e.len(), 1),
+            other => panic!("{other:?}"),
+        }
+        // Esc cancels and writes nothing.
+        assert_eq!(v.key(egui::Key::Escape, NONE, &cx), None);
+        assert!(v.import.is_none() && !v.is_modal());
+    }
+
+    #[test]
+    fn import_asks_where_from_only_if_putty_is_there() {
+        let fx = Fx::new("");
+        let cx = fx.cx();
+        // Nothing found: the file dialog at once.
+        let mut v = ConnView {
+            import: Some(ImportState::Probing(import::ProbeRx::ready(
+                import::Probed::default(),
+            ))),
+            ..ConnView::default()
+        };
+        v.poll_import(cx.connections);
+        assert!(matches!(v.import, Some(ImportState::PickFile)));
+        // PuTTY there: the choice; Down, Enter: the preview of PuTTY.
+        let raws = [tangram_config::putty::PuttyRaw {
+            name: "p".into(),
+            values: [("HostName".to_owned(), "p.example.test".to_owned())].into(),
+        }];
+        let probed = import::Probed {
+            sessions: tangram_config::putty::ForeignSessions {
+                putty: tangram_config::putty::putty_list(&raws),
+                putty_found: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        v.import = Some(ImportState::Probing(import::ProbeRx::ready(probed)));
+        v.poll_import(cx.connections);
+        assert!(v.import_choice().is_some() && v.is_modal());
+        assert_eq!(v.key(egui::Key::ArrowDown, NONE, &cx), None);
+        assert_eq!(v.key(egui::Key::Enter, NONE, &cx), None);
+        let p = v.import_panel().expect("preview");
+        assert_eq!(p.source, ImportSource::Putty);
+        assert_eq!(p.items.len(), 1);
+        // The first line opens the file dialog.
+        v.import = Some(ImportState::Choose(ImportChoice::new(
+            import::Probed::default(),
+        )));
+        v.key(egui::Key::Enter, NONE, &cx);
+        assert!(matches!(v.import, Some(ImportState::PickFile)));
     }
 
     #[test]
@@ -4119,7 +4999,7 @@ mod tests {
         v.set_section(Section::Manage);
         // SSH form: split on save, suggestions offered while typing.
         let mut f = EditForm::new_entry().with_tags(cx.tags());
-        f.fields[0].value = "srv".into();
+        set(&mut f, FieldId::Name, "srv");
         let g = f.fields.iter_mut().find(|x| x.id == FieldId::Tags).unwrap();
         g.value = " kundeA, #prod  Test ".into();
         assert_eq!(
@@ -4200,7 +5080,7 @@ mod tests {
     fn spreading_the_connections_onto_tabs_is_offered_when_the_window_has_blocks() {
         let fx = Fx::new("");
         let mut cx = fx.cx();
-        let mut v = ConnView::default();
+        let mut v = open_view();
         let acts = |v: &ConnView, cx: &ListCtx| -> Vec<BtnAct> {
             v.buttons(cx).iter().map(|b| b.act).collect()
         };
@@ -4216,5 +5096,336 @@ mod tests {
         // Also below a selected session of the tree.
         v.key(egui::Key::ArrowDown, NONE, &cx);
         assert_eq!(acts(&v, &cx).last(), Some(&BtnAct::Spread));
+    }
+
+    fn rows_of(v: &ConnView, cx: &ListCtx) -> Vec<String> {
+        v.manage_rows(cx)
+            .iter()
+            .map(|r| match r {
+                MRow::Tag { name, .. } => format!("#{name}"),
+                MRow::Entry { idx, .. } => cx.manage[*idx].entry.id.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_block_starts_on_manage_and_open_is_the_second_tab() {
+        let fx = Fx::new("");
+        let cx = fx.cx();
+        let mut v = ConnView::default();
+        assert_eq!(v.section, Section::Manage);
+        // Left to right: Verwalten, Offen, Geheimnisse.
+        v.key(egui::Key::ArrowRight, NONE, &cx);
+        assert_eq!(v.section, Section::Open);
+        v.key(egui::Key::ArrowRight, NONE, &cx);
+        assert_eq!(v.section, Section::Secrets);
+        v.key(egui::Key::ArrowLeft, NONE, &cx);
+        v.key(egui::Key::ArrowLeft, NONE, &cx);
+        assert_eq!(v.section, Section::Manage);
+    }
+
+    #[test]
+    fn the_empty_list_of_open_connections_offers_one_next_step() {
+        let mut fx = Fx::new("");
+        fx.open.clear();
+        let mut cx = fx.cx();
+        cx.spread = true;
+        let mut v = ConnView {
+            section: Section::Open,
+            ..ConnView::default()
+        };
+        let b = v.buttons(&cx);
+        assert_eq!(b.len(), 1, "no disabled buttons, no spreading");
+        assert_eq!(b[0].act, BtnAct::GoManage);
+        assert!(b[0].enabled);
+        assert_eq!(b[0].label.de(), "Verbindung öffnen …");
+        assert_eq!(b[0].label.en(), "Open a connection …");
+        // The button and Enter lead to the list of connections.
+        assert_eq!(
+            v.key(egui::Key::Enter, NONE, &cx),
+            Some(ConnCmd::RefreshWsl)
+        );
+        assert_eq!(v.section, Section::Manage);
+    }
+
+    #[test]
+    fn the_flat_list_shows_every_connection_once() {
+        let mut fx = tagged("");
+        let mut v = ConnView::default();
+        let grouped = rows_of(&v, &fx.cx());
+        assert_eq!(
+            grouped.iter().filter(|r| *r == "web").count(),
+            2,
+            "{grouped:?}"
+        );
+        fx.flat = true;
+        let flat = rows_of(&v, &fx.cx());
+        assert!(flat.iter().all(|r| !r.starts_with('#')), "{flat:?}");
+        let mut sorted = flat.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), flat.len(), "once each: {flat:?}");
+        assert_eq!(flat.len(), fx.it.len());
+        // A tag filter still narrows it.
+        fx.vis = filter_manage(&fx.it, "#kundea");
+        v.search = "#kundea".into();
+        assert_eq!(rows_of(&v, &fx.cx()), ["web", "build"]);
+    }
+
+    #[test]
+    fn the_switch_keeps_the_selected_connection_and_remembers_the_choice() {
+        let fx = tagged("");
+        let cx = fx.cx();
+        let mut v = ConnView::default();
+        let at = rows_of(&v, &cx).iter().rposition(|r| r == "web").unwrap();
+        v.manage_sel = at;
+        assert_eq!(v.set_flat(true, &cx), Some(ConnCmd::SetFlat(true)));
+        assert!(v.flat(&cx), "at once, before the setting is written");
+        assert_eq!(rows_of(&v, &cx)[v.manage_sel], "web");
+        // Nothing to do when it is the view already.
+        assert_eq!(v.set_flat(true, &cx), None);
+        // The setting catches up: the view follows the setting from then on.
+        let mut fx2 = tagged("");
+        fx2.flat = true;
+        v.clamp(&fx2.cx());
+        assert_eq!(v.flat_local, None);
+        assert_eq!(v.set_flat(false, &fx2.cx()), Some(ConnCmd::SetFlat(false)));
+        assert!(!v.flat(&fx2.cx()));
+        assert_eq!(rows_of(&v, &fx2.cx())[v.manage_sel], "web");
+    }
+
+    #[test]
+    fn a_saved_connection_is_selected_and_shown() {
+        let fx = tagged("pc01");
+        let cx = fx.cx();
+        let mut v = ConnView::default();
+        // Hidden by a fold and by a search: both give way.
+        v.toggle_tag("kundeA");
+        v.toggle_tag("prod");
+        v.search = "pc01".into();
+        v.select_after_save("web");
+        v.clamp(&cx);
+        assert!(v.search.is_empty(), "the search hid it");
+        assert!(
+            v.select_pending.is_some(),
+            "waits for the list without the search"
+        );
+        let fx = tagged("");
+        v.clamp(&fx.cx());
+        assert_eq!(v.select_pending, None);
+        assert_eq!(rows_of(&v, &fx.cx())[v.manage_sel], "web");
+        assert!(v.reveal, "scrolls into view");
+        assert_eq!(
+            v.selected_manage(&fx.cx()).map(|i| i.entry.id.as_str()),
+            Some("web")
+        );
+        // A name the list does not have is given up after a few frames.
+        v.select_after_save("gone");
+        for _ in 0..6 {
+            v.clamp(&fx.cx());
+        }
+        assert_eq!(v.select_pending, None);
+    }
+
+    #[test]
+    fn the_menu_of_a_row_starts_with_the_usual_commands() {
+        let fx = Fx::new("");
+        let item = |n: &str| fx.it.iter().find(|i| i.entry.name == n).unwrap();
+        use BtnAct::*;
+        // Own: all of them; Delete is the last of the group.
+        assert_eq!(
+            item("build").menu_acts(),
+            [Connect, ConnectNewTab, Edit, Duplicate, Delete]
+        );
+        // From ~/.ssh/config: no duplicate, no delete; with overrides they can be removed.
+        assert_eq!(item("web").menu_acts(), [Connect, ConnectNewTab, Edit]);
+        // WSL and local shells: connect, WSL can be edited (tags).
+        assert_eq!(item("Ubuntu").menu_acts(), [Connect, ConnectNewTab, Edit]);
+        let local = fx.it.iter().find(|i| i.entry.kind == ConnectionKind::Local);
+        if let Some(l) = local {
+            assert_eq!(l.menu_acts(), [Connect, ConnectNewTab]);
+        }
+        let mut with_pw = item("pc01").clone();
+        with_pw.remembered = true;
+        assert_eq!(
+            with_pw.menu_acts(),
+            [
+                Connect,
+                ConnectNewTab,
+                Edit,
+                Duplicate,
+                Delete,
+                ForgetPassword
+            ]
+        );
+        // Every entry has a text in both languages.
+        for a in with_pw.menu_acts() {
+            let l = a.menu_label().unwrap();
+            assert!(!l.de().is_empty() && !l.en().is_empty());
+        }
+        assert_eq!(Connect.menu_label().unwrap().de(), "Verbinden");
+        assert_eq!(
+            ConnectNewTab.menu_label().unwrap().de(),
+            "In neuem Tab verbinden"
+        );
+        assert_eq!(Delete.menu_label().unwrap().en(), "Delete …");
+        // A connection from the list opens in its own tab.
+        let mut v = ConnView::default();
+        let cx = fx.cx();
+        v.manage_sel = rows_of(&v, &cx).iter().position(|r| r == "build").unwrap();
+        assert_eq!(
+            v.activate(ConnectNewTab, &cx),
+            Some(ConnCmd::OpenNewTab(Target::Ssh {
+                name: "build".into(),
+                key: None
+            }))
+        );
+    }
+
+    #[test]
+    fn duplicating_opens_a_new_form_with_a_free_name() {
+        tangram_i18n::with_language(Lang::En, || {
+            let fx = Fx::new("");
+            let cx = fx.cx();
+            let mut v = ConnView::default();
+            v.manage_sel = rows_of(&v, &cx).iter().position(|r| r == "build").unwrap();
+            assert_eq!(v.activate(BtnAct::Duplicate, &cx), None);
+            let f = v.form.as_mut().unwrap();
+            assert_eq!(f.original, None, "a new entry, not a rename");
+            assert_eq!(f.value(FieldId::Name), "build-copy");
+            assert_eq!(f.value(FieldId::Host), "build.example.org");
+            assert_eq!(f.value(FieldId::FontSize), "14");
+            let save = f.validate(cx.validate).unwrap();
+            assert_eq!(save.name, "build-copy");
+            assert_eq!(save.host.as_deref(), Some("build.example.org"));
+            // A taken name gets a number.
+            let taken = vec!["build-copy".to_owned(), "BUILD-COPY-2".to_owned()];
+            assert_eq!(copy_name("build", &taken), "build-copy-3");
+            // A host of ~/.ssh/config is not copied, and neither is a local shell.
+            v.form = None;
+            v.manage_sel = rows_of(&v, &cx).iter().position(|r| r == "web").unwrap();
+            assert_eq!(v.activate(BtnAct::Duplicate, &cx), None);
+            assert!(v.form.is_none());
+            // RDP: the form of a new entry with the values; nothing of the password.
+            v.manage_sel = rows_of(&v, &cx).iter().position(|r| r == "pc01").unwrap();
+            v.activate(BtnAct::Duplicate, &cx);
+            let f = v.form.as_mut().unwrap();
+            assert_eq!(f.original, None);
+            assert_eq!(f.value(FieldId::Name), "pc01-copy");
+            assert_eq!(f.value(FieldId::Host), "pc01.example.org");
+            let r = f.validate_rdp(cx.validate).unwrap();
+            assert_eq!(r.entry.name, "pc01-copy");
+            assert_eq!(r.entry.domain.as_deref(), Some("FIRMA"));
+            assert_eq!(r.forget_pin, None);
+        });
+    }
+
+    /// Sessions of PuTTY and SuperPuTTY: listed with their chip, only read, taken over as an own connection.
+    #[test]
+    fn sessions_of_putty_are_listed_and_taken_over() {
+        use tangram_config::putty::{PuttyRaw, putty_list};
+        let raw = |n: &str, v: &[(&str, &str)]| PuttyRaw {
+            name: n.into(),
+            values: v.iter().map(|(k, x)| ((*k).into(), (*x).into())).collect(),
+        };
+        let mut fx = Fx::new("");
+        let foreign = tangram_config::putty::ForeignSessions {
+            putty: putty_list(&[
+                raw(
+                    "jump",
+                    &[
+                        ("HostName", "ops@j.example.test"),
+                        ("PortNumber", "2200"),
+                        ("PublicKeyFile", r"C:\Keys\j.ppk"),
+                    ],
+                ),
+                raw(
+                    "build",
+                    &[("HostName", "b2.example.test"), ("ProxyMethod", "3")],
+                ),
+            ]),
+            ..Default::default()
+        };
+        fx.c.set_foreign(std::sync::Arc::new(foreign));
+        fx.it = items(&fx.c);
+        fx.vis = filter_manage(&fx.it, "");
+        // The row of a session with a proxy says that connecting goes directly; the others say nothing.
+        let build = fx.it.iter().find(|i| i.entry.id == "putty:build").unwrap();
+        let lines: Vec<String> = build.unused.iter().map(|t| t.de()).collect();
+        assert_eq!(
+            lines,
+            ["Der in PuTTY eingestellte Proxy wird nicht verwendet, die Verbindung geht direkt."]
+        );
+        assert!(unused_tip(&build.unused).is_some());
+        let jump = fx.it.iter().find(|i| i.entry.id == "putty:jump").unwrap();
+        assert!(unused_tip(&jump.unused).is_none());
+        // The same in the list of "Shell oder Verbindung".
+        let picked = crate::picker::with_unused_tips(
+            crate::picker::items(&[], None, &[], &fx.c.entries(), &[]),
+            &fx.c,
+        );
+        let tip = |id: &str| {
+            picked
+                .iter()
+                .find(
+                    |i| matches!(&i.choice, crate::picker::Choice::Ssh { name, .. } if name == id),
+                )
+                .and_then(|i| i.tip.clone())
+        };
+        assert!(tip("putty:build").is_some_and(|t| t.resolve() == build.unused[0].resolve()));
+        assert!(tip("putty:jump").is_none());
+        assert_eq!(jump.entry.name, "jump");
+        assert_eq!(chip_text(jump.entry.source).de(), "PuTTY");
+        assert_eq!(jump.detail.de(), "ops@j.example.test:2200");
+        use BtnAct::*;
+        assert_eq!(jump.menu_acts(), [Connect, ConnectNewTab, Adopt]);
+        assert_eq!(
+            Adopt.menu_label().unwrap().de(),
+            "Als eigene Verbindung übernehmen"
+        );
+        // The search finds it by its chip.
+        assert!(!filter_manage(&fx.it, "putty").is_empty());
+
+        let mut v = ConnView::default();
+        let cx = fx.cx();
+        v.manage_sel = rows_of(&v, &cx)
+            .iter()
+            .position(|r| r == "putty:jump")
+            .unwrap();
+        let labels: Vec<BtnAct> = v.buttons(&cx).iter().map(|b| b.act).collect();
+        assert!(labels.contains(&Adopt) && !labels.contains(&Edit));
+        assert!(v.buttons(&cx).iter().any(|b| b.act == Delete && !b.enabled));
+        assert_eq!(v.activate(Edit, &cx), None);
+        assert!(v.form.is_none());
+        v.activate(Adopt, &cx);
+        let f = v.form.as_ref().unwrap();
+        assert_eq!(f.value(FieldId::Name), "jump");
+        assert_eq!(f.value(FieldId::Host), "j.example.test");
+        assert_eq!(f.value(FieldId::User), "ops");
+        assert_eq!(f.value(FieldId::Port), "2200");
+        assert_eq!(f.value(FieldId::Identity), r"C:\Keys\j.ppk");
+        assert_eq!(f.title.de(), "Neue Verbindung aus „jump“");
+        match v.save_form(&cx) {
+            Some(ConnCmd::Save {
+                entry,
+                original,
+                remove,
+            }) => {
+                assert_eq!(
+                    (entry.name.as_str(), original, remove),
+                    ("jump", None, false)
+                );
+                assert_eq!(entry.host.as_deref(), Some("j.example.test"));
+            }
+            other => panic!("{other:?}"),
+        }
+        // A name in use gets a free one.
+        let mut v = ConnView::default();
+        v.manage_sel = rows_of(&v, &cx)
+            .iter()
+            .position(|r| r == "putty:build")
+            .unwrap();
+        v.activate(Adopt, &cx);
+        assert_ne!(v.form.as_ref().unwrap().value(FieldId::Name), "build");
     }
 }

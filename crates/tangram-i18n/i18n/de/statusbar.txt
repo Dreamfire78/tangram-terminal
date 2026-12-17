@@ -11,3 +11,4 @@ tooltip = Verbindungen: öffnen, verbinden, verwalten\nGrün gezählt: {up} best
 
 # Rechts: globaler Zoom.
 zoom = Zoom {percent} %
+zoom-tip = Zoom auf 100 % zurücksetzen

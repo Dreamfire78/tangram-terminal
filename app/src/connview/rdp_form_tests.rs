@@ -54,7 +54,10 @@ fn a_new_form_needs_name_and_host_and_checks_the_numbers() {
     let mut f = EditForm::new_rdp();
     assert!(f.rdp.is_some() && f.original.is_none());
     assert!(f.validate_rdp(&ctx()).is_none());
-    assert!(err(&f, FieldId::Name).is_some());
+    assert!(
+        err(&f, FieldId::Name).is_none(),
+        "an empty name is the host"
+    );
     assert!(err(&f, FieldId::Host).is_some());
     set(&mut f, FieldId::Name, "Büro PC");
     set(&mut f, FieldId::Host, "h");
@@ -371,4 +374,41 @@ fn no_selection_has_two_entries_with_the_same_text() {
             assert_eq!(sorted.len(), shown.len(), "{:?}: {shown:?}", f.id);
         }
     }
+}
+
+#[test]
+fn an_empty_name_is_the_host_and_the_groups_are_in_order() {
+    let mut f = EditForm::new_rdp();
+    set(&mut f, FieldId::Host, "pc7.example.org");
+    let s = f.validate_rdp(&ctx()).unwrap();
+    assert_eq!(s.entry.name, "pc7.example.org");
+    // The host is taken by an SSH entry: the error is at the name.
+    set(&mut f, FieldId::Host, "build");
+    assert!(f.validate_rdp(&ctx()).is_none());
+    assert!(err(&f, FieldId::Name).is_some());
+    let order: Vec<FieldId> = f.fields.iter().map(|x| x.id).collect();
+    assert_eq!(
+        &order[..8],
+        &[
+            FieldId::Host,
+            FieldId::User,
+            FieldId::Port,
+            FieldId::Name,
+            FieldId::Tags,
+            FieldId::Domain,
+            FieldId::Password,
+            FieldId::Remember,
+        ]
+    );
+    // The keyboard layout and the switches are in "Erweitert", folded until it is opened.
+    let kb = order.iter().position(|i| *i == FieldId::Keyboard).unwrap();
+    let folded = EditForm::new_rdp();
+    assert!(!folded.is_shown(kb));
+    // A value there opens the group when the form is shown (the entry has a keyboard layout set).
+    assert!(EditForm::edit_rdp(&entry(), &connections(), false, None).advanced_open);
+    let mut c = connections();
+    c.own.rdp[0].keyboard_layout = None;
+    c.own.rdp[0].clipboard = None;
+    c.own.rdp[0].send_navigation_keys = None;
+    assert!(!EditForm::edit_rdp(&entry(), &c, false, None).advanced_open);
 }

@@ -421,6 +421,46 @@ pub enum SshWarning {
         /// Why.
         error: tangram_secrets::SecretError,
     },
+    /// A key file was recognised (PuTTY `.ppk`) but cannot be used; the other keys are still tried.
+    KeyFileUnusable {
+        /// The key file.
+        file: PathBuf,
+        /// Why.
+        problem: KeyFileProblem,
+    },
+}
+
+/// Why a recognised key file cannot be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyFileProblem {
+    /// A PuTTY key file of another format version than 2 or 3 (the version as written in the file).
+    PpkVersion(String),
+    /// A PuTTY key file of a key type other than Ed25519, ECDSA or RSA (the type as written in the file).
+    PpkKeyType(String),
+    /// A PuTTY key file with an unknown encryption or key derivation (the name as written in the file).
+    PpkEncryption(String),
+    /// The PuTTY key file is incomplete or damaged, or its checksum does not match.
+    PpkDamaged,
+    /// The key derivation of the PuTTY key file asks for more memory or time than allowed.
+    PpkTooExpensive,
+}
+
+impl fmt::Display for KeyFileProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KeyFileProblem::PpkVersion(v) => write!(f, "PuTTY key file version {v} not supported"),
+            KeyFileProblem::PpkKeyType(t) => write!(f, "PuTTY key type {t} not supported"),
+            KeyFileProblem::PpkEncryption(e) => {
+                write!(f, "PuTTY key encryption {e} not supported")
+            }
+            KeyFileProblem::PpkDamaged => {
+                f.write_str("PuTTY key file damaged or incomplete (checksum does not match)")
+            }
+            KeyFileProblem::PpkTooExpensive => {
+                f.write_str("PuTTY key file asks for too much memory or time to decrypt")
+            }
+        }
+    }
 }
 
 impl fmt::Display for CredentialKind {
@@ -457,6 +497,13 @@ impl fmt::Display for SshWarning {
             }
             SshWarning::NotRemoved { what, error } => {
                 write!(f, "The remembered {what} could not be removed: {error}")
+            }
+            SshWarning::KeyFileUnusable { file, problem } => {
+                write!(
+                    f,
+                    "The key file {} cannot be used: {problem}",
+                    file.display()
+                )
             }
         }
     }

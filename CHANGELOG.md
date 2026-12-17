@@ -8,6 +8,95 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-17
+
+### Added
+
+- Sessions of PuTTY and SuperPuTTY appear as a source of their own in the Connections block and in "Shell or connection".
+  They can be opened directly, taken over as your own connection or imported together; passwords are never read. Setting
+  `window.putty_sessions`, on by default; `window.superputty_folder` names another folder of SuperPuTTY.
+- SSH: private keys in PuTTY format (`.ppk`, versions 2 and 3) can be used directly, also with a passphrase.
+- A block can be moved into a new tab: drag it onto the "+" in the tab bar, or use "Move to new tab" in the block menu.
+- Text in the single-line fields (log filter, editor search, path, rename) can be selected with the mouse: drag,
+  double-click for a word, triple-click for everything, Shift+click to extend.
+- Connections block: "Import …" takes over SSH and RDP sessions from MobaXterm (`.mxtsessions` or `MobaXterm.ini`). A
+  preview shows what is new, already present or not supported; passwords are never read.
+- Log view: levels of your own with a name, a color and the words that identify them. They get a button in the filter
+  bar and can be chosen in every highlighting rule; all levels can be reordered. Buttons that do not fit are in a "+N"
+  menu.
+- Log view: the input fields of the filter bar fold away while filter and search keep working; the remaining row says
+  what is active. `Ctrl+F` shows the fields again.
+- Setting **Connect at startup** (`window.connect_on_start`, on by default): whether SSH and RDP blocks of the last
+  session connect by themselves at program start.
+- An empty tab offers start actions with their shortcuts: new terminal, shell or connection, connections, directory,
+  settings.
+- Connections block: the context menu of a row starts with connect, connect in a new tab, edit, duplicate and delete;
+  the list can be switched between "Grouped by tags" and "Flat list" (setting `window.connections_flat`).
+
+### Changed
+
+- The first start and every new window show an empty tab with the start actions instead of opening a terminal.
+- Log view: the level buttons show only color and count when the block is narrow.
+- RDP blocks connect by themselves at program start, like SSH, without asking. Without a stored password or with an
+  unknown or changed certificate, they wait and say why.
+- Host key and certificate questions ignore `Enter` and `Space` until they have been visible for a moment and you have
+  stopped typing.
+- Selected text in the editor has one readable color; symbols in the accent color and secondary text on selected rows
+  have enough contrast.
+- The ☰ menu starts with the blocks to open, now also "Terminal" and "Shell or connection …"; zoom, full screen,
+  sidebar and arranging moved to "View", the settings file and the configuration folder to "Configuration".
+- New blocks always open next to the active block, or below it when it is taller than wide. Before, some ways of
+  opening a block took the largest one.
+- Dragging a block shows one target at a time, and the edge of the tab is labeled.
+- Connections block: "Manage" is the first tab and selected when the block opens; after saving, the connection is
+  selected and scrolled into view; the source chip never covers the name.
+- Settings: the app theme and the accent color are only in the section "App theme", and the footer names the file a
+  section is saved in.
+- The block menu offers the block commands with their shortcuts: split, magnify, undock, find, clear and close. In an
+  SSH connection the entries for directory, system and processes name the host. Shortcuts in menus use the key names of
+  the interface language.
+- SSH and RDP connection form: fields grouped into "Connection", "Sign-in" and a collapsible "Advanced"; an empty name
+  takes the host, Enter saves from every field, and the key file can be chosen in a file dialog.
+- Narrow blocks: the split, undock and magnify buttons move into a "⋯" button first, then chips into "+N"; the title is
+  shortened last, and the location stays visible as a colored symbol. Header buttons are easier to hit.
+- New Processes blocks are sorted by CPU load, highest first, and keep CPU and memory visible when narrow. A memory
+  value Windows does not let the program read shows "–" instead of "0 B".
+- System block: small cards keep their title, the scale value is smaller and labeled, and the disk sorting is a button.
+- Files block: file tabs that do not fit are in a "▾" list, and long names are shortened. In the editor the current
+  search match is orange and the others are yellow, so the text stays readable.
+- A changed zoom shows as a chip in the block header; a click on it, or on the zoom in the status bar, goes back to
+  100 %.
+- The first window fits the monitor, the sidebar is as wide as its labels, and the labels can be switched on and off in
+  its context menu.
+- "Shell or connection": a typed host name that matches nothing can be connected directly, the default shell is marked,
+  the profile IDs are gone, and a footer names the keys.
+- Text in the accent color and dimmed text are easier to read in both app themes, with every accent color. The new
+  color "Accent as text color" can be set in an app theme.
+- The mouse wheel only moves what lies on top: with a dialog, picker or menu open the blocks behind it stay still. The
+  About dialog keeps its width while scrolling. The location symbol of a terminal names the connection or distribution.
+- RDP full screen of an undocked block uses the monitor of its window and leaves the main window usable; switching to
+  another window does not end it, docking the block or a change of the screens does.
+- Questions name their keys in one common form. The host key dialog shows the fingerprint in a line of its own that can
+  be selected and copied, stays inside its block and scrolls there; after a wrong password the reason is directly above
+  the field.
+- Durable blocks no longer try again by themselves when the host key is revoked or not trusted; they name the reason
+  and wait for Enter. Automatic attempts never open a question, also after an earlier Enter.
+- Deleting a saved password reports an error when Windows keeps the entry; before, it was reported as deleted.
+- Without a GPU (software rendering, for example inside a remote desktop session) drawing a frame takes less than half
+  the time, so typing and scrolling respond faster.
+- Without a GPU (software rendering, for example inside a remote desktop session) a mouse wheel notch now moves
+  editors, settings and lists in one step instead of several slowly drawn ones, and a typed character shows up in the
+  terminal sooner. With a GPU nothing changes.
+
+### Fixed
+
+- The large block numbers no longer appear while Ctrl+Shift is held when the shortcuts for them are removed; they follow
+  the keys that are assigned.
+- Log view: the filter fields no longer overlap in narrow blocks.
+- Menus of tabs and the sidebar: entries that work no longer look disabled, and the "Color" submenu shows all entries.
+- App theme editor: the color fields line up, also next to long names.
+- "Shell or connection" names the source of a connection like the Connections block ("connections.toml").
+
 ## [0.4.2] - 2026-12-14
 
 ### Added

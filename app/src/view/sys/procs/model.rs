@@ -26,6 +26,9 @@ pub(crate) struct ProcModel {
     rows: Vec<Row>,
     pub sort: ProcSort,
     pub descending: bool,
+    /// A memory value of 0 means "not readable" (processes of a Windows machine); on Linux 0 is a
+    /// real value (kernel threads).
+    zero_is_unreadable: bool,
     /// Tree view requested (it only applies in the detailed view without a filter).
     pub as_tree: bool,
     /// Detailed view.
@@ -38,7 +41,13 @@ pub(crate) struct ProcModel {
 }
 
 impl ProcModel {
-    pub fn new(sort: ProcSort, descending: bool, as_tree: bool, detailed: bool) -> Self {
+    pub fn new(
+        sort: ProcSort,
+        descending: bool,
+        as_tree: bool,
+        detailed: bool,
+        zero_is_unreadable: bool,
+    ) -> Self {
         Self {
             procs: Vec::new(),
             tree: ProcessTree {
@@ -48,6 +57,7 @@ impl ProcModel {
             rows: Vec::new(),
             sort,
             descending,
+            zero_is_unreadable,
             as_tree,
             detailed,
             filter: String::new(),
@@ -69,6 +79,11 @@ impl ProcModel {
         self.collapsed
             .retain(|pid| self.procs.iter().any(|p| p.pid == *pid));
         self.rebuild();
+    }
+
+    /// Whether the memory value of `p` is not readable (shown as a dash, sorted last).
+    pub fn memory_unreadable(&self, p: &ProcessInfo) -> bool {
+        self.zero_is_unreadable && p.memory_bytes == 0
     }
 
     pub fn len(&self) -> usize {
@@ -290,6 +305,16 @@ impl ProcModel {
     fn sort_indices(&self, idx: &mut [usize]) {
         idx.sort_by(|&a, &b| {
             let (pa, pb) = (&self.procs[a], &self.procs[b]);
+            if self.sort == ProcSort::Memory
+                && self.memory_unreadable(pa) != self.memory_unreadable(pb)
+            {
+                // Unreadable values are no measurements: always at the end, in either direction.
+                return if self.memory_unreadable(pb) {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                };
+            }
             let o = compare(pa, pb, self.sort);
             let o = if self.descending { o.reverse() } else { o };
             o.then(pa.pid.cmp(&pb.pid))
@@ -351,7 +376,7 @@ mod tests {
 
     #[test]
     fn sorts_by_column_in_both_directions() {
-        let mut m = ProcModel::new(ProcSort::Name, false, false, true);
+        let mut m = ProcModel::new(ProcSort::Name, false, false, true, false);
         m.set_procs(sample());
         assert_eq!(pids(&m), [11, 20, 1, 30, 10], "names without case");
         m.click_column(ProcSort::Name);
@@ -367,19 +392,36 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_memory_sorts_to_the_end_in_both_directions() {
+        let mut list = sample();
+        list[1].memory_bytes = 0; // pid 10: not readable
+        let mut m = ProcModel::new(ProcSort::Memory, true, false, true, true);
+        m.set_procs(list.clone());
+        assert_eq!(pids(&m), [30, 11, 20, 1, 10]);
+        m.click_column(ProcSort::Memory);
+        assert!(!m.descending);
+        assert_eq!(pids(&m), [1, 20, 11, 30, 10]);
+        // Linux: 0 is a real value (kernel thread) and sorts like any other.
+        let mut m = ProcModel::new(ProcSort::Memory, false, false, true, false);
+        m.set_procs(list);
+        assert!(!m.memory_unreadable(&sample()[1]));
+        assert_eq!(pids(&m), [10, 1, 20, 11, 30]);
+    }
+
+    #[test]
     fn equal_values_fall_back_to_the_pid() {
         let mut list = sample();
         for q in &mut list {
             q.memory_bytes = 7;
         }
-        let mut m = ProcModel::new(ProcSort::Memory, true, false, true);
+        let mut m = ProcModel::new(ProcSort::Memory, true, false, true, false);
         m.set_procs(list);
         assert_eq!(pids(&m), [1, 10, 11, 20, 30]);
     }
 
     #[test]
     fn filter_matches_name_pid_and_command() {
-        let mut m = ProcModel::new(ProcSort::Pid, false, false, true);
+        let mut m = ProcModel::new(ProcSort::Pid, false, false, true, false);
         m.set_procs(sample());
         m.set_filter("ALPHA");
         assert_eq!(pids(&m), [11]);
@@ -395,7 +437,7 @@ mod tests {
 
     #[test]
     fn tree_sorts_within_each_level_and_collapses() {
-        let mut m = ProcModel::new(ProcSort::Name, false, true, true);
+        let mut m = ProcModel::new(ProcSort::Name, false, true, true, false);
         m.set_procs(sample());
         assert!(m.is_tree());
         // Roots: init, other; below init: alpha, Zeta; below Zeta: child.
@@ -418,7 +460,7 @@ mod tests {
 
     #[test]
     fn filter_turns_the_tree_into_a_flat_list() {
-        let mut m = ProcModel::new(ProcSort::Pid, false, true, true);
+        let mut m = ProcModel::new(ProcSort::Pid, false, true, true, false);
         m.set_procs(sample());
         m.set_filter("child");
         assert!(!m.is_tree());
@@ -430,7 +472,7 @@ mod tests {
 
     #[test]
     fn selection_follows_the_pid_across_refreshes() {
-        let mut m = ProcModel::new(ProcSort::Cpu, true, false, true);
+        let mut m = ProcModel::new(ProcSort::Cpu, true, false, true, false);
         m.set_procs(sample());
         m.select(Some(10));
         assert_eq!(m.selected_row(), Some(1));
@@ -449,7 +491,7 @@ mod tests {
 
     #[test]
     fn selection_is_kept_while_collapsed_into_a_hidden_row() {
-        let mut m = ProcModel::new(ProcSort::Pid, false, true, true);
+        let mut m = ProcModel::new(ProcSort::Pid, false, true, true, false);
         m.set_procs(sample());
         m.select(Some(20));
         m.toggle(10);
@@ -461,7 +503,7 @@ mod tests {
 
     #[test]
     fn keyboard_moves_clamp_at_the_ends() {
-        let mut m = ProcModel::new(ProcSort::Pid, false, false, true);
+        let mut m = ProcModel::new(ProcSort::Pid, false, false, true, false);
         m.set_procs(sample());
         m.move_selection(1);
         assert_eq!(m.selected(), Some(1));
@@ -473,7 +515,7 @@ mod tests {
 
     #[test]
     fn subtree_lists_descendants_first() {
-        let mut m = ProcModel::new(ProcSort::Pid, false, true, true);
+        let mut m = ProcModel::new(ProcSort::Pid, false, true, true, false);
         m.set_procs(sample());
         let s: Vec<u32> = m.subtree(1).iter().map(|q| q.pid).collect();
         assert_eq!(s.last(), Some(&1));
@@ -483,7 +525,7 @@ mod tests {
 
     #[test]
     fn open_and_close_a_branch() {
-        let mut m = ProcModel::new(ProcSort::Pid, false, true, true);
+        let mut m = ProcModel::new(ProcSort::Pid, false, true, true, false);
         m.set_procs(sample());
         assert!(m.set_open(10, false));
         assert!(!m.set_open(10, false), "already closed");

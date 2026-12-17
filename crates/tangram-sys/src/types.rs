@@ -45,7 +45,10 @@ pub struct ProcessInfo {
     pub name: String,
     /// Share of the whole machine, 0..=100 (100 = all cores busy). 0 in the first snapshot of a source.
     pub cpu_percent: f32,
-    /// Working set (Windows) / resident set size (Unix) in bytes.
+    /// Working set (Windows) / resident set size (Unix) in bytes. On Windows 0 means "not readable"
+    /// (protected process without administrator rights; the wire format carries no extra flag so that
+    /// older helpers and programs keep working). On Linux 0 is a real value (kernel threads), so
+    /// only the consumer that knows the platform of the source can interpret it.
     pub memory_bytes: u64,
     pub user: Option<String>,
     /// Command line, arguments joined by a space; empty if not readable (protected process).

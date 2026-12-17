@@ -12,11 +12,12 @@ use russh::{MethodKind, Signer};
 use crate::agent;
 use crate::connection::{ClientHandler, map_russh_error};
 use crate::error::{
-    AgentProblem, AuthIssue, CredentialKind as What, DisconnectReason, LostCause, NeedsInput,
-    SshWarning,
+    AgentProblem, AuthIssue, CredentialKind as What, DisconnectReason, KeyFileProblem, LostCause,
+    NeedsInput, SshWarning,
 };
 use crate::manager::Prompter;
 use crate::params::{AuthMethod, HostParams};
+use crate::ppk::{self, Ppk, PpkFile};
 use crate::prompt::{KbdPrompt, PromptAnswer, PromptKind, Secret};
 use crate::stored::{
     Candidate, Slot, is_password_question, passphrase_description, passphrase_key,
@@ -254,6 +255,8 @@ enum Material {
     Plain(PrivateKey),
     EncryptedOpenSsh(PrivateKey),
     EncryptedOther(String),
+    /// PuTTY key file: decrypted on a blocking thread (Argon2 may take a moment).
+    EncryptedPpk(Arc<PpkFile>),
 }
 
 struct KeyFile {
@@ -262,8 +265,29 @@ struct KeyFile {
     material: Material,
 }
 
-fn load_key_file(path: &Path) -> Option<KeyFile> {
+/// Reads a key file. `None`: missing, unreadable or no key (skipped quietly, as OpenSSH does);
+/// `Some(Err)`: a recognised key file that cannot be used (reported).
+fn load_key_file(path: &Path) -> Option<Result<KeyFile, KeyFileProblem>> {
     let text = std::fs::read_to_string(path).ok()?;
+    if ppk::is_ppk(&text) {
+        let text = zeroize::Zeroizing::new(text);
+        return Some(ppk::read(&text).map(|p| match p {
+            Ppk::Plain(key) => KeyFile {
+                path: path.to_owned(),
+                public: Some(key.public_key().clone()),
+                material: Material::Plain(*key),
+            },
+            Ppk::Encrypted(file) => KeyFile {
+                path: path.to_owned(),
+                public: Some(file.public.clone()),
+                material: Material::EncryptedPpk(Arc::new(file)),
+            },
+        }));
+    }
+    load_other_key_file(path, text).map(Ok)
+}
+
+fn load_other_key_file(path: &Path, text: String) -> Option<KeyFile> {
     if text.contains("-----BEGIN OPENSSH PRIVATE KEY-----") {
         let key = PrivateKey::from_openssh(text.trim()).ok()?;
         let public = Some(key.public_key().clone());
@@ -358,7 +382,16 @@ async fn publickey(
         .params
         .effective_identity_files()
         .iter()
-        .filter_map(|p| load_key_file(p))
+        .filter_map(|p| match load_key_file(p)? {
+            Ok(f) => Some(f),
+            Err(problem) => {
+                ctx.prompter.warn(SshWarning::KeyFileUnusable {
+                    file: p.clone(),
+                    problem,
+                });
+                None
+            }
+        })
         .collect();
     let mut tried: Vec<PublicKey> = Vec::new();
     let mut rsa_cache: Option<Option<HashAlg>> = None;
@@ -440,7 +473,9 @@ async fn publickey(
         };
         let key = match file.material {
             Material::Plain(k) => k,
-            Material::EncryptedOpenSsh(_) | Material::EncryptedOther(_) => {
+            Material::EncryptedOpenSsh(_)
+            | Material::EncryptedOther(_)
+            | Material::EncryptedPpk(_) => {
                 if let Some(p) = &file.public {
                     // Ask for the passphrase only if the server would accept the key.
                     match handle
@@ -496,8 +531,23 @@ fn decrypt(material: &Material, passphrase: &str) -> Option<PrivateKey> {
         Material::EncryptedOther(text) => {
             russh::keys::decode_secret_key(text, Some(passphrase)).ok()
         }
+        Material::EncryptedPpk(f) => f.decode(Some(passphrase)),
         Material::Plain(k) => Some(k.clone()),
     }
+}
+
+/// [`decrypt`], with the key derivation of PuTTY files (Argon2, bounded by `ppk`) on a blocking
+/// thread so the connections on the runtime are not held up.
+async fn decrypt_async(material: &Material, passphrase: &str) -> Option<PrivateKey> {
+    let Material::EncryptedPpk(f) = material else {
+        return decrypt(material, passphrase);
+    };
+    let f = Arc::clone(f);
+    let passphrase = zeroize::Zeroizing::new(passphrase.to_owned());
+    tokio::task::spawn_blocking(move || f.decode(Some(passphrase.as_str())))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Decrypts a key file: with the stored passphrases first (named secret, remembered entry),
@@ -522,7 +572,7 @@ async fn decrypt_with_prompt(
     let mut asked = 0;
     loop {
         if let Some(c) = slot.next() {
-            if let Some(k) = decrypt(material, c.value.expose()) {
+            if let Some(k) = decrypt_async(material, c.value.expose()).await {
                 return Ok(Some(k));
             }
             slot.refused(c.source);
@@ -548,7 +598,7 @@ async fn decrypt_with_prompt(
         let PromptAnswer::Secret(secret, remember) = answer else {
             return Err(DisconnectReason::Cancelled);
         };
-        if let Some(k) = decrypt(material, secret.expose()) {
+        if let Some(k) = decrypt_async(material, secret.expose()).await {
             slot.typed_accepted(&secret, remember, &warn).await;
             return Ok(Some(k));
         }
@@ -789,7 +839,9 @@ mod key_file_tests {
 
         let enc = key.encrypt(&mut rand::rng(), PASSPHRASE).unwrap();
         let text = enc.to_openssh(Default::default()).unwrap();
-        let f = load_key_file(&write(dir.path(), "openssh", &text)).unwrap();
+        let f = load_key_file(&write(dir.path(), "openssh", &text))
+            .unwrap()
+            .unwrap();
         assert!(matches!(f.material, Material::EncryptedOpenSsh(_)));
         assert_eq!(f.public.as_ref(), Some(key.public_key()));
         assert!(decrypt(&f.material, "wrong").is_none());
@@ -810,5 +862,47 @@ mod key_file_tests {
             decrypt(&material, PASSPHRASE).map(|k| k.public_key().clone()),
             Some(key.public_key().clone())
         );
+    }
+
+    /// PuTTY key files are recognised by content (any name), unencrypted ones are used at once,
+    /// encrypted ones carry their public key (the server is asked before the passphrase), and a
+    /// damaged one is reported instead of skipped.
+    #[test]
+    fn ppk_key_files_load() {
+        use crate::ppk::writer::{Options, to_ppk};
+        let dir = tangram_testutil::TestDir::new("ssh-keyfile-ppk");
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+
+        let plain = to_ppk(&key, &Options::v(3));
+        let f = load_key_file(&write(dir.path(), "id_putty", &plain))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(&f.material, Material::Plain(k) if k.key_data() == key.key_data()));
+
+        let enc = to_ppk(
+            &key,
+            &Options {
+                passphrase: Some(PASSPHRASE),
+                ..Options::v(2)
+            },
+        );
+        let f = load_key_file(&write(dir.path(), "key.ppk", &enc))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(f.material, Material::EncryptedPpk(_)));
+        assert_eq!(f.public.as_ref(), Some(key.public_key()));
+        assert!(decrypt(&f.material, "wrong").is_none());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let k = rt.block_on(decrypt_async(&f.material, PASSPHRASE)).unwrap();
+        assert_eq!(k.key_data(), key.key_data());
+        assert!(rt.block_on(decrypt_async(&f.material, "wrong")).is_none());
+
+        let damaged = plain.replace("Private-MAC: ", "Private-MAC: 00");
+        let r = load_key_file(&write(dir.path(), "damaged.ppk", &damaged)).unwrap();
+        assert_eq!(r.err(), Some(KeyFileProblem::PpkDamaged));
+        // Missing files stay quiet.
+        assert!(load_key_file(&dir.path().join("missing.ppk")).is_none());
     }
 }

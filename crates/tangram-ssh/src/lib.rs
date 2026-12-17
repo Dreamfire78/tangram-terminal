@@ -21,14 +21,15 @@ mod exec;
 pub mod known_hosts;
 mod manager;
 pub mod params;
+mod ppk;
 pub mod prompt;
 mod read_ahead;
 mod shell;
 mod stored;
 
 pub use error::{
-    AgentProblem, AuthIssue, CredentialKind, DisconnectReason, HostKeyMismatch, LostCause,
-    NeedsInput, ProtocolIssue, SshWarning, StartError,
+    AgentProblem, AuthIssue, CredentialKind, DisconnectReason, HostKeyMismatch, KeyFileProblem,
+    LostCause, NeedsInput, ProtocolIssue, SshWarning, StartError,
 };
 pub use exec::{
     ExecHandle, ExecOptions, ExecReader, ExecWriter, STDERR_LIMIT, Stderr, StderrUpdate,

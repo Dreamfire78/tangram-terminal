@@ -65,6 +65,12 @@ warn-secret-unreadable = The secret “{name}” cannot be read: {error}
 warn-remembered-unreadable = The remembered {what} cannot be read: {error}
 warn-not-remembered = The {what} could not be remembered: {error}
 warn-not-removed = The remembered {what} could not be removed: {error}
+warn-key-file-unusable = The key file {file} cannot be used: {why}
+ppk-version = PuTTY key files of version {version} are not supported (only 2 and 3).
+ppk-key-type = PuTTY keys of type “{kind}” are not supported.
+ppk-encryption = The encryption “{name}” of the PuTTY key file is not supported.
+ppk-damaged = The PuTTY key file is incomplete or damaged (checksum does not match).
+ppk-too-expensive = The PuTTY key file asks for too much memory or time to decrypt.
 
 # Errors of the secret store.
 secret-invalid-name = Invalid name for the secret: {why}.
@@ -77,6 +83,7 @@ secret-key-too-long = The name of the entry is too long for the credential store
 secret-not-found = The secret was not found.
 secret-exists = A secret with this name already exists. Choose another name.
 secret-os = The Windows credential store is not reachable (error 0x{code}).
+secret-still-present = The credential store did not delete the entry: it may still be there (after renaming, both entries). Check the list and try again.
 secret-unavailable = The secret store is not available on this system.
 secret-no-service = No secret store answers: no keyring with Secret Service (such as GNOME Keyring or KWallet) runs in this session.
 secret-locked = The keyring is locked. Unlock it when the desktop asks, then try again.

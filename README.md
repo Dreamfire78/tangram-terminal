@@ -26,9 +26,11 @@ Windows and Linux, one portable binary, written in Rust.
   elevated, marked by a red chip; Tangram Terminal itself keeps running without admin rights.
 - **Edit remote files in place.** Open a file on an SSH host in the built-in editor (syntax highlighting, search and
   replace) and save it back to the server. Nothing to copy by hand.
-- **Log views that follow a file.** Like `tail -F`, on this machine or on a remote host: filter by level, show or hide
+- **Log views that follow a file.** Like `tail -F`, on this computer or on a remote host: filter by level, show or hide
   lines by text or regular expression with lines of context, and keywords in color. The highlighting rules are yours
   to change in `logview.toml`.
+- **Bring your sessions along.** Sessions saved in PuTTY and SuperPuTTY show up right away, and an import takes over
+  sessions of MobaXterm, PuTTY and SuperPuTTY; PuTTY keys (`.ppk`) work as they are.
 - **One binary, on purpose.** A single program file, no installer and nothing else to install: easy to drop onto a
   jump server, an admin PC or a USB stick. The remote helper is inside it and is copied to a server only when you
   agree to it.
@@ -74,7 +76,7 @@ fits together into one workplace. You split, move, resize and undock them as the
   tabs, and changed files can reload automatically.
 - **System block** with CPU, memory, network and disk charts (total, one device or all devices) and a process list,
   locally and on remote hosts; `tt monitor` (`tt mon`) and `tt procs` (`tt ps`) open them from a shell.
-- **Settings dialog**, German and English interface, themes and fonts.
+- **Settings tab**, German and English interface, themes and fonts.
 
 ## Screenshots
 

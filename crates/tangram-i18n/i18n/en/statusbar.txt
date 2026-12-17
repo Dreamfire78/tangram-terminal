@@ -11,3 +11,4 @@ tooltip = Connections: open, connect, manage\nCounted in green: {up} established
 
 # Right side: global zoom.
 zoom = Zoom {percent}%
+zoom-tip = Reset zoom to 100%

@@ -158,6 +158,8 @@ pub(crate) struct HitInfo {
     pub bar: Rect,
     /// All tabs in order (also those scrolled out of view).
     pub tabs: Vec<(TabId, Rect)>,
+    /// The "+" button of the bar (a dragged block dropped there gets a new tab); nothing if none.
+    pub plus: Rect,
     /// Area of the blocks.
     pub area: Rect,
     pub tab: Option<TabId>,
@@ -175,6 +177,7 @@ impl Default for HitInfo {
         Self {
             bar: Rect::NOTHING,
             tabs: Vec::new(),
+            plus: Rect::NOTHING,
             area: Rect::NOTHING,
             tab: None,
             blocks: Vec::new(),
@@ -197,6 +200,8 @@ pub(crate) enum DropTarget {
     },
     /// Move the block into this tab (its empty area or its label in the bar).
     IntoTab(TabId),
+    /// Move the block into a new tab at the end of this window's bar (the "+" button).
+    NewTab,
     /// Dock the block to this edge of the whole tab (full height/width).
     TabEdge { tab: TabId, dir: Direction },
     /// A dragged file tab, or dragged files of a directory block, become tabs of this file block.
@@ -217,7 +222,12 @@ fn edge_strip_size(hit: &HitInfo) -> f32 {
 /// The tab edge whose strip contains `pos`, if any. The left and right strips run over the full
 /// height, so the corners belong to them; the block zones start right inside the strips.
 pub(crate) fn edge_strip_at(hit: &HitInfo, pos: Pos2) -> Option<Direction> {
-    let (a, strip) = (hit.area, edge_strip_size(hit));
+    edge_within(hit, pos, edge_strip_size(hit))
+}
+
+/// The tab edge within `strip` of `pos` (the left and right edges win in the corners).
+fn edge_within(hit: &HitInfo, pos: Pos2, strip: f32) -> Option<Direction> {
+    let a = hit.area;
     if strip <= 0.0 || !a.contains(pos) {
         return None;
     }
@@ -283,6 +293,9 @@ pub(crate) fn drop_target(
         DragKind::Files(_) | DragKind::FileTab(..) => None,
         DragKind::Block(id) => {
             if hit.bar.contains(pos) {
+                if hit.plus.contains(pos) {
+                    return Some(DropTarget::NewTab);
+                }
                 let (tab, _) = hit.tabs.iter().find(|(_, r)| r.contains(pos))?;
                 return (Some(*tab) != own_tab && Some(*tab) != hit.settings_tab)
                     .then_some(DropTarget::IntoTab(*tab));
@@ -490,6 +503,54 @@ pub(crate) fn swap_hint(
     Some((*block, Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h))))
 }
 
+/// What the drag preview shows besides the target under the pointer: only one thing at a time, so
+/// that it is clear what a drop does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DragHints {
+    /// The swap square of this block (outlined in the dead zone, the drop target in it).
+    pub swap: Option<(BlockId, Rect)>,
+    /// The strip of the tab edge the pointer comes close to (faint; it becomes the target inside).
+    pub near_edge: Option<Direction>,
+}
+
+/// The hints for a drag of `kind` at `pos` with `target` under it. The swap square shows only in
+/// the dead zone of a block and as the target itself, never next to a dock preview; the strip of a
+/// tab edge only when the pointer comes within twice its width of it and nothing else is shown.
+pub(crate) fn drag_hints(
+    kind: DragKind,
+    hit: &HitInfo,
+    pos: Pos2,
+    target: Option<&DropTarget>,
+    edge_percent: u32,
+) -> DragHints {
+    let swap = match target {
+        None
+        | Some(DropTarget::AsTabs { .. })
+        | Some(DropTarget::Block {
+            zone: DropZone::Center,
+            ..
+        }) => swap_hint(kind, hit, pos, edge_percent),
+        _ => None,
+    };
+    let docks = match kind {
+        DragKind::Block(id) => edge_dock_tab(hit, id).is_some(),
+        // A file tab makes a new block: also next to a block alone in the tab.
+        DragKind::FileTab(..) => {
+            !hit.detached
+                && !hit.blocks.is_empty()
+                && hit.tab.is_some_and(|t| Some(t) != hit.settings_tab)
+        }
+        _ => false,
+    };
+    let near_edge = (docks && swap.is_none())
+        .then(|| match target {
+            Some(DropTarget::TabEdge { .. }) => None,
+            _ => edge_within(hit, pos, 2.0 * edge_strip_size(hit)),
+        })
+        .flatten();
+    DragHints { swap, near_edge }
+}
+
 /// Colour of the "Als Tab" zone (other than the swap and dock zones).
 fn as_tab_color() -> egui::Color32 {
     Tok(AppColor::ChipOk).c()
@@ -691,11 +752,24 @@ impl TangramApp {
                 let src = f.src.source();
                 files_target(hit, pos, from, &|b| self.takes_files_as_tabs(src, b))
             }
-            _ => dock_as_tabs(
-                kind,
-                drop_target(kind, hit, pos, self.drag_own_tab(kind), edge),
-                &|a, b| self.can_dock_block(a, b),
-            ),
+            _ => {
+                let own = self.drag_own_tab(kind);
+                let target = dock_as_tabs(kind, drop_target(kind, hit, pos, own, edge), &|a, b| {
+                    self.can_dock_block(a, b)
+                });
+                // A block that is alone in its tab already has a tab of its own in this window.
+                match (kind, target) {
+                    (DragKind::Block(b), Some(DropTarget::NewTab))
+                        if own.is_some_and(|t| hit.tabs.iter().any(|(x, _)| *x == t))
+                            && own
+                                .and_then(|t| self.session.tab(t))
+                                .is_some_and(|t| t.blocks() == [b]) =>
+                    {
+                        None
+                    }
+                    _ => target,
+                }
+            }
         }
     }
 
@@ -806,9 +880,11 @@ impl TangramApp {
         let p = ui.painter();
         let stroke = Stroke::new(2.0, ACCENT);
         let edge = self.dock_edge_percent();
+        let target = self.target_of(d.kind, &self.win.hit, pos);
+        let hints = drag_hints(d.kind, &self.win.hit, pos, target.as_ref(), edge);
         // The small swap square, so that it can be found in the dead zone; over a file block
         // that the dragged one can dock into, it docks as tabs instead.
-        if let Some((block, r)) = swap_hint(d.kind, &self.win.hit, pos, edge) {
+        if let Some((block, r)) = hints.swap {
             let as_tab = matches!(d.kind, DragKind::Block(id) if self.can_dock_block(id, block));
             let (color, icon) = if as_tab {
                 (as_tab_color(), "layer-group")
@@ -821,19 +897,23 @@ impl TangramApp {
                 Stroke::new(1.5, color.gamma_multiply(0.7)),
                 StrokeKind::Inside,
             );
+            // The swap symbol is in accent colour: the symbol variant that stands out (3:1).
+            let icon_color = if as_tab { color } else { style::accent_icon() };
             crate::icons::paint(
                 p,
                 icon,
                 r.center(),
                 (r.width() * 0.45).clamp(12.0, 28.0),
-                color.gamma_multiply(0.8),
+                icon_color.gamma_multiply(0.8),
             );
             if as_tab {
                 paint_as_tab_label(p, r);
             }
         }
-        self.paint_edge_strips(p, d.kind);
-        match self.target_of(d.kind, &self.win.hit, pos) {
+        if let Some(dir) = hints.near_edge {
+            self.paint_edge_strip(p, dir);
+        }
+        match target {
             Some(DropTarget::TabEdge { tab, dir }) => {
                 // The final size: the layout is computed from the area like this afterwards.
                 let exclude = match d.kind {
@@ -858,6 +938,7 @@ impl TangramApp {
                     Stroke::new(2.5, c.c().to_opaque()),
                     StrokeKind::Inside,
                 );
+                paint_tab_edge_label(p, r, c.c().to_opaque());
             }
             Some(DropTarget::TabSlot(n)) => {
                 let tabs = &self.win.hit.tabs;
@@ -904,6 +985,17 @@ impl TangramApp {
                     StrokeKind::Inside,
                 );
             }
+            Some(DropTarget::NewTab) => {
+                // The "+" button, framed like the other targets, with what a drop does.
+                let r = self.win.hit.plus.shrink(1.0);
+                p.rect_filled(r, style::round(style::RADIUS_SM), Tok(AppColor::DropZone));
+                p.rect_stroke(
+                    r,
+                    style::round(style::RADIUS_SM),
+                    stroke,
+                    StrokeKind::Inside,
+                );
+            }
             Some(DropTarget::IntoTab(tab)) => {
                 let r = self
                     .win
@@ -924,10 +1016,12 @@ impl TangramApp {
             None => {}
         }
         // Label next to the pointer; entries over a file block open there instead of copying.
-        let open_label = match (d.kind, self.target_of(d.kind, &self.win.hit, pos)) {
+        let open_label = match (d.kind, target) {
             (DragKind::Files(_), Some(DropTarget::FileTabs { .. })) => {
                 self.file_drag.as_ref().map(|f| open_label(&f.files))
             }
+            // Over the "+": what the drop does.
+            (_, Some(DropTarget::NewTab)) => Some(t::dnd::new_tab()),
             _ => None,
         };
         let label = open_label.as_ref().unwrap_or(&d.label);
@@ -950,58 +1044,35 @@ impl TangramApp {
         );
     }
 
-    /// While a block is dragged over a tab with other blocks: the four strips along the tab
-    /// edges where it docks to the whole tab, in the colour of the edge preview.
-    fn paint_edge_strips(&self, p: &egui::Painter, kind: DragKind) {
+    /// The strip along tab edge `dir` that the dragged block comes close to: where it docks to the
+    /// whole tab, faint and in the colour of the edge preview, with a line where the block zones begin.
+    fn paint_edge_strip(&self, p: &egui::Painter, dir: Direction) {
         let hit = &self.win.hit;
-        let docks = match kind {
-            DragKind::Block(id) => edge_dock_tab(hit, id).is_some(),
-            // A file tab makes a new block: also next to a block alone in the tab.
-            DragKind::FileTab(..) => {
-                !hit.detached
-                    && !hit.blocks.is_empty()
-                    && hit.tab.is_some_and(|t| Some(t) != hit.settings_tab)
-            }
-            _ => false,
-        };
-        if !docks {
+        let (a, t) = (hit.area, edge_strip_size(hit));
+        if t <= 0.0 {
             return;
         }
-        let (a, t) = (hit.area, edge_strip_size(hit));
+        let (strip, line) = match dir {
+            Direction::Left => (
+                Rect::from_min_max(a.min, pos2(a.min.x + t, a.max.y)),
+                [pos2(a.min.x + t, a.min.y), pos2(a.min.x + t, a.max.y)],
+            ),
+            Direction::Right => (
+                Rect::from_min_max(pos2(a.max.x - t, a.min.y), a.max),
+                [pos2(a.max.x - t, a.min.y), pos2(a.max.x - t, a.max.y)],
+            ),
+            Direction::Up => (
+                Rect::from_min_max(a.min, pos2(a.max.x, a.min.y + t)),
+                [pos2(a.min.x, a.min.y + t), pos2(a.max.x, a.min.y + t)],
+            ),
+            Direction::Down => (
+                Rect::from_min_max(pos2(a.min.x, a.max.y - t), a.max),
+                [pos2(a.min.x, a.max.y - t), pos2(a.max.x, a.max.y - t)],
+            ),
+        };
         let c = Tok(AppColor::DropEdge).c();
-        let strips = [
-            Rect::from_min_max(a.min, pos2(a.min.x + t, a.max.y)),
-            Rect::from_min_max(pos2(a.max.x - t, a.min.y), a.max),
-            Rect::from_min_max(pos2(a.min.x + t, a.min.y), pos2(a.max.x - t, a.min.y + t)),
-            Rect::from_min_max(pos2(a.min.x + t, a.max.y - t), pos2(a.max.x - t, a.max.y)),
-        ];
-        for r in strips {
-            p.rect_filled(r, 0.0, c.gamma_multiply(0.45));
-        }
-        // The line on the inner side of each strip marks where the block zones begin.
-        let line = Stroke::new(1.0, c.to_opaque());
-        p.line_segment(
-            [pos2(a.min.x + t, a.min.y), pos2(a.min.x + t, a.max.y)],
-            line,
-        );
-        p.line_segment(
-            [pos2(a.max.x - t, a.min.y), pos2(a.max.x - t, a.max.y)],
-            line,
-        );
-        p.line_segment(
-            [
-                pos2(a.min.x + t, a.min.y + t),
-                pos2(a.max.x - t, a.min.y + t),
-            ],
-            line,
-        );
-        p.line_segment(
-            [
-                pos2(a.min.x + t, a.max.y - t),
-                pos2(a.max.x - t, a.max.y - t),
-            ],
-            line,
-        );
+        p.rect_filled(strip, 0.0, c.gamma_multiply(0.45));
+        p.line_segment(line, Stroke::new(1.0, c.to_opaque()));
     }
 
     /// The window under the drag pointer and the pointer in its coordinates. The source window
@@ -1131,6 +1202,9 @@ impl TangramApp {
             (DragKind::Block(b), Some(DropTarget::IntoTab(tab))) => {
                 let _ = self.session.move_block_to_tab(b, tab, to_layout(area), GAP);
             }
+            (DragKind::Block(b), Some(DropTarget::NewTab)) => {
+                self.move_block_to_new_tab(b, wid);
+            }
             _ => {
                 // Over a window but not on a target: a moved window stays at the pointer.
                 self.end_window_move(ctx, &d, false);
@@ -1149,6 +1223,32 @@ impl TangramApp {
 }
 
 impl TangramApp {
+    /// Moves block `b` into a new tab at the end of the bar of window `wid`, which becomes the
+    /// active tab there. The block keeps running (only its place in the session changes).
+    /// Returns whether anything changed.
+    pub(crate) fn move_block_to_new_tab(&mut self, b: BlockId, wid: WindowId) -> bool {
+        if !self.session.can_move_block_to_new_tab(b, wid) {
+            return false;
+        }
+        let name = self.session.window(wid).map(|w| {
+            let names: Vec<&str> = w.tabs.iter().map(|t| t.name.as_str()).collect();
+            crate::tabbar::next_tab_name(&names)
+        });
+        let Ok((_, emptied)) = self.session.move_block_to_new_tab(b, wid, name.as_deref()) else {
+            return false;
+        };
+        if let Some(e) = emptied {
+            self.windows.remove(&e);
+        }
+        if let Some(w) = self.windows.get_mut(&wid) {
+            w.scroll_to_active = true;
+        }
+        if wid == self.win.id {
+            self.win.scroll_to_active = true;
+        }
+        true
+    }
+
     /// Starts dragging tab `uid` of file block `block`; `name` (the file name) goes next to the pointer.
     pub(crate) fn start_file_tab_drag(
         &mut self,
@@ -1193,7 +1293,10 @@ impl TangramApp {
             },
             Some(DropTarget::TabEdge { tab, dir }) => TabDest::TabEdge(tab, dir, area),
             Some(DropTarget::IntoTab(tab)) => TabDest::IntoTab(tab, area),
-            Some(DropTarget::TabSlot(_) | DropTarget::AsTabs { .. }) | None => return,
+            Some(DropTarget::TabSlot(_) | DropTarget::AsTabs { .. } | DropTarget::NewTab)
+            | None => {
+                return;
+            }
         };
         if self.move_file_tab(from, uid, dest).is_none() {
             return;
@@ -1219,6 +1322,29 @@ fn paint_as_tab_label(p: &egui::Painter, r: Rect) {
         pill,
         style::round(style::RADIUS_SM),
         Stroke::new(1.0, as_tab_color()),
+        StrokeKind::Inside,
+    );
+    p.text_t(
+        pill.center(),
+        Align2::CENTER_CENTER,
+        &text,
+        font,
+        Tok(AppColor::ToastText).c(),
+    );
+}
+
+/// The "Am Tab-Rand andocken" label in the middle of the tab edge preview `r` (framed in `color`).
+fn paint_tab_edge_label(p: &egui::Painter, r: Rect, color: egui::Color32) {
+    let text = t::dnd::tab_edge();
+    let font = FontId::new(12.5, FontFamily::Proportional);
+    let galley = p.layout_no_wrap_t(&text, font.clone(), Tok(AppColor::ToastText).c());
+    let size = galley.size() + vec2(14.0, 6.0);
+    let pill = Rect::from_center_size(r.center(), size);
+    p.rect_filled(pill, style::round(style::RADIUS_SM), Tok(AppColor::ToastBg));
+    p.rect_stroke(
+        pill,
+        style::round(style::RADIUS_SM),
+        Stroke::new(1.0, color),
         StrokeKind::Inside,
     );
     p.text_t(
@@ -1378,6 +1504,7 @@ mod tests {
     fn hit() -> HitInfo {
         HitInfo {
             bar: r(0.0, 0.0, 800.0, 30.0),
+            plus: Rect::NOTHING,
             tabs: vec![
                 (TabId(1), r(4.0, 0.0, 100.0, 30.0)),
                 (TabId(2), r(104.0, 0.0, 100.0, 30.0)),
@@ -1401,6 +1528,35 @@ mod tests {
             edge_strip: EDGE_STRIP,
             ..hit()
         }
+    }
+
+    #[test]
+    fn a_block_on_the_plus_button_makes_a_new_tab() {
+        let mut h = hit();
+        h.plus = r(304.0, 0.0, 28.0, 30.0);
+        let block = DragKind::Block(BlockId(10));
+        let at = |h: &HitInfo, p: Pos2| drop_target(block, h, p, Some(TabId(1)), 20);
+        assert_eq!(at(&h, pos2(310.0, 10.0)), Some(DropTarget::NewTab));
+        assert_eq!(at(&h, pos2(331.0, 29.0)), Some(DropTarget::NewTab));
+        // Next to the button, on the bar: nothing; below it: the block area as before.
+        assert_eq!(at(&h, pos2(340.0, 10.0)), None);
+        assert_ne!(at(&h, pos2(310.0, 100.0)), Some(DropTarget::NewTab));
+        // Also from a window without the dragged block's tab, and for a block of another tab.
+        assert_eq!(
+            drop_target(block, &h, pos2(310.0, 10.0), None, 20),
+            Some(DropTarget::NewTab)
+        );
+        // Tabs are no target of the button; tab drags and a bar without button stay as they were.
+        assert_eq!(
+            drop_target(DragKind::Tab(TabId(1)), &h, pos2(310.0, 10.0), None, 20),
+            Some(DropTarget::TabSlot(3))
+        );
+        h.plus = Rect::NOTHING;
+        assert_eq!(at(&h, pos2(310.0, 10.0)), None);
+        // The button of a detached window (no bar) is no target.
+        h.plus = r(304.0, 0.0, 28.0, 30.0);
+        h.detached = true;
+        assert_eq!(at(&h, pos2(310.0, 10.0)), None);
     }
 
     #[test]
@@ -1855,6 +2011,78 @@ mod tests {
         assert_eq!(edge_strip_at(&h, pos2(9.0, 50.0)), Some(Direction::Left));
         assert_eq!(edge_strip_at(&h, pos2(11.0, 50.0)), None);
     }
+
+    #[test]
+    fn the_preview_shows_one_thing_at_a_time() {
+        let k = DragKind::Block(BlockId(11));
+        let h = hit_strips();
+        let hints = |x: f32, y: f32| {
+            let p = pos2(x, y);
+            let target = drop_target(k, &h, p, None, 20);
+            (target, drag_hints(k, &h, p, target.as_ref(), 20))
+        };
+        // Dead zone of block 10: only the swap square, no strip.
+        let (t, d) = hints(199.0, 200.0);
+        assert_eq!(t, None);
+        assert_eq!(d.swap.map(|s| s.0), Some(BlockId(10)));
+        assert_eq!(d.near_edge, None);
+        // In the swap square: it is the target, nothing else.
+        let (t, d) = hints(199.0, 315.0);
+        assert!(matches!(
+            t,
+            Some(DropTarget::Block {
+                zone: DropZone::Center,
+                ..
+            })
+        ));
+        assert!(d.swap.is_some());
+        assert_eq!(d.near_edge, None);
+        // A side zone away from the tab edge: no swap square, no strip.
+        let (t, d) = hints(60.0, 315.0);
+        assert!(matches!(
+            t,
+            Some(DropTarget::Block {
+                zone: DropZone::Left,
+                ..
+            })
+        ));
+        assert_eq!(
+            d,
+            DragHints {
+                swap: None,
+                near_edge: None
+            }
+        );
+        // Close to the tab edge: the strip of that edge shows up.
+        let (_, d) = hints(20.0, 315.0);
+        assert_eq!(d.swap, None);
+        assert_eq!(d.near_edge, Some(Direction::Left));
+        // In the strip: the tab edge is the target, shown by its own preview only.
+        let (t, d) = hints(5.0, 315.0);
+        assert_eq!(
+            t,
+            Some(DropTarget::TabEdge {
+                tab: TabId(1),
+                dir: Direction::Left
+            })
+        );
+        assert_eq!(
+            d,
+            DragHints {
+                swap: None,
+                near_edge: None
+            }
+        );
+        // Tabs and files get no hints.
+        let p = pos2(20.0, 315.0);
+        assert_eq!(
+            drag_hints(DragKind::Tab(TabId(1)), &h, p, None, 20),
+            DragHints {
+                swap: None,
+                near_edge: None
+            }
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1871,6 +2099,7 @@ mod file_tab_tests {
     fn hit() -> HitInfo {
         HitInfo {
             bar: r(0.0, 0.0, 800.0, 30.0),
+            plus: Rect::NOTHING,
             tabs: vec![
                 (TabId(1), r(4.0, 0.0, 100.0, 30.0)),
                 (TabId(2), r(104.0, 0.0, 100.0, 30.0)),

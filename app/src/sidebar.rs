@@ -14,7 +14,7 @@ use tangram_config::{SidebarSide, WidgetDef, WidgetKind, WidgetTarget};
 use tangram_layout::{BlockSpec, Connection, RunSpec};
 
 use crate::actions::Action;
-use crate::app::{DIM_TEXT, HEADER_TEXT, NoticeSource, STRONG_TEXT, TangramApp, to_layout};
+use crate::app::{DIM_TEXT, HEADER_TEXT, NoticeSource, STRONG_TEXT, TangramApp};
 use crate::block::BlockView;
 use crate::connview::{OpenRow, Target};
 use crate::palette::{AppColor, Tok};
@@ -23,9 +23,18 @@ use crate::style;
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText};
 
-/// Width of the bar with icons only / with labels.
+/// Width of the bar with icons only / the least width with labels.
 pub(crate) const ICON_BAR_W: f32 = 32.0;
 pub(crate) const LABEL_BAR_W: f32 = 56.0;
+/// The most the bar grows for a long label (own widget names); longer labels end in "…" and the
+/// tooltip names them in full.
+pub(crate) const MAX_LABEL_BAR_W: f32 = 96.0;
+/// Room around the longest label: item margins (2 x 2), text margin and rounding.
+const LABEL_PAD: f32 = 14.0;
+/// Narrower windows (logical points) show icons only, whatever `sidebar.labels` says.
+pub(crate) const NARROW_BELOW_W: f32 = 700.0;
+/// Font of the labels.
+const LABEL_FONT_SIZE: f32 = 10.0;
 const ITEM_H_ICON: f32 = 30.0;
 const ITEM_H_LABEL: f32 = 46.0;
 const ICON_SIZE: f32 = 16.0;
@@ -44,6 +53,8 @@ pub(crate) enum SidebarCmd {
     OpenOn(usize, Option<Target>),
     /// Context menu: hide the sidebar.
     Hide,
+    /// Context menu: labels on/off (`sidebar.labels`, like the setting).
+    ToggleLabels,
     /// Context menu: "Seitenleiste anpassen …".
     Customize,
 }
@@ -54,12 +65,12 @@ pub(crate) fn split_area(
     full: Rect,
     visible: bool,
     side: SidebarSide,
-    labels: bool,
+    bar_w: f32,
 ) -> (Rect, Option<Rect>) {
     if !visible {
         return (full, None);
     }
-    let w = if labels { LABEL_BAR_W } else { ICON_BAR_W }.min(full.width() / 3.0);
+    let w = bar_w.min(full.width() / 3.0);
     match side {
         SidebarSide::Right => (
             Rect::from_min_max(full.min, pos2(full.max.x - w, full.max.y)),
@@ -76,6 +87,22 @@ pub(crate) fn split_area(
             )),
         ),
     }
+}
+
+/// Whether the labels are drawn: the setting is on and the window (logical width) is wide enough.
+/// The setting itself stays as it is.
+pub(crate) fn labels_shown(setting: bool, window_w: f32) -> bool {
+    setting && window_w >= NARROW_BELOW_W
+}
+
+/// Width of the bar: icons only, or as wide as the longest label (`longest`, points) needs, but
+/// not narrower than [`LABEL_BAR_W`] and not wider than [`MAX_LABEL_BAR_W`].
+pub(crate) fn bar_width(labels: bool, longest: f32) -> f32 {
+    if !labels {
+        return ICON_BAR_W;
+    }
+    let want = if longest.is_finite() { longest } else { 0.0 } + LABEL_PAD;
+    want.clamp(LABEL_BAR_W, MAX_LABEL_BAR_W)
 }
 
 /// Rectangle of button `i` in the bar.
@@ -256,18 +283,45 @@ pub(crate) fn waiting_view(run: &RunSpec) -> BlockView {
 }
 
 impl TangramApp {
-    /// Sidebar settings of the running configuration: visible, side, labels.
+    /// Sidebar settings of the running configuration: visible, side, labels (the setting).
     fn sidebar_layout(&self) -> (bool, SidebarSide, bool) {
         let s = &self.config.settings.sidebar;
         (s.visible, s.side, s.labels)
+    }
+
+    /// Fixes labels and width of this window's sidebar for the frame: labels as set, but off in a
+    /// narrow window; the width follows the longest label in the language in use.
+    pub(crate) fn measure_sidebar(&mut self, painter: &Painter, window_w: f32) {
+        let labels = labels_shown(self.config.settings.sidebar.labels, window_w);
+        let longest = if labels {
+            let font = FontId::new(LABEL_FONT_SIZE, FontFamily::Proportional);
+            self.config
+                .widgets
+                .iter()
+                .map(|w| {
+                    painter
+                        .layout_no_wrap_t(
+                            Text::data(w.display_label().resolve()),
+                            font.clone(),
+                            Color32::WHITE,
+                        )
+                        .size()
+                        .x
+                })
+                .fold(0.0, f32::max)
+        } else {
+            0.0
+        };
+        self.win.sidebar_labels = labels;
+        self.win.sidebar_w = bar_width(labels, longest);
     }
 
     /// Splits the part of the window below the tab bar into the main part (blocks and status
     /// bar) and the sidebar, which reaches down to the bottom of the window (see
     /// [`split_area`]).
     pub(crate) fn split_sidebar(&self, below_tabs: Rect) -> (Rect, Option<Rect>) {
-        let (v, side, labels) = self.sidebar_layout();
-        split_area(below_tabs, v, side, labels)
+        let (v, side, _) = self.sidebar_layout();
+        split_area(below_tabs, v, side, self.win.sidebar_w)
     }
 
     /// Shows or hides the sidebar (`app:sidebar`): writes `[sidebar] visible` to
@@ -284,9 +338,24 @@ impl TangramApp {
         }
     }
 
+    /// Labels on/off (`sidebar.labels`): the setting of "Einstellungen › Seitenleiste", written to
+    /// `settings.toml` and applied at once.
+    pub(crate) fn toggle_sidebar_labels(&mut self) {
+        let labels = !self.config.settings.sidebar.labels;
+        match tangram_config::set_setting(&self.config.paths, "sidebar", "labels", labels) {
+            Ok(_) => self.config.settings.sidebar.labels = labels,
+            Err(e) => self.notify(
+                NoticeSource::Config,
+                true,
+                t::sidebar::toggle_failed(e.text()),
+            ),
+        }
+    }
+
     /// Draws the sidebar in `bar` and returns what the user did.
     pub(crate) fn paint_sidebar(&mut self, ui: &mut egui::Ui, bar: Rect) -> Option<SidebarCmd> {
-        let (_, side, labels) = self.sidebar_layout();
+        let (_, side, setting_labels) = self.sidebar_layout();
+        let labels = self.win.sidebar_labels;
         let blocked = self.win.confirm.is_some()
             || self.win.disconnect.is_some()
             || self.win.menu.is_some()
@@ -307,11 +376,19 @@ impl TangramApp {
         );
         let wid = self.win.id.0;
         let mut cmd = None;
+        // The key of "Hide" is the one that switches the sidebar.
+        let hide_keys = self
+            .config
+            .keymap
+            .bindings_for("app:sidebar")
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default();
         // The bar itself (the empty part) has the context menu too.
         let bar_resp = ui.interact(bar, Id::unique(("sidebar-bar", wid)), Sense::CLICK);
         if !blocked {
             bar_resp.context_menu(|ui| {
-                let c = context_menu(ui);
+                let c = context_menu(ui, &hide_keys, setting_labels, labels);
                 cmd = cmd.take().or(c);
             });
         }
@@ -365,7 +442,7 @@ impl TangramApp {
             };
             paint_widget_icon(&painter, &w.icon, icon_center, ICON_SIZE, color.c());
             if labels {
-                let font = FontId::new(10.0, FontFamily::Proportional);
+                let font = FontId::new(LABEL_FONT_SIZE, FontFamily::Proportional);
                 // The label is data (widgets.toml).
                 let text = Text::data(fit_text(
                     &painter,
@@ -414,7 +491,7 @@ impl TangramApp {
                     }
                     ui.separator();
                 }
-                let c = context_menu(ui);
+                let c = context_menu(ui, &hide_keys, setting_labels, labels);
                 cmd = cmd.take().or(c);
             });
         }
@@ -426,6 +503,7 @@ impl TangramApp {
     pub(crate) fn run_sidebar(&mut self, cmd: SidebarCmd, area: Rect, m: &Metrics, ppp: f32) {
         match cmd {
             SidebarCmd::Hide => self.toggle_sidebar(),
+            SidebarCmd::ToggleLabels => self.toggle_sidebar_labels(),
             SidebarCmd::Customize => {
                 self.open_settings_action("app:settings:sidebar", area, m, ppp)
             }
@@ -681,10 +759,7 @@ impl TangramApp {
             self.drop_follow(&follow);
             return None;
         };
-        match self
-            .session
-            .add_block_balanced(tab, spec, to_layout(area), crate::app::GAP)
-        {
+        match self.add_beside_active(tab, spec, area) {
             Ok(id) => {
                 let size = self.size_of_block(id, area, m, ppp);
                 self.spawn_block(id, size);
@@ -708,13 +783,34 @@ impl TangramApp {
 }
 
 /// Context menu of the bar and its buttons.
-fn context_menu(ui: &mut egui::Ui) -> Option<SidebarCmd> {
+fn context_menu(
+    ui: &mut egui::Ui,
+    hide_keys: &str,
+    labels_setting: bool,
+    labels_shown: bool,
+) -> Option<SidebarCmd> {
     let mut cmd = None;
-    if ui.button_t(t::sidebar::customize()).clicked() {
+    // The entry names what a click does, like "Hide" below.
+    let (icon, text) = if labels_setting {
+        ("eye-slash", t::sidebar::hide_labels())
+    } else {
+        ("eye", t::sidebar::show_labels())
+    };
+    if crate::tabstyle::item(ui, icon, text, "").clicked() {
+        cmd = Some(SidebarCmd::ToggleLabels);
+        ui.close();
+    }
+    // A narrow window shows no labels whatever the setting says: say so, else the check box
+    // looks broken.
+    if labels_setting && !labels_shown {
+        ui.weak_t(t::sidebar::labels_narrow());
+    }
+    ui.separator();
+    if crate::tabstyle::item(ui, "sliders", t::sidebar::customize(), "").clicked() {
         cmd = Some(SidebarCmd::Customize);
         ui.close();
     }
-    if ui.button_t(t::sidebar::hide()).clicked() {
+    if crate::tabstyle::item(ui, "table-columns", t::sidebar::hide(), hide_keys).clicked() {
         cmd = Some(SidebarCmd::Hide);
         ui.close();
     }
@@ -835,24 +931,24 @@ mod tests {
 
     #[test]
     fn split_right_and_left() {
-        let (a, bar) = split_area(rect(), true, SidebarSide::Right, true);
+        let (a, bar) = split_area(rect(), true, SidebarSide::Right, LABEL_BAR_W);
         let bar = bar.unwrap();
         assert_eq!(a.max.x, bar.min.x);
         assert_eq!(bar.width(), LABEL_BAR_W);
         assert_eq!(a.min, rect().min);
-        let (a, bar) = split_area(rect(), true, SidebarSide::Left, false);
+        let (a, bar) = split_area(rect(), true, SidebarSide::Left, ICON_BAR_W);
         let bar = bar.unwrap();
         assert_eq!(a.min.x, bar.max.x);
         assert_eq!(bar.width(), ICON_BAR_W);
         assert_eq!(a.max, rect().max);
-        let (a, bar) = split_area(rect(), false, SidebarSide::Left, true);
+        let (a, bar) = split_area(rect(), false, SidebarSide::Left, LABEL_BAR_W);
         assert!(bar.is_none());
         assert_eq!(a, rect());
     }
 
     #[test]
     fn settings_button_is_at_the_bottom_whatever_its_position() {
-        let (_, bar) = split_area(rect(), true, SidebarSide::Right, true);
+        let (_, bar) = split_area(rect(), true, SidebarSide::Right, LABEL_BAR_W);
         let bar = bar.unwrap();
         let kinds = [
             WidgetKind::Settings,
@@ -894,8 +990,38 @@ mod tests {
     }
 
     #[test]
+    fn narrow_windows_show_icons_only_without_touching_the_setting() {
+        assert!(labels_shown(true, 1100.0));
+        assert!(labels_shown(true, NARROW_BELOW_W));
+        assert!(!labels_shown(true, NARROW_BELOW_W - 1.0));
+        assert!(!labels_shown(true, 410.0));
+        // Off stays off.
+        assert!(!labels_shown(false, 2000.0));
+    }
+
+    #[test]
+    fn the_bar_is_as_wide_as_its_longest_label_within_limits() {
+        // Icons only: fixed.
+        assert_eq!(bar_width(false, 80.0), ICON_BAR_W);
+        // Short labels: the least width.
+        assert_eq!(bar_width(true, 20.0), LABEL_BAR_W);
+        // "Einstellungen" and the like: label plus padding.
+        assert_eq!(bar_width(true, 66.0), 66.0 + LABEL_PAD);
+        // A very long own name does not widen the bar beyond the limit.
+        assert_eq!(bar_width(true, 400.0), MAX_LABEL_BAR_W);
+        assert_eq!(bar_width(true, f32::NAN), LABEL_BAR_W);
+    }
+
+    #[test]
+    fn a_narrow_bar_never_takes_more_than_a_third_of_the_window() {
+        let narrow = Rect::from_min_max(pos2(0.0, 0.0), pos2(120.0, 300.0));
+        let (_, bar) = split_area(narrow, true, SidebarSide::Left, 90.0);
+        assert_eq!(bar.map(|b| b.width()), Some(40.0));
+    }
+
+    #[test]
     fn items_do_not_overlap() {
-        let (_, bar) = split_area(rect(), true, SidebarSide::Right, true);
+        let (_, bar) = split_area(rect(), true, SidebarSide::Right, LABEL_BAR_W);
         let bar = bar.unwrap();
         for labels in [false, true] {
             let a = item_rect(bar, 0, labels);

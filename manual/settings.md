@@ -18,8 +18,9 @@ settings open as a tab of the window. The keys named in this chapter are the def
   value.
 - A value that is not allowed (for example text instead of a number) is explained next to the field and is not saved.
   The setting keeps its old value.
-- At the bottom you see "Saved in …" with the path of `settings.toml`. **Open folder** opens the configuration folder;
-  **Open file** opens `settings.toml` in your default editor.
+- At the bottom you see "Saved in …" with the path of the file that the section writes: `connections.toml` for
+  **Connections**, `logview.toml` for **Log view**, and `settings.toml` for the others. **Open folder** opens the
+  configuration folder; **Open file** opens that file in your default editor.
 
 ### Search
 
@@ -35,7 +36,8 @@ All settings are stored in `settings.toml` in your configuration folder (see
 [Getting started](getting-started.md#where-your-data-is-kept) for the folder). The file lists every setting with its
 default value as a comment. To change a value manually, remove the leading `# ` of its line and edit the value.
 
-Open it with *☰ menu › Open settings file*, or open the folder with *☰ menu › Open configuration folder*.
+Open it with *☰ menu › Configuration › Open settings file*, or open the folder with
+*☰ menu › Configuration › Open configuration folder*.
 
 Tangram Terminal watches its configuration files. When you save `settings.toml` (or `connections.toml`, `widgets.toml`,
 `themes/`, `app-themes/`, or `logview.toml`) in an editor, the changes apply at once, without a restart. If a file has
@@ -48,9 +50,9 @@ an error, the program shows a message that names the problem and keeps using the
 |---|---|
 | [Terminal](#terminal) | Font, scrollback, copy and paste, cursor, shell integration, and paste protection |
 | [Shells](#shells) | Shell profiles and the default shell |
-| [Connections](#connections) | SSH and RDP connections |
-| [Window](#window) | Language, zoom, start behavior, closing, magnified blocks, docking, and transparency |
-| [App theme](#app-theme-and-color-schemes) | Colors of the interface |
+| [Connections](#connections) | SSH and RDP connections, and the sessions of PuTTY and SuperPuTTY |
+| [Window](#window) | Language, window size, start behavior, closing, new blocks, files, magnified blocks, docking, and transparency |
+| [App theme](#app-theme-and-color-schemes) | Colors of the interface and the accent color |
 | [Color schemes](#app-theme-and-color-schemes) | Colors of the terminals |
 | [Keyboard shortcuts](#keyboard-shortcuts) | Keys for all actions |
 | [Sidebar](#sidebar) | Position, labels, and widgets of the sidebar |
@@ -71,7 +73,7 @@ an error, the program shows a message that names the problem and keeps using the
 | **Color scheme** | `terminal.theme` | Campbell | The colors of the terminal text; see [Appearance](appearance.md#color-schemes). |
 | **Cursor shape** | `terminal.cursor_shape` | Block | **Block**, **Underline**, or **Bar**. |
 | **Blinking cursor** | `terminal.cursor_blink` | on | Lets the cursor blink. |
-| **Shell integration** | `terminal.shell_integration` | on | The shell reports its folder, so splits and new terminals start there. Applies to terminals you start afterwards. |
+| **Shell integration** | `terminal.shell_integration` | on | The shell reports its folder, so splits and new terminals start there. Applies to terminals you start afterward. |
 | **Prompt marks (detection of running commands)** | `terminal.prompt_marks` | on | Invisible marks around each command let Tangram Terminal tell, when you close a terminal, whether a command is still running. Off: PowerShell starts about 50 ms faster. |
 | **Paste protection (confirm multi-line paste)** | `terminal.paste_protection` | on | Asks before text with line breaks or control characters is pasted. |
 
@@ -91,7 +93,12 @@ default. This is described in [Terminals](terminals.md#shell-profiles). Profiles
 
 This section creates, edits, and deletes your own SSH and RDP connections (WSL distributions have no form; their tags
 are set in `connections.toml`). Your own entries are stored in `connections.toml`; entries from `~/.ssh/config` are only
-read. It is described in [Connections](connections.md).
+read. It is described in [Connections](connections.md). Above the list are two settings:
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **Show PuTTY and SuperPuTTY sessions** | `window.putty_sessions` | on | Lists the sessions saved in PuTTY and SuperPuTTY with the chip **PuTTY** or **SuperPuTTY**, so you can connect to them directly. They are only read; passwords are never taken over. Off: they are not read. See [Connections](connections.md#sessions-from-putty-and-superputty). |
+| **SuperPuTTY folder** | `window.superputty_folder` | empty | The folder with SuperPuTTY's `Sessions.XML` (or the file itself). Empty: the folder from SuperPuTTY's own settings, else `Documents\SuperPuTTY`; such a folder is skipped if it is on another computer. A folder you enter here is read even on a network share. |
 
 ## Window
 
@@ -99,16 +106,16 @@ read. It is described in [Connections](connections.md).
 |---|---|---|---|
 | **Language** | `window.language` | Automatic | **Automatic (Windows)** follows the display language of Windows (German becomes German, anything else becomes English). Or choose **Deutsch** or **English**. Takes effect at once in all windows. |
 | **Zoom** | `window.zoom` | 1.0 | Global zoom factor of the content (0.5 to 3.0). See [Zoom](blocks-tabs-windows.md#zoom). |
-| **Window width** | `window.width` | 1100 | Width of a new window at start, in pixels (400 to 10000). |
-| **Window height** | `window.height` | 700 | Height of a new window at start, in pixels (300 to 10000). |
+| **Window width** | `window.width` | 1100 | Width of the window at start, in pixels at 100% scaling (400 to 10000). At 150% scaling the window becomes 1.5 times as wide. A window never starts larger than the monitor. |
+| **Window height** | `window.height` | 700 | Height of the window at start, in pixels at 100% scaling (300 to 10000). |
 | **Ask before closing a terminal** | `window.confirm_close_terminal` | When a program is running | **Never**, **When a program is running**, or **Always**. See [Terminals](terminals.md#closing-a-terminal). |
 | **Restore session** | `window.restore_session` | on | At start, restores the windows, tabs, blocks, and the text of the terminals. Takes effect at the next start. The state is always saved. See [Blocks, tabs, and windows](blocks-tabs-windows.md#restore-the-session). |
+| **Connect at startup** | `window.connect_on_start` | on | At start, restored SSH and RDP blocks connect by themselves, with exactly one attempt and without asking. A connection that needs input (a password or an unknown certificate) waits for a click or `Enter`. Off: nothing connects before you click or press `Enter`. Takes effect at the next start. |
 | **Start while Tangram Terminal is running** | `window.second_start` | Bring the running window to the front | What happens when you start the program again while it runs: **Bring the running window to the front**, **New window of the running instance**, or **Second instance (read-only)**, which starts a separate program that saves nothing. See [Getting started](getting-started.md). |
 | **Always open new blocks in tabs** | `window.new_blocks_in_tabs` | off | New blocks open in the tab of their connection instead of next to the active block. See [Blocks, tabs, and windows](blocks-tabs-windows.md#always-open-new-blocks-in-tabs). |
 | **Always edit and view in a new block** | `window.files_in_new_block` | on | Opening, editing, and **Open as log** in a Directory block show the file as a tab in the file block of the connection instead of in the Directory block itself. See [Editor and viewers](editor-and-viewers.md). |
 | **Wrap lines by default** | `window.wrap_by_default` | on | Files you open from now on start with line wrapping in the editor and text views. You can switch wrapping per file; that choice takes precedence. |
-| **App theme** | `window.app_theme` | Tangram Dark | The colors of the interface; see [Appearance](appearance.md#app-themes). |
-| **Accent color** | `window.accent_color` | empty | Overrides the accent color of the app theme (focus frame, active tab, selection, and switches). Empty: the theme decides. |
+| **Flat connection list** | `window.connections_flat` | off | The **Manage** list of the Connections block shows every connection once, with its tags as chips (on), or groups the connections by tag (off). The switch above the list changes this setting. See [Connections](connections.md). |
 | **Transparency** | `window.transparent` | off | Allows translucent windows. Takes effect after a restart. Windows only. |
 | **Background opacity** | `window.background_opacity` | 100 | Opacity of the window and terminal background in percent (0 to 100). Windows only. |
 | **Blur** | `window.background_blur` | off | Shows the desktop behind the window blurred (Windows 11 version 22H2 or later). Only has an effect with an opacity below 100% and only in the active window. |
@@ -118,12 +125,21 @@ read. It is described in [Connections](connections.md).
 | **Docking strip of a block** | `window.dock_edge_percent` | 20 | Width of the strip along each side of a block where a dragged block docks, in percent (10 to 40). |
 
 Transparency, opacity, and blur are described in [Appearance](appearance.md#transparency-and-blur). Under Remote
-Desktop, leave transparency off; it is the most economical choice.
+Desktop, leave transparency off; it is the most economical choice. The app theme and the accent color are not in this
+section; its first line has a button **Go to “App theme”**.
 
 ## App theme and color schemes
 
-These two sections list the built-in and your own themes and schemes, with buttons to use, view, copy, rename, and
-delete them, and to edit the colors. They are described in [Appearance](appearance.md).
+The section **App theme** starts with two settings:
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **App theme** | `window.app_theme` | Tangram Dark | The colors of the interface; see [Appearance](appearance.md#app-themes). |
+| **Accent color** | `window.accent_color` | empty | Overrides the accent color of the app theme (focus frame, active tab, selection, switches, and highlights). Empty: the accent color of the theme. |
+
+Below them, and in the section **Color schemes**, are the built-in and your own themes and schemes, with buttons to
+use, view, copy, rename, and delete them, and to edit the colors. A note with the button **Go to “Color schemes”**
+reminds you that terminals have their own colors. Both sections are described in [Appearance](appearance.md).
 
 ## Keyboard shortcuts
 
@@ -163,8 +179,8 @@ created and the passwords you chose to remember when connecting. Values are neve
 
 ## Log view
 
-Which files open as a log, and the highlighting rules for the log view. See [Editor and viewers](editor-and-viewers.md).
-This section writes `logview.toml`.
+Which files open as a log, the log levels (built-in and your own), and the highlighting rules for the log view. See
+[Editor and viewers](editor-and-viewers.md#settings-for-the-log-view). This section writes `logview.toml`.
 
 ## Settings you can only set in the file
 

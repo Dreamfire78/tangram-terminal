@@ -117,6 +117,7 @@ fn texts(id: &str) -> (Text, Text) {
         "block:system" => (m::block_system(), m::block_system_desc()),
         "block:processes" => (m::block_processes(), m::block_processes_desc()),
         "block:magnify" => (m::block_magnify(), m::block_magnify_desc()),
+        "block:to-new-tab" => (m::block_to_new_tab(), m::block_to_new_tab_desc()),
         "block:focus-left" => (m::block_focus_left(), m::block_focus_left_desc()),
         "block:focus-down" => (m::block_focus_down(), m::block_focus_down_desc()),
         "block:focus-up" => (m::block_focus_up(), m::block_focus_up_desc()),
@@ -191,6 +192,8 @@ pub fn action_defs() -> Vec<ActionDef> {
     // The selected tabs (Ctrl+click): distribute their blocks by connection, or merge them; no default keys.
     v.push(def("tab:distribute", &[]));
     v.push(def("tab:merge", &[]));
+    // The focused block into a new tab (also in the block menu and by dragging it onto the "+"): no default keys.
+    v.push(def("block:to-new-tab", &[]));
     v.push(def("block:new", &["Alt+N"]));
     v.push(def(
         "block:split-right",

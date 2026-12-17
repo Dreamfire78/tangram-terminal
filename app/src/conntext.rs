@@ -9,8 +9,8 @@ use tangram_i18n::{Text, t};
 use tangram_secrets::{NameProblem, SecretError};
 use tangram_ssh::known_hosts::KnownHostsError;
 use tangram_ssh::{
-    AgentProblem, AuthIssue, ConnState, CredentialKind, DisconnectReason, LostCause, NeedsInput,
-    ProtocolIssue, SshWarning,
+    AgentProblem, AuthIssue, ConnState, CredentialKind, DisconnectReason, KeyFileProblem,
+    LostCause, NeedsInput, ProtocolIssue, SshWarning,
 };
 
 /// Joins texts with `, `.
@@ -196,6 +196,7 @@ pub(crate) fn secret_error_text(error: &SecretError) -> Text {
         SecretError::NotFound => t::ssh::secret_not_found(),
         SecretError::AlreadyExists => t::ssh::secret_exists(),
         SecretError::Os { code } => t::ssh::secret_os(format!("{code:08X}")),
+        SecretError::StillPresent => t::ssh::secret_still_present(),
         SecretError::Unavailable => t::ssh::secret_unavailable(),
         SecretError::NoService => t::ssh::secret_no_service(),
         SecretError::Locked => t::ssh::secret_locked(),
@@ -229,6 +230,21 @@ pub(crate) fn warning_text(warning: &SshWarning) -> Text {
         SshWarning::NotRemoved { what, error } => {
             t::ssh::warn_not_removed(secret_error_text(error), credential_text(*what))
         }
+        SshWarning::KeyFileUnusable { file, problem } => t::ssh::warn_key_file_unusable(
+            Text::data(file.display().to_string()),
+            key_file_problem_text(problem),
+        ),
+    }
+}
+
+/// Why a recognised key file cannot be used.
+fn key_file_problem_text(problem: &KeyFileProblem) -> Text {
+    match problem {
+        KeyFileProblem::PpkVersion(v) => t::ssh::ppk_version(Text::data(v.clone())),
+        KeyFileProblem::PpkKeyType(k) => t::ssh::ppk_key_type(Text::data(k.clone())),
+        KeyFileProblem::PpkEncryption(e) => t::ssh::ppk_encryption(Text::data(e.clone())),
+        KeyFileProblem::PpkDamaged => t::ssh::ppk_damaged(),
+        KeyFileProblem::PpkTooExpensive => t::ssh::ppk_too_expensive(),
     }
 }
 
@@ -351,5 +367,28 @@ mod tests {
         with_language(Lang::En, || {
             assert!(t.resolve().contains("passphrase"));
         });
+        let t = warning_text(&SshWarning::KeyFileUnusable {
+            file: "C:\\k\\a.ppk".into(),
+            problem: KeyFileProblem::PpkKeyType("ssh-dss".into()),
+        });
+        assert_eq!(
+            de(&t),
+            "Die Schlüsseldatei C:\\k\\a.ppk ist nicht verwendbar: PuTTY-Schlüssel der Art „ssh-dss“ werden nicht unterstützt."
+        );
+        for p in [
+            KeyFileProblem::PpkVersion("1".into()),
+            KeyFileProblem::PpkEncryption("x".into()),
+            KeyFileProblem::PpkDamaged,
+            KeyFileProblem::PpkTooExpensive,
+        ] {
+            let t = warning_text(&SshWarning::KeyFileUnusable {
+                file: "k.ppk".into(),
+                problem: p,
+            });
+            assert!(de(&t).starts_with("Die Schlüsseldatei k.ppk"));
+            with_language(Lang::En, || {
+                assert!(t.resolve().starts_with("The key file k.ppk"))
+            });
+        }
     }
 }

@@ -20,8 +20,9 @@ You look after a Linux server: you want a shell, its files, its logs, and an eye
    the server opens next to the terminal, in the current folder of the shell. See [Files](files.md).
 4. **Read a log.** Type `tt view /var/log/syslog` in the terminal (or double-click a `.log` file in the Directory
    block). The file opens in a log view that follows new lines. See [The log view](editor-and-viewers.md#the-log-view).
-5. **Watch the load.** Choose **System of this computer** and **Processes of this computer** in the block menu (in an
-   SSH terminal, they show the server), or type `tt mon` and `tt ps`. See [System and processes](system.md).
+5. **Watch the load.** Choose **System of …** and **Processes of …** in the block menu of the SSH terminal (the entries
+   name the server, for example **System of web-01**), or type `tt mon` and `tt ps`. See
+   [System and processes](system.md).
 6. **Work as root.** When you must, choose **Switch user …** in the block menu, then **root**. A new terminal opens as
    root next to your own; your first terminal stays as you. See
    [Run as another user](remote-helper.md#run-as-another-user).
@@ -58,12 +59,12 @@ If your window fills up with blocks of many connections, **Distribute connection
 
 You want to see what a service writes while you test it, and spot errors at a glance.
 
-- **A log file:** run `tt view /var/log/nginx/error.log` in a terminal on the server (or locally, in a terminal of your
+- **A log file.** Run `tt view /var/log/nginx/error.log` in a terminal on the server (or locally, in a terminal of your
   computer). New lines appear at the bottom; scroll up to pause, and click **To end ↓** to follow again.
-- **Output of a command:** pipe it into `tt view`, for example `journalctl -fu nginx | tt view` on a Linux server
+- **Output of a command.** Pipe it into `tt view`, for example `journalctl -fu nginx | tt view` on a Linux server
   or `Get-Content -Wait service.log | tt view` in PowerShell. See
   [Command output in a log view](editor-and-viewers.md#command-output-in-a-log-view).
-- **A build or test run:** `tt view -- make test` runs the command and shows standard output and standard error in
+- **A build or test run.** `tt view -- make test` runs the command and shows standard output and standard error in
   different colors, with the exit code at the end.
 
 In the log view, press `Ctrl+F` to filter: hide the **Info** and **Debug** levels, type a word into **Show**, and set
@@ -94,9 +95,9 @@ You manage Windows servers and Linux servers together.
    host and the user. See [Create an RDP connection](rdp.md#create-an-rdp-connection).
 2. Open it with `Alt+G` like any other connection. Confirm the certificate of the server the first time, and sign in.
 3. The desktop appears in a block. Give it room with `Alt+M` (magnify) and go back to your terminals with `Alt+M`
-   again; copy text in the remote desktop and paste it into a terminal; the clipboard is shared.
+   again. The clipboard is shared: copy text in the remote desktop and paste it into a terminal.
 4. Give the RDP connection the same tag as the Linux servers of the same customer. Then `#customer` and **Open
-   all** in the picker open all of them in one tab.
+   all n matches** in the picker open all of them in one tab.
 5. For a long session on the desktop, press `Ctrl+Alt+Pause` to show it on the whole monitor. To leave full screen,
    press `Ctrl+Alt+Pause` again, or rest the mouse pointer at the top edge for a moment and click **Leave full screen**
    in the bar. See [Full screen](rdp.md#full-screen).
@@ -113,8 +114,8 @@ You build software in a Linux distribution on your Windows computer and deploy i
 2. Press `Alt+G` again and choose Windows PowerShell for the Windows side of the project; it opens next to the WSL
    terminal.
 3. Tag the distribution and the server of the project with the same tag (`tags = ["project"]` in the `[[wsl]]`
-   entry of `connections.toml`, the **Tags** field for the server). Then `#project` and **Open all** in the picker
-   open both together.
+   entry of `connections.toml`, the **Tags** field for the server). Then `#project` and **Open all n matches** in
+   the picker open both together.
 4. Save the tab (*☰ menu › Save tab as …*) to get the whole setup back the next day.
 
 A WSL terminal is a terminal only: there is no helper, so Directory, System, and Processes blocks and `tt` are not
@@ -136,8 +137,8 @@ the VPN drops.
 When you close a durable block, Tangram Terminal asks whether to end the shell (**End**) or keep it running (**Keep
 running**). A shell left running is listed in the **Open** section of the Connections block, below its connection, and
 you can open or end it from there. To see all sessions of a server, right-click the connection and choose **Show durable
-sessions**; **End all …** in the same menu ends them. Sessions nobody attaches to end after a day by default (**End
-orphaned session** in the connection form). See
+sessions**; **End all durable sessions …** in the same menu ends them. Sessions nobody attaches to end after a day by
+default (**End orphaned session** in the connection form). See
 [Show the durable sessions of a connection](remote-helper.md#show-the-durable-sessions-of-a-connection).
 
 ## Carry it on a USB stick or use it in an isolated network
@@ -157,20 +158,42 @@ computers and networks without internet access.
 There are no update checks, no telemetry, and no online services, so nothing waits for a time-out in a network
 without internet. See [Privacy](README.md#privacy).
 
+## Switch from PuTTY or MobaXterm
+
+You have used PuTTY, SuperPuTTY, or MobaXterm for years, and your sessions and keys are there.
+
+1. **Use the sessions at once.** Sessions saved in PuTTY and SuperPuTTY already appear in the picker (`Alt+G`) and in
+   the Connections block with the chip **PuTTY** or **SuperPuTTY**. Choose one and press `Enter` to connect. See
+   [Sessions from PuTTY and SuperPuTTY](connections.md#sessions-from-putty-and-superputty).
+2. **Take them over.** To change a session or give it tags, make it your own: press `Alt+Shift+G`, click
+   **Import …** in **Manage**, choose **PuTTY** or **SuperPuTTY**, look through the preview, and click
+   **Import n connections**. For MobaXterm, export your sessions in MobaXterm to a `.mxtsessions` file first, or use
+   its `MobaXterm.ini`, and choose **MobaXterm file …**. Folders become tags. See
+   [Import connections](connections.md#import-connections).
+3. **Keep your keys.** PuTTY keys (`.ppk`) work as they are: choose them as **Key file** in the connection form. See
+   [PuTTY key files](ssh.md#putty-key-files-ppk).
+4. **Passwords** are never taken over. Enter each one at the first sign-in and select **Remember in the Windows
+   Credential Manager**, or create a named secret for servers that share a password. See
+   [Secrets](connections.md#secrets-and-remembered-passwords).
+
+**Example:** Your SuperPuTTY folders "Customer A" and "Customer B" become the tags `Customer-A` and `Customer-B`. Type
+`#Customer-A` in the picker, choose **Open all n matches**, and then **New tab** to open all servers of that customer
+together.
+
 ## Set up your workplace
 
 A few minutes of setup make the program yours.
 
-1. **Look:** pick an app theme and a color scheme for the terminals in *Settings › App theme* and *Settings › Color
+1. **Look.** Pick an app theme and a color scheme for the terminals in *Settings › App theme* and *Settings › Color
    schemes*, and a font and size in *Settings › Terminal*. Give production servers their own color scheme in the
    connection form, so you always see where you type. See [Appearance](appearance.md).
-2. **Sidebar:** add buttons for what you open often, for example a Directory block of your project folder or a terminal
+2. **Sidebar.** Add buttons for what you open often, for example a Directory block of your project folder or a terminal
    on your build server: **New widget** in *Settings › Sidebar*. See [Sidebar widgets](appearance.md#sidebar-widgets).
-3. **Shortcuts:** change the keys you do not like in *Settings › Keyboard shortcuts*: search the action, click
+3. **Shortcuts.** Change the keys you do not like in *Settings › Keyboard shortcuts*: search the action, click
    **+ Shortcut**, and press the new keys. See [Change a shortcut](keyboard-shortcuts.md#change-a-shortcut).
-4. **Shells:** add your own shell profiles, for example PowerShell 7 or a shell with a start folder, in
+4. **Shells.** Add your own shell profiles, for example PowerShell 7 or a shell with a start folder, in
    *Settings › Shells*. See [Shell profiles](terminals.md#shell-profiles).
-5. **Layouts:** arrange the tabs you need every day and save them as a workspace with *☰ menu › Save workspace
+5. **Layouts.** Arrange the tabs you need every day and save them as a workspace with *☰ menu › Save workspace
    as …*. Loading it opens the whole window again; remote blocks connect when you click into them. See
    [Save workspaces and tabs](blocks-tabs-windows.md#save-workspaces-and-tabs).
 

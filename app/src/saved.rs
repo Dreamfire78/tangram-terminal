@@ -10,7 +10,7 @@
 //! a remote machine connect only after a click or Enter ("Verbinden"); local shells start at once. A
 //! connection that no longer exists shows the known hint in its block right away.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -42,6 +42,13 @@ pub(crate) struct Saved {
     pub defer: HashSet<BlockId>,
     /// Set while the view of such a block is made: its remote source does not connect.
     pub no_connect: bool,
+    /// The restored text of such a block (`window.connect_on_start` off), shown above the shell once it connects.
+    pub held_history: HashMap<BlockId, tangram_term::History>,
+    /// Restored blocks that wait like loaded ones (`window.connect_on_start` off): when they start, they stay
+    /// restored blocks (no question "durable session?").
+    pub held_restored: HashSet<BlockId>,
+    /// Set while such a block is started.
+    pub start_restored: bool,
 }
 
 impl Saved {
@@ -51,6 +58,9 @@ impl Saved {
             store: SavedStore::open(config_dir),
             defer: HashSet::new(),
             no_connect: false,
+            held_history: HashMap::new(),
+            held_restored: HashSet::new(),
+            start_restored: false,
         }
     }
 
@@ -198,7 +208,34 @@ pub(crate) fn waits_for_click(spec: &BlockSpec, resolves: impl Fn(&str) -> bool)
     }
 }
 
+/// Whether a restored block waits for a click or Enter with `window.connect_on_start` off: like a loaded one
+/// ([`waits_for_click`]), but WSL starts as usual, and a restored command block waits for Enter anyway.
+pub(crate) fn waits_at_start(spec: &BlockSpec, resolves: impl Fn(&str) -> bool) -> bool {
+    match spec {
+        BlockSpec::Terminal { run: Some(_), .. }
+        | BlockSpec::Terminal {
+            connection: Connection::Wsl { .. },
+            ..
+        } => false,
+        other => waits_for_click(other, resolves),
+    }
+}
+
 impl TangramApp {
+    /// Program start with `window.connect_on_start` off: the restored SSH blocks (terminal, durable session) and
+    /// blocks showing a remote machine wait for a click or Enter; no connection is made before.
+    pub(crate) fn hold_restored_connections(&mut self) {
+        let held: Vec<BlockId> = self
+            .session
+            .blocks
+            .iter()
+            .filter(|(_, s)| waits_at_start(s, |n| self.config.connections.resolve_ssh(n).is_ok()))
+            .map(|(id, _)| *id)
+            .collect();
+        self.saved.defer.extend(held.iter().copied());
+        self.saved.held_restored.extend(held);
+    }
+
     /// The entries of the app menu for saving and loading, put in front of "Einstellungen".
     pub(crate) fn add_saved_rows(&self, rows: &mut Vec<MenuRow>) {
         let plain = |icon, label, cmd| MenuRow {
@@ -552,7 +589,12 @@ impl TangramApp {
                 }));
             }
             ui.add_space(12.0);
-            Self::confirm_buttons(ui, &labels, &[], 0)
+            // The keyboard is in the name field: Enter saves, Esc cancels (below).
+            let hints = [
+                crate::dialog_keys::KeyHint::new(egui::Key::Enter, labels[0].clone()),
+                crate::dialog_keys::KeyHint::new(egui::Key::Escape, labels[1].clone()),
+            ];
+            Self::confirm_buttons_with(ui, &labels, &[], 0, &hints)
         });
         let mut answer = modal.inner;
         if seen && enter {
@@ -816,14 +858,8 @@ impl TangramApp {
         });
         let mut answer = None;
         if seen {
-            if next || prev {
-                a.cursor = 1 - a.cursor.min(1);
-            }
-            if esc {
-                answer = Some(1);
-            } else if enter {
-                answer = Some(a.cursor);
-            }
+            // The table the hints under the question read (`confirm_buttons`).
+            answer = crate::dialog_keys::step_index(&mut a.cursor, 2, (next, prev, enter, esc));
         }
         let (text, confirm) = match &a.what {
             AskWhat::Overwrite {
@@ -960,5 +996,47 @@ mod tests {
             known
         ));
         assert!(!waits_for_click(&BlockSpec::connections(), known));
+    }
+
+    #[test]
+    fn which_restored_blocks_wait_with_connect_on_start_off() {
+        let known = |n: &str| n == "web";
+        let ssh = term(Connection::Ssh { name: "web".into() });
+        assert!(waits_at_start(&ssh, known));
+        // A durable session waits too (no reconnect attempts before the click).
+        let mut durable = ssh.clone();
+        if let BlockSpec::Terminal { durable_mode, .. } = &mut durable {
+            *durable_mode = Some(true);
+        }
+        assert!(waits_at_start(&durable, known));
+        // Local and WSL start as usual.
+        assert!(!waits_at_start(&term(Connection::Local), known));
+        assert!(!waits_at_start(
+            &term(Connection::Wsl {
+                distro: "Debian".into()
+            }),
+            known
+        ));
+        // A restored command block waits for Enter anyway.
+        let mut cmd = ssh.clone();
+        if let BlockSpec::Terminal { run, .. } = &mut cmd {
+            *run = Some(tangram_layout::RunSpec {
+                line: "make".into(),
+                title: String::new(),
+            });
+        }
+        assert!(!waits_at_start(&cmd, known));
+        for view in [
+            BlockSpec::system(),
+            BlockSpec::directory("/srv"),
+            BlockSpec::processes(),
+        ] {
+            assert!(!waits_at_start(&view, known));
+            assert!(waits_at_start(
+                &view.with_source(Source::remote("web")),
+                known
+            ));
+        }
+        assert!(!waits_at_start(&BlockSpec::connections(), known));
     }
 }

@@ -15,7 +15,7 @@ use super::log::LogView;
 use super::source::SourceHandle;
 use super::{BlockContent, HeaderInfo, Host, KeyPress, ViewAction, ViewStack};
 use crate::app::{NoticeSource, TangramApp};
-use crate::menu::{DisabledReason, Menu, MenuCmd, MenuRow};
+use crate::menu::{BlockOp, DisabledReason, Menu, MenuCmd, MenuRow};
 use crate::render::Metrics;
 use crate::tiles::BlockGeom;
 
@@ -432,6 +432,43 @@ impl TangramApp {
     /// öffnen". SSH and WSL blocks end with "Trennen" / "Neu verbinden" for this block only;
     /// WSL has nothing else (its folder is not local).
     pub(crate) fn block_menu_rows(&self, id: BlockId) -> Vec<MenuRow> {
+        let mut rows = self.block_own_menu_rows(id);
+        if self.views.contains_key(&id) || self.blocks.contains_key(&id) {
+            if !rows.is_empty() {
+                rows.push(MenuRow::sep());
+            }
+            rows.extend(self.block_command_rows(id));
+        }
+        rows
+    }
+
+    /// The fixed group of block commands that ends every block menu (and the right-click menu of the
+    /// header): split, magnify, undock, find, clear, close, each with its key, only where the block
+    /// type knows the command.
+    fn block_command_rows(&self, id: BlockId) -> Vec<MenuRow> {
+        let magnified = self.tab().is_some_and(|t| t.magnified == Some(id));
+        let terminal = self.blocks.get(&id).is_some_and(|b| b.term.is_some());
+        // Alt+W closes only the shown tab of a file block with several tabs: no key then.
+        let only_tab = self.has_several_file_tabs(id);
+        let new_tab = self.session.can_move_block_to_new_tab(id, self.win.id);
+        block_command_rows_for(
+            id,
+            &self.config.keymap,
+            self.in_detached_window(),
+            magnified,
+            terminal,
+            only_tab,
+            new_tab,
+        )
+    }
+
+    /// The rows of the "⋯" button of the header (the folded buttons of block `id`).
+    pub(crate) fn more_menu_rows(&self, id: BlockId) -> Vec<MenuRow> {
+        folded_rows(self.block_command_rows(id))
+    }
+
+    /// The entries of the block menu that belong to the block type (before the common commands).
+    fn block_own_menu_rows(&self, id: BlockId) -> Vec<MenuRow> {
         if let Some(st) = self.views.get(&id) {
             let mut rows = st.top().menu(id);
             // A file block: "Als Tab zu" with the other file blocks of its connection.
@@ -475,21 +512,21 @@ impl TangramApp {
             }
             // The remote machine through its helper.
             Some(BlockSpec::Terminal {
-                connection: Connection::Ssh { .. },
+                connection: Connection::Ssh { name },
                 ..
             }) => vec![
                 row(
-                    t::blocks::menu_open_dir_here(),
+                    t::blocks::menu_open_dir_here_host(name.as_str()),
                     "folder-open",
                     MenuCmd::OpenDirectory(Some(id)),
                 ),
                 row(
-                    t::blocks::menu_system_of_computer(),
+                    t::blocks::menu_system_of_host(name.as_str()),
                     "chart-line",
                     MenuCmd::OpenSystem(Some(id)),
                 ),
                 row(
-                    t::blocks::menu_processes_of_computer(),
+                    t::blocks::menu_processes_of_host(name.as_str()),
                     "list",
                     MenuCmd::OpenProcesses(Some(id)),
                 ),
@@ -994,5 +1031,220 @@ mod link_menu_tests {
         assert!(!rows[1].selectable());
         assert!(matches!(rows[1].cmd, Some(MenuCmd::Disabled(_))));
         assert!(rows[2].selectable());
+    }
+}
+
+/// The fixed group of block commands (see `block_command_rows`) for block `id`; every row names
+/// that block, so it works whichever block has the focus.
+fn block_command_rows_for(
+    id: BlockId,
+    km: &tangram_config::Keymap,
+    detached: bool,
+    magnified: bool,
+    terminal: bool,
+    close_closes_only_a_tab: bool,
+    can_move_to_new_tab: bool,
+) -> Vec<MenuRow> {
+    let row = |icon, label: Text, action: Option<&str>, op| MenuRow {
+        label: Some(label),
+        icon,
+        shortcut: action
+            .and_then(|a| km.bindings_for(a).first().map(ToString::to_string))
+            .unwrap_or_default(),
+        cmd: Some(MenuCmd::Block(id, op)),
+    };
+    let mut rows = Vec::new();
+    if detached {
+        // The slim window has no neighbours to split from or magnify over.
+        rows.push(row("window-restore", t::block::dock(), None, BlockOp::Dock));
+    } else {
+        rows.push(row(
+            "table-columns",
+            t::block::split_right(),
+            Some("block:split-right"),
+            BlockOp::SplitRight,
+        ));
+        rows.push(row(
+            "grip-lines",
+            t::block::split_down(),
+            Some("block:split-down"),
+            BlockOp::SplitDown,
+        ));
+        rows.push(row(
+            if magnified { "compress" } else { "expand" },
+            if magnified {
+                t::block::unmagnify()
+            } else {
+                t::block::magnify()
+            },
+            Some("block:magnify"),
+            BlockOp::Magnify,
+        ));
+        rows.push(row(
+            "arrow-up-right-from-square",
+            t::block::undock(),
+            None,
+            BlockOp::Undock,
+        ));
+        // Alone in its tab of this window: nothing to move (the row says so).
+        rows.push(if can_move_to_new_tab {
+            row(
+                "square-plus",
+                t::block::to_new_tab(),
+                Some("block:to-new-tab"),
+                BlockOp::ToNewTab,
+            )
+        } else {
+            MenuRow::disabled(
+                t::block::to_new_tab(),
+                "square-plus",
+                crate::menu::DisabledReason::OnlyBlockOfTab,
+            )
+        });
+    }
+    // Search bar and clearing belong to terminals.
+    if terminal {
+        rows.push(row(
+            "magnifying-glass",
+            t::menu::find(),
+            Some("term:find"),
+            BlockOp::Find,
+        ));
+        rows.push(row(
+            "eraser",
+            t::blocks::menu_clear(),
+            Some("term:clear"),
+            BlockOp::Clear,
+        ));
+    }
+    rows.push(row(
+        "xmark",
+        t::block::close(),
+        (!close_closes_only_a_tab).then_some("block:close"),
+        BlockOp::Close,
+    ));
+    rows
+}
+
+/// The rows of the "⋯" button of a narrow header: the commands whose buttons folded into it
+/// (split right / down, magnify, undock), in the order of the block menu.
+fn folded_rows(rows: Vec<MenuRow>) -> Vec<MenuRow> {
+    rows.into_iter()
+        .filter(|r| {
+            matches!(
+                r.cmd,
+                Some(MenuCmd::Block(
+                    _,
+                    BlockOp::SplitRight | BlockOp::SplitDown | BlockOp::Magnify | BlockOp::Undock
+                ))
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod block_command_tests {
+    use super::*;
+    use tangram_i18n::Lang;
+
+    fn ops(rows: &[MenuRow]) -> Vec<(BlockOp, String)> {
+        rows.iter()
+            .map(|r| match r.cmd {
+                Some(MenuCmd::Block(b, op)) => {
+                    assert_eq!(b, BlockId(7), "every row names the block of the menu");
+                    (op, r.shortcut.clone())
+                }
+                _ => panic!("not a block command: {r:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn terminal_gets_all_commands_with_keys() {
+        let km = tangram_config::Keymap::defaults();
+        let rows = block_command_rows_for(BlockId(7), &km, false, false, true, false, true);
+        let o = ops(&rows);
+        assert_eq!(o.len(), 8);
+        assert_eq!(o[0], (BlockOp::SplitRight, "Alt+D".to_string()));
+        // Next to "Undock", no default key.
+        assert_eq!(o[4], (BlockOp::ToNewTab, String::new()));
+        assert_eq!(o[7], (BlockOp::Close, "Alt+W".to_string()));
+        assert_eq!(
+            rows[2].label.as_ref().unwrap().resolve_in(Lang::En),
+            "Magnify"
+        );
+    }
+
+    #[test]
+    fn view_block_has_no_find_or_clear_and_magnified_offers_unmagnify() {
+        let km = tangram_config::Keymap::defaults();
+        let rows = block_command_rows_for(BlockId(7), &km, false, true, false, false, true);
+        let o = ops(&rows);
+        assert!(
+            !o.iter()
+                .any(|(op, _)| matches!(op, BlockOp::Find | BlockOp::Clear))
+        );
+        assert_eq!(
+            rows[2].label.as_ref().unwrap().resolve_in(Lang::En),
+            "Un-magnify"
+        );
+    }
+
+    #[test]
+    fn file_block_with_tabs_closes_the_block_but_shows_no_key() {
+        let km = tangram_config::Keymap::defaults();
+        let rows = block_command_rows_for(BlockId(7), &km, false, false, false, true, true);
+        let close = ops(&rows).pop().unwrap();
+        assert_eq!(close, (BlockOp::Close, String::new()));
+    }
+
+    #[test]
+    fn the_more_button_offers_the_folded_buttons_of_its_block() {
+        let km = tangram_config::Keymap::defaults();
+        let rows = folded_rows(block_command_rows_for(
+            BlockId(7),
+            &km,
+            false,
+            false,
+            true,
+            false,
+            true,
+        ));
+        let o: Vec<BlockOp> = ops(&rows).into_iter().map(|x| x.0).collect();
+        assert_eq!(
+            o,
+            vec![
+                BlockOp::SplitRight,
+                BlockOp::SplitDown,
+                BlockOp::Magnify,
+                BlockOp::Undock
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_alone_in_its_tab_has_the_new_tab_row_greyed_out() {
+        let km = tangram_config::Keymap::defaults();
+        let rows = block_command_rows_for(BlockId(7), &km, false, false, false, false, false);
+        let row = &rows[4];
+        assert_eq!(
+            row.label.as_ref().unwrap().resolve_in(Lang::De),
+            "In neuen Tab verschieben"
+        );
+        assert!(!row.selectable());
+        assert_eq!(
+            row.cmd,
+            Some(MenuCmd::Disabled(
+                crate::menu::DisabledReason::OnlyBlockOfTab
+            ))
+        );
+    }
+
+    #[test]
+    fn detached_window_offers_dock_and_close_only() {
+        let km = tangram_config::Keymap::defaults();
+        let rows = block_command_rows_for(BlockId(7), &km, true, false, false, false, true);
+        let o: Vec<BlockOp> = ops(&rows).into_iter().map(|x| x.0).collect();
+        assert_eq!(o, vec![BlockOp::Dock, BlockOp::Close]);
     }
 }

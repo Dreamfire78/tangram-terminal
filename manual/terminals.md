@@ -5,8 +5,7 @@ chapter explains how to start local shells, how shell profiles work, how to run 
 copy, and paste text, and how to type into several terminals at once. Terminals on SSH hosts and in WSL distributions
 are covered in [SSH](ssh.md), [WSL](wsl.md), and [Remote helper](remote-helper.md).
 
-Tangram Terminal starts with one local terminal. The keys named in this chapter are the defaults; to change them, see
-[Keyboard shortcuts](keyboard-shortcuts.md).
+The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
 ## Start a terminal
 
@@ -18,15 +17,16 @@ You can open a terminal in several ways:
   a list (see below).
 - Split the active block with `Alt+D` (new block on the right) or `Alt+Shift+D` (new block below). See
   [Blocks, tabs, and windows](blocks-tabs-windows.md).
-- In an empty tab, press `Alt+N` or click the **Terminal** widget.
+- In an empty tab, press `Alt+N` or click the start action **New terminal**.
 
 ### Choose a shell
 
 `Alt+G` opens a list of everything you can start: your local shells, your WSL distributions (Windows), and your SSH and
 RDP connections. Type to filter the list, use `Up` and `Down` to move, and press `Enter` to open the selected entry;
-`Esc` closes the list. The chosen shell opens in a new block next to the active one.
+`Esc` closes the list. A line at the bottom of the list names these keys. The chosen shell opens in a new block next to
+the active one. The default shell is marked **Default**.
 
-![The list for choosing a shell, with the local shells, each one also as administrator](images/terminals-picker.png)
+![The list for choosing a shell, with the local shells, each one also as administrator, and Windows PowerShell marked Default](images/terminals-picker.png)
 
 On Windows, the local shells are:
 
@@ -43,8 +43,9 @@ distributions are listed under their own heading; see [WSL](wsl.md).
 On Linux, the list shows your login shell and the shells of `/etc/shells`.
 
 > **Note**
-> The list also understands what you type: `user@host:port` connects to a new SSH target, and `rdp://host` opens a new
-> remote desktop. See [Connections](connections.md).
+> The list also understands what you type: `user@host:port` connects to a new SSH target, a plain host name that
+> matches nothing in the list connects to that host, and `rdp://host` opens a new remote desktop. See
+> [Connections](connections.md).
 
 ## Shell profiles
 
@@ -119,7 +120,7 @@ after a restart. It also puts the `tt` command on the `PATH` of your local shell
 Shell integration works with PowerShell, Command Prompt, and Git Bash on Windows, and with bash and zsh on Linux. It
 does not replace your prompt or your profile files; your own prompt stays as it is. Other programs start unchanged. The
 setting **Shell integration** (`terminal.shell_integration`) turns it off; the change applies to terminals you start
-afterwards.
+afterward.
 
 The setting **Prompt marks (detection of running commands)** (`terminal.prompt_marks`) adds invisible marks around every
 command. With them, Tangram Terminal knows reliably whether a command is still running when you close a terminal; see
@@ -146,15 +147,15 @@ An invalid regular expression is reported as "Invalid expression".
 
 ## Select, copy, and paste
 
-**Select** text with the mouse: drag over it, double-click to select a word, or triple-click to select a line. Hold
+Select text with the mouse: drag over it, double-click to select a word, or triple-click to select a line. Hold
 `Alt` while dragging to select a rectangle.
 
-**Copy** with `Ctrl+Shift+C`. As a convenience, `Ctrl+C` also copies when text is selected; without a selection it
+Copy with `Ctrl+Shift+C`. As a convenience, `Ctrl+C` also copies when text is selected; without a selection it
 interrupts the running program as usual. If you want `Ctrl+C` to always go to the shell, turn off **Ctrl+C copies a
 selection** (`terminal.ctrl_c_copies`). To copy as soon as you select, turn on **Copy on select**
 (`terminal.copy_on_select`, off by default).
 
-**Paste** with `Ctrl+V`, `Ctrl+Shift+V`, `Shift+Ins`, or a right-click in the terminal.
+Paste with `Ctrl+V`, `Ctrl+Shift+V`, `Shift+Ins`, or a right-click in the terminal.
 
 Programs that use the mouse, such as `htop` or `vim` with mouse support, receive your clicks. Hold `Shift` while you
 click or drag to select text instead.

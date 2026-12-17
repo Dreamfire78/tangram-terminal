@@ -1,12 +1,13 @@
 //! Connection picker (`block:shell`, Alt+G): one list over the
 //! block, grouped into local shells, WSL distributions and SSH hosts (`~/.ssh/config` and
-//! `connections.toml`). Typing filters; a typed `user@host[:port]` can be connected directly.
+//! `connections.toml`). Typing filters; a typed `user@host[:port]` (or a host name nothing matches) can be
+//! connected directly.
 //! Arrows move, Enter takes the selected entry (the block restarts with it), Esc or a click
 //! outside closes the list.
 
 use eframe::egui::{self, Align2, FontFamily, FontId, Id, Rect, Sense, Stroke, pos2, vec2};
 use tangram_config::{
-    ConnectionEntry, ConnectionKind, ConnectionSource, OwnRdp, ShellProfile, WslDistribution,
+    ConnectionEntry, ConnectionKind, ConnectionSource, Key, OwnRdp, ShellProfile, WslDistribution,
 };
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
@@ -22,9 +23,13 @@ const SELECTED_BG: Tok = Tok(AppColor::SelectionBg);
 const HOVER_BG: Tok = Tok(AppColor::MenuHover);
 const TEXT: Tok = Tok(AppColor::Text);
 const DIM: Tok = Tok(AppColor::TextSecondary);
+/// Secondary text on the tinted selected row.
+const ON_SELECTION: Tok = Tok(AppColor::TextOnSelection);
 /// Height of an entry and of a group header (also the tab choice of the connections block).
 pub(crate) const ROW_H: f32 = 24.0;
 pub(crate) const HEADER_ROW_H: f32 = 20.0;
+/// Height of the footer line with the keys.
+const FOOT_H: f32 = 22.0;
 
 /// What the user picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,11 +233,14 @@ pub struct Item {
     pub detail: Text,
     /// The tags of the connection (empty: none). Shown as chips before the detail; `#tag` filters by them.
     pub tags: Vec<String>,
+    /// Tooltip of the row (a session of PuTTY or SuperPuTTY: what connecting to it leaves out).
+    pub tip: Option<Text>,
 }
 
 /// All entries: local shells, WSL distributions, SSH hosts and RDP targets.
 pub fn items(
     shells: &[ShellProfile],
+    default_shell: Option<&str>,
     wsl: &[WslDistribution],
     entries: &[ConnectionEntry],
     rdp: &[OwnRdp],
@@ -244,8 +252,15 @@ pub fn items(
             choice: Choice::Local(p.id.clone()),
             admin: p.admin && crate::admin::supported(),
             name: Text::data(p.name.clone()),
-            detail: Text::data(p.id.clone()),
+            // No profile ID (it is for the configuration file; it still filters): "Default" marks the
+            // shell chosen in the settings.
+            detail: if default_shell == Some(p.id.as_str()) {
+                t::picker::detail_default()
+            } else {
+                Text::data(String::new())
+            },
             tags: Vec::new(),
+            tip: None,
         })
         .collect();
     out.extend(wsl.iter().map(|d| Item {
@@ -259,6 +274,7 @@ pub fn items(
             Text::data(String::new())
         },
         tags: Vec::new(),
+        tip: None,
     }));
     out.extend(
         entries
@@ -275,9 +291,12 @@ pub fn items(
                 detail: match e.source {
                     ConnectionSource::SshConfig => t::picker::detail_ssh_config(),
                     ConnectionSource::SshConfigWithOverrides => t::picker::detail_ssh_config_own(),
+                    ConnectionSource::Putty => t::putty::chip_putty(),
+                    ConnectionSource::SuperPutty => t::putty::chip_superputty(),
                     _ => t::picker::detail_own(),
                 },
                 tags: e.tags.clone(),
+                tip: None,
             }),
     );
     out.extend(rdp_items(rdp));
@@ -298,6 +317,7 @@ pub fn admin_items(shells: &[ShellProfile]) -> Vec<Item> {
             // The red chip stands where the ID would (the ID still filters).
             detail: Text::data(String::new()),
             tags: Vec::new(),
+            tip: None,
         })
         .collect()
 }
@@ -315,8 +335,22 @@ pub fn rdp_items(rdp: &[OwnRdp]) -> Vec<Item> {
                 None => t::picker::detail_no_host(),
             },
             tags: r.tags.clone(),
+            tip: None,
         })
         .collect()
+}
+
+/// Gives the rows of sessions of PuTTY and SuperPuTTY the lines on what connecting to them leaves out.
+pub fn with_unused_tips(
+    mut items: Vec<Item>,
+    connections: &tangram_config::Connections,
+) -> Vec<Item> {
+    for it in &mut items {
+        if let Choice::Ssh { name, typed: false } = &it.choice {
+            it.tip = crate::connview::unused_tip(&connections.foreign_unused(name));
+        }
+    }
+    items
 }
 
 /// Sets the tags of the WSL distributions (the SSH and RDP entries carry theirs already).
@@ -355,11 +389,19 @@ pub fn filter_items(items: &[Item], filter: &str) -> Vec<usize> {
                 Choice::Many(_) => return false,
             };
             // The words of the current language (names and titles resolve when searched).
+            let detail = it.detail.resolve();
+            // The source "connections.toml" is still found by its former words "own" / "eigen".
+            let alias = if detail.contains("connections.toml") {
+                "own eigen"
+            } else {
+                ""
+            };
             let hay = format!(
-                "{} {} {} {} {}",
+                "{} {} {} {} {} {}",
                 it.name.resolve(),
                 id,
-                it.detail.resolve(),
+                detail,
+                alias,
                 it.group.title().resolve(),
                 tangram_config::tags_text(&it.tags)
             )
@@ -395,18 +437,55 @@ pub fn open_all_item(all: &[Item], found: &[usize], filter: &str) -> Option<Item
         admin: false,
         detail: Text::data(String::new()),
         tags: Vec::new(),
+        tip: None,
     })
 }
 
-/// The entry for a typed target (`user@host[:port]`, also `host:port`), unless it is not one or
-/// an SSH entry of that name exists.
-pub fn typed_item(items: &[Item], filter: &str) -> Option<Item> {
+/// Longest host name (DNS limit) offered as a typed target.
+const MAX_TYPED_HOST: usize = 253;
+
+/// Whether `user` is a plausible login: no blanks, quotes, slashes or the like, and never starting with `-`
+/// (it must not be taken for an option anywhere).
+fn valid_typed_user(user: &str) -> bool {
+    !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '@' | '+' | '\\'))
+}
+
+/// Whether `host` is a plausible host name, IPv4 or IPv6 address (with an optional zone `%eth0`): letters,
+/// digits and `.-_:%` only, never starting with `-`.
+fn valid_typed_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= MAX_TYPED_HOST
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '%'))
+}
+
+/// The entry for a typed target: `user@host[:port]` or `host:port` (also `[v6]:port`, a bare IPv6 address,
+/// `ssh://...`) always, a bare host name (`server01`) only when `no_match`: nothing in the list matches it.
+/// `None` for anything that is not a plausible target (blanks, odd characters, a part starting with `-`,
+/// `rdp://...`, a bad port) or when an SSH entry of that name exists. Nothing is resolved here.
+pub fn typed_item(items: &[Item], filter: &str, no_match: bool) -> Option<Item> {
     let t = filter.trim();
-    if t.is_empty() || t.contains(char::is_whitespace) || !t.contains(['@', ':']) || is_rdp_input(t)
+    if t.is_empty()
+        || t.contains(char::is_whitespace)
+        || t.starts_with('-')
+        || t.starts_with('@')
+        || is_rdp_input(t)
     {
         return None;
     }
-    tangram_config::parse_target(t).ok()?;
+    let bare = !t.contains(['@', ':']);
+    if bare && !no_match {
+        return None;
+    }
+    let target = tangram_config::parse_target(t).ok()?;
+    if !valid_typed_host(&target.host) || !target.user.as_deref().is_none_or(valid_typed_user) {
+        return None;
+    }
     let exists = items
         .iter()
         .any(|it| matches!(&it.choice, Choice::Ssh { name, .. } if name.eq_ignore_ascii_case(t)));
@@ -414,12 +493,14 @@ pub fn typed_item(items: &[Item], filter: &str) -> Option<Item> {
         group: Group::Typed,
         choice: Choice::Ssh {
             name: t.to_owned(),
-            typed: true,
+            // A bare name only connects; `user@host[:port]` is remembered once it works.
+            typed: !bare,
         },
         admin: false,
         name: Text::data(t.to_owned()),
         detail: t::picker::detail_connect(),
         tags: Vec::new(),
+        tip: None,
     })
 }
 
@@ -454,6 +535,7 @@ pub fn typed_rdp_item(filter: &str) -> Option<Item> {
         name: t::picker::connect_rdp(),
         detail: Text::data(detail),
         tags: Vec::new(),
+        tip: None,
     })
 }
 
@@ -531,12 +613,12 @@ impl ConnPicker {
 
     /// The entries shown for the current filter.
     pub fn shown(&self) -> Vec<Item> {
-        let mut v: Vec<Item> = typed_item(&self.items, &self.filter)
+        let found = filter_items(&self.items, &self.filter);
+        let mut v: Vec<Item> = typed_item(&self.items, &self.filter, found.is_empty())
             .filter(|_| !self.rdp_only)
             .into_iter()
             .collect();
         v.extend(typed_rdp_item(&self.filter));
-        let found = filter_items(&self.items, &self.filter);
         v.splice(0..0, open_all_item(&self.items, &found, &self.filter));
         v.extend(found.into_iter().filter_map(|i| self.items.get(i).cloned()));
         v
@@ -613,7 +695,7 @@ impl ConnPicker {
         } else {
             heights.iter().sum()
         };
-        let chrome = ROW_H + 8.0 + 10.0;
+        let chrome = ROW_H + 8.0 + 10.0 + FOOT_H;
         let want_w = (body.width() - 16.0).clamp(160.0, 420.0);
         let placed = fit::place(
             body,
@@ -683,10 +765,23 @@ impl ConnPicker {
                 fid,
                 tangram_i18n_egui::hint_text(
                     egui::TextEdit::singleline(&mut self.filter),
-                    if self.rdp_only {
-                        t::picker::hint_rdp_only()
-                    } else {
-                        t::picker::hint()
+                    // The long text where it fits, else the short one (never cut off).
+                    {
+                        let (long, short) = if self.rdp_only {
+                            (t::picker::hint_rdp_only(), t::picker::hint_rdp_only_short())
+                        } else {
+                            (t::picker::hint(), t::picker::hint_short())
+                        };
+                        let room = field.width() - 16.0;
+                        if p.layout_no_wrap_t(long.clone(), font.clone(), DIM.c())
+                            .size()
+                            .x
+                            <= room
+                        {
+                            long
+                        } else {
+                            short
+                        }
                     },
                 )
                 .min_size(field.size()),
@@ -747,6 +842,9 @@ impl ConnPicker {
             let r = Rect::from_min_size(pos2(rect.min.x + 4.0, y), vec2(width - 8.0, ROW_H));
             y += ROW_H;
             let resp = ui.interact(r, Id::unique(("conn-picker", (), k)), Sense::CLICK);
+            if let Some(tip) = &item.tip {
+                tangram_i18n_egui::ResponseText::on_hover_t(resp.clone(), tip);
+            }
             if n == self.selected {
                 p.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
             } else if resp.hovered() {
@@ -763,15 +861,25 @@ impl ConnPicker {
                     "check",
                     r.left_center() + vec2(14.0, 0.0),
                     12.0,
-                    style::accent(),
+                    if n == self.selected {
+                        style::accent_text()
+                    } else {
+                        style::accent_icon()
+                    },
                 );
             }
+            // On the tinted selected row the secondary colour would be too faint.
+            let dim = if n == self.selected {
+                ON_SELECTION.c()
+            } else {
+                DIM.c()
+            };
             crate::icons::paint(
                 p,
                 item.group.icon(),
                 r.left_center() + vec2(36.0, 0.0),
                 12.0,
-                DIM.c(),
+                dim,
             );
             p.with_clip_rect(r).text_t(
                 r.left_center() + vec2(52.0, 0.0),
@@ -793,7 +901,7 @@ impl ConnPicker {
                 let chip = style::paint_chip_right(p, right, r.center().y, &text, tone);
                 right = chip.min.x - 8.0;
             }
-            let detail_g = p.layout_no_wrap_t(item.detail.clone(), small.clone(), DIM.c());
+            let detail_g = p.layout_no_wrap_t(item.detail.clone(), small.clone(), dim);
             let clip = Rect::from_min_max(pos2(r.min.x + 52.0, r.min.y), pos2(right, r.max.y));
             p.with_clip_rect(clip).galley(
                 pos2(
@@ -801,7 +909,7 @@ impl ConnPicker {
                     r.center().y - detail_g.size().y / 2.0,
                 ),
                 detail_g.clone(),
-                DIM.c(),
+                dim,
             );
             // The tags of the connection as chips before the detail.
             if !item.tags.is_empty() {
@@ -826,6 +934,30 @@ impl ConnPicker {
                 outcome = PickerOutcome::Choose(item.choice.clone());
             }
         }
+
+        // The footer: the keys (the long text where it fits).
+        let foot_y = rect.max.y - FOOT_H;
+        p.line_segment(
+            [
+                pos2(rect.min.x + 1.0, foot_y),
+                pos2(rect.max.x - 1.0, foot_y),
+            ],
+            Stroke::new(1.0, BORDER),
+        );
+        let enter = Key::Enter.label();
+        let esc = Key::Escape.label();
+        let long = p.layout_no_wrap_t(
+            t::picker::foot_long(enter.clone(), esc.clone()),
+            small.clone(),
+            DIM.c(),
+        );
+        let foot = if long.size().x <= width - 24.0 {
+            long
+        } else {
+            p.layout_no_wrap_t(t::picker::foot_short(enter, esc), small.clone(), DIM.c())
+        };
+        let at = pos2(rect.min.x + 12.0, foot_y + (FOOT_H - foot.size().y) / 2.0);
+        p.galley(at, foot, DIM.c());
 
         // A scroll bar thumb when not all rows fit.
         if first > 0 || first + visible < rows.len() {
@@ -916,7 +1048,7 @@ mod tests {
                 tags: Vec::new(),
             },
         ];
-        items(&profiles(), &wsl, &ssh, &rdp_entries())
+        items(&profiles(), Some("pwsh"), &wsl, &ssh, &rdp_entries())
     }
 
     fn rdp_entries() -> Vec<OwnRdp> {
@@ -965,7 +1097,7 @@ mod tests {
         assert_eq!(it[8].detail.resolve_in(Lang::De), "srv.example:3390");
         assert_eq!(it[3].detail.resolve_in(Lang::De), "Standard");
         assert_eq!(it[5].detail.resolve_in(Lang::De), "ssh/config");
-        assert_eq!(it[6].detail.resolve_in(Lang::De), "eigen");
+        assert_eq!(it[6].detail.resolve_in(Lang::De), "connections.toml");
     }
 
     /// The list with tags: server1 `prod web`, u@build `Test`, desk (RDP) `prod`, Ubuntu (WSL) `dev`.
@@ -1048,6 +1180,10 @@ mod tests {
         assert_eq!(filter_items(&it, "srv.example"), [8]);
         assert_eq!(filter_items(&it, "desk"), [7]);
         assert!(filter_items(&it, "zsh").is_empty());
+        // The source is written as in the management list; the old words still find it.
+        assert_eq!(filter_items(&it, "connections.toml"), [6]);
+        assert_eq!(filter_items(&it, "own"), [6]);
+        assert_eq!(filter_items(&it, "eigen"), [6]);
     }
 
     #[test]
@@ -1073,11 +1209,87 @@ mod tests {
                 typed: false
             })
         );
-        // Not a target: plain words, a bad port.
-        assert!(typed_item(&all(), "server1").is_none());
-        assert!(typed_item(&all(), "a@b:0").is_none());
-        assert!(typed_item(&all(), "a b@c").is_none());
-        assert!(typed_item(&all(), "host:22").is_some());
+        // Not a target: a plain word with a match, a bad port, blanks.
+        assert!(typed_item(&all(), "server1", false).is_none());
+        assert!(typed_item(&all(), "a@b:0", false).is_none());
+        assert!(typed_item(&all(), "a b@c", true).is_none());
+        assert!(typed_item(&all(), "host:22", false).is_some());
+    }
+
+    #[test]
+    fn a_bare_name_without_match_is_offered_and_only_connects() {
+        let mut p = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, all());
+        p.text("xyz");
+        assert_eq!(names(&p), ["xyz"]);
+        let shown = p.shown();
+        assert_eq!(shown[0].group, Group::Typed);
+        assert_eq!(
+            p.key(egui::Key::Enter, egui::Modifiers::NONE),
+            // Not remembered in connections.toml.
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "xyz".into(),
+                typed: false
+            })
+        );
+        // With a match the list shows the matches only.
+        let mut p = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, all());
+        p.text("serv");
+        assert_eq!(names(&p), ["server1", "server-2"]);
+        // Host names, dotted names, IPv6 addresses.
+        for ok in [
+            "server01",
+            "srv.example.com",
+            "::1",
+            "fe80::1%eth0",
+            "[::1]:22",
+        ] {
+            assert!(typed_item(&all(), ok, true).is_some(), "{ok}");
+        }
+        // user@host and host:port keep their meaning (remembered once connected).
+        let it = typed_item(&all(), "root@192.0.2.5", false).unwrap();
+        assert!(matches!(it.choice, Choice::Ssh { typed: true, .. }));
+        let it = typed_item(&all(), "box:2222", false).unwrap();
+        assert!(matches!(it.choice, Choice::Ssh { typed: true, .. }));
+    }
+
+    #[test]
+    fn odd_input_is_never_offered_as_a_target() {
+        for bad in [
+            "-oProxyCommand=x",
+            "-x",
+            "-o@host",
+            "user@-host",
+            "-u@host:22",
+            "a b",
+            "host/path",
+            "host;rm",
+            "ho\"st",
+            "#tag",
+            "http://host",
+            "user@",
+            "@host",
+            "host:",
+            "host:99999",
+            "'quoted'",
+            "rdp://host",
+            "RDP://u@h",
+        ] {
+            assert!(typed_item(&all(), bad, true).is_none(), "{bad}");
+        }
+        let long = "a".repeat(300);
+        assert!(typed_item(&all(), &long, true).is_none());
+    }
+
+    #[test]
+    fn right_column_has_no_profile_ids_and_marks_the_default_shell() {
+        let it = all();
+        let detail = |i: usize| it[i].detail.resolve_in(Lang::De);
+        assert_eq!(detail(0), "", "powershell");
+        assert_eq!(detail(1), "Standard", "pwsh is the set default");
+        assert_eq!(detail(2), "", "cmd");
+        // The ID still filters.
+        assert_eq!(filter_items(&it, "pwsh"), [1]);
+        assert_eq!(it[1].detail.resolve_in(Lang::En), "Default");
     }
 
     #[test]
@@ -1132,9 +1344,18 @@ mod tests {
         assert_eq!(k.filter(), "serv");
         k.filter.clear();
 
-        // No hit: Enter does nothing; Esc closes; control characters are not typed.
+        // No hit: Enter connects to the name; Esc closes; control characters are not typed. Text that is no
+        // host name offers nothing.
         k.text("xyz\u{8}");
         assert_eq!(k.filter(), "xyz");
+        assert_eq!(
+            k.key(egui::Key::Enter, none),
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "xyz".into(),
+                typed: false
+            })
+        );
+        k.filter = "x/y".into();
         assert_eq!(k.key(egui::Key::Enter, none), PickerOutcome::None);
         assert_eq!(k.key(egui::Key::Escape, none), PickerOutcome::Close);
     }
@@ -1243,7 +1464,7 @@ mod tests {
         );
         // All of them, and the profile that always runs as administrator, carry the red chip.
         assert!(items.iter().all(|i| i.admin));
-        let all = super::items(&shells, &[], &[], &[]);
+        let all = super::items(&shells, None, &[], &[], &[]);
         let marked: Vec<bool> = all.iter().map(|i| i.admin).collect();
         let want: Vec<bool> = shells
             .iter()
@@ -1372,6 +1593,6 @@ mod tests {
         let mut k = ConnPicker::new(target, None, all());
         k.text("u@h:22");
         assert_eq!(k.shown()[0].group, Group::Typed);
-        assert!(typed_item(&all(), "rdp://u@h:22").is_none());
+        assert!(typed_item(&all(), "rdp://u@h:22", true).is_none());
     }
 }

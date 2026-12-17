@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, text::LayoutJob};
 use tangram_config::{
-    Config, LOG_COLORS, LogLevel, LogOpenPattern, LogRule, LogViewConfig, default_log_patterns,
-    default_log_rules, parse_hex_color, save_log_view,
+    Config, LOG_COLORS, LogLevelDef, LogOpenPattern, LogRule, LogViewConfig, MAX_CUSTOM_LEVELS,
+    default_log_patterns, default_log_rules, insert_level_rule, level_words_rule, new_level_id,
+    parse_hex_color, save_log_view,
 };
 
 use tangram_i18n::{Text, t};
@@ -32,8 +33,19 @@ struct Edit {
     stored_name: String,
 }
 
+/// A level of the user being edited (`id`: `None` for a new one).
+struct LevelEdit {
+    id: Option<String>,
+    name: String,
+    color: String,
+    /// The words that make a rule for the level (a new level only).
+    words: String,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
+    level_edit: Option<LevelEdit>,
+    confirm_delete_level: Option<String>,
     pending: Option<(LogViewConfig, Instant)>,
     edit: Option<Edit>,
     /// The pattern list as text while it is being edited.
@@ -169,6 +181,50 @@ fn shown_rule_name(stored: &str) -> String {
     LogRule::new(stored, "").display_name().resolve()
 }
 
+/// The colour of a rule or level: swatch, palette list, and the picker for a custom colour.
+fn color_field(ui: &mut egui::Ui, id: &str, color: &mut String) {
+    ui.horizontal(|ui| {
+        swatch(ui, color);
+        let mut options: Vec<(String, Text)> = LOG_COLORS
+            .iter()
+            .map(|k| {
+                let label = tangram_config::log_color_label(k).unwrap_or_else(|| Text::data(""));
+                ((*k).to_owned(), label)
+            })
+            .collect();
+        if parse_hex_color(color).is_none() {
+            options.push(("#4FA3FF".to_owned(), t::settings_logview::custom_color()));
+        }
+        let text = color_label(color);
+        crate::inputs::select(ui, id, None, color, &options, Some(text));
+        if let Some(rgb) = parse_hex_color(color) {
+            let mut rgb = rgb;
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                *color = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+            }
+        }
+    });
+}
+
+/// A rule never keeps a level the list does not have.
+fn drop_unknown_level(rule: &mut LogRule, levels: &[LogLevelDef]) {
+    if rule
+        .level
+        .as_ref()
+        .is_some_and(|id| levels.iter().all(|l| &l.id != id))
+    {
+        rule.level = None;
+    }
+}
+
+/// The name of the level `id` for the user (an id no level has: the id itself).
+fn level_label(levels: &[LogLevelDef], id: &str) -> Text {
+    levels
+        .iter()
+        .find(|l| l.id == id)
+        .map_or_else(|| Text::data(id), LogLevelDef::label)
+}
+
 fn swatch(ui: &mut egui::Ui, color: &str) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
     ui.painter()
@@ -209,7 +265,7 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                     state,
                     LogViewConfig {
                         open,
-                        rules: cfg.rules.clone(),
+                        ..cfg.clone()
                     },
                 );
             }
@@ -227,12 +283,14 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                     state,
                     LogViewConfig {
                         open: default_log_patterns(),
-                        rules: cfg.rules.clone(),
+                        ..cfg.clone()
                     },
                 );
             }
         });
     });
+
+    levels_section(ui, cx, state, &cfg);
 
     // ----- rules
     widgets::sub_title(ui, &t::settings_logview::rules());
@@ -301,8 +359,8 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                             if r.whole_line {
                                 flags.push(s::flag_whole_line());
                             }
-                            if let Some(l) = r.level {
-                                flags.push(s::flag_level(l.label()));
+                            if let Some(id) = &r.level {
+                                flags.push(s::flag_level(level_label(&cfg.levels, id)));
                             }
                             let flags = flags
                                 .into_iter()
@@ -397,6 +455,236 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
     footer(ui, cx, state, &cfg);
 }
 
+/// The list of levels (order of the buttons in the filter bar), the form for a new or edited one.
+fn levels_section(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogViewConfig) {
+    use t::settings_logview as s;
+    widgets::sub_title(ui, &s::levels());
+    widgets::description(ui, &s::levels_intro());
+    ui.add_space(4.0);
+    // For the colours of the built-in levels (they are fixed ones of the design).
+    let colors = RuleSet::with_levels(&[], &cfg.levels);
+    // (index, -1 up / 1 down / 0 edit / 2 delete)
+    let op: std::cell::Cell<Option<(usize, i8)>> = std::cell::Cell::new(None);
+    let n = cfg.levels.len();
+    for (i, l) in cfg.levels.iter().enumerate() {
+        widgets::row_frame(ui, |ui| {
+            let confirming = state.confirm_delete_level.as_deref() == Some(l.id.as_str());
+            widgets::split_row(
+                ui,
+                560.0,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        let (r, _) =
+                            ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                        ui.painter().rect_filled(r, 3.0, colors.slot_color(i));
+                        ui.vertical(|ui| {
+                            ui.label_rich(widgets::item_title(&l.label()));
+                            let used = cfg.rules_with_level(&l.id);
+                            if confirming {
+                                // The question has its own line (it is long: no room beside the buttons).
+                                let text = match used {
+                                    0 => s::delete_level(),
+                                    k => s::delete_level_rules(k),
+                                };
+                                widgets::warn_line(ui, &text);
+                                return;
+                            }
+                            let detail = if l.is_builtin() {
+                                s::level_builtin()
+                            } else if used == 0 {
+                                s::level_unused()
+                            } else {
+                                s::level_rules(used)
+                            };
+                            widgets::detail(ui, &detail);
+                        });
+                    });
+                },
+                |ui| {
+                    if confirming {
+                        if ui.button_t(t::settings::cancel()).clicked() {
+                            state.confirm_delete_level = None;
+                        }
+                        if ui.button_t(t::settings::yes_delete()).clicked() {
+                            op.set(Some((i, 2)));
+                            state.confirm_delete_level = None;
+                        }
+                        return;
+                    }
+                    if !l.is_builtin() {
+                        if ui.button_t(t::settings::delete()).clicked() {
+                            state.confirm_delete_level = Some(l.id.clone());
+                        }
+                        if ui.button_t(t::settings::edit()).clicked() {
+                            op.set(Some((i, 0)));
+                        }
+                    }
+                    if ui
+                        .add_enabled(i + 1 < n, tangram_i18n_egui::button(Text::data("▼")))
+                        .clicked()
+                    {
+                        op.set(Some((i, 1)));
+                    }
+                    if ui
+                        .add_enabled(i > 0, tangram_i18n_egui::button(Text::data("▲")))
+                        .clicked()
+                    {
+                        op.set(Some((i, -1)));
+                    }
+                },
+            );
+        });
+    }
+    if let Some((i, what)) = op.get() {
+        let mut c = cfg.clone();
+        match what {
+            -1 => {
+                move_item(&mut c.levels, i, i.saturating_sub(1));
+            }
+            1 => {
+                move_item(&mut c.levels, i, i + 1);
+            }
+            2 => {
+                if let Some(id) = c.levels.get(i).map(|l| l.id.clone()) {
+                    c.remove_level(&id);
+                }
+                state.level_edit = None;
+            }
+            _ => {
+                if let Some(l) = c.levels.get(i).filter(|l| !l.is_builtin()) {
+                    state.level_edit = Some(LevelEdit {
+                        id: Some(l.id.clone()),
+                        name: l.name.clone(),
+                        color: l.color.clone(),
+                        words: String::new(),
+                    });
+                }
+            }
+        }
+        if what != 0 {
+            save(cx, state, c);
+        }
+    }
+    level_form(ui, cx, state, cfg);
+    let own = cfg.levels.iter().filter(|l| !l.is_builtin()).count();
+    widgets::row_frame(ui, |ui| {
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    own < MAX_CUSTOM_LEVELS,
+                    tangram_i18n_egui::button(s::new_level()),
+                )
+                .clicked()
+            {
+                state.level_edit = Some(LevelEdit {
+                    id: None,
+                    name: String::new(),
+                    color: "accent".to_owned(),
+                    words: String::new(),
+                });
+            }
+            if own >= MAX_CUSTOM_LEVELS {
+                widgets::detail(ui, &s::too_many_levels(MAX_CUSTOM_LEVELS));
+            } else {
+                widgets::detail(ui, &s::level_file_note());
+            }
+        });
+    });
+}
+
+fn level_form(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogViewConfig) {
+    use t::settings_logview as s;
+    let Some(edit) = state.level_edit.as_mut() else {
+        return;
+    };
+    let mut done = None;
+    widgets::row_frame(ui, |ui| {
+        let title = match &edit.id {
+            None => s::new_level(),
+            Some(_) => s::edit_level(Text::data(edit.name.as_str())),
+        };
+        ui.label_rich(widgets::item_title(&title));
+        ui.add_space(4.0);
+        egui::Grid::new("log-level-form")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                ui.label_t(s::field_name());
+                ui.add(crate::inputs::Field::auto(
+                    egui::TextEdit::singleline(&mut edit.name)
+                        .desired_width(widgets::fit(ui, widgets::WIDE_W)),
+                ));
+                ui.end_row();
+
+                ui.label_t(s::field_color());
+                color_field(ui, "log-level-color", &mut edit.color);
+                ui.end_row();
+
+                if edit.id.is_none() {
+                    ui.label_t(s::field_words());
+                    ui.add(crate::inputs::Field::auto(
+                        egui::TextEdit::singleline(&mut edit.words)
+                            .desired_width(widgets::fit(ui, widgets::WIDE_W + 160.0)),
+                    ));
+                    ui.end_row();
+                }
+            });
+        if edit.id.is_none() {
+            widgets::detail(ui, &s::words_hint());
+        }
+        let problem = cfg
+            .level_name_problem(&edit.name, edit.id.as_deref())
+            .or_else(|| {
+                level_words_rule(
+                    &LogLevelDef::custom("", edit.name.trim(), &edit.color),
+                    &edit.words,
+                )
+                .and_then(|r| r.problem())
+            });
+        if let Some(p) = &problem {
+            widgets::warn_line(ui, p);
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(problem.is_none(), tangram_i18n_egui::button(s::apply()))
+                .clicked()
+            {
+                done = Some(true);
+            }
+            if ui.button_t(t::settings::cancel()).clicked() {
+                done = Some(false);
+            }
+        });
+    });
+    match done {
+        Some(true) => {
+            if let Some(edit) = state.level_edit.take() {
+                let mut c = cfg.clone();
+                let name = edit.name.trim().to_owned();
+                match &edit.id {
+                    Some(id) => {
+                        if let Some(l) = c.levels.iter_mut().find(|l| &l.id == id) {
+                            l.name = name;
+                            l.color = edit.color;
+                        }
+                    }
+                    None => {
+                        let def = LogLevelDef::custom(new_level_id(&c.levels), name, edit.color);
+                        // The rule goes before the rules that set a level, so that it wins against them.
+                        if let Some(rule) = level_words_rule(&def, &edit.words) {
+                            insert_level_rule(&mut c.rules, rule);
+                        }
+                        c.levels.push(def);
+                    }
+                }
+                save(cx, state, c);
+            }
+        }
+        Some(false) => state.level_edit = None,
+        None => {}
+    }
+}
+
 fn edit_form(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogViewConfig) {
     let sample = sample_text(state);
     let Some(edit) = state.edit.as_mut() else {
@@ -439,35 +727,7 @@ fn edit_form(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogVie
                 ui.end_row();
 
                 ui.label_t(t::settings_logview::field_color());
-                ui.horizontal(|ui| {
-                    swatch(ui, &r.color);
-                    let mut options: Vec<(String, Text)> = LOG_COLORS
-                        .iter()
-                        .map(|k| {
-                            let label = tangram_config::log_color_label(k)
-                                .unwrap_or_else(|| Text::data(""));
-                            ((*k).to_owned(), label)
-                        })
-                        .collect();
-                    if parse_hex_color(&r.color).is_none() {
-                        options.push(("#4FA3FF".to_owned(), t::settings_logview::custom_color()));
-                    }
-                    let text = color_label(&r.color);
-                    crate::inputs::select(
-                        ui,
-                        "log-rule-color",
-                        None,
-                        &mut r.color,
-                        &options,
-                        Some(text),
-                    );
-                    if let Some([cr, cg, cb]) = parse_hex_color(&r.color) {
-                        let mut rgb = [cr, cg, cb];
-                        if ui.color_edit_button_srgb(&mut rgb).changed() {
-                            r.color = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
-                        }
-                    }
-                });
+                color_field(ui, "log-rule-color", &mut r.color);
                 ui.end_row();
 
                 ui.label_t(Text::data(""));
@@ -481,10 +741,13 @@ fn edit_form(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogVie
                 ui.label_t(t::settings_logview::field_level());
                 let text = r
                     .level
-                    .map_or_else(t::settings_logview::no_level, LogLevel::label);
-                let options: Vec<(Option<LogLevel>, Text)> =
+                    .as_ref()
+                    .map_or_else(t::settings_logview::no_level, |id| {
+                        level_label(&cfg.levels, id)
+                    });
+                let options: Vec<(Option<String>, Text)> =
                     std::iter::once((None, t::settings_logview::no_level()))
-                        .chain(LogLevel::ALL.into_iter().map(|l| (Some(l), l.label())))
+                        .chain(cfg.levels.iter().map(|l| (Some(l.id.clone()), l.label())))
                         .collect();
                 crate::inputs::select(
                     ui,
@@ -536,6 +799,8 @@ fn edit_form(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogVie
                     edit.rule.name = edit.stored_name.clone();
                 }
                 let mut c = cfg.clone();
+                // The level may have been deleted while the form was open.
+                drop_unknown_level(&mut edit.rule, &c.levels);
                 if edit.new {
                     c.rules.push(edit.rule);
                 } else if let Some(slot) = c.rules.get_mut(edit.index) {
@@ -574,8 +839,8 @@ fn footer(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogViewCo
                             cx,
                             state,
                             LogViewConfig {
-                                open: cfg.open.clone(),
                                 rules: default_log_rules(),
+                                ..cfg.clone()
                             },
                         );
                     }
@@ -600,6 +865,12 @@ pub(crate) fn search_items(_config: &Config) -> Vec<SearchItem> {
             SectionId::LogView,
             t::settings_logview::open_as_log(),
             t::settings_logview::search_open(),
+            "logview.toml",
+        ),
+        SearchItem::link(
+            SectionId::LogView,
+            t::settings_logview::levels(),
+            t::settings_logview::search_levels(),
             "logview.toml",
         ),
         SearchItem::link(
@@ -648,6 +919,18 @@ mod tests {
         assert_ne!(de, en, "the German name differs");
         // the German name read back is recognized as the same factory rule
         assert_eq!(with_language(Lang::En, || shown_rule_name(&de)), en, "{de}");
+    }
+
+    #[test]
+    fn a_rule_form_cannot_keep_a_deleted_level() {
+        let levels = tangram_config::default_log_levels();
+        let mut r = LogRule::new("x", "x");
+        r.level = Some("c7".into());
+        drop_unknown_level(&mut r, &levels);
+        assert_eq!(r.level, None);
+        r.level = Some("info".into());
+        drop_unknown_level(&mut r, &levels);
+        assert_eq!(r.level.as_deref(), Some("info"));
     }
 
     #[test]

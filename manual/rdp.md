@@ -16,18 +16,19 @@ There are three ways to create a connection:
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
-![The form for a new RDP connection with the fields Name, Tags, Host, Port, User, Domain, and Password and the options below them](images/rdp-form.png)
+![The form for a new RDP connection with the groups Connection (Host, User, Port, Name, Tags), Sign-in, and the folded group Advanced](images/rdp-form.png)
 
-Fields you leave empty use the value shown in gray. The form saves to `connections.toml`; a remembered password stays
-out of that file.
+Fields you leave empty use the value shown in gray. As in the SSH form, the fields are in the groups **Connection**,
+**Sign-in**, and **Advanced** (folded until you click it), `Enter` saves, and `Esc` cancels. The form saves to
+`connections.toml`; a remembered password stays out of that file.
 
 | Field | What it is for |
 |---|---|
-| **Name** | The name in the lists, for example `office-pc` |
-| **Tags** | Words to group connections; see [Tags](connections.md#tags) |
 | **Host** | Host name or address |
-| **Port** | 3389 by default |
 | **User**, **Domain** | The account. Without a user name, the program asks when connecting. |
+| **Port** | 3389 by default |
+| **Name** | The name in the lists, for example `office-pc`; empty means the same as the host |
+| **Tags** | Words to group connections; see [Tags](connections.md#tags) |
 | **Password** | Optional. Leave empty to be asked every time. Below it, **Remember password** switches between storing it in the secret store and using it for the next connection only. |
 | **Password from secret** | Uses a [named secret](connections.md#secrets-and-remembered-passwords) instead of a typed password |
 | **Keyboard layout** | **Automatic (currently active layout)**, **Like the server (server)**, a language such as `de-DE` or `en-US`, or a hexadecimal layout ID such as `0x0407`; see [Keyboard](#keyboard) |
@@ -55,8 +56,12 @@ stored.
 If the server refuses the password, the block says "Sign-in failed: the stored password was rejected." (or the password
 from the secret, or the one typed in the form) and asks again.
 
-A block that was restored after a restart, or that is disconnected, does not connect by itself: it shows "Not connected.
-Typing or a click connects." Press `Enter` or click into the block to connect.
+A block that was restored after a restart connects by itself, once, if it can do so without asking you: with a
+remembered password or a password from a secret, and a certificate that you trusted and that has not changed. Otherwise
+it names the reason and waits; it asks nothing before you press `Enter` or click. A failed attempt is not repeated, so
+that a rejected password cannot lock the account. With **Connect at startup** (`window.connect_on_start`) off, restored
+blocks show "Not connected. Typing or a click connects." A disconnected block waits in the same way. Press `Enter` or
+click into the block to connect.
 
 ## Server certificates
 
@@ -77,7 +82,7 @@ stored certificate, so that you confirm again at the next connection.
 ## Work in a session
 
 - **Keyboard and mouse** go to the remote desktop while the block has the focus. The server's mouse pointer is
-  shown as your real cursor.
+  shown as your real cursor on Windows; on Linux, it is drawn into the picture.
 - **System keys** such as `Win` and `Alt+Tab` go to the session while the RDP block has the focus and is connected.
   Otherwise they stay with your own desktop. On Linux, this needs help from the desktop: under X11 the program grabs the
   keyboard, under Wayland it asks the desktop to stop handling its own shortcuts (GNOME asks you once). Some shortcuts
@@ -110,10 +115,15 @@ top edge of the remote desktop works as usual.
 | Leave full screen | Press `Ctrl+Alt+Pause` again, or click **Leave full screen** in the bar |
 | Leave full screen and end the session | Click **Disconnect** in the bar |
 
-Full screen also ends when the session ends or is disconnected; when the block loses the focus, is closed, or is moved;
-and when the Settings tab is shown. `F11` (the shortcut for **Full screen** of the window) leaves it, too, but by
+Full screen also ends when the session ends or is disconnected, and when another block gets the focus or the block is
+closed. Switching to another window or program does not end it: the remote desktop stays on its monitor, and a click
+into it continues the session. `F11` (the shortcut for **Full screen** of the window) leaves it, too, but by
 default `F11` goes to the session while an RDP block has the focus. It works only if you set that action to **RDP:
 Tangram Terminal** (see below). Full screen is not saved: after a restart, no block is in full screen.
+
+An [undocked](blocks-tabs-windows.md) RDP block goes to full screen on the monitor of its own window, and the main
+window stays usable on another monitor. Its full screen also ends when you dock the block or when the screens change
+(another resolution or scaling, a monitor added or removed); the window then returns to its old place.
 
 > **Note**
 > `Ctrl+Alt+Pause` stays with Tangram Terminal by default and is not sent to the session. You can change the key in
@@ -136,9 +146,9 @@ move the focus away first with `Ctrl+Shift+Left`.
 
 Two ways to change that:
 
-- **Per connection:** switch on **Navigation keys** (**Send Ctrl+Shift/Alt to the session**) so that the keys for moving
+- **Per connection.** Switch on **Navigation keys** (**Send Ctrl+Shift/Alt to the session**) so that the keys for moving
   between blocks and tabs also go to the session.
-- **Per action:** in *Settings › Keyboard shortcuts* every action has a switch **RDP: session** or **RDP: Tangram
+- **Per action.** In *Settings › Keyboard shortcuts* every action has a switch **RDP: session** or **RDP: Tangram
   Terminal**; see [Keyboard shortcuts](keyboard-shortcuts.md). A choice there takes precedence over the connection's
   switch. It is stored in the section `[rdp_shortcuts]` of `settings.toml` (`"session"` or `"local"` per action).
 
@@ -155,7 +165,7 @@ exceeded", "another connection took over the session", or "signed out". Choose *
 |---|---|
 | Host name not found / Target not reachable / Timeout while connecting | Check the address, the network, and the firewall |
 | Connection refused (is an RDP service running there?) | Remote Desktop is not switched on, or the port is wrong |
-| Sign-in failed: wrong user name or password | Check the account; also password expired, account disabled or locked out, or no permission for Remote Desktop |
+| Sign-in failed: wrong user name or password | Check the account. Other causes: an expired password, a disabled or locked account, or no permission for Remote Desktop |
 | The server requires Network Level Authentication (NLA) | Enter the account in the form or the sign-in dialog |
 | The server requires a Microsoft Entra sign-in | Not supported |
 | The server redirects to another host (connection broker) – not supported | Connect to the target host directly |

@@ -48,6 +48,7 @@ pub(crate) fn allowed_in_detached(action: Action) -> bool {
             | Action::ArrangeBlocks
             | Action::DistributeBlocks
             | Action::MergeTabs
+            | Action::BlockToNewTab
             | Action::ChooseShell
     )
 }

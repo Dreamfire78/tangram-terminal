@@ -15,7 +15,6 @@ use std::sync::Arc;
 
 use tangram_i18n::{Text, t};
 
-use tangram_config::LogLevel;
 use tangram_proto::pipe::{Channel, StreamEnd};
 
 use super::filter::{self, Filter, SLOTS};
@@ -77,7 +76,7 @@ fn note_fonts(lines: &[NewLine]) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NewLine {
     pub text: Arc<str>,
-    pub level: Option<LogLevel>,
+    pub level: Option<u8>,
     /// Byte range in the file (with the line break).
     pub start: u64,
     pub end: u64,
@@ -93,7 +92,7 @@ pub(crate) struct Line {
     pub text: Arc<str>,
     pub marker: Option<Marker>,
     /// Level by the line's own text only (nothing is inherited from the line above).
-    pub level: Option<LogLevel>,
+    pub level: Option<u8>,
     pub generation: u32,
     pub start: u64,
     pub end: u64,
@@ -231,7 +230,7 @@ pub(crate) fn stream_line(text: &str, index: u64, channel: Channel, rules: &Rule
 }
 
 /// A line in a [`Snapshot`]: text, level, marker, output channel.
-pub(crate) type SnapLine = (Arc<str>, Option<LogLevel>, bool, Option<Channel>);
+pub(crate) type SnapLine = (Arc<str>, Option<u8>, bool, Option<Channel>);
 
 /// Copy of the lines for a worker thread (filter or rules changed).
 pub(crate) struct Snapshot {
@@ -243,7 +242,7 @@ pub(crate) struct Snapshot {
 pub(crate) struct Recomputed {
     pub first_seq: i64,
     pub filter_gen: u32,
-    pub lines: Vec<(Option<LogLevel>, bool)>,
+    pub lines: Vec<(Option<u8>, bool)>,
 }
 
 /// Recomputes levels (with new rules, if given) and filter hits of a snapshot (worker thread).

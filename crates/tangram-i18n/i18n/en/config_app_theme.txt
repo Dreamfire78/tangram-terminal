@@ -60,8 +60,12 @@ color-control-text = Text on buttons
 color-label-text = Labels
 color-scrollbar = Scrollbar
 color-accent = Accent
+color-accent-text = Accent as text color
+color-accent-icon = Accent as symbol color
 color-selection-bg = Selected entry
 color-text-selection = Selected text and selection in lists
+color-selection-text = Text on selected text
+color-text-on-selection = Secondary text on the selected entry
 color-drop-zone = Drop area while dragging
 color-drop-edge = Drop area at the tab edge
 color-search-match = Match
@@ -114,6 +118,10 @@ derived-accent-over-window = Accent mixed over "Window background"
 derived-accent-dark = darkened accent
 derived-accent = Accent
 derived-accent-translucent = Accent, translucent
+derived-accent-readable = Accent, darkened or lightened until the text is readable
+derived-accent-icon = Accent, darkened or lightened until symbols are visible
+derived-selection-text = Text color, adjusted until the selection is readable
+derived-text-on-selection = Secondary text, lightened or darkened until it is readable on the selected entry
 
 # Messages.
 app-theme-invalid-file = Invalid app theme: {detail}

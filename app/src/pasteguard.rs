@@ -289,22 +289,8 @@ impl DialogKeys {
 
     /// Moves `cursor` (of `n` buttons) and returns the chosen button (Esc: the last one).
     fn apply(self, cursor: &mut usize, n: usize) -> Option<usize> {
-        if n == 0 {
-            return None;
-        }
-        *cursor = (*cursor).min(n - 1);
-        if self.next {
-            *cursor = (*cursor + 1) % n;
-        } else if self.prev {
-            *cursor = (*cursor + n - 1) % n;
-        }
-        if self.esc {
-            Some(n - 1)
-        } else if self.enter {
-            Some(*cursor)
-        } else {
-            None
-        }
+        // The table the key hints under the question read (`confirm_buttons`).
+        crate::dialog_keys::step_index(cursor, n, (self.next, self.prev, self.enter, self.esc))
     }
 }
 

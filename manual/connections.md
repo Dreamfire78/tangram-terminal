@@ -2,8 +2,9 @@
 
 A connection is a place where Tangram Terminal can work: a local shell, a WSL distribution, an SSH host, or a remote
 desktop. This chapter shows how to find and open connections (the connection picker and the Connections block),
-how to create and change your own, how to group them with tags, how to open many at once, and where passwords are kept.
-How a connection works in detail is described in [SSH](ssh.md), [WSL](wsl.md), and [Remote desktop (RDP)](rdp.md).
+how to create and change your own, how to take over sessions of PuTTY, SuperPuTTY, and MobaXterm, how to group
+connections with tags, how to open many at once, and where passwords are kept. How each kind of connection works in
+detail is described in [SSH](ssh.md), [WSL](wsl.md), and [Remote desktop (RDP)](rdp.md).
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
@@ -11,24 +12,27 @@ The keys named in this chapter are the defaults; to change them, see [Keyboard s
 
 Press `Alt+G` to open the connection picker. It lists everything you can open, in groups:
 
-![The connection picker with the groups Local, WSL, SSH, and RDP](images/connections-picker.png)
+![The connection picker scrolled to its end: the groups SSH and RDP with tags and where each connection comes from](images/connections-picker.png)
 
 | Group | Entries |
 |---|---|
 | **Local** | Your shells, for example Windows PowerShell and Git Bash, and on Windows the same shells **as administrator** |
 | **WSL** | The installed WSL distributions; see [WSL](wsl.md) |
-| **SSH** | The hosts of your `~/.ssh/config` and your own SSH connections, with their tags and where they come from |
+| **SSH** | The hosts of your `~/.ssh/config`, your own SSH connections, and the sessions of PuTTY and SuperPuTTY, with their tags and where they come from |
 | **RDP** | Your remote desktop connections |
 
 Choose with `Up` and `Down` and press `Enter`, or click an entry. The new connection opens as a new block next to the
-focused block. Pressing `Alt+G` always opens a new block; it never changes a block that already exists.
+focused block. Pressing `Alt+G` always opens a new block; it never changes a block that already exists. The shell that
+`Alt+N` and new tabs start is marked **Default**, and so is the default WSL distribution. A line at the bottom names the
+keys.
 
 Typing filters the list: type any part of a name or an address. More ways to use the text field:
 
 | Type | Result |
 |---|---|
 | `#prod` | Only connections with the tag `prod` (see [Tags](#tags)) |
-| `alice@host.example.com:2222` | Offers **New SSH connection**: connects to that address at once. User and port are optional (`host.example.com`). The address is remembered after the first successful connection. |
+| `alice@host.example.com:2222` | Offers **New SSH connection**: connects to that address at once. The address is remembered after the first successful connection. |
+| `host.example.com` | A plain host name that matches no entry: `Enter` connects to it by SSH, but it is not remembered |
 | `rdp://demo@192.0.2.50` | Offers **Connect via RDP** to that address (`rdp://[user@]host[:port]`) |
 
 ![The picker after typing a user, a host, and a port: it offers a new SSH connection](images/connections-picker-typed.png)
@@ -37,12 +41,13 @@ Typing filters the list: type any part of a name or an address. More ways to use
 
 The Connections block is the place to see what is open and to manage all connections. Open it with `Alt+Shift+G`, with
 the **Connections** widget in the sidebar, or with *☰ menu › Open › Connections* (☰ is the app menu in the tab bar). It
-has three sections; switch between them by clicking the tab or with `Left` and `Right`:
+has three sections; switch between them by clicking the tab or with `Left` and `Right`. The block opens on **Manage**;
+the button in the [status bar](#the-status-bar) opens it on **Open**.
 
 | Section | What it shows |
 |---|---|
+| **Manage (n)** | All connections you can open, and buttons to create, change, import, and delete your own |
 | **Open (n)** | The connections that are open now, with their blocks |
-| **Manage (n)** | All connections you can open, and buttons to create, change, and delete your own |
 | **Secrets** | Named secrets and remembered passwords; see [Secrets](#secrets-and-remembered-passwords) |
 
 In every section the keys work like this: `Up`, `Down`, `Home`, `End`, `PgUp`, and `PgDn` move the selection, `Enter`
@@ -81,26 +86,37 @@ The buttons at the bottom work on the selected row:
 | **Disconnect all** | Disconnects every open connection |
 | **Distribute connections onto tabs** | Moves the blocks of the window into one tab per connection (see below) |
 
-A right-click on the row of an SSH connection opens a menu with **Show durable sessions**, **End all …**, and **Remove
-helper …**. The menu is also in the **Manage** section, so you can use it for a connection that is not open; see
+If no connection is open, the section says so and offers the button **Open a connection …**, which opens the picker.
+
+A right-click on the row of an SSH connection opens a menu with **Open in new block**, **Reconnect**, **Disconnect**,
+**Show durable sessions**, **End all durable sessions …**, and **Remove helper …**. The last three are also in the
+menu of the **Manage** section, so you can use them for a connection that is not open; see
 [Show the durable sessions of a connection](remote-helper.md#show-the-durable-sessions-of-a-connection). A right-click
 on a durable session offers **End …**.
 
 ### Manage
 
-![The Manage section with local shells, WSL distributions, and connections grouped by tag](images/connections-manage.png)
+![The Manage section after searching for "connections.toml": connections grouped by tag, with target, tags, and source chip](images/connections-manage.png)
 
 **Manage** lists every connection you can open. Each row shows the name, the target (`user@host:port`, "WSL
 distribution", "local shell", "RDP") and small chips. The gray chips are the tags; the blue chip tells where the
-connection comes from:
+connection comes from (hover over it for details):
 
 | Chip | Source |
 |---|---|
 | **ssh/config** | A host of your `~/.ssh/config` |
-| **own** | A connection you made here (stored in `connections.toml`) |
-| **ssh/config + own** | A host of `~/.ssh/config` with changes of your own; see [Change a host of ssh/config](#change-a-host-of-sshconfig) |
+| **connections.toml** | A connection you made here (stored in `connections.toml`) |
+| **ssh/config + connections.toml** | A host of `~/.ssh/config` with changes of your own; see [Change a host of ssh/config](#change-a-host-of-sshconfig) |
+| **PuTTY**, **SuperPuTTY** | A saved session of PuTTY or SuperPuTTY, only read; see [Sessions from PuTTY and SuperPuTTY](#sessions-from-putty-and-superputty) |
 | **WSL** | A WSL distribution |
-| **local** | A local shell |
+| **Local** | A local shell |
+
+If a row is too narrow, its chips are left out rather than cutting the name. The picker names the source in the same
+words as the chip, for example "connections.toml" or "ssh/config + connections.toml".
+
+The switch **Grouped by tags** / **Flat list** at the right of the search field chooses the view. In **Grouped by
+tags**, a connection with several tags appears under each of its tags; in **Flat list**, every connection appears once
+with its tags as chips. The choice is kept in the setting **Flat connection list** (`window.connections_flat`).
 
 The search field at the top filters by name, target, source, and `#tag` while you type. `Enter` on a row opens it;
 `Enter` on a tag heading folds or unfolds the group. The buttons at the bottom:
@@ -114,27 +130,32 @@ The search field at the top filters by name, target, source, and `#tag` while yo
 | **Delete** | Deletes one of your own connections after a confirmation; open connections and blocks stay open. For an RDP connection, its remembered password is deleted as well; if that fails, a message says that the password was left behind. |
 | **Remove overrides** | For a host of `~/.ssh/config` with changes of your own: back to the plain values |
 | **Forget** | Deletes the remembered password of the selected connection |
+| **Import …** | Takes over sessions of MobaXterm, PuTTY, or SuperPuTTY; see [Import connections](#import-connections) |
 
-A right-click on an SSH connection opens the same menu as in the **Open** section (**Show durable sessions**, **End
-all …**, and **Remove helper …**), even for a connection that is not open.
+A right-click on a connection opens a menu with **Connect**, **Connect in new tab**, and, for your own connections,
+**Edit …**, **Duplicate**, and **Delete …**. For an SSH connection, the menu also has **Show durable sessions**, **End
+all durable sessions …**, and **Remove helper …**, as in the **Open** section, even for a connection that is not open.
+After you save a connection, it is selected in the list.
 
 > **Note**
 > The Connections section of the Settings tab offers the same list. See [Settings](settings.md).
 
 ### The SSH form
 
-**+ SSH** or **Edit** shows a form in the block. Fields that you leave empty use the value shown in gray.
+**+ SSH** or **Edit** shows a form in the block. Fields that you leave empty use the value shown in gray. The fields are
+in three groups: **Connection**, **Sign-in**, and **Advanced**. **Advanced** is folded until you click it; it opens by
+itself when one of its fields has a value or an error.
 
-![The form for a new SSH connection with all its fields](images/connections-ssh-form.png)
+![The form for a new SSH connection with the groups Connection, Sign-in, and the folded group Advanced](images/connections-ssh-form.png)
 
 | Field | What it is for |
 |---|---|
-| **Name** | The name in lists and in the picker. No spaces and none of `*`, `?`, `!`, `,`. For a host of `~/.ssh/config` it is that host's name. |
-| **Tags** | Words to group connections, separated by spaces or commas. Tags you already use are offered as chips; click one to add it. |
-| **Host** | Host name or address, or the name of a `Host` entry in `~/.ssh/config`; empty means the same as the name. For an entry of that file, its settings apply, and the fields of this form take precedence. |
+| **Host** | Host name or address, or the name of a `Host` entry in `~/.ssh/config`. For an entry of that file, its settings apply, and the fields of this form take precedence. |
 | **User** | User name on the SSH host; empty means your local user name |
 | **Port** | SSH port, 22 by default |
-| **Key file** | A private key for this connection, tried before the keys of `~/.ssh/config` |
+| **Name** | The name in lists and in the picker; empty means the same as the host. No spaces and none of `*`, `?`, `!`, `,`. For a host of `~/.ssh/config` it is that host's name. |
+| **Tags** | Words to group connections, separated by spaces or commas. Tags you already use are offered as chips; click one to add it. |
+| **Key file** | A private key for this connection, tried before the keys of `~/.ssh/config`. **Choose …** opens a file dialog (mouse only). Keys of PuTTY (`.ppk`) work as well; see [PuTTY key files](ssh.md#putty-key-files-ppk). |
 | **ProxyJump** | Jump hosts, several separated by commas. `none` switches off a jump host from `~/.ssh/config`. See [Jump hosts](ssh.md#jump-hosts). |
 | **Shell** | A command that runs after sign-in instead of the login shell, for example `/bin/zsh` or `bash -l`; empty means the login shell |
 | **Font**, **Font size**, **Color scheme** | A different look for blocks of this connection only |
@@ -150,27 +171,89 @@ all …**, and **Remove helper …**), even for a connection that is not open.
 > does not have the `tt` command (see [The `tt` command](remote-helper.md#the-tt-command)). A terminal that you open
 > with **Switch user …** always starts the login shell of that user.
 
-Click **Save** to store the connection or **Cancel** (`Esc`) to leave; `Esc` works at once, even while you are typing
-in a field. The form checks your input and shows what is wrong, for example "The port must be a number from 1 to
-65535." Saving never closes blocks that are open: they keep the connection they have. New blocks use the changed
-values.
+Click **Save** (`Enter`) to store the connection or **Cancel** (`Esc`) to leave; `Esc` works at once, even while you are
+typing in a field. The form checks your input and shows what is wrong, for example "The port must be a number from 1 to
+65535." Saving never closes blocks that are open: they keep the connection they have. New blocks use the changed values.
 
 ### Change a host of ssh/config
 
 Hosts from `~/.ssh/config` appear automatically, and Tangram Terminal never changes that file. If you choose **Edit** on
 such a host, the form is titled "Overrides for *name* (from ssh/config)". Fields you leave empty keep the value from
 `~/.ssh/config` (shown in gray); only fields you fill in are saved as an override in `connections.toml`. The row then
-carries the chip **ssh/config + own**. **Remove overrides** deletes your changes again. Tags work the same way: you can
-tag a host of `~/.ssh/config` without touching that file.
+carries the chip **ssh/config + connections.toml**. **Remove overrides** deletes your changes again. Tags work the same
+way: you can tag a host of `~/.ssh/config` without touching that file.
+
+## Sessions from PuTTY and SuperPuTTY
+
+If you have saved sessions in PuTTY or SuperPuTTY, you can use them at once: Tangram Terminal lists them in **Manage**
+and in the picker, with the chip **PuTTY** or **SuperPuTTY**. Nothing has to be set up, and nothing is listed if
+neither program has sessions.
+
+![The Manage section with three PuTTY sessions and two SuperPuTTY sessions, and the menu of the PuTTY session mail with Connect, Connect in new tab, Take over as own connection, and the entries for durable sessions and the helper](images/connections-putty.png)
+
+- **PuTTY**: the SSH sessions saved in PuTTY (on Linux, in `~/.putty/sessions`). The session "Default Settings" is not
+  listed.
+- **SuperPuTTY** (Windows): the SSH sessions in `Sessions.XML` of SuperPuTTY. The folders of SuperPuTTY become tags. If
+  SuperPuTTY keeps its sessions in another folder, set it in **SuperPuTTY folder** (`window.superputty_folder`) in the
+  Connections section of the Settings tab. RDP sessions of SuperPuTTY are not listed; you can
+  [import](#import-connections) them.
+
+The sessions are only read; Tangram Terminal never changes PuTTY or SuperPuTTY. Their right-click menu offers
+**Connect**, **Connect in new tab**, **Take over as own connection**, and, as for every SSH connection, **Show
+durable sessions**, **End all durable sessions …**, and **Remove helper …**. **Take over as own connection** opens the
+SSH form with the values of the session, and **Save** makes it one of your own connections, which you can then change.
+There is no **Edit** or **Delete** for these sessions.
+
+Things to know:
+
+- A session with the same target as one of your own connections or a host of `~/.ssh/config` is not listed twice.
+  The same applies between the two programs: a SuperPuTTY session is left out if PuTTY has one with the same target.
+  A session with the same name as a connection but a different target is listed as well; the chip tells the two apart.
+- Tangram Terminal connects directly with host, port, user, and key file of the session. A proxy, port forwardings,
+  or a command to run after signing in that are set in the session are not used; the tooltip of the row and a line in
+  the terminal say so.
+- Passwords are never taken over, not even a password in the extra arguments of SuperPuTTY (`-pw`).
+- To hide the sessions, turn off **Show PuTTY and SuperPuTTY sessions** (`window.putty_sessions`) in the Connections
+  section of the Settings tab.
+
+## Import connections
+
+**Import …** in **Manage** takes over sessions of other programs as your own connections, stored in
+`connections.toml`. If PuTTY or SuperPuTTY have sessions, you first choose the source: **MobaXterm file …**,
+**PuTTY (n sessions)**, or **SuperPuTTY (n sessions)**. Without them, the file dialog for MobaXterm opens at once.
+
+- **MobaXterm**: choose an exported session file (`.mxtsessions`) or `MobaXterm.ini`. Tangram Terminal does not search
+  for these files itself.
+- **PuTTY** and **SuperPuTTY**: the sessions described [above](#sessions-from-putty-and-superputty).
+
+SSH and RDP sessions are taken over: name, host, port, user, and key file; for MobaXterm also the SSH gateway as
+jump host and the domain of an RDP user. The folder of a session becomes a tag, for example `Customer-A`; a folder
+inside a folder gives one tag such as `Customer-A/Berlin`.
+
+Before anything is written, a preview lists every session:
+
+![The import preview of SuperPuTTY: three new sessions, one with a note, one already present, and a Telnet session that cannot be imported](images/connections-import.png)
+
+| Mark | Meaning |
+|---|---|
+| **new** | Is taken over |
+| **with notes** | Is taken over, but something is left out; the note below the name says what (a proxy, a start command, extra arguments, a missing key file …) |
+| **already present** | A connection with the same target exists; it stays unchanged. Not checked. |
+| **cannot be imported** | For example another session type (only SSH and RDP), or no host. Not checked. |
+
+Check or clear sessions with a click or `Space`, or use **Select all** and **Select none**. **Import n connections**
+(`Enter`) takes over the checked ones; **Cancel** (`Esc`) changes nothing. If a name is already taken by a connection
+with another target, the session is imported under a new name, shown in the preview. Passwords are never read, and
+existing connections stay unchanged.
 
 ## Tags
 
 Tags group connections. A connection can have any number of tags; tags work for SSH hosts (including those of
 `~/.ssh/config`), RDP connections, and WSL distributions. Add them in the **Tags** field of the form.
 
-- In **Manage**, the list has one foldable section per tag with the number of its connections. A connection with
-  several tags appears in each of them; connections without a tag come first. Click the arrow to fold or unfold a
-  section.
+- In **Manage**, the view **Grouped by tags** has one foldable section per tag with the number of its connections. A
+  connection with several tags appears in each of them; connections without a tag come first. Click the arrow to fold or
+  unfold a section.
 - A word starting with `#` in the search field of **Manage** or in the picker filters by tag: `#pr` matches `prod`.
   Several tags match connections that have any of them; other words must match as well.
 - Tags show as small chips next to the connections.
@@ -268,9 +351,9 @@ When you delete a connection that has a remembered password, the question mentio
 
 ## Connection files
 
-Your own connections are stored in `connections.toml` in the configuration folder (open it with *☰ menu › Open
-configuration folder*). You can edit it manually: the program notices the change within a second, like changes to
-`settings.toml` and `~/.ssh/config`. Passwords are never in it.
+Your own connections are stored in `connections.toml` in the configuration folder (open it with
+*☰ menu › Configuration › Open configuration folder*). You can edit it manually: the program notices the change within
+a second, like changes to `settings.toml` and `~/.ssh/config`. Passwords are never in it.
 
 ```toml
 [[ssh]]

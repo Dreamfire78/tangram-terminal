@@ -257,7 +257,8 @@ fn draw(ui: &mut Ui, row: &Row) {
                             ui.visuals().text_color(),
                         );
                         tangram_i18n_egui::append_data(&mut job, text, 0.0, format);
-                        ui.add(tangram_i18n_egui::label_job(job));
+                        // Wrapped: a long line of a license text must not widen the dialog.
+                        ui.add(tangram_i18n_egui::label_job(job).wrap());
                     });
             });
         }
@@ -385,6 +386,38 @@ mod tests {
             }
             r => panic!("{r:?}"),
         }
+    }
+
+    /// The widest the notices ever drew while scrolling through all of them in a 400-point column.
+    fn widest_with_max_width(text: &str, width: f32) -> f32 {
+        let ctx = egui::Context::default();
+        let mut doc = AboutDoc::parse(text);
+        let mut widest = 0.0f32;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                ui.set_max_width(width);
+                // As in the dialog: a Modal sizes itself to what its content took.
+                let before = ui.min_rect().width();
+                doc.show(ui, 300.0);
+                widest = widest.max(ui.min_rect().width().max(before));
+            });
+            out.textures_delta.clear();
+        }
+        widest
+    }
+
+    #[test]
+    fn a_long_license_line_does_not_widen_the_dialog() {
+        let long = "word ".repeat(400);
+        let widest = widest_with_max_width(&format!("```text\n{long}\n```\n\nafter\n"), 400.0);
+        assert!(widest <= 401.0, "{widest}");
+        // A table cell with an unbreakable word and a paragraph likewise.
+        let cell = "x".repeat(600);
+        let widest = widest_with_max_width(
+            &format!("| A | B |\n| --- | --- |\n| {cell} | y |\n\n{cell}\n"),
+            400.0,
+        );
+        assert!(widest <= 401.0, "{widest}");
     }
 
     #[test]

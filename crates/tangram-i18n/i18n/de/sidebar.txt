@@ -29,6 +29,9 @@ settings-unknown = Einstellungs-Tab folgt.
 # Kontextmenü der Seitenleiste.
 customize = Seitenleiste anpassen …
 hide = Ausblenden
+hide-labels = Beschriftungen ausblenden
+show-labels = Beschriftungen anzeigen
+labels-narrow = Fenster zu schmal: Beschriftungen vorerst aus
 
 # Ziel der Widgets Verzeichnis, System und Prozesse.
 tip-open-local-folder = Ordner des aktiven lokalen Terminals öffnen, sonst den Home-Ordner

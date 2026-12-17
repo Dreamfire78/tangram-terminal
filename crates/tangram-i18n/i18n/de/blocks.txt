@@ -10,7 +10,6 @@ target-drive = dem Server dieses Netzlaufwerks
 netask-question = Netzwerkpfad öffnen?\n\n{path}\n\nDabei verbindet sich Windows mit {target}. Der Pfad kommt aus der Meldung der Shell oder aus einem Widget.
 netask-open = Öffnen
 netask-cancel = Abbrechen
-netask-keys = Eingabe: gewählte Schaltfläche · Esc: Abbrechen
 
 # State of the helper of a remote machine (remote.rs).
 link-not-connected = Nicht verbunden mit {host}.
@@ -34,8 +33,10 @@ offer-retry-hint = Versucht es noch einmal.
 # Unavailable source and host menu.
 unavailable = Die Quelle dieses Blocks ist in dieser Version nicht verfügbar.
 menu-open-dir-here = Verzeichnis hier öffnen
-menu-system-of-computer = System dieses Rechners
-menu-processes-of-computer = Prozesse dieses Rechners
+menu-open-dir-here-host = Verzeichnis hier öffnen ({host})
+menu-system-of-host = System von {host}
+menu-processes-of-host = Prozesse von {host}
+menu-clear = Terminal leeren
 not-all-saved = Nicht alle Dateien konnten gespeichert werden; es wurde nichts geschlossen.
 
 # Menu of an SSH or WSL block.

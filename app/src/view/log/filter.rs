@@ -2,49 +2,37 @@
 //! lines of context.
 
 use regex::Regex;
-use tangram_config::{LogLevel, build_regex};
-use tangram_i18n::{Text, t};
+use tangram_config::{NO_LEVEL_ID, build_regex};
 use tangram_layout::{LogFilter, LogPattern};
 use tangram_proto::pipe::Channel;
 
-/// Filter slots: the four levels and "no level".
-pub(crate) const SLOTS: usize = 5;
+use super::rules::{MAX_LEVELS, RuleSet};
+
+/// Filter slots: the levels (the position in the list of levels) and "no level".
+pub(crate) const SLOTS: usize = MAX_LEVELS + 1;
 /// Slot of lines without a level.
-pub(crate) const NO_LEVEL: usize = 4;
+pub(crate) const NO_LEVEL: usize = MAX_LEVELS;
 /// Most lines of context.
 pub(crate) const MAX_CONTEXT: u8 = 10;
 
 /// Slot of a level (also the index of the level counters).
-pub(crate) fn slot(level: Option<LogLevel>) -> usize {
-    match level {
-        Some(LogLevel::Error) => 0,
-        Some(LogLevel::Warning) => 1,
-        Some(LogLevel::Info) => 2,
-        Some(LogLevel::Debug) => 3,
-        None => NO_LEVEL,
+pub(crate) fn slot(level: Option<u8>) -> usize {
+    level.map_or(NO_LEVEL, usize::from)
+}
+
+/// Id of a slot in the session (`LogFilter::hidden_levels`); `rules` knows the levels.
+pub(crate) fn slot_id(rules: &RuleSet, s: usize) -> Option<&str> {
+    if s == NO_LEVEL {
+        Some(NO_LEVEL_ID)
+    } else {
+        rules.levels().get(s).map(|l| l.id.as_str())
     }
 }
 
-/// Name of a slot in the session (`LogFilter::hidden_levels`).
-pub(crate) fn slot_name(s: usize) -> &'static str {
-    match s {
-        0 => "error",
-        1 => "warning",
-        2 => "info",
-        3 => "debug",
-        _ => "none",
-    }
-}
-
-/// Label of a slot.
-pub(crate) fn slot_label(s: usize) -> Text {
-    match s {
-        0 => t::log::level_error(),
-        1 => t::log::level_warning(),
-        2 => t::log::level_info(),
-        3 => t::log::level_debug(),
-        _ => t::log::level_none(),
-    }
+/// Drops the ids no level has (and not "none") from the list of hidden levels: after a change of the levels, an
+/// id of a deleted level must not hide a level that is created later.
+pub(crate) fn prune_hidden(hidden: &mut Vec<String>, rules: &RuleSet) {
+    hidden.retain(|id| id == NO_LEVEL_ID || rules.levels().iter().any(|l| &l.id == id));
 }
 
 /// A compiled filter.
@@ -74,7 +62,7 @@ fn compile(p: &LogPattern) -> Result<Option<Regex>, String> {
 
 impl Filter {
     /// Compiles the filter of the session; `Err` if a pattern is not a valid regex.
-    pub fn new(spec: &LogFilter) -> Result<Self, FilterErrors> {
+    pub fn new(spec: &LogFilter, rules: &RuleSet) -> Result<Self, FilterErrors> {
         let show = compile(&spec.show);
         let hide = compile(&spec.hide);
         let (show, hide) = match (show, hide) {
@@ -87,8 +75,9 @@ impl Filter {
             }
         };
         let mut hidden = [false; SLOTS];
+        // Ids the levels do not know are ignored: a line is never hidden without a button to show it again.
         for (i, h) in hidden.iter_mut().enumerate() {
-            *h = spec.hidden_levels.iter().any(|n| n == slot_name(i));
+            *h = slot_id(rules, i).is_some_and(|id| spec.hidden_levels.iter().any(|n| n == id));
         }
         Ok(Self {
             hidden,
@@ -112,7 +101,7 @@ impl Filter {
     pub fn passes(
         &self,
         text: &str,
-        level: Option<LogLevel>,
+        level: Option<u8>,
         channel: Option<Channel>,
         marker: bool,
     ) -> bool {
@@ -128,7 +117,7 @@ impl Filter {
     }
 
     /// Whether a line passes (before context). Markers always pass.
-    pub fn matches(&self, text: &str, level: Option<LogLevel>, marker: bool) -> bool {
+    pub fn matches(&self, text: &str, level: Option<u8>, marker: bool) -> bool {
         if marker {
             return true;
         }
@@ -175,7 +164,7 @@ mod tests {
 
     #[test]
     fn show_hide_and_levels() {
-        let f = Filter::new(&spec("get", "/health")).unwrap();
+        let f = Filter::new(&spec("get", "/health"), &RuleSet::default()).unwrap();
         assert!(f.is_active());
         assert!(
             f.matches("GET /index", None, false),
@@ -186,17 +175,68 @@ mod tests {
         assert!(f.matches("anything", None, true), "markers always show");
 
         let mut s = LogFilter::default();
-        assert!(!Filter::new(&s).unwrap().is_active());
+        assert!(!Filter::new(&s, &RuleSet::default()).unwrap().is_active());
         s.hidden_levels = vec!["debug".into(), "none".into()];
-        let f = Filter::new(&s).unwrap();
-        assert!(f.matches("x", Some(LogLevel::Error), false));
-        assert!(!f.matches("x", Some(LogLevel::Debug), false));
+        let f = Filter::new(&s, &RuleSet::default()).unwrap();
+        assert!(f.matches("x", Some(0), false));
+        assert!(!f.matches("x", Some(3), false));
         assert!(!f.matches("x", None, false));
     }
 
     #[test]
+    fn deleted_levels_leave_no_hidden_id_behind() {
+        use tangram_config::{LogLevelDef, default_log_levels};
+        let mut levels = default_log_levels();
+        levels.push(LogLevelDef::custom("c1", "Audit", "purple"));
+        let mut hidden = vec!["c1".to_owned(), "none".to_owned(), "debug".to_owned()];
+        prune_hidden(&mut hidden, &RuleSet::with_levels(&[], &levels));
+        assert_eq!(hidden, ["c1", "none", "debug"]);
+        levels.pop();
+        prune_hidden(&mut hidden, &RuleSet::with_levels(&[], &levels));
+        assert_eq!(hidden, ["none", "debug"]);
+    }
+
+    #[test]
+    fn levels_of_the_user_hide_by_id_and_unknown_ids_hide_nothing() {
+        use tangram_config::{LogLevelDef, default_log_levels};
+        let mut levels = default_log_levels();
+        levels.insert(0, LogLevelDef::custom("c1", "Audit", "purple"));
+        let rules = RuleSet::with_levels(&[], &levels);
+        let s = LogFilter {
+            hidden_levels: vec!["c1".into(), "c9".into()],
+            ..Default::default()
+        };
+        let f = Filter::new(&s, &rules).unwrap();
+        // c1 is slot 0 now; error moved to slot 1 and is shown; the unknown id c9 does nothing.
+        assert!(!f.matches("x", Some(0), false));
+        assert!(f.matches("x", Some(1), false));
+        assert!(f.matches("x", None, false));
+        assert!(f.is_active());
+        // Without the level (deleted) the same session hides nothing.
+        let f = Filter::new(&s, &RuleSet::default()).unwrap();
+        assert!(!f.is_active());
+    }
+
+    #[test]
+    fn a_folded_bar_filters_like_an_unfolded_one() {
+        let mut s = spec("db", "health");
+        s.open = true;
+        let open = Filter::new(&s, &RuleSet::default()).unwrap();
+        s.folded = true;
+        let folded = Filter::new(&s, &RuleSet::default()).unwrap();
+        for line in ["db up", "db health", "other"] {
+            assert_eq!(
+                open.matches(line, None, false),
+                folded.matches(line, None, false),
+                "{line}"
+            );
+        }
+        assert!(folded.is_active());
+    }
+
+    #[test]
     fn output_channels_can_be_switched_off() {
-        let mut f = Filter::new(&LogFilter::default()).unwrap();
+        let mut f = Filter::new(&LogFilter::default(), &RuleSet::default()).unwrap();
         assert!(!f.is_active());
         f.hidden_channels = [false, true];
         assert!(f.is_active());
@@ -211,11 +251,14 @@ mod tests {
     fn invalid_regex_is_reported_per_field() {
         let mut s = spec("(", "ok");
         s.show.regex = true;
-        let e = Filter::new(&s).unwrap_err();
+        let e = Filter::new(&s, &RuleSet::default()).unwrap_err();
         assert!(e.show.is_some());
         assert!(e.hide.is_none());
         s.show.regex = false;
-        assert!(Filter::new(&s).is_ok(), "plain text is escaped");
+        assert!(
+            Filter::new(&s, &RuleSet::default()).is_ok(),
+            "plain text is escaped"
+        );
     }
 
     #[test]
@@ -232,8 +275,8 @@ mod tests {
             context: 99,
             ..Default::default()
         };
-        assert_eq!(Filter::new(&s).unwrap().context, 10);
+        assert_eq!(Filter::new(&s, &RuleSet::default()).unwrap().context, 10);
         s.context = 3;
-        assert_eq!(Filter::new(&s).unwrap().context, 3);
+        assert_eq!(Filter::new(&s, &RuleSet::default()).unwrap().context, 3);
     }
 }

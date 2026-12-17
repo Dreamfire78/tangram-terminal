@@ -15,9 +15,11 @@
 //! The same view shows the output of a command or a pipe (`tt view`, `stream.rs`): its lines
 //! come from a [`stream::Feed`] instead of a file; nothing is loaded above or below.
 
+mod chips;
 pub(crate) mod filter;
 pub(crate) mod model;
 mod paint;
+mod rows;
 pub(crate) mod rules;
 mod save;
 pub(crate) mod stream;
@@ -29,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use regex::Regex;
-use tangram_config::{LogRule, LogViewConfig, build_regex};
+use tangram_config::{LogLevelDef, LogRule, LogViewConfig, NO_LEVEL_ID, build_regex};
 use tangram_fs::{Appended, FileSystem, FollowEvent, FollowHandle, FollowOptions, Pending};
 use tangram_i18n::{Text, t};
 use tangram_layout::{BlockId, BlockSpec, LogFilter, LogPattern};
@@ -77,6 +79,8 @@ pub(crate) mod item {
     pub const STDERR: u32 = 11;
     /// Output stream: "Speichern unter …" (what is shown, as a file).
     pub const SAVE_AS: u32 = 12;
+    /// A level that did not fit in the filter bar ("+N" menu): `LEVEL_BASE` + its slot.
+    pub const LEVEL_BASE: u32 = 100;
 }
 
 /// Whether a file opens as a log by default (file patterns of `logview.toml`). The choice of
@@ -249,6 +253,7 @@ pub(crate) struct LogView {
     pub lines: LogLines,
     rules: Arc<RuleSet>,
     rule_defs: Vec<LogRule>,
+    level_defs: Vec<LogLevelDef>,
     shared_rules: SharedRules,
     /// Rules changed while a recompute without them was running.
     rules_dirty: bool,
@@ -297,10 +302,13 @@ pub(crate) struct LogView {
 
     // ----- filter bar and search
     pub filter_open: bool,
+    /// The rows with input fields are folded away; filter and search keep working.
+    pub folded: bool,
     pub show: PatternField,
     pub hide: PatternField,
     pub search: PatternField,
-    pub hidden_levels: [bool; filter::SLOTS],
+    /// Ids of the levels switched off (and "none"); ids that no level has are kept but do nothing.
+    pub hidden_levels: Vec<String>,
     pub context: u8,
     pub focus: Option<Field>,
     pub errors: FilterErrors,
@@ -444,11 +452,10 @@ impl LogView {
         let wrap = wrap.unwrap_or(host.app.config.settings.window.wrap_by_default);
         let name = src.style().file_name(&path).unwrap_or_else(|| path.clone());
         let rule_defs = host.app.config.log_view.rules.clone();
-        let rules = Arc::new(RuleSet::new(&rule_defs));
-        let mut hidden_levels = [false; filter::SLOTS];
-        for (i, h) in hidden_levels.iter_mut().enumerate() {
-            *h = f.hidden_levels.iter().any(|n| n == filter::slot_name(i));
-        }
+        let level_defs = host.app.config.log_view.levels.clone();
+        let rules = Arc::new(RuleSet::with_levels(&rule_defs, &level_defs));
+        let mut hidden_levels = f.hidden_levels.clone();
+        filter::prune_hidden(&mut hidden_levels, &rules);
         let mut v = Self {
             src,
             name,
@@ -456,6 +463,7 @@ impl LogView {
             shared_rules: Arc::new(Mutex::new(rules.clone())),
             rules,
             rule_defs,
+            level_defs,
             rules_dirty: false,
             follow_job: None,
             follow: None,
@@ -483,6 +491,7 @@ impl LogView {
             scroll_dir: 0,
             num_digits: 0,
             filter_open: f.open,
+            folded: f.open && f.folded,
             show: PatternField::from(&f.show),
             hide: PatternField::from(&f.hide),
             search: PatternField::default(),
@@ -568,9 +577,15 @@ impl LogView {
     pub fn filter_spec(&self) -> LogFilter {
         LogFilter {
             open: self.filter_open,
-            hidden_levels: (0..filter::SLOTS)
-                .filter(|i| self.hidden_levels[*i])
-                .map(|i| filter::slot_name(i).to_owned())
+            folded: self.filter_open && self.folded,
+            // Only ids a level has now (a deleted level leaves no trace in the session).
+            hidden_levels: self
+                .hidden_levels
+                .iter()
+                .filter(|id| {
+                    id.as_str() == NO_LEVEL_ID || self.rules.levels().iter().any(|l| &l.id == *id)
+                })
+                .cloned()
                 .collect(),
             show: self.show.pattern(),
             hide: self.hide.pattern(),
@@ -916,11 +931,17 @@ impl LogView {
 
     /// Picks up changed rules from the configuration (live).
     fn check_rules(&mut self, host: &mut Host) {
-        if host.app.config.log_view.rules == self.rule_defs {
+        let cfg = &host.app.config.log_view;
+        if cfg.rules == self.rule_defs && cfg.levels == self.level_defs {
             return;
         }
-        self.rule_defs = host.app.config.log_view.rules.clone();
-        self.rules = Arc::new(RuleSet::new(&self.rule_defs));
+        // The slot of a level is its position in the list: a new order or a deleted level changes the slots, so
+        // the filter is compiled again with the rules.
+        let levels_changed = cfg.levels != self.level_defs;
+        self.rule_defs = cfg.rules.clone();
+        self.level_defs = cfg.levels.clone();
+        self.rules = Arc::new(RuleSet::with_levels(&self.rule_defs, &self.level_defs));
+        filter::prune_hidden(&mut self.hidden_levels, &self.rules);
         if let Ok(mut r) = self.shared_rules.lock() {
             *r = self.rules.clone();
         }
@@ -931,10 +952,33 @@ impl LogView {
             self.rules_dirty = true;
             return;
         }
+        if levels_changed {
+            self.refilter(true);
+            return;
+        }
         let rules = self.rules.clone();
         if let Some(snap) = self.lines.set_rules(&rules) {
             self.spawn_recompute(snap, true);
         }
+    }
+
+    /// Whether the level in `slot` (or "no level") is switched off.
+    pub(super) fn level_hidden(&self, slot: usize) -> bool {
+        filter::slot_id(&self.rules, slot)
+            .is_some_and(|id| self.hidden_levels.iter().any(|n| n == id))
+    }
+
+    /// Switches the level in `slot` on or off.
+    pub(super) fn toggle_level(&mut self, slot: usize) {
+        let Some(id) = filter::slot_id(&self.rules, slot).map(str::to_owned) else {
+            return;
+        };
+        if let Some(i) = self.hidden_levels.iter().position(|n| *n == id) {
+            self.hidden_levels.remove(i);
+        } else {
+            self.hidden_levels.push(id);
+        }
+        self.apply_filter();
     }
 
     fn spawn_recompute(&mut self, snap: model::Snapshot, with_rules: bool) {
@@ -963,7 +1007,7 @@ impl LogView {
             // A closed bar filters nothing (the settings stay for the next time).
             LogFilter::default()
         };
-        match Filter::new(&spec) {
+        match Filter::new(&spec, &self.rules) {
             Ok(mut f) => {
                 // The channel switches are in the tool line: they apply with the bar closed too.
                 if let Some(s) = &self.stream {
@@ -1179,6 +1223,8 @@ impl LogView {
     pub(super) fn open_filter(&mut self, focus: Field) {
         let was = self.filter_open;
         self.filter_open = true;
+        // Typing into a field (Ctrl+F, no search text for F3) unfolds the bar.
+        self.folded = false;
         self.focus = Some(focus);
         if !was {
             self.apply_filter();
@@ -1187,8 +1233,48 @@ impl LogView {
 
     pub(super) fn close_filter(&mut self) {
         self.filter_open = false;
+        self.folded = false;
         self.focus = None;
         self.apply_filter();
+    }
+
+    /// Folds the rows with input fields away (or back); the input goes back to the list.
+    pub(super) fn set_folded(&mut self, folded: bool) {
+        if self.filter_open && self.folded != folded {
+            self.folded = folded;
+            self.focus = None;
+        }
+    }
+
+    /// What the folded bar shows: the filled fields as "Show: db" parts, the context only
+    /// where it takes effect.
+    pub(super) fn fold_parts(&self) -> Vec<Text> {
+        let mut parts = Vec::new();
+        let mut part = |label: Text, text: &str| {
+            parts.push(t::log::fold_part(label, Text::data(text)));
+        };
+        if !self.show.edit.text().is_empty() {
+            part(t::log::label_show(), self.show.edit.text());
+        }
+        if !self.hide.edit.text().is_empty() {
+            part(t::log::label_hide(), self.hide.edit.text());
+        }
+        if !self.search.edit.text().is_empty() {
+            part(t::log::label_search(), self.search.edit.text());
+        }
+        if self.context > 0 && !self.show.edit.text().is_empty() {
+            part(t::log::context(), &self.context.to_string());
+        }
+        parts
+    }
+
+    /// The first error of an invalid regular expression in the three fields.
+    pub(super) fn field_error(&self) -> Option<&str> {
+        self.errors
+            .show
+            .as_deref()
+            .or(self.errors.hide.as_deref())
+            .or(self.search_error.as_deref())
     }
 
     fn key_field(&mut self, host: &mut Host, f: Field, k: &KeyPress) -> bool {
@@ -1341,6 +1427,7 @@ impl LogView {
                 host.act(crate::view::ViewAction::Close);
                 host.act(crate::view::ViewAction::Open(editor));
             }
+            it if it >= item::LEVEL_BASE => self.toggle_level((it - item::LEVEL_BASE) as usize),
             _ => {}
         }
     }

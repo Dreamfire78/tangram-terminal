@@ -183,8 +183,9 @@ mod imp {
         GetClassNameW, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
         HCBT_CREATEWND, HCBT_MINMAX, HTCLIENT, IsIconic, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS,
         SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, STYLESTRUCT, SetWindowLongPtrW, SetWindowsHookExW,
-        WH_CBT, WINDOWPOS, WM_CREATE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KILLFOCUS, WM_NCCALCSIZE,
-        WM_NCHITTEST, WM_SETCURSOR, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WNDPROC, WS_SIZEBOX,
+        WH_CBT, WINDOWPOS, WM_CREATE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_GETMINMAXINFO,
+        WM_KILLFOCUS, WM_NCCALCSIZE, WM_NCHITTEST, WM_SETCURSOR, WM_STYLECHANGING,
+        WM_WINDOWPOSCHANGING, WNDPROC, WS_SIZEBOX,
     };
 
     use super::{
@@ -572,6 +573,14 @@ mod imp {
             WM_ERASEBKGND if wparam != 0 => {
                 erase(hwnd, wparam as HDC);
                 1
+            }
+            // Monitors came, went or changed their resolution (sent to every top-level window): the RDP
+            // full screen of a detached block ends (rdpfull.rs).
+            WM_DISPLAYCHANGE => {
+                crate::rdpfull::note_display_change();
+                // A frame of this window looks at it soon (an idle window would draw none).
+                unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+                unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) }
             }
             WM_KILLFOCUS => {
                 // A focused RDP block releases its keys in the session at once (rdpkeys.rs).

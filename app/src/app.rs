@@ -63,6 +63,8 @@ pub(crate) const HEADER_BG: Tok = Tok(AppColor::BlockHeaderBg);
 pub(crate) const HEADER_BG_FOCUSED: Tok = Tok(AppColor::BlockHeaderFocused);
 /// The accent colour (design or `window.accent_color`).
 pub(crate) const ACCENT: Tok = Tok(AppColor::Accent);
+/// Text in accent colour (readable on every surface).
+pub(crate) const ACCENT_TEXT: Tok = Tok(AppColor::AccentText);
 pub(crate) const HEADER_TEXT: Tok = Tok(AppColor::Text);
 pub(crate) const DIM_TEXT: Tok = Tok(AppColor::TextSecondary);
 /// Text under the mouse / of the active item.
@@ -124,6 +126,8 @@ pub struct TangramApp {
     /// Start of the current blink period (reset by input).
     pub(crate) blink_start: Instant,
     pub(crate) last_cursor: Option<(BlockId, usize, usize)>,
+    /// The cursor after a key press waits for the echo (`cursor_hold.rs`).
+    pub(crate) cursor_hold: crate::cursor_hold::CursorHold,
     /// A tab or block being dragged (may cross windows).
     pub(crate) drag: Option<Drag>,
     pub(crate) waker: Waker,
@@ -173,6 +177,8 @@ pub struct TangramApp {
     pub(crate) net_start: std::collections::HashMap<BlockId, crate::block::StartChoice>,
     /// The questions "Dauerhafte Sitzung verwenden?" of the blocks that ask.
     pub(crate) durable_asks: crate::durable_ask::Asks,
+    /// Sessions of PuTTY and SuperPuTTY, read in the background (`foreign.rs`).
+    pub(crate) foreign: crate::foreign::Foreign,
     /// Blocks to start again as durable sessions, found outside a window's frame (after the helper was installed);
     /// the window that shows them takes them (`apply_durable_actions`).
     pub(crate) durable_restart: Vec<BlockId>,
@@ -265,6 +271,7 @@ impl TangramApp {
             reported_focus: None,
             blink_start: Instant::now(),
             last_cursor: None,
+            cursor_hold: Default::default(),
             drag: None,
             waker,
             remote: Remote::default(),
@@ -293,6 +300,7 @@ impl TangramApp {
             streams: crate::streams::PendingStreams::default(),
             net_start: std::collections::HashMap::new(),
             durable_asks: crate::durable_ask::Asks::new(),
+            foreign: crate::foreign::Foreign::default(),
             durable_restart: Vec::new(),
             transfers: crate::transfers::Transfers::default(),
             file_drag: None,
@@ -301,6 +309,14 @@ impl TangramApp {
             saved: crate::saved::Saved::open(&cfg_dir),
         };
         crate::view::zscale::set_global(app.zoom);
+        // PuTTY and SuperPuTTY: read in the background, the start does not wait.
+        app.refresh_foreign();
+        if app.rdp.software {
+            // Every frame is rastered on the CPU: a wheel notch in one frame, not smoothed over
+            // several (`direct_wheel.rs`). With a GPU egui's smoothing stays.
+            cc.egui_ctx
+                .add_plugin(crate::direct_wheel::DirectWheel::default());
+        }
         for n in notices {
             app.notify(NoticeSource::Config, true, n);
         }
@@ -332,7 +348,8 @@ impl TangramApp {
             }
         }
 
-        // Start the shells right away, in parallel with the first frame.
+        // Nothing saved: one window with an empty tab, no shell. A restored session starts its shells
+        // right away, in parallel with the first frame.
         if restored.session.windows.is_empty() {
             app.new_window(None);
         } else {
@@ -365,12 +382,23 @@ impl TangramApp {
             .iter()
             .map(|w| (w.id, w.bounds))
             .collect();
+        // `window.connect_on_start` off: SSH blocks and remote views wait for a click or Enter, nothing
+        // connects before (local and WSL blocks start as usual, RDP waits anyway).
+        let connect = self.config.settings.window.connect_on_start;
+        if !connect {
+            self.hold_restored_connections();
+        } else {
+            self.hold_for_foreign();
+        }
         for (wid, bounds) in windows {
             let (size, pos, maximized) =
                 persist::window_placement(bounds.as_ref(), default_size, persist::point_on_screen);
             self.show_session_window(wid, size, pos, maximized, |id| {
                 persist::history(texts.remove(&id), &separator)
             });
+        }
+        if connect {
+            self.rdp_mark_start();
         }
     }
 
@@ -385,6 +413,18 @@ impl TangramApp {
         maximized: bool,
         mut history: impl FnMut(BlockId) -> Option<History>,
     ) {
+        // Into the work area of a monitor (a taskbar, a monitor that is gone); without a saved
+        // position: centered, at most 90 % of it. A maximized window is the system's business.
+        let (size, pos) = if maximized {
+            (size, pos)
+        } else {
+            let scale = self
+                .session
+                .window(wid)
+                .and_then(|w| w.bounds)
+                .map(|b| b.scale);
+            crate::onscreen::place_window_now(pos, size, scale, true)
+        };
         let blocks = self.estimated_block_sizes(wid, size);
         for (id, term) in blocks {
             let h = history(id);
@@ -508,6 +548,7 @@ impl TangramApp {
                 events.push(ev);
             }
         }
+        self.poll_foreign();
         for ev in events {
             self.notices.retain(|n| n.source != NoticeSource::Config);
             match ev {
@@ -523,6 +564,14 @@ impl TangramApp {
     pub(crate) fn apply_config(&mut self, ctx: &egui::Context, config: Config) {
         let old_zoom = self.config.settings.window.zoom;
         self.config = config;
+        // The sessions of PuTTY and SuperPuTTY stay (a reload reads only the own files); a changed setting reads
+        // them again.
+        self.config
+            .connections
+            .set_foreign(Arc::clone(&self.foreign.data));
+        if self.foreign.outdated(&self.config) {
+            self.refresh_foreign();
+        }
         if (self.config.settings.window.zoom - old_zoom).abs() > f32::EPSILON {
             self.set_global_zoom(self.config.settings.window.zoom);
         }
@@ -694,6 +743,11 @@ impl TangramApp {
         }
     }
 
+    /// Sets the zoom of block `id` (not the focused one) back to 100 %.
+    pub(crate) fn reset_block_zoom(&mut self, id: BlockId) {
+        self.set_block_zoom(id, |_| zoom::reset());
+    }
+
     pub(crate) fn set_block_zoom(&mut self, id: BlockId, f: impl FnOnce(u16) -> u16) {
         // A file view zooms itself (a picture around the pointer).
         let mut f = Some(f);
@@ -832,10 +886,17 @@ impl TangramApp {
         // A terminal (again): views of an earlier kind go.
         self.drop_view(id);
         if deferred && let Some(view) = self.waiting_to_connect(id) {
+            // A restored block keeps its text for the start after the click.
+            if let Some(h) = history {
+                self.saved.held_history.insert(id, h.clone());
+            }
             self.blocks.insert(id, view);
             self.reanchor_dialogs();
             return;
         }
+        let held = self.saved.held_history.remove(&id);
+        let history = history.or(held.as_ref());
+        self.saved.start_restored = self.saved.held_restored.remove(&id);
         let (profile_id, connection, cwd, run, durable, run_as, admin) = match self.session.spec(id)
         {
             Some(BlockSpec::Terminal {
@@ -915,6 +976,7 @@ impl TangramApp {
                 ),
             },
         };
+        self.saved.start_restored = false;
         if let Some(t) = &view.term {
             self.persist.started(id, t);
         }
@@ -1126,7 +1188,7 @@ impl TangramApp {
             resolved.app.durable,
             resolved.app.helper,
             run.is_some(),
-            policy == PromptPolicy::NoPrompts,
+            policy == PromptPolicy::NoPrompts || self.saved.start_restored,
         );
         // As another user: the same start (durable or not), through the switch.
         if let Some(r) = run_as.filter(|_| run.is_none()) {
@@ -1160,6 +1222,7 @@ impl TangramApp {
                     create_wait: crate::durable::CREATE_WAIT,
                     command: shell.as_deref().map(tangram_remote::shell_session_argv),
                     plain_command: shell.clone(),
+                    notes: self.config.connections.foreign_unused(name),
                 },
                 waker: Arc::clone(&self.waker),
                 current: Arc::default(),
@@ -1183,6 +1246,7 @@ impl TangramApp {
             slot: SshSlot::new(params, policy),
             name: name.to_owned(),
             command: run.map(|r| r.line.clone()).or(shell),
+            notes: self.config.connections.foreign_unused(name),
         };
         let mut view = BlockView::ssh(
             starter,
@@ -1242,6 +1306,7 @@ impl TangramApp {
                         create_wait: crate::durable::CREATE_WAIT,
                         command: None,
                         plain_command: None,
+                        notes: Vec::new(),
                     },
                     waker: Arc::clone(&self.waker),
                     current: Arc::default(),
@@ -1333,8 +1398,8 @@ impl TangramApp {
         }
     }
 
-    /// New terminal in the active tab of this window (an empty tab gets its first block); where blocks open
-    /// in tabs (`opentabs.rs`) in the tab of its connection.
+    /// New terminal next to the active block of this window's active tab (an empty tab gets its first
+    /// block); where blocks open in tabs (`opentabs.rs`) in the tab of its connection.
     pub(crate) fn new_block(&mut self, area: Rect, m: &Metrics, ppp: f32) {
         let spec = match self.open_by_tab_rule(self.new_spec().into(), area, m, ppp) {
             crate::opentabs::ByRule::Done(_) => return,
@@ -1343,10 +1408,7 @@ impl TangramApp {
         let Some(tab) = self.tab_id() else {
             return;
         };
-        if let Ok(id) = self
-            .session
-            .add_block_balanced(tab, spec, to_layout(area), GAP)
-        {
+        if let Ok(id) = self.add_beside_active(tab, spec, area) {
             let size = self.size_of_block(id, area, m, ppp);
             self.spawn_block(id, size);
         }
@@ -1393,6 +1455,8 @@ impl TangramApp {
     /// opens a new terminal block, the connection of an existing block never changes. Needs no
     /// block; the list is anchored at the top of the window area.
     pub(crate) fn open_new_block_picker(&mut self, cwd: Option<String>) {
+        // PuTTY and SuperPuTTY are read again in the background (shown from the next opening on).
+        self.refresh_foreign();
         self.win.picker = Some(ConnPicker::new(
             PickerTarget::NewBlock { cwd },
             None,
@@ -1411,12 +1475,16 @@ impl TangramApp {
 
     fn picker_items(&self) -> Vec<pick::Item> {
         // The WSL list is read now (registry, fast), never at program start.
-        let mut items = pick::with_wsl_tags(
-            pick::items(
-                &self.config.shells,
-                &tangram_config::list_wsl_distributions(),
-                &self.config.connections.entries(),
-                self.config.connections.rdp(),
+        let mut items = pick::with_unused_tips(
+            pick::with_wsl_tags(
+                pick::items(
+                    &self.config.shells,
+                    self.config.default_shell().map(|p| p.id.as_str()),
+                    &tangram_config::list_wsl_distributions(),
+                    &self.config.connections.entries(),
+                    self.config.connections.rdp(),
+                ),
+                &self.config.connections,
             ),
             &self.config.connections,
         );
@@ -1540,7 +1608,12 @@ impl TangramApp {
         }
         if view.term.is_none() {
             let size = self.size_of_block(id, area, m, ppp);
-            self.spawn_block(id, size);
+            if self.foreign.quiet.remove(&id) {
+                // Restored, waited for the sessions of PuTTY: starts like the other restored blocks.
+                self.spawn_block_with(id, size, None, PromptPolicy::NoPrompts);
+            } else {
+                self.spawn_block(id, size);
+            }
             return;
         }
         // SSH: the configuration may have changed since the block was opened.
@@ -1930,13 +2003,13 @@ impl TangramApp {
         }
     }
 
-    /// Opens a new window with one tab and a terminal. `from`: the window it was opened from
-    /// (the new one gets its size, slightly offset).
+    /// Opens a new window with one empty tab (no terminal: the start actions of the empty tab are
+    /// the starting point). `from`: the window it was opened from (the new one gets its size,
+    /// slightly offset).
     pub(crate) fn new_window(&mut self, from: Option<WindowId>) {
-        let spec = self.new_spec();
-        let nw = self
+        let (window, _) = self
             .session
-            .new_window(Some(&tabbar::next_tab_name(&[])), spec);
+            .new_empty_window(Some(&tabbar::next_tab_name(&[])));
         let s = &self.config.settings.window;
         let mut size = vec2(s.width as f32, s.height as f32);
         let mut pos = None;
@@ -1948,10 +2021,11 @@ impl TangramApp {
             // The position of a viewport is that of its outer frame (inner on X11).
             pos = w.placed().map(|r| r.min + vec2(CASCADE, CASCADE));
         }
-        let term = self.estimated_size(size.x, size.y);
-        self.spawn_block(nw.block, term);
+        // A new window never reaches under the taskbar or off the monitor; the first one (no
+        // position to cascade from) is centered and at most 90 % of the work area.
+        let (size, pos) = crate::onscreen::place_window_now(pos, size, None, true);
         self.windows
-            .insert(nw.window, WinState::new(nw.window, size, pos));
+            .insert(window, WinState::new(window, size, pos));
     }
 
     /// Asks to close a block, tab, window or the program (closing rules: `closing.rs`). With
@@ -2231,6 +2305,43 @@ impl TangramApp {
                 self.open_admin_terminal_here(b, area, m, ppp);
                 return;
             }
+            MenuCmd::Block(b, op) => {
+                match op {
+                    menu::BlockOp::SplitRight => {
+                        self.split(Some(b), Direction::Right, area, m, ppp)
+                    }
+                    menu::BlockOp::SplitDown => self.split(Some(b), Direction::Down, area, m, ppp),
+                    menu::BlockOp::Magnify => {
+                        if let Some(t) = self.tab_mut() {
+                            if t.magnified == Some(b) {
+                                t.magnified = None;
+                            } else {
+                                let _ = t.set_magnified(Some(b));
+                            }
+                        }
+                    }
+                    // The whole block, with the questions of the close button.
+                    menu::BlockOp::Close => self.close_block(b),
+                    menu::BlockOp::Find | menu::BlockOp::Clear => {
+                        if let Some(t) = self.tab_mut() {
+                            let _ = t.focus(b);
+                        }
+                        let a = if op == menu::BlockOp::Find {
+                            Action::Find
+                        } else {
+                            Action::Clear
+                        };
+                        self.run_action(a, area, m, ppp);
+                    }
+                    menu::BlockOp::Undock => self.detach_in_place(b),
+                    menu::BlockOp::ToNewTab => {
+                        self.move_block_to_new_tab(b, wid);
+                    }
+                    // Needs the egui context: done by the frame loop.
+                    menu::BlockOp::Dock => self.win.dock_request = Some(b),
+                }
+                return;
+            }
             MenuCmd::BlockDisconnect(b) => {
                 self.disconnect_block(b);
                 return;
@@ -2249,6 +2360,8 @@ impl TangramApp {
             }
             // Greyed-out rows are never chosen; nothing to do if one gets here anyway.
             MenuCmd::Disabled(_) => return,
+            // Opened and left by the menu itself (`Menu::own`), never reported.
+            MenuCmd::Submenu(_) | MenuCmd::Back => return,
             MenuCmd::OpenSettings => menu::open_path(&self.config.paths.settings_file()),
             MenuCmd::OpenConfigDir => menu::open_path(&self.config.paths.config_dir),
         };
@@ -2414,6 +2527,11 @@ impl TangramApp {
             }
             Action::DistributeBlocks => self.distribute_selected(area),
             Action::MergeTabs => self.merge_selected(area),
+            Action::BlockToNewTab => {
+                if let Some(id) = focused {
+                    self.move_block_to_new_tab(id, self.win.id);
+                }
+            }
             Action::OpenDirectory => self.open_directory_block(focused, area, m, ppp),
             // Of the SSH machine if the active block is an SSH block.
             Action::OpenSystem => self.open_system_block(focused, area, m, ppp),
@@ -2571,6 +2689,10 @@ impl eframe::App for TangramApp {
         self.poll_ssh();
         // RDP sessions: states, certificate questions, ends.
         self.poll_rdp();
+        // Restored RDP blocks connecting by themselves at start (`window.connect_on_start`).
+        if let Some(t) = self.poll_rdp_start(Instant::now()) {
+            ctx.request_repaint_after_for(t, ViewportId::ROOT);
+        }
         // Helpers of remote views: follow their connections, reload after a reconnect.
         self.poll_remote_views();
         if let Some(t) = self.drain_terminal_events() {

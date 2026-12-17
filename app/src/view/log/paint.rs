@@ -9,8 +9,10 @@ use eframe::egui::{
     pos2, text::LayoutJob, vec2,
 };
 
-use super::filter::{self, SLOTS};
+use super::chips;
+use super::filter;
 use super::model::Line;
+use super::rows::{self, Item};
 use super::rules::LogColor;
 use super::{Field, LogView, PatternField};
 use tangram_i18n::{Text, t};
@@ -34,17 +36,6 @@ const CURRENT_BORDER: Tok = Tok(AppColor::SearchCurrentBorder);
 fn pointer_menu(ui: &egui::Ui) -> Rect {
     let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::ZERO);
     Rect::from_min_size(pos, Vec2::ZERO)
-}
-
-/// Colour of a level (stripe at the left, chips of the filter bar).
-pub(super) fn level_color(slot: usize) -> Color32 {
-    match slot {
-        0 => ui::ERROR.c(),
-        1 => ui::WARN.c(),
-        2 => Tok(AppColor::ChipInfo).c(),
-        3 => ui::MUTED.c(),
-        _ => ui::DIM.c(),
-    }
 }
 
 /// Fonts of the lines.
@@ -115,8 +106,16 @@ pub(super) fn paint(
 
     // ----- filter bar --------------------------------------------------------------------
     if v.filter_open {
-        let r = Rect::from_min_size(pos2(body.min.x, y), vec2(body.width(), sc(BAR_ROW_H * 3.0)));
-        y += sc(BAR_ROW_H * 3.0);
+        let rows = if v.folded {
+            1.0
+        } else {
+            1.0 + bar_plan(&p, body.width()).len() as f32
+        };
+        let r = Rect::from_min_size(
+            pos2(body.min.x, y),
+            vec2(body.width(), sc(BAR_ROW_H * rows)),
+        );
+        y += sc(BAR_ROW_H * rows);
         filter_bar(v, host, ui, &p, r, active);
         p.line_segment(
             [pos2(body.min.x, y - 0.5), pos2(body.max.x, y - 0.5)],
@@ -141,6 +140,9 @@ pub(super) fn paint(
     let _ = block;
     Painted { wait }
 }
+
+/// Least width of the summary in the folded filter bar before the line count gives way.
+const MIN_SUMMARY_W: f32 = 90.0;
 
 /// Width the path in the toolbar keeps before the line count is left out.
 const MIN_PATH_W: f32 = 70.0;
@@ -395,7 +397,7 @@ fn pattern_field(
         let mut resp = ui.interact(
             field,
             Id::unique(("log-field", block, which as u8)),
-            Sense::CLICK,
+            Sense::click_and_drag(),
         );
         if let Some(e) = error {
             resp = resp.on_hover_t(t::log::tip_bad_regex(e));
@@ -403,13 +405,8 @@ fn pattern_field(
         if crate::view::lineedit::context_menu(&resp, &mut f.edit) {
             changed = true;
         }
-        if resp.clicked()
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            let s = f.scroll;
-            f.edit
-                .click(p, &font(13.0), pos.x - inner.min.x - sc(2.0) + s, false);
-        }
+        let pressed =
+            crate::view::lineedit::mouse(ui, &resp, &mut f.edit, p, &font(13.0), inner, f.scroll);
         if f.edit.text().is_empty() && !focused {
             p.with_clip_rect(inner.intersect(p.clip_rect())).text_t(
                 pos2(inner.min.x + sc(2.0), cy),
@@ -430,7 +427,7 @@ fn pattern_field(
             &mut scroll,
         );
         f.scroll = scroll;
-        if resp.clicked() {
+        if pressed {
             v.focus = Some(which);
         }
     }
@@ -462,30 +459,96 @@ fn filter_bar(
         v.close_filter();
         return;
     }
+    // Fold away / show the rows with the input fields.
+    let fold = Rect::from_center_size(pos2(close.min.x - sc(12.0), cy), vec2(sc(20.0), sc(20.0)));
+    let folded = v.folded;
+    if ui::icon_button(
+        ui,
+        p,
+        fold,
+        Id::unique(("log-filter-fold", block)),
+        if folded { "chevron-down" } else { "chevron-up" },
+        &if folded {
+            match v.field_error() {
+                // No room for the summary: the button still tells about the bad regex.
+                Some(e) => t::log::tip_bad_regex(e),
+                None => t::log::tip_unfold(),
+            }
+        } else {
+            t::log::tip_fold()
+        },
+        false,
+    ) {
+        v.set_folded(!folded);
+        return;
+    }
     let count = t::log::count_of(
         group(v.lines.shown_len() as u64),
         group(v.lines.len() as u64),
     );
     let counts = v.lines.counts();
-    let mut x = row1.min.x + 8.0;
+    let x0 = row1.min.x + 8.0;
+    let right = fold.min.x - sc(6.0);
+    // The buttons: the levels in their order, "no level" at the end.
+    let rules = v.rules.clone();
+    let slots: Vec<usize> = (0..rules.levels().len())
+        .chain([filter::NO_LEVEL])
+        .collect();
+    let labels: Vec<Text> = slots
+        .iter()
+        .map(|&s| {
+            t::log::level_count(
+                group(counts[s] as u64),
+                rules
+                    .levels()
+                    .get(s)
+                    .map_or_else(t::log::level_none, |l| l.label.clone()),
+            )
+        })
+        .collect();
+    let names: Vec<Text> = slots
+        .iter()
+        .map(|&s| {
+            rules
+                .levels()
+                .get(s)
+                .map_or_else(t::log::level_none, |l| l.label.clone())
+        })
+        .collect();
+    let full_w: Vec<f32> = labels
+        .iter()
+        .map(|l| text_width(p, &l.resolve(), &font(12.0)) + sc(22.0))
+        .collect();
+    let compact_w: Vec<f32> = slots
+        .iter()
+        .map(|&s| text_width(p, &group(counts[s] as u64).resolve(), &font(12.0)) + sc(22.0))
+        .collect();
+    let more_w = text_width(p, "+16", &font(12.0)) + sc(16.0);
+    // The buttons never reach the fold button and the close button.
+    let lay = chips::layout(&full_w, &compact_w, sc(4.0), more_w, right - x0);
+    let x = x0 + lay.end;
     let mut toggled = None;
-    for s in 0..SLOTS {
-        let label = t::log::level_count(group(counts[s] as u64), filter::slot_label(s));
-        let w = text_width(p, &label.resolve(), &font(12.0)) + sc(22.0);
+    for (k, (off, w)) in lay.chips.iter().enumerate() {
+        let s = slots[k];
+        let label = &labels[k];
         let chip = Rect::from_min_size(
-            pos2(x, row1.min.y + sc(4.0)),
-            vec2(w, sc(BAR_ROW_H) - sc(8.0)),
+            pos2(x0 + off, row1.min.y + sc(4.0)),
+            vec2(*w, sc(BAR_ROW_H) - sc(8.0)),
         );
-        x += w + sc(4.0);
-        let shown = !v.hidden_levels[s];
+        let shown = !v.level_hidden(s);
+        let state = if shown {
+            t::log::tip_level_shown()
+        } else {
+            t::log::tip_level_hidden()
+        };
         let resp = ui
             .interact(chip, Id::unique(("log-level", block, s)), Sense::CLICK)
-            .on_hover_t(&if shown {
-                t::log::tip_level_shown()
+            .on_hover_t(&if lay.form == chips::Form::Compact {
+                t::log::tip_level_compact(names[k].clone(), state)
             } else {
-                t::log::tip_level_hidden()
+                state
             });
-        let c = level_color(s);
+        let c = rules.slot_color(s);
         if shown {
             p.rect_filled(chip, style::round(style::RADIUS_SM), c.gamma_multiply(0.18));
         } else if resp.hovered() {
@@ -502,10 +565,14 @@ fn filter_bar(
             sc(3.5),
             if shown { c } else { ui::MUTED.c() },
         );
+        let text = match lay.form {
+            chips::Form::Full => label.clone(),
+            chips::Form::Compact => group(counts[s] as u64),
+        };
         p.text_t(
             pos2(chip.min.x + sc(16.0), chip.center().y),
             Align2::LEFT_CENTER,
-            &label,
+            &text,
             font(12.0),
             if shown { ui::TEXT.c() } else { ui::MUTED.c() },
         );
@@ -513,11 +580,148 @@ fn filter_bar(
             toggled = Some(s);
         }
     }
-    // The count only where the level chips leave room for it (narrow block, long labels).
-    let count_w = text_width(p, &count.resolve(), &font(12.0));
-    if close.min.x - sc(8.0) - count_w >= x + sc(4.0) {
+    // The levels that do not fit stay reachable: "+N" opens a menu with them. A hidden one among them is noticed:
+    // the button gets the accent colour (without the button: a dot on the fold button).
+    let left_out = &slots[lay.visible()..];
+    let hidden_cut = left_out.iter().any(|&s| v.level_hidden(s));
+    if let Some((off, w)) = lay.more {
+        let chip = Rect::from_min_size(
+            pos2(x0 + off, row1.min.y + sc(4.0)),
+            vec2(w, sc(BAR_ROW_H) - sc(8.0)),
+        );
+        let resp = ui
+            .interact(chip, Id::unique(("log-level-more", block)), Sense::CLICK)
+            .on_hover_t(t::log::tip_levels_more(left_out.len()));
+        if resp.hovered() {
+            p.rect_filled(chip, style::round(style::RADIUS_SM), ui::HOVER.c());
+        }
+        let c = if hidden_cut {
+            ui::ACCENT.c()
+        } else {
+            ui::LINE.c()
+        };
+        p.rect_stroke(
+            chip,
+            style::round(style::RADIUS_SM),
+            Stroke::new(1.0, c),
+            StrokeKind::Inside,
+        );
         p.text_t(
-            pos2(close.min.x - sc(8.0), cy),
+            chip.center(),
+            Align2::CENTER_CENTER,
+            Text::data(format!("+{}", left_out.len())),
+            font(12.0),
+            if hidden_cut {
+                ui::ACCENT.c()
+            } else {
+                ui::TEXT.c()
+            },
+        );
+        if resp.clicked() {
+            let rows = left_out
+                .iter()
+                .map(|&s| {
+                    let k = slots.iter().position(|x| *x == s).unwrap_or(0);
+                    LogView::row(
+                        labels[k].clone(),
+                        if v.level_hidden(s) {
+                            "eye-slash"
+                        } else {
+                            "eye"
+                        },
+                        block,
+                        super::item::LEVEL_BASE + s as u32,
+                        Text::data(""),
+                    )
+                })
+                .collect();
+            host.act(ViewAction::Menu {
+                rows,
+                at: Rect::from_min_size(chip.left_bottom(), Vec2::ZERO),
+            });
+        }
+    }
+    let hidden_cut = hidden_cut && lay.more.is_none();
+    // Folded: what the hidden fields filter and find. It gets the room the chips leave; the
+    // count only stays where it fits next to a readable summary.
+    let count_w = text_width(p, &count.resolve(), &font(12.0));
+    let mut summary_right = right;
+    let mut show_count = right - count_w >= x + sc(4.0);
+    let mut summary_drawn = false;
+    let mut dot = None;
+    if v.folded {
+        let parts = v.fold_parts();
+        if !parts.is_empty() {
+            if show_count && right - count_w - sc(12.0) - x < sc(MIN_SUMMARY_W) {
+                show_count = false;
+            }
+            if show_count {
+                summary_right = right - count_w - sc(12.0);
+            }
+            let full = parts
+                .iter()
+                .map(|t| t.resolve())
+                .collect::<Vec<_>>()
+                .join("  ·  ");
+            let area = Rect::from_min_max(
+                pos2(x + sc(6.0), row1.min.y + sc(3.0)),
+                pos2(summary_right, row1.max.y - sc(3.0)),
+            );
+            if area.width() >= sc(30.0) {
+                let measure = |s: &str| text_width(p, s, &font(12.0));
+                let shown = crate::view::status::ellipsize(&full, area.width(), &measure);
+                let bad = v.field_error().map(str::to_owned);
+                let tip = match &bad {
+                    Some(e) => t::log::tip_bad_regex(e.as_str()),
+                    None => t::log::tip_fold_summary(Text::data(full.as_str())),
+                };
+                let resp = ui
+                    .interact(
+                        area,
+                        Id::unique(("log-filter-summary", block)),
+                        Sense::CLICK,
+                    )
+                    .on_hover_t(&tip);
+                if resp.hovered() {
+                    p.rect_filled(area, style::round(style::RADIUS_SM), ui::HOVER.c());
+                }
+                p.text_t(
+                    pos2(area.min.x + sc(4.0), cy),
+                    Align2::LEFT_CENTER,
+                    Text::data(shown.as_str()),
+                    font(12.0),
+                    if bad.is_some() {
+                        ui::ERROR.c()
+                    } else {
+                        ui::TEXT.c()
+                    },
+                );
+                summary_drawn = true;
+                if resp.clicked() {
+                    v.set_folded(false);
+                    return;
+                }
+            }
+        }
+        // Too narrow for the summary: a dot on the button says that fields work (red: a bad
+        // regular expression).
+        if !summary_drawn && (v.field_error().is_some() || !v.fold_parts().is_empty()) {
+            dot = Some(if v.field_error().is_some() {
+                ui::ERROR.c()
+            } else {
+                ui::ACCENT.c()
+            });
+        }
+    }
+    if dot.is_none() && hidden_cut {
+        dot = Some(ui::ACCENT.c());
+    }
+    if let Some(c) = dot {
+        p.circle_filled(pos2(fold.max.x - sc(3.0), fold.min.y + sc(3.0)), sc(3.5), c);
+    }
+    if show_count {
+        p.text_t(
+            pos2(right, cy),
             Align2::RIGHT_CENTER,
             &count,
             font(12.0),
@@ -525,77 +729,116 @@ fn filter_bar(
         );
     }
     if let Some(s) = toggled {
-        v.hidden_levels[s] = !v.hidden_levels[s];
-        v.apply_filter();
+        v.toggle_level(s);
+    }
+    if v.folded {
+        return;
     }
 
-    // ----- row 2: show / hide
-    let row2 = Rect::from_min_size(
-        pos2(r.min.x + sc(8.0), r.min.y + sc(BAR_ROW_H)),
-        vec2(r.width() - sc(16.0), sc(BAR_ROW_H)),
-    );
-    let half = (row2.width() - sc(10.0)) / 2.0;
-    let left = Rect::from_min_size(row2.min, vec2(half, sc(BAR_ROW_H)));
-    let right = Rect::from_min_size(
-        pos2(row2.min.x + half + sc(10.0), row2.min.y),
-        vec2(half, sc(BAR_ROW_H)),
-    );
+    // ----- rows 2...: show / hide, search / arrows / context (wrapping in narrow blocks)
+    let plan = bar_plan(p, r.width());
     let e_show = v.errors.show.clone();
     let e_hide = v.errors.hide.clone();
-    if pattern_field(
-        v,
-        ui,
-        p,
-        left,
-        Field::Show,
-        &t::log::label_show(),
-        &t::log::hint_show(),
-        e_show.as_deref(),
-        active,
-        block,
-    ) {
-        v.apply_filter();
-    }
-    if pattern_field(
-        v,
-        ui,
-        p,
-        right,
-        Field::Hide,
-        &t::log::label_hide(),
-        &t::log::hint_hide(),
-        e_hide.as_deref(),
-        active,
-        block,
-    ) {
-        v.apply_filter();
-    }
-
-    // ----- row 3: search, context
-    let row3 = Rect::from_min_size(
-        pos2(r.min.x + sc(8.0), r.min.y + sc(2.0 * BAR_ROW_H)),
-        vec2(r.width() - sc(16.0), sc(BAR_ROW_H)),
-    );
-    let left = Rect::from_min_size(row3.min, vec2(half, sc(BAR_ROW_H)));
     let e_search = v.search_error.clone();
-    if pattern_field(
-        v,
-        ui,
-        p,
-        left,
-        Field::Search,
-        &t::log::label_search(),
-        &t::log::hint_search(),
-        e_search.as_deref(),
-        active,
-        block,
-    ) {
-        v.field_changed(Field::Search);
+    for (n, row) in plan.iter().enumerate() {
+        let top = r.min.y + sc(BAR_ROW_H) * (n + 1) as f32;
+        let x0 = r.min.x + sc(8.0);
+        for placed in row {
+            let cell = Rect::from_min_size(pos2(x0 + placed.x, top), vec2(placed.w, sc(BAR_ROW_H)));
+            match placed.item {
+                Item::Show => {
+                    if pattern_field(
+                        v,
+                        ui,
+                        p,
+                        cell,
+                        Field::Show,
+                        &t::log::label_show(),
+                        &t::log::hint_show(),
+                        e_show.as_deref(),
+                        active,
+                        block,
+                    ) {
+                        v.apply_filter();
+                    }
+                }
+                Item::Hide => {
+                    if pattern_field(
+                        v,
+                        ui,
+                        p,
+                        cell,
+                        Field::Hide,
+                        &t::log::label_hide(),
+                        &t::log::hint_hide(),
+                        e_hide.as_deref(),
+                        active,
+                        block,
+                    ) {
+                        v.apply_filter();
+                    }
+                }
+                Item::Search => {
+                    if pattern_field(
+                        v,
+                        ui,
+                        p,
+                        cell,
+                        Field::Search,
+                        &t::log::label_search(),
+                        &t::log::hint_search(),
+                        e_search.as_deref(),
+                        active,
+                        block,
+                    ) {
+                        v.field_changed(Field::Search);
+                    }
+                }
+                Item::Arrows => {
+                    // The note "not found" gets what lies up to the next item of the row.
+                    let end = row
+                        .iter()
+                        .find(|o| o.x > placed.x)
+                        .map_or(r.width() - sc(16.0), |o| o.x - sc(6.0));
+                    find_arrows(v, ui, p, cell, x0 + end, block);
+                }
+                Item::Context => context_stepper(v, ui, p, cell, block),
+            }
+        }
     }
-    let cy3 = row3.center().y;
-    let mut x = row3.min.x + half + sc(10.0);
-    let up = Rect::from_center_size(pos2(x + sc(10.0), cy3), vec2(sc(20.0), sc(20.0)));
-    let down = Rect::from_center_size(pos2(x + sc(32.0), cy3), vec2(sc(20.0), sc(20.0)));
+}
+
+/// The rows of the open filter bar below the level line for a bar of width `width`.
+fn bar_plan(p: &egui::Painter, width: f32) -> Vec<Vec<rows::Placed>> {
+    let label = |t: &Text| text_width(p, &t.resolve(), &font(12.0)) + sc(8.0);
+    let sizes = rows::Sizes {
+        labels: [
+            label(&t::log::label_show()),
+            label(&t::log::label_hide()),
+            label(&t::log::label_search()),
+        ],
+        toggles: sc(50.0),
+        min_field: sc(80.0),
+        arrows: sc(44.0),
+        context: text_width(p, &t::log::context().resolve(), &font(12.0)) + sc(6.0 + 64.0),
+        gap: sc(10.0),
+    };
+    rows::plan((width - sc(16.0)).max(0.0), &sizes)
+}
+
+/// The buttons for the previous / next hit in `cell` and, behind them up to `note_end` (x), the note that
+/// nothing was found.
+fn find_arrows(
+    v: &mut LogView,
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    cell: Rect,
+    note_end: f32,
+    block: tangram_layout::BlockId,
+) {
+    let cy = cell.center().y;
+    let up = Rect::from_center_size(pos2(cell.min.x + sc(10.0), cy), vec2(sc(20.0), sc(20.0)));
+    let down = Rect::from_center_size(pos2(cell.min.x + sc(32.0), cy), vec2(sc(20.0), sc(20.0)));
     if ui::icon_button(
         ui,
         p,
@@ -618,18 +861,29 @@ fn filter_bar(
     ) {
         v.find_next(true);
     }
-    x += sc(50.0);
-    if v.not_found {
-        p.text_t(
-            pos2(x, cy3),
+    let x = cell.min.x + sc(50.0);
+    if v.not_found && note_end > x {
+        let clip = Rect::from_min_max(pos2(x, cell.min.y), pos2(note_end, cell.max.y));
+        p.with_clip_rect(clip.intersect(p.clip_rect())).text_t(
+            pos2(x, cy),
             Align2::LEFT_CENTER,
             t::log::no_hit(),
             font(12.0),
             ui::WARN.c(),
         );
     }
-    // Context stepper at the right.
-    let plus = Rect::from_center_size(pos2(row3.max.x - sc(10.0), cy3), vec2(sc(20.0), sc(20.0)));
+}
+
+/// The context stepper (label, minus, number, plus) at the right edge of `cell`.
+fn context_stepper(
+    v: &mut LogView,
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    cell: Rect,
+    block: tangram_layout::BlockId,
+) {
+    let cy3 = cell.center().y;
+    let plus = Rect::from_center_size(pos2(cell.max.x - sc(10.0), cy3), vec2(sc(20.0), sc(20.0)));
     let num = pos2(plus.min.x - sc(12.0), cy3);
     let minus = Rect::from_center_size(pos2(plus.min.x - sc(34.0), cy3), vec2(sc(20.0), sc(20.0)));
     p.text_t(
@@ -831,11 +1085,10 @@ fn lines(
         Id::unique(("log-list", block)),
         Sense::click_and_drag(),
     );
-    let hovered = ui.input(|i| i.pointer.hover_pos().is_some_and(|pos| list.contains(pos)));
     let mut wheel = 0.0;
     let mut hwheel = 0.0;
-    if hovered {
-        let d = ui.input(|i| i.smooth_scroll_delta);
+    let d = crate::inputs::view_wheel(ui, list);
+    if d != egui::Vec2::ZERO {
         let shift = ui.input(|i| i.modifiers.shift);
         if shift && d.x == 0.0 {
             hwheel = d.y;
@@ -984,7 +1237,7 @@ fn lines(
         if l.marker.is_none() {
             let s = filter::slot(l.level);
             if s != filter::NO_LEVEL {
-                let c = level_color(s);
+                let c = v.rules.slot_color(s);
                 lp.rect_filled(
                     Rect::from_min_size(
                         pos2(list.min.x + sc(2.0), yy + sc(1.0)),
@@ -1008,7 +1261,7 @@ fn lines(
                     Align2::RIGHT_CENTER,
                     Text::data(no.to_string()),
                     f.regular.clone(),
-                    ui::MUTED.c(),
+                    ui::muted_on(selected),
                 );
             }
         }

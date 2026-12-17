@@ -19,6 +19,11 @@
 //! whole_line = false         # true: colour the whole line, not only the match
 //! level = "error"            # optional: the rule decides the level of the line
 //! enabled = true
+//!
+//! [[level]]                  # only written with levels of the user or another order
+//! id = "c1"                  # built-in: error, warning, info, debug (id only); own: c1, c2, …
+//! name = "Audit"             # own levels only
+//! color = "purple"           # own levels only: palette name or "#rrggbb"
 //! ```
 //!
 //! A missing file, or a missing `open` / `rule` list, gives the factory defaults; an empty
@@ -77,41 +82,116 @@ pub fn log_color_label(color: &str) -> Option<Text> {
     })
 }
 
-/// The level of a log line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum LogLevel {
-    Error,
-    Warning,
-    Info,
-    Debug,
+/// The built-in levels, in the factory order; their ids are also their names in `logview.toml` and in the
+/// session.
+pub const BUILTIN_LEVELS: [&str; 4] = ["error", "warning", "info", "debug"];
+
+/// The id of "no level" (it is not a level of the list; it stands at the end of the buttons).
+pub const NO_LEVEL_ID: &str = "none";
+
+/// Most levels of the user.
+pub const MAX_CUSTOM_LEVELS: usize = 12;
+
+/// A level of a log line: one of the built-in ones or one of the user. The id never changes (rules and the
+/// hidden levels of a session refer to it), the name can.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLevelDef {
+    /// `error`, `warning`, `info`, `debug` or the id of a level of the user (`c1`, `c2`, …).
+    pub id: String,
+    /// Name of a level of the user; empty for a built-in level (its name follows the language).
+    pub name: String,
+    /// Palette name or `#rrggbb` of a level of the user; empty for a built-in level (fixed colour).
+    pub color: String,
 }
 
-impl LogLevel {
-    pub const ALL: [LogLevel; 4] = [Self::Error, Self::Warning, Self::Info, Self::Debug];
+impl LogLevelDef {
+    /// The built-in level `id`, if it is one.
+    pub fn builtin(id: &str) -> Option<Self> {
+        BUILTIN_LEVELS.contains(&id).then(|| Self {
+            id: id.to_owned(),
+            name: String::new(),
+            color: String::new(),
+        })
+    }
 
-    /// Name in `logview.toml` and in the session.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-            Self::Debug => "debug",
+    /// A level of the user.
+    pub fn custom(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        color: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            color: color.into(),
         }
     }
 
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|l| l.as_str() == s)
+    pub fn is_builtin(&self) -> bool {
+        BUILTIN_LEVELS.contains(&self.id.as_str())
     }
 
-    /// Name for the user (a text that follows the language).
-    pub fn label(self) -> Text {
-        match self {
-            Self::Error => m::level_error(),
-            Self::Warning => m::level_warning(),
-            Self::Info => m::level_info(),
-            Self::Debug => m::level_debug(),
+    /// Name for the user (a text that follows the language for the built-in levels).
+    pub fn label(&self) -> Text {
+        match self.id.as_str() {
+            "error" => m::level_error(),
+            "warning" => m::level_warning(),
+            "info" => m::level_info(),
+            "debug" => m::level_debug(),
+            _ => Text::data(self.name.clone()),
         }
     }
+}
+
+/// The factory levels: the four built-in ones.
+pub fn default_log_levels() -> Vec<LogLevelDef> {
+    BUILTIN_LEVELS
+        .iter()
+        .filter_map(|id| LogLevelDef::builtin(id))
+        .collect()
+}
+
+/// An id for a new level of the user: `c` and eight hex digits that depend on the time and a counter, so
+/// that the id of a deleted level is not given again (open blocks and stored sessions may still know it as
+/// hidden). Not one of `levels`.
+pub fn new_level_id(levels: &[LogLevelDef]) -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| {
+            d.subsec_nanos() ^ (d.as_secs() as u32).rotate_left(11)
+        });
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mixed = nanos.wrapping_add(n.wrapping_mul(0x9E37_79B9));
+        let id = format!("c{mixed:08x}");
+        if levels.iter().all(|l| l.id != id) {
+            return id;
+        }
+    }
+}
+
+/// Whether `id` can be the id of a level of the user (`a-z`, `0-9`, `-`, `_`; not a built-in one or "none").
+fn is_custom_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && !BUILTIN_LEVELS.contains(&id)
+        && id != NO_LEVEL_ID
+}
+
+/// The levels with all built-in ones present: a missing one goes to its factory place (but not behind the end).
+fn complete_levels(mut levels: Vec<LogLevelDef>) -> Vec<LogLevelDef> {
+    for (i, id) in BUILTIN_LEVELS.iter().enumerate() {
+        if levels.iter().all(|l| l.id != *id)
+            && let Some(l) = LogLevelDef::builtin(id)
+        {
+            levels.insert(i.min(levels.len()), l);
+        }
+    }
+    levels
 }
 
 /// A file name pattern that opens as a log.
@@ -174,8 +254,8 @@ pub struct LogRule {
     pub bold: bool,
     /// Colour the whole line instead of the match only.
     pub whole_line: bool,
-    /// The rule decides the level of a line it matches.
-    pub level: Option<LogLevel>,
+    /// The rule decides the level of a line it matches (the id of a level, see [`LogLevelDef`]).
+    pub level: Option<String>,
     pub enabled: bool,
 }
 
@@ -233,6 +313,101 @@ impl LogRule {
     }
 }
 
+/// The rule that finds the lines of a level of the user by words: `words` is a list separated by commas, each
+/// word matches as a whole word (no difference between upper and lower case). The rule has the colour of the level
+/// and sets its level. `None`: no word.
+pub fn level_words_rule(level: &LogLevelDef, words: &str) -> Option<LogRule> {
+    let parts: Vec<String> = words
+        .split(',')
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            // A word boundary only next to a character of a word (`[ERR]` has none).
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            let (first, last) = (w.chars().next(), w.chars().next_back());
+            format!(
+                "{}{}{}",
+                if word(first) { r"\b" } else { "" },
+                regex::escape(w),
+                if word(last) { r"\b" } else { "" },
+            )
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut rule = LogRule::new(level.name.clone(), format!("(?i:{})", parts.join("|")));
+    rule.regex = true;
+    rule.case_sensitive = true;
+    rule.color = level.color.clone();
+    rule.bold = true;
+    rule.level = Some(level.id.clone());
+    Some(rule)
+}
+
+/// Puts `rule` before the first rule with a level, so that it wins against the built-in rules (`FATAL` is also a
+/// word of the rule "Error"): of two rules that match at the same place the earlier one decides the level.
+pub fn insert_level_rule(rules: &mut Vec<LogRule>, rule: LogRule) {
+    let at = rules
+        .iter()
+        .position(|r| r.level.is_some())
+        .unwrap_or(rules.len());
+    rules.insert(at, rule);
+}
+
+impl LogViewConfig {
+    /// Number of rules that set the level `id`.
+    pub fn rules_with_level(&self, id: &str) -> usize {
+        self.rules
+            .iter()
+            .filter(|r| r.level.as_deref() == Some(id))
+            .count()
+    }
+
+    /// Deletes the level of the user `id`: the rules that set it stay, without a level. Returns whether a level
+    /// was deleted (a built-in level or an unknown id: no).
+    pub fn remove_level(&mut self, id: &str) -> bool {
+        let Some(i) = self
+            .levels
+            .iter()
+            .position(|l| l.id == id && !l.is_builtin())
+        else {
+            return false;
+        };
+        self.levels.remove(i);
+        for r in &mut self.rules {
+            if r.level.as_deref() == Some(id) {
+                r.level = None;
+            }
+        }
+        true
+    }
+
+    /// Why `name` cannot be the name of the level `except` (a new level: `None`): empty, or the name of another
+    /// level (no difference between upper and lower case; the built-in ones in both languages).
+    pub fn level_name_problem(&self, name: &str, except: Option<&str>) -> Option<Text> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Some(m::problem_level_empty());
+        }
+        let same = |a: &str| a.trim().to_lowercase() == name.to_lowercase();
+        let taken = self
+            .levels
+            .iter()
+            .filter(|l| Some(l.id.as_str()) != except)
+            .any(|l| {
+                if l.is_builtin() {
+                    [Lang::En, Lang::De]
+                        .into_iter()
+                        .any(|lang| same(&l.label().resolve_in(lang)))
+                } else {
+                    same(&l.name)
+                }
+            });
+        taken.then(m::problem_level_taken)
+    }
+}
+
 /// Compiles a pattern like the editor search does (same engine and limits). Plain text is
 /// escaped. `Err`: the last line of the regex error.
 pub fn build_regex(
@@ -275,6 +450,8 @@ pub fn parse_hex_color(c: &str) -> Option<[u8; 3]> {
 pub struct LogViewConfig {
     pub open: Vec<LogOpenPattern>,
     pub rules: Vec<LogRule>,
+    /// All levels in the order of the buttons of the filter bar (the built-in ones always in it).
+    pub levels: Vec<LogLevelDef>,
 }
 
 impl Default for LogViewConfig {
@@ -282,6 +459,7 @@ impl Default for LogViewConfig {
         Self {
             open: default_log_patterns(),
             rules: default_log_rules(),
+            levels: default_log_levels(),
         }
     }
 }
@@ -351,7 +529,7 @@ fn canonical_rule_name(name: &str) -> String {
 /// ones (stored as they are; [`LogRule::display_name`] shows them in the language of the user).
 pub fn default_log_rules() -> Vec<LogRule> {
     let mut names = FACTORY_NAMES.iter().map(|f| f().resolve_in(Lang::En));
-    let mut rule = |pattern: &str, color: &str, bold: bool, level: Option<LogLevel>| LogRule {
+    let mut rule = |pattern: &str, color: &str, bold: bool, level: Option<&str>| LogRule {
         name: names.next().unwrap_or_default(),
         pattern: pattern.into(),
         regex: true,
@@ -359,7 +537,7 @@ pub fn default_log_rules() -> Vec<LogRule> {
         color: color.into(),
         bold,
         whole_line: false,
-        level,
+        level: level.map(str::to_owned),
         enabled: true,
     };
     vec![
@@ -367,20 +545,15 @@ pub fn default_log_rules() -> Vec<LogRule> {
             r"\b(?i:ERROR|ERR|FATAL|CRIT|CRITICAL|SEVERE|PANIC)\b",
             "error",
             true,
-            Some(LogLevel::Error),
+            Some("error"),
         ),
-        rule(
-            r"\b(?i:WARN|WARNING)\b",
-            "warning",
-            true,
-            Some(LogLevel::Warning),
-        ),
-        rule(r"\b(?i:INFO|NOTICE)\b", "info", true, Some(LogLevel::Info)),
+        rule(r"\b(?i:WARN|WARNING)\b", "warning", true, Some("warning")),
+        rule(r"\b(?i:INFO|NOTICE)\b", "info", true, Some("info")),
         rule(
             r"\b(?i:DEBUG|TRACE|VERBOSE)\b",
             "muted",
             true,
-            Some(LogLevel::Debug),
+            Some("debug"),
         ),
         rule(
             r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?",
@@ -416,6 +589,7 @@ pub fn default_log_rules() -> Vec<LogRule> {
 }
 
 const OPEN_KEYS: &[&str] = &["pattern", "min_size_mb"];
+const LEVEL_KEYS: &[&str] = &["id", "name", "color"];
 const RULE_KEYS: &[&str] = &[
     "name",
     "pattern",
@@ -454,7 +628,7 @@ pub fn parse_log_view(
     };
     for key in table
         .keys()
-        .filter(|k| k.as_str() != "open" && k.as_str() != "rule")
+        .filter(|k| !["open", "rule", "level"].contains(&k.as_str()))
     {
         warn(find_key_line(src, &[key]), m::unknown_entry(key));
     }
@@ -497,6 +671,64 @@ pub fn parse_log_view(
                 min_size_mb,
             });
         }
+    }
+
+    if let Some(list) = table_list(&table, "level", src, &mut warn) {
+        let lines = header_lines(src, "level");
+        let mut levels: Vec<LogLevelDef> = Vec::new();
+        for (i, entry) in list.iter().enumerate() {
+            let line = lines.get(i).copied();
+            let n = i + 1;
+            let Some(t) = entry.as_table() else {
+                warn(line, m::level_not_a_block(n));
+                continue;
+            };
+            unknown_keys(
+                t,
+                LEVEL_KEYS,
+                line,
+                |key| m::level_unknown_field(key, n),
+                &mut warn,
+            );
+            let text = |key: &str| match t.get(key) {
+                Some(toml::Value::String(s)) => s.trim().to_owned(),
+                _ => String::new(),
+            };
+            let id = text("id");
+            let def = if let Some(b) = LogLevelDef::builtin(&id) {
+                b
+            } else {
+                let name = text("name");
+                let mut color = text("color");
+                if !is_custom_id(&id) {
+                    warn(line, m::level_bad_id(n));
+                    continue;
+                }
+                if name.is_empty() {
+                    warn(line, m::level_no_name(n));
+                    continue;
+                }
+                if !is_valid_color(&color) {
+                    if !color.is_empty() {
+                        warn(line, m::level_bad_color(&color, n));
+                    }
+                    color = "accent".to_owned();
+                }
+                LogLevelDef::custom(id, name, color)
+            };
+            if levels.iter().any(|l| l.id == def.id) {
+                warn(line, m::level_duplicate(n));
+                continue;
+            }
+            if !def.is_builtin()
+                && levels.iter().filter(|l| !l.is_builtin()).count() >= MAX_CUSTOM_LEVELS
+            {
+                warn(line, m::level_too_many(MAX_CUSTOM_LEVELS));
+                continue;
+            }
+            levels.push(def);
+        }
+        cfg.levels = complete_levels(levels);
     }
 
     if let Some(list) = table_list(&table, "rule", src, &mut warn) {
@@ -545,8 +777,12 @@ pub fn parse_log_view(
                 if let Some(l) = text("level")? {
                     let l = l.trim();
                     if !l.is_empty() {
-                        r.level =
-                            Some(LogLevel::parse(l).ok_or_else(|| m::rule_unknown_level(l, n))?);
+                        if cfg.levels.iter().any(|d| d.id == l) {
+                            r.level = Some(l.to_owned());
+                        } else {
+                            // The rule stays, without a level: lines never end up hidden by an unknown one.
+                            warn(line, m::rule_unknown_level(l, n));
+                        }
                     }
                 }
                 Ok(r)
@@ -651,13 +887,27 @@ pub fn log_view_to_toml(cfg: &LogViewConfig) -> String {
             t.insert("color", Item::Value(Value::from(r.color.as_str())));
             t.insert("bold", Item::Value(Value::from(r.bold)));
             t.insert("whole_line", Item::Value(Value::from(r.whole_line)));
-            if let Some(l) = r.level {
+            if let Some(l) = &r.level {
                 t.insert("level", Item::Value(Value::from(l.as_str())));
             }
             t.insert("enabled", Item::Value(Value::from(r.enabled)));
             list.push(t);
         }
         doc.insert("rule", Item::ArrayOfTables(list));
+    }
+    // Only levels of the user or another order are written.
+    if cfg.levels != default_log_levels() {
+        let mut list = ArrayOfTables::new();
+        for l in &cfg.levels {
+            let mut t = Table::new();
+            t.insert("id", Item::Value(Value::from(l.id.as_str())));
+            if !l.is_builtin() {
+                t.insert("name", Item::Value(Value::from(l.name.as_str())));
+                t.insert("color", Item::Value(Value::from(l.color.as_str())));
+            }
+            list.push(t);
+        }
+        doc.insert("level", Item::ArrayOfTables(list));
     }
     let mut out = String::new();
     push_comment(&mut out, &m::file_header());

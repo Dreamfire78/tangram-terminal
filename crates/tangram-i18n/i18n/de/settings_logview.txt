@@ -43,6 +43,24 @@ yes-reset = Ja, zurücksetzen
 rules-lost = Eigene Regeln gehen verloren.
 reset-factory = Auf Werksregeln zurücksetzen
 
+# Stufen der Log-Zeilen.
+levels = Stufen
+levels-intro = Stufen sortieren die Zeilen eines Logs: Jede hat in der Filterleiste einen Knopf mit Zähler, in dieser Reihenfolge („Ohne Stufe“ steht immer am Ende). Eine Regel bestimmt die Stufe einer Zeile; es zählt die Regel, die in der Zeile zuerst trifft, bei gleicher Stelle die weiter oben. Eigene Stufen lassen sich in jeder Regel wählen.
+level-builtin = eingebaut
+level-rules[one] = {n} Regel
+level-rules[other] = {n} Regeln
+level-unused = keine Regel
+new-level = Neue Stufe
+edit-level = Stufe „{name}“ bearbeiten
+field-words = Erkennen an
+words-hint = Wörter, durch Komma getrennt, als ganze Wörter, ohne Unterschied zwischen Groß- und Kleinschreibung. Daraus entsteht eine Regel, die die Stufe setzt (sie steht vor den eingebauten Regeln, daher gewinnt „FATAL“ gegen „Fehler“); leer: nur die Stufe.
+delete-level = Stufe löschen?
+delete-level-rules[one] = Stufe löschen? {n} Regel nutzt sie; sie bleibt und verliert nur die Stufe.
+delete-level-rules[other] = Stufe löschen? {n} Regeln nutzen sie; sie bleiben und verlieren nur die Stufe.
+too-many-levels = Höchstens {max} eigene Stufen.
+level-file-note = logview.toml → [[level]]
+search-levels = Eigene Stufen (Name, Farbe, Wörter) und die Reihenfolge der Stufen-Knöpfe in der Filterleiste
+
 # Einträge der Suche.
 search-open = Dateimuster, die im Verzeichnis-Block als Log öffnen (*.log, *.out, …)
 search-rules = Farben, fett, ganze Zeile, Stufen (Fehler, Warnung, Info, Debug) für Logs

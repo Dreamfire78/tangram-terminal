@@ -43,14 +43,23 @@ rule-not-a-block = Rule {n} is not a [[rule]] block (skipped)
 rule-unknown-field = Rule {n}: unknown field `{key}` (ignored)
 rule-must-be-text = Rule {n}: `{key}` must be a text
 rule-must-be-bool = Rule {n}: `{key}` must be true or false
-rule-unknown-level = Rule {n}: unknown level "{level}" (allowed: error, warning, info, debug)
+rule-unknown-level = Rule {n}: unknown level "{level}" (the rule keeps no level)
+level-not-a-block = Level {n} is not a [[level]] block (skipped)
+level-unknown-field = Level {n}: unknown field `{key}` (ignored)
+level-bad-id = Level {n}: `id` is missing or not allowed (a-z, 0-9, - and _; not error, warning, info, debug, none) (skipped)
+level-no-name = Level {n}: `name` is missing (skipped)
+level-bad-color = Level {n}: unknown color "{color}" (accent used)
+level-duplicate = Level {n}: the id is used twice (skipped)
+level-too-many = At most {max} levels of your own (the rest is skipped)
 rule-skipped = {message} (rule skipped)
 rule-disabled = Rule "{name}": {problem} (rule is disabled)
 list-expected = `{key}` must be a list of [[{key}]] blocks (factory settings)
 problem-empty = The pattern is empty
 problem-regex = Invalid regular expression: {detail}
 problem-color = Unknown color "{color}"
+problem-level-empty = The name must not be empty.
+problem-level-taken = Another level already has this name.
 save-empty-pattern = Pattern {n}: the pattern must not be empty
 
 # Header comment of logview.toml (every line becomes a comment line).
-file-header = Log view of Tangram Terminal: which files open as a log, and the rules for highlighting.\nEdited in the settings (section "Log view").\n\n[[open]]\npattern = "*.log"         # * any text, ? one character, # one or more digits\nmin_size_mb = 10          # optional: only from this size\n\n[[rule]]\nname = "Errors"\npattern = 'ERROR'\nregex = false             # true: regular expression\ncase_sensitive = true\ncolor = "error"           # error, warning, ok, info, accent, purple, cyan, orange, strong, secondary, muted, or #rrggbb\nbold = true\nwhole_line = false        # true: color the whole line\nlevel = "error"           # optional: error, warning, info, debug (decides the level of the line)\nenabled = true
+file-header = Log view of Tangram Terminal: which files open as a log, and the rules for highlighting.\nEdited in the settings (section "Log view").\n\n[[open]]\npattern = "*.log"         # * any text, ? one character, # one or more digits\nmin_size_mb = 10          # optional: only from this size\n\n[[rule]]\nname = "Errors"\npattern = 'ERROR'\nregex = false             # true: regular expression\ncase_sensitive = true\ncolor = "error"           # error, warning, ok, info, accent, purple, cyan, orange, strong, secondary, muted, or #rrggbb\nbold = true\nwhole_line = false        # true: color the whole line\nlevel = "error"           # optional: the id of a level (error, warning, info, debug, c1, …): decides the level of the line\nenabled = true\n\n[[level]]               # optional: order and levels of your own (built-in: only the id)\nid = "c1"                 # c1, c2, … (never changes)\nname = "Audit"\ncolor = "purple"          # like the color of a rule; a rule uses the id in `level`

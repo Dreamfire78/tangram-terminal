@@ -313,11 +313,6 @@ pub(super) fn paint_list(
     let header = cell.height() >= 64.0 && cell.width() >= 120.0;
     let mut top = cell.min.y + 4.0;
     if header {
-        let r = Rect::from_min_size(cell.min, vec2(cell.width(), header_h + 4.0));
-        let resp = ui.interact(r, s.id.with("head"), Sense::click());
-        if resp.hovered() {
-            cp.rect_filled(r.shrink(1.0), frame, ui::HOVER.c());
-        }
         let title = t::sys::panel_disks();
         cp.text_t(
             cell.min + vec2(7.0, 4.0),
@@ -330,19 +325,31 @@ pub(super) fn paint_list(
             DiskSort::Mount => t::sys::sort_name(),
             DiskSort::Fill => t::sys::sort_used(),
         };
-        let by_w = text_width(p, &by.resolve(), &font(11.0 * z));
+        let by_w = text_width(p, &by.resolve(), &font(11.0 * z)) + 12.0;
+        // The sort switch is a button (chip look like the device selector of the I/O graphs).
+        let btn = Rect::from_min_size(
+            pos2(cell.max.x - 6.0 - by_w, cell.min.y + 2.0),
+            vec2(by_w, header_h),
+        );
+        let resp = ui.interact(btn, s.id.with("head"), Sense::click());
+        let bg = if resp.hovered() {
+            ui::HOVER.c()
+        } else {
+            ui::LINE.c().gamma_multiply(0.35)
+        };
+        cp.rect_filled(btn, style::round(style::RADIUS_SM), bg);
         cp.text_t(
-            pos2(cell.max.x - 7.0, cell.min.y + 4.0),
-            Align2::RIGHT_TOP,
+            btn.center(),
+            Align2::CENTER_CENTER,
             &by,
             font(11.0 * z),
-            ui::MUTED.c(),
+            ui::TEXT.c(),
         );
         if s.stale.is_some() {
             // A discreet note: the list is the last good one.
             let hint = t::sys::stale();
             let w = text_width(p, &hint.resolve(), &font(11.0 * z));
-            let x = cell.max.x - 7.0 - by_w - 8.0;
+            let x = btn.min.x - 8.0;
             let title_w = text_width(p, &title.resolve(), &font(11.5 * z)) + 14.0;
             if x - w > cell.min.x + title_w {
                 cp.text_t(
@@ -362,6 +369,20 @@ pub(super) fn paint_list(
             out.toggle_sort = true;
         }
         top = cell.min.y + 4.0 + header_h + 2.0;
+    } else if cell.height() >= 40.0 && cell.width() >= 56.0 {
+        // No room for the header with the sort button: the title alone stays.
+        let title = t::sys::panel_disks();
+        let f = font(10.0 * z);
+        if text_width(p, &title.resolve(), &f) <= cell.width() - 10.0 {
+            cp.text_t(
+                cell.min + vec2(5.0, 3.0),
+                Align2::LEFT_TOP,
+                &title,
+                f,
+                ui::DIM.c(),
+            );
+            top = cell.min.y + 3.0 + 13.0 * z;
+        }
     }
     let list = Rect::from_min_max(
         pos2(cell.min.x + 6.0, top),

@@ -553,7 +553,9 @@ fn own_processes_are_listed_and_terminated_through_the_helper() {
     let pid = child.id();
     let (h, _link) = local_helper();
     let job = h.sys().run(|s| s.processes());
-    let until = Instant::now() + Duration::from_secs(10);
+    // Only a stuck helper may trip this: a process list took half a minute on a fully loaded machine (debug
+    // build), so the limit is far above any slowness and the test does not depend on the machine's load.
+    let until = Instant::now() + Duration::from_secs(120);
     let list = loop {
         if let Some(r) = job.try_take() {
             break r.unwrap();
@@ -564,6 +566,7 @@ fn own_processes_are_listed_and_terminated_through_the_helper() {
     assert!(list.iter().any(|p| p.pid == pid));
     let sys = ProxySys(_link.clone());
     sys.terminate(pid, Signal::Kill).unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
     while child.try_wait().unwrap().is_none() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }

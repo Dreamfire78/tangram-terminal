@@ -321,6 +321,13 @@ static SCHEMA: &[SettingDef] = &[
         description: s::window_restore_session_desc,
     },
     SettingDef {
+        key: "window.connect_on_start",
+        label: s::window_connect_on_start,
+        kind: Kind::Bool,
+        default: DefaultValue::Bool(true),
+        description: s::window_connect_on_start_desc,
+    },
+    SettingDef {
         key: "window.second_start",
         label: s::window_second_start,
         kind: Kind::Choice(SECOND_START_CHOICES),
@@ -347,6 +354,27 @@ static SCHEMA: &[SettingDef] = &[
         kind: Kind::Bool,
         default: DefaultValue::Bool(true),
         description: s::window_wrap_by_default_desc,
+    },
+    SettingDef {
+        key: "window.connections_flat",
+        label: s::window_connections_flat,
+        kind: Kind::Bool,
+        default: DefaultValue::Bool(false),
+        description: s::window_connections_flat_desc,
+    },
+    SettingDef {
+        key: "window.putty_sessions",
+        label: s::window_putty_sessions,
+        kind: Kind::Bool,
+        default: DefaultValue::Bool(true),
+        description: s::window_putty_sessions_desc,
+    },
+    SettingDef {
+        key: "window.superputty_folder",
+        label: s::window_superputty_folder,
+        kind: Kind::Text,
+        default: DefaultValue::Text(""),
+        description: s::window_superputty_folder_desc,
     },
     SettingDef {
         key: "window.app_theme",

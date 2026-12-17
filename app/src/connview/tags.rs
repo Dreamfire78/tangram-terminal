@@ -64,14 +64,24 @@ fn section_tags(items: &[ManageItem], visible: &[usize], query: &TagQuery) -> Ve
 
 /// The rows of the list: connections without a tag first (in their order), then one section per tag (sorted by
 /// name, ignoring case) with its connections. `visible` are the items that match the search. While searching,
-/// sections stay open (a fold would hide what was found).
+/// sections stay open (a fold would hide what was found). `flat`: no sections, every connection once.
 pub(crate) fn rows(
     items: &[ManageItem],
     visible: &[usize],
     folded: &BTreeSet<String>,
     query: &TagQuery,
     searching: bool,
+    flat: bool,
 ) -> Vec<MRow> {
+    if flat {
+        // One flat list: every connection once (its tags are chips in the row), no sections.
+        return visible
+            .iter()
+            .copied()
+            .filter(|&i| items.get(i).is_some())
+            .map(|idx| MRow::Entry { idx, depth: 0 })
+            .collect();
+    }
     let mut out: Vec<MRow> = visible
         .iter()
         .copied()

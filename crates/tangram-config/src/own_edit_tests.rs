@@ -681,9 +681,7 @@ fn open_in_tab_is_written_only_when_set_and_read_back() {
     let c = crate::Connections {
         ssh_config: Default::default(),
         own,
-        locations: None,
-        own_known_hosts: None,
-        warnings: Vec::new(),
+        ..Default::default()
     };
     assert_eq!(c.ssh_open_in_tab("DB"), Some(OpenInTab::Tab));
     assert_eq!(c.ssh_open_in_tab("build"), None);

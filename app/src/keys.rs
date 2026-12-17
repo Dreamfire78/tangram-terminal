@@ -369,6 +369,28 @@ pub fn is_nav_key(key: egui::Key, physical: Option<egui::Key>, mods: egui::Modif
         .is_ok_and(|nav| is_nav_in(&nav, key, physical, mods))
 }
 
+/// Block numbers (1..=9) to overlay while exactly the modifiers `m` are held: those whose
+/// `block:focus-<n>` has a single-step shortcut with exactly these modifiers. At least two
+/// modifier keys are required (a lone Alt or Ctrl must not flash numbers), and chords of
+/// several steps never count.
+pub fn overlay_numbers(keymap: &cfg::Keymap, m: cfg::Modifiers) -> Vec<usize> {
+    let held = [m.ctrl, m.alt, m.shift, m.meta]
+        .iter()
+        .filter(|b| **b)
+        .count();
+    if held < 2 {
+        return Vec::new();
+    }
+    (1..=9usize)
+        .filter(|n| {
+            keymap
+                .bindings_for(&format!("block:focus-{n}"))
+                .iter()
+                .any(|c| matches!(c.steps(), [step] if step.mods == m))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,5 +749,80 @@ mod tests {
             None,
             m(false, true, false)
         ));
+    }
+
+    fn km(over: &[(&str, &[&str])]) -> cfg::Keymap {
+        let o = over
+            .iter()
+            .map(|(a, v)| (a.to_string(), v.iter().map(|x| x.to_string()).collect()))
+            .collect();
+        cfg::Keymap::with_overrides(&o).unwrap().0
+    }
+
+    fn cs() -> cfg::Modifiers {
+        cfg::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..cfg::Modifiers::NONE
+        }
+    }
+
+    #[test]
+    fn overlay_default_shows_all() {
+        assert_eq!(
+            overlay_numbers(&cfg::Keymap::defaults(), cs()),
+            (1..=9).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn overlay_all_off_shows_nothing() {
+        let off: Vec<(String, &[&str])> = (1..=9)
+            .map(|n| (format!("block:focus-{n}"), &[][..]))
+            .collect();
+        let o: Vec<(&str, &[&str])> = off.iter().map(|(a, v)| (a.as_str(), *v)).collect();
+        assert!(overlay_numbers(&km(&o), cs()).is_empty());
+    }
+
+    #[test]
+    fn overlay_some_off() {
+        let k = km(&[("block:focus-2", &[]), ("block:focus-5", &[])]);
+        assert_eq!(overlay_numbers(&k, cs()), vec![1, 3, 4, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn overlay_remapped() {
+        let k = km(&[("block:focus-1", &["Ctrl+Alt+1"])]);
+        assert!(!overlay_numbers(&k, cs()).contains(&1));
+        let ca = cfg::Modifiers {
+            ctrl: true,
+            alt: true,
+            ..cfg::Modifiers::NONE
+        };
+        assert_eq!(overlay_numbers(&k, ca), vec![1]);
+    }
+
+    #[test]
+    fn overlay_direction_only_shows_nothing() {
+        let mut o: Vec<(String, &[&str])> = (1..=9)
+            .map(|n| (format!("block:focus-{n}"), &[][..]))
+            .collect();
+        o.push(("block:focus-left".into(), &["Ctrl+Shift+ArrowLeft"][..]));
+        let o: Vec<(&str, &[&str])> = o.iter().map(|(a, v)| (a.as_str(), *v)).collect();
+        assert!(overlay_numbers(&km(&o), cs()).is_empty());
+    }
+
+    #[test]
+    fn overlay_single_modifier_or_chord_shows_nothing() {
+        let k = km(&[
+            ("block:focus-1", &["Alt+1"]),
+            ("block:focus-2", &["Ctrl+Shift+S Ctrl+Shift+2"]),
+        ]);
+        let alt = cfg::Modifiers {
+            alt: true,
+            ..cfg::Modifiers::NONE
+        };
+        assert!(overlay_numbers(&k, alt).is_empty());
+        assert!(!overlay_numbers(&k, cs()).contains(&2));
     }
 }

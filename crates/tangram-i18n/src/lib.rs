@@ -166,6 +166,8 @@ enum Repr {
     },
     Data(String),
     Decimal(f64, usize),
+    /// The inner text without a final full stop (and trailing white space).
+    NoFinalStop(Box<Text>),
 }
 
 impl Text {
@@ -190,6 +192,13 @@ impl Text {
         Self(Repr::Decimal(value, decimals))
     }
 
+    /// The text without a final full stop, for a sentence that is put into another one ("... ({reason})",
+    /// "{reason}. Enter: ..."). Follows the language like the text itself.
+    #[must_use]
+    pub fn without_final_stop(self) -> Self {
+        Self(Repr::NoFinalStop(Box::new(self)))
+    }
+
     /// The text in the current language ([`current`]).
     pub fn resolve(&self) -> String {
         self.resolve_in(current())
@@ -206,6 +215,10 @@ impl Text {
         match &self.0 {
             Repr::Data(s) => out.push_str(s),
             Repr::Decimal(v, d) => out.push_str(&format_decimal(*v, *d, lang)),
+            Repr::NoFinalStop(inner) => {
+                let s = inner.resolve_in(lang);
+                out.push_str(s.trim_end().trim_end_matches('.').trim_end());
+            }
             Repr::Msg { msg, n, args } => {
                 let form = plural_form(lang, *n).min(msg.forms.len().saturating_sub(1));
                 let Some(langs) = msg.forms.get(form) else {

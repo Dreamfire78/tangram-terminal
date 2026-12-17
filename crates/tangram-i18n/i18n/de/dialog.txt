@@ -1,0 +1,15 @@
+# Tastenhinweise unter den Rückfragen und Dialogen der App (app/src/dialog_keys.rs). Die Tastennamen kommen aus
+# tangram-config (Key::label), die Aktionen sind die Beschriftungen der Knöpfe, die die Tasten drücken.
+
+# Ein Hinweis, z. B. „Enter: Speichern“.
+hint-item = {key}: {does}
+# Zwei Hinweise in einer Zeile.
+hint-join = {first} · {second}
+# Tab geht zum nächsten Knopf, Feld oder Fingerabdruck.
+hint-next = weiter
+# Enter in einem Feld, das nicht das letzte ist.
+hint-next-field = nächstes Feld
+# Die Rückfrage ist länger als der Platz; Bild↓ zeigt den Rest.
+hint-more = mehr
+# Tooltip des „mehr“-Hinweises am unteren Rand einer gescrollten Rückfrage.
+more-below = Weiter unten geht es weiter (Bild↓, Mausrad)

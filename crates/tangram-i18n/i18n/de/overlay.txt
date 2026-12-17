@@ -3,5 +3,5 @@
 # Eine Tastenfolge wartet auf ihre zweite Taste.
 chord-pending = {first} … (Esc bricht ab)
 close-notice = Meldung schließen
-# Hinweis in einem leeren Tab.
-empty-tab = {key}: neues Terminal
+# Startaktionen in einem leeren Tab (die übrigen Beschriftungen stammen aus dem App-Menü).
+empty-new-terminal = Neues Terminal

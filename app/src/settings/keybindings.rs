@@ -18,7 +18,7 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText, rich};
 
 use super::{Cx, SearchItem, SectionId, widgets};
-use crate::app::{ACCENT, DIM_TEXT};
+use crate::app::{ACCENT_TEXT, DIM_TEXT};
 use crate::icons;
 use crate::style::{self, Tone};
 
@@ -541,7 +541,7 @@ fn mode_panel(
             ui.label_rich(
                 rich(t::settings_keys::recording(shown))
                     .size(14.0)
-                    .color(ACCENT),
+                    .color(ACCENT_TEXT),
             );
             if bare {
                 widgets::warn_line(ui, &t::settings_keys::bare_key());

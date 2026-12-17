@@ -378,11 +378,9 @@ impl Preview {
 
         // Mouse: wheel, clicks on links, scroll bar.
         let resp = ui.interact(view, id.with("md"), Sense::CLICK);
-        if ui.rect_contains_pointer(view) {
-            let d = ui.input(|i| i.smooth_scroll_delta.y);
-            if d != 0.0 {
-                self.scroll -= d;
-            }
+        let d = crate::inputs::view_wheel(ui, view).y;
+        if d != 0.0 {
+            self.scroll -= d;
         }
         let track = Rect::from_min_max(pos2(view.max.x - bar_w, view.min.y), view.max);
         if max_scroll > 0.0 {
@@ -605,7 +603,7 @@ impl Lay<'_> {
             let mut f = TextFormat {
                 font_id: FontId::new(fsize, family),
                 color: if st.link.is_some() {
-                    ui::ACCENT.c()
+                    ui::ACCENT_TEXT.c()
                 } else {
                     color
                 },

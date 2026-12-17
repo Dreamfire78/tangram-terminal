@@ -4,8 +4,11 @@
 
 use std::time::SystemTime;
 
+use eframe::egui;
 use tangram_fs::{ErrorKind, FileInfo, FsError, TextFormat};
 use tangram_i18n::{Text, t};
+
+use crate::dialog_keys::KeyHint;
 
 /// What runs after a question about unsaved changes (or right away without changes).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +85,30 @@ pub(crate) fn answer_unsaved(a: Answer, then: Then) -> Step {
         Answer::Discard => Step::Run(then),
         Answer::Cancel | Answer::Log => Step::Stay,
     }
+}
+
+/// The keys of a question and the answer each gives: the one table of the key handling
+/// ([`key_answer`]) and of the key hints under the question ([`key_hints`]).
+const ASK_KEYS: [(egui::Key, Answer); 2] = [
+    (egui::Key::Enter, Answer::Yes),
+    (egui::Key::Escape, Answer::Cancel),
+];
+
+/// The answer a key gives, if it answers the question.
+pub(crate) fn key_answer(key: egui::Key) -> Option<Answer> {
+    ASK_KEYS.iter().find(|(k, _)| *k == key).map(|(_, a)| *a)
+}
+
+/// The key hints under a question: each key with the label of the button it presses.
+pub(crate) fn key_hints(ask: &Ask) -> Vec<KeyHint> {
+    let buttons = buttons(ask);
+    ASK_KEYS
+        .iter()
+        .filter_map(|(key, answer)| {
+            let (_, label) = buttons.iter().find(|(a, _)| a == answer)?;
+            Some(KeyHint::new(*key, label.clone()))
+        })
+        .collect()
 }
 
 /// Labels of the buttons of a question, `Yes` first (`Discard` only for unsaved changes).
@@ -341,6 +368,42 @@ mod tests {
             modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
             size,
         }
+    }
+
+    #[test]
+    fn question_hints_name_the_buttons_the_keys_press() {
+        let line = |ask: &Ask, lang| {
+            crate::dialog_keys::line(&key_hints(ask))
+                .expect("hints")
+                .resolve_in(lang)
+        };
+        let unsaved = Ask::Unsaved(Then::Back);
+        assert_eq!(line(&unsaved, Lang::En), "Enter: Save · Esc: Cancel");
+        assert_eq!(
+            line(&unsaved, Lang::De),
+            "Eingabe: Speichern · Esc: Abbrechen"
+        );
+        assert_eq!(
+            line(&Ask::Large(1), Lang::En),
+            "Enter: Open anyway · Esc: Back"
+        );
+        // The keys do what the hints say: Enter is the first button, Esc the one that cancels.
+        for ask in [Ask::Unsaved(Then::Back), Ask::Conflict, Ask::Large(1)] {
+            let buttons = buttons(&ask);
+            let label_of = |a| {
+                buttons
+                    .iter()
+                    .find(|(b, _)| *b == a)
+                    .map(|(_, l)| l.clone())
+            };
+            let hints = key_hints(&ask);
+            assert_eq!(hints.len(), 2);
+            assert_eq!(key_answer(egui::Key::Enter), Some(Answer::Yes));
+            assert_eq!(buttons[0].0, Answer::Yes);
+            assert_eq!(key_answer(egui::Key::Escape), Some(Answer::Cancel));
+            assert!(label_of(Answer::Cancel).is_some());
+        }
+        assert_eq!(key_answer(egui::Key::Tab), None);
     }
 
     #[test]

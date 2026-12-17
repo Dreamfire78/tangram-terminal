@@ -13,7 +13,7 @@ use tangram_config::{
 };
 
 use tangram_i18n::{Text, t};
-use tangram_i18n_egui::{ResponseText, UiText, rich};
+use tangram_i18n_egui::{PainterText, ResponseText, UiText, rich};
 
 use super::{Cx, SearchItem, SectionId, widgets};
 use crate::app::HEADER_TEXT;
@@ -178,6 +178,18 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
         widgets::error_line(ui, e);
     }
     widgets::description(ui, &t::settings_appthemes::intro());
+    widgets::hint_with_link(
+        ui,
+        cx,
+        &t::settings_appthemes::terminal_colors_hint(),
+        SectionId::Themes,
+    );
+    ui.add_space(4.0);
+    // The choice and the accent color: here and nowhere else (the section "Window" refers here).
+    widgets::setting_row(ui, cx, def);
+    if let Some(accent) = accent_def() {
+        widgets::setting_row(ui, cx, accent);
+    }
     ui.add_space(4.0);
     dialog_ui(ui, cx, state, def);
     editor_ui(ui, cx, state);
@@ -287,7 +299,7 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                             "check",
                             &t::settings_appthemes::active(),
                             14.0,
-                            style::accent(),
+                            style::accent_text(),
                         )));
                     } else if ui
                         .add(widgets::icon_button(
@@ -644,6 +656,38 @@ fn chip_preview(ui: &mut egui::Ui, pal: &AppPalette) {
     ui.add_space(6.0);
 }
 
+/// Width of the label column of the colour rows: the longest label of all colours in the current
+/// language (with the marker "auto" of a derived colour), at least [`LABEL_W`]. Cached per language and
+/// scale; all rows of all groups line up.
+fn label_column_width(ui: &egui::Ui) -> f32 {
+    let key = Id::unique((
+        "app-themes:label-w",
+        tangram_i18n::current(),
+        ui.ctx().pixels_per_point().to_bits(),
+    ));
+    if let Some(w) = ui.data(|d| d.get_temp::<f32>(key)) {
+        return w;
+    }
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let width = |text: &Text, font: &egui::FontId| {
+        ui.painter()
+            .layout_no_wrap_t(text, font.clone(), egui::Color32::WHITE)
+            .size()
+            .x
+    };
+    let auto = width(
+        &t::settings_appthemes::auto(),
+        &egui::FontId::monospace(11.5),
+    ) + ui.spacing().item_spacing.x;
+    let w = AppColor::ALL
+        .iter()
+        .map(|c| width(&c.label(), &body) + if c.is_derived() { auto } else { 0.0 })
+        .fold(LABEL_W, f32::max)
+        + 4.0;
+    ui.data_mut(|d| d.insert_temp(key, w));
+    w
+}
+
 /// One colour: name, picker, hex field, opacity (where it matters), reset. Returns `true` if
 /// the colour of `work` changed.
 fn color_row(
@@ -658,14 +702,18 @@ fn color_row(
     let base = work.base_value(c);
     let mut new: Option<Rgba> = None;
     let mut reset = false;
+    let label_col = label_column_width(ui);
     ui.horizontal_wrapped(|ui| {
-        let label_w = LABEL_W.min(ui.available_width());
+        let label_w = label_col.min(ui.available_width());
         let label = ui
             .allocate_ui_with_layout(
                 vec2(label_w, 20.0),
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     ui.set_min_width(label_w);
+                    // Never wrap: the column is as wide as the longest label (a window too narrow for
+                    // it shortens the label).
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     let l = ui.label_t(c.label());
                     if own.is_none() && c.is_derived() {
                         ui.label_rich(widgets::detail_text(&t::settings_appthemes::auto()));
@@ -917,6 +965,11 @@ pub(crate) fn search_items(config: &Config) -> Vec<SearchItem> {
             "app theme design",
         ));
     }
+    for key in ["window.app_theme", "window.accent_color"] {
+        if let Some(def) = find_setting(key) {
+            items.push(SearchItem::setting(SectionId::AppThemes, def));
+        }
+    }
     items.push(SearchItem::link(
         SectionId::AppThemes,
         t::settings_appthemes::search_editor(),
@@ -936,6 +989,29 @@ pub(crate) fn search_items(config: &Config) -> Vec<SearchItem> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn label_column_holds_the_longest_label_in_both_languages() {
+        let ctx = egui::Context::default();
+        for lang in [tangram_i18n::Lang::De, tangram_i18n::Lang::En] {
+            tangram_i18n::with_language(lang, || {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    let w = label_column_width(ui);
+                    assert!(w >= LABEL_W, "{lang:?}: {w}");
+                    let body = egui::TextStyle::Body.resolve(ui.style());
+                    for c in AppColor::ALL {
+                        let l = ui
+                            .painter()
+                            .layout_no_wrap_t(c.label(), body.clone(), egui::Color32::WHITE)
+                            .size()
+                            .x;
+                        assert!(l <= w, "{lang:?} {}: {l} > {w}", c.key());
+                    }
+                });
+                out.textures_delta.clear();
+            });
+        }
+    }
+
     use super::*;
 
     #[test]

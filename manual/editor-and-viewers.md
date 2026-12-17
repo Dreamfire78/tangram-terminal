@@ -8,7 +8,9 @@ how command output is shown in a log view.
 ## The file block and its tabs
 
 A file block shows one file at a time. When you open a second file next to the first one, the block gets a tab
-bar (it appears as soon as there are two files). Click a tab to switch, or click the **×** on a tab to close it.
+bar (it appears as soon as there are two files). Click a tab to switch, or click the **×** on a tab to close it. Long
+file names are shortened with "…". If not all tabs fit, a **▾** button at the right of the tab bar lists all files of
+the block; click one to show it.
 
 - Drag a tab to a new position to reorder the tabs. The order is restored the next time you start the program.
 - Right-click a tab for **Move to its own block**, **Move to**, **Close**, and **Close others**.
@@ -22,7 +24,7 @@ that tells where the file is: **Local**, or **SSH** for a file on a remote host.
 table, and the image have no chip for the kind of view. Only the log view adds a status chip; see
 [Following and pausing](#following-and-pausing). A pencil button switches a Markdown or table preview to the editor;
 it turns into **Back to preview** while you edit. When the block is narrow, the remaining header buttons collapse into
-a **+N** chip.
+**⋯**, and chips that do not fit into a **+N** chip; see [A narrow block header](interface.md#a-narrow-block-header).
 
 Which kind of view a file gets depends on the file name: Markdown files open as a preview, CSV files as a table,
 pictures as an image, files that match a log pattern as a log (see [Open files as a log](#open-files-as-a-log)),
@@ -58,6 +60,7 @@ created when you save."
 | `Ctrl+G` | Go to line |
 | `Alt+Z` | Turn line wrapping on or off |
 | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` | Zoom in / out / reset (the zoom of the whole window) |
+| `Ctrl` + mouse wheel | Zoom of this block only; the block header then shows the zoom in percent, and a click on it goes back to 100% |
 
 The editor keys in this table (`Ctrl+S`, `Ctrl+Z`, `Ctrl+F`, `F3`, and the others) are fixed; they are not in the
 shortcut editor. Only the three zoom keys are shortcuts of the app, so you can change them; see
@@ -65,10 +68,11 @@ shortcut editor. Only the three zoom keys are shortcuts of the app, so you can c
 
 ### Find and replace
 
-![The find and replace bar of the editor with five matches highlighted](images/editor-find.png)
+![The find and replace bar of the editor with five matches: the current one in orange, the others in yellow](images/editor-find.png)
 
 `Ctrl+F` opens the search bar at the top of the editor. Type the text; the matches are highlighted and the bar shows how
-many there are (for example "3 matches"). Use the arrow buttons or `F3` and `Shift+F3` to jump between matches. **Aa**
+many there are (for example "3 matches"). The current match is orange, the others are yellow, in dark and in light
+app themes. Use the arrow buttons or `F3` and `Shift+F3` to jump between matches. **Aa**
 switches **Match case** on and off, **.\*** switches **Regular expression** on and off (a switch that is on has a
 colored background), and `Esc` or the **×** at the right closes the bar. In a narrow block, the bar uses several lines:
 the search field and its buttons, then the number of matches with **Replace**, then the replacement.
@@ -89,8 +93,10 @@ The status bar at the bottom of the editor shows:
 - the language used for coloring, for example "Bourne Again Shell (bash)" ("Plain text" if none fits);
 - the indentation ("Tabs" or "2 spaces"), the line ending (LF or CRLF), and the encoding;
 - "modified" and "Read only" where they apply;
-- **Wrap** (line wrapping, `Alt+Z`);
-- the zoom level in percent; click it to reset the zoom to 100%.
+- **Wrap** (line wrapping, `Alt+Z`).
+
+When you zoom the block with `Ctrl` and the mouse wheel, the zoom shows as a chip in the block header, not in the
+status bar; click the chip to go back to 100%.
 
 When the block is too narrow for all parts, some are hidden; a short note lists which ones.
 
@@ -225,18 +231,20 @@ waits until it appears.
 
 ### Levels and colors
 
-Lines are recognized by their level (error, warning, info, and debug) and colored accordingly; timestamps, IP addresses,
-HTTP error codes, and exceptions are colored too. Line numbers are shown at the left. The line wrap button in the
-toolbar switches wrapping on and off.
+Lines are recognized by their level (error, warning, info, debug, and the levels you add yourself) and colored
+accordingly; timestamps, IP addresses, HTTP error codes, and exceptions are colored too. Line numbers are shown at the
+left. The line wrap button in the toolbar switches wrapping on and off.
 
 ### Filtering
 
-Press `Ctrl+F` or click the filter button to show the filter bar:
+Press `Ctrl+F` or click the filter button to show the filter bar. In the text fields, you can select text with the
+mouse; in a narrow block, the rows of the bar wrap.
 
 ![The filter bar of the log view with Info and Debug hidden and the text db entered under Show](images/viewer-log-filter.png)
 
-- The level buttons **Error**, **Warning**, **Info**, **Debug**, and **No level** each show how many lines of that
-  level the file has. Click a button to hide those lines; click again to show them.
+- The level buttons **Error**, **Warning**, **Info**, **Debug**, your own levels, and **No level** each show how many
+  lines of that level the file has. Click a button to hide those lines; click again to show them. If the block is too
+  narrow for all buttons, a **+N** button lists the others; it is in the accent color when one of them is hidden.
 - **Show** keeps only lines that contain the text you type. **Hide** removes the lines that contain it.
 - **Find** marks matches without hiding anything; `F3` and `Shift+F3` jump to the next and previous match.
 - **Aa** (**Match case**) and **.\*** (**Regular expression**) apply to the text fields. An invalid regular
@@ -245,6 +253,12 @@ Press `Ctrl+F` or click the filter button to show the filter bar:
   matches **Show**, so you see what happened around an error.
 - The counter, for example "14 of 14 lines", tells you how many lines pass the filter. "No line matches the
   filter." appears if none does.
+
+The arrow at the right of the counter folds the text fields away: the level buttons stay, and a summary such as
+"Show: db" tells what is filtered. The filter keeps working. Click the arrow or the summary, or press `Ctrl+F`, to
+unfold the fields again.
+
+![The folded filter bar with the level buttons, the summary Show: db, and the counter 1 of 14 lines](images/viewer-log-filter-folded.png)
 
 Close the filter bar with **×** or `Esc`; the filter is dropped.
 
@@ -259,19 +273,27 @@ the log settings.
 
 ### Settings for the log view
 
-Open the settings (`Ctrl+,`) and choose **Log view**. There you manage two lists, which are stored in the file
+Open the settings (`Ctrl+,`) and choose **Log view**. There you manage three lists, which are stored in the file
 `logview.toml` in the configuration folder (`%APPDATA%\tangram` on Windows, `~/.config/tangram` on Linux):
 
-![The Log view page of the settings with the open-as-log patterns and the first highlighting rules](images/settings-log-view.png)
+![The Log view page of the settings with the open-as-log patterns and the list of levels](images/settings-log-view.png)
 
 **Open as log.** One pattern per line decides which files open as a log. `*` stands for any text, `?` for one
 character, and `#` for one or more digits. Add `from 10 MB` after a pattern to open matching files as a log only when
 they are at least that large. **Restore default** brings back the factory patterns.
 
+**Levels.** The four built-in levels **Error**, **Warning**, **Info**, and **Debug**, and up to 12 levels of your own,
+for example `Fatal` or `Audit`. The order of the list is the order of the level buttons in the filter bar (**No level**
+always comes last); change it with the arrows. **New level** asks for a name, a color, and the words that recognize it
+(**Recognize by**, separated by commas, whole words, upper and lower case alike). The words create a rule that sets
+the level; it stands before the built-in rules, so that `FATAL` takes precedence over `Error`. Leave the words empty
+to create only the level and assign it in your own rules. Deleting a level keeps the rules that use it; they only
+lose the level. Your levels are stored as `[[level]]` entries.
+
 **Highlighting rules.** Each rule colors a text or a regular expression (optionally in bold or the whole line) and can
-assign a level to the line so that the level buttons work. Where rules overlap, the rule further up takes precedence.
-If a regular expression contains a group, only the first group is colored. The **Sample line** shows the effect of your
-rules immediately.
+assign a level to the line (a built-in one or one of your own) so that the level buttons work. Where rules overlap, the
+rule further up takes precedence. If a regular expression contains a group, only the first group is colored. The
+**Sample line** shows the effect of your rules immediately.
 
 - **New rule** opens the editor with the fields **Name**, **Pattern**, **Regular expression**, **Match case**,
   **Color**, **bold**, **color whole line**, **Level**, **active**, and a **Preview**.
@@ -295,8 +317,8 @@ command writes into the pipe. The tab is titled with the command (or **Output of
 **Output ▸ running** while the command runs, then **Output ■ ended** or **Output ■ exit code 1**. At the end, the view
 adds a marker line such as "Command ended – exit code 0".
 
-The toolbar has two toggles, **stdout** and **stderr**, to show or hide normal output and error output (shown in
-red). The block menu has **Save as …** to save the output to a file. Closing the tab or the block while the command is still
+The toolbar has two toggles, **stdout** and **stderr**, to show or hide normal output and error output (shown in red).
+The block menu has **Save as …** to save the output to a file. Closing the tab or the block while the command is still
 running asks first.
 
 **Example:** Run `tt view -- ping -n 8 127.0.0.1`, switch **stdout** off to see only errors (none, in this case),

@@ -260,6 +260,12 @@ pub struct Renderer {
     index_buffer: SlicedBuffer,
     vertex_buffer: SlicedBuffer,
 
+    /// tangram patch (see TANGRAM-PATCH.md, point 8): with
+    /// [`wgpu::Features::MAPPABLE_PRIMARY_BUFFERS`] (software adapters only) indices and
+    /// vertices are written into mapped buffers instead of being uploaded with
+    /// `Queue::write_buffer`; `index_buffer`/`vertex_buffer` then point at the buffer written.
+    pub(crate) tangram_mapped: Option<crate::tangram_mapped::MappedBuffers>,
+
     uniform_buffer: wgpu::Buffer,
     previous_uniform_buffer_content: UniformBuffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -555,6 +561,10 @@ impl Renderer {
                 slices: Vec::with_capacity(64),
                 capacity: INDEX_BUFFER_START_CAPACITY,
             },
+            tangram_mapped: device
+                .features()
+                .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+                .then(crate::tangram_mapped::MappedBuffers::new),
             uniform_buffer,
             // Buffers on wgpu are zero initialized, so this is indeed its current state!
             previous_uniform_buffer_content: UniformBuffer::zeroed(),
@@ -720,6 +730,14 @@ impl Renderer {
         }
 
         render_pass.set_scissor_rect(0, 0, size_in_pixels[0], size_in_pixels[1]);
+    }
+
+    /// tangram patch (see `tangram_mapped`): the frame recorded since the last
+    /// [`Self::update_buffers`] was submitted as `index`.
+    pub fn tangram_submitted(&mut self, index: &wgpu::SubmissionIndex) {
+        if let Some(mapped) = &mut self.tangram_mapped {
+            mapped.submitted(index);
+        }
     }
 
     /// Should be called before [`Self::render`].
@@ -1096,7 +1114,55 @@ impl Renderer {
             })
         };
 
-        if index_count > 0 {
+        // tangram patch: indices and vertices into a mapped buffer (see `tangram_mapped`).
+        if let Some(mapped) = &mut self.tangram_mapped
+            && (index_count > 0 || vertex_count > 0)
+        {
+            profiling::scope!("tangram mapped buffers");
+            self.index_buffer.slices.clear();
+            self.vertex_buffer.slices.clear();
+            let index_slices = &mut self.index_buffer.slices;
+            let vertex_slices = &mut self.vertex_buffer.slices;
+            let written = mapped.write(
+                device,
+                (core::mem::size_of::<u32>() * index_count) as u64,
+                (core::mem::size_of::<Vertex>() * vertex_count) as u64,
+                |view, vertex_base| {
+                    let mut index_offset = 0;
+                    let mut vertex_offset = vertex_base;
+                    for epaint::ClippedPrimitive { primitive, .. } in paint_jobs {
+                        if let Primitive::Mesh(mesh) = primitive {
+                            let size = mesh.indices.len() * core::mem::size_of::<u32>();
+                            let slice = index_offset..(size + index_offset);
+                            view.slice(slice.clone())
+                                .copy_from_slice(bytemuck::cast_slice(&mesh.indices));
+                            index_slices.push(slice);
+                            index_offset += size;
+
+                            let size = mesh.vertices.len() * core::mem::size_of::<Vertex>();
+                            let slice = vertex_offset..(size + vertex_offset);
+                            view.slice(slice.clone())
+                                .copy_from_slice(bytemuck::cast_slice(&mesh.vertices));
+                            vertex_slices.push(slice);
+                            vertex_offset += size;
+                        }
+                    }
+                },
+            );
+            // Without a mapping (device lost) nothing was written: draw nothing.
+            if self.index_buffer.slices.is_empty() {
+                for epaint::ClippedPrimitive { primitive, .. } in paint_jobs {
+                    if let Primitive::Mesh(_) = primitive {
+                        self.index_buffer.slices.push(0..0);
+                        self.vertex_buffer.slices.push(0..0);
+                    }
+                }
+            }
+            self.index_buffer.buffer = written.buffer.clone();
+            self.index_buffer.capacity = written.capacity;
+            self.vertex_buffer.buffer = written.buffer;
+            self.vertex_buffer.capacity = written.capacity;
+        } else if index_count > 0 && self.tangram_mapped.is_none() {
             profiling::scope!("indices", index_count.to_string().as_str());
 
             self.index_buffer.slices.clear();
@@ -1140,7 +1206,7 @@ impl Renderer {
                 }
             }
         }
-        if vertex_count > 0 {
+        if vertex_count > 0 && self.tangram_mapped.is_none() {
             profiling::scope!("vertices", vertex_count.to_string().as_str());
 
             self.vertex_buffer.slices.clear();

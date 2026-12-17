@@ -743,6 +743,8 @@ enum Change {
     Doc,
     /// A new `[[key]]` block is to be appended to the text.
     Append(&'static str, Table),
+    /// Several new blocks, appended in this order.
+    AppendMany(Vec<(&'static str, Table)>),
 }
 
 /// Applies `f` to the lossless document of `connections.toml` and writes the result atomically.
@@ -771,6 +773,9 @@ fn edit(
         Change::None => return Ok(false),
         Change::Doc => same_eol(&src, doc.to_string()),
         Change::Append(key, entry) => append_array_table(&src, &[key], entry),
+        Change::AppendMany(list) => list.into_iter().fold(src.clone(), |text, (key, entry)| {
+            append_array_table(&text, &[key], entry)
+        }),
     };
     OwnConnections::parse(&new, &file)?;
     let out = if bom { format!("\u{feff}{new}") } else { new };
@@ -1034,6 +1039,58 @@ pub fn remember_rdp(paths: &Paths, entry: &OwnRdp) -> Result<bool, ConfigIssue> 
         }
         upsert_entry(doc, "rdp", &entry.name, |t| fill_rdp(t, entry))
     })
+}
+
+/// Appends imported connections (MobaXterm) in one write. Entries are only ever added: one whose name is
+/// taken by now (case-insensitive, SSH and RDP) is left out, existing entries and comments stay as they are.
+/// Returns how many were added.
+pub fn import_entries(
+    paths: &Paths,
+    entries: &[crate::mobaxterm::ImportEntry],
+) -> Result<usize, ConfigIssue> {
+    use crate::mobaxterm::ImportEntry;
+    let mut added = 0;
+    edit(paths, |doc| {
+        let mut taken: Vec<String> = ["ssh", "rdp"]
+            .iter()
+            .filter_map(|k| doc.get(k).and_then(Item::as_array_of_tables))
+            .flat_map(|l| l.iter().map(|t| name_of(t).to_lowercase()))
+            .collect();
+        for key in ["ssh", "rdp"] {
+            if doc
+                .get(key)
+                .is_some_and(|i| i.as_array_of_tables().is_none())
+            {
+                return Err(ConfigIssue::new("", m::unusual_form(key)));
+            }
+        }
+        let mut list = Vec::new();
+        for e in entries {
+            let lower = e.name().to_lowercase();
+            if lower.trim().is_empty() || taken.contains(&lower) {
+                continue;
+            }
+            taken.push(lower);
+            let mut t = Table::new();
+            match e {
+                ImportEntry::Ssh(s) => {
+                    fill_ssh(&mut t, s);
+                    list.push(("ssh", t));
+                }
+                ImportEntry::Rdp(r) => {
+                    fill_rdp(&mut t, r);
+                    list.push(("rdp", t));
+                }
+            }
+        }
+        added = list.len();
+        Ok(if list.is_empty() {
+            Change::None
+        } else {
+            Change::AppendMany(list)
+        })
+    })?;
+    Ok(added)
 }
 
 /// Removes the own SSH entry `name`; `true` if there was one.

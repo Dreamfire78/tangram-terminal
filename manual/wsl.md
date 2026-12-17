@@ -13,7 +13,7 @@ user.
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
-![The connection picker with the group WSL below Local: two distributions, the default one marked](images/connections-picker.png)
+![The connection picker after typing "ubuntu": the group WSL with the distribution Ubuntu-22.04, marked Default](images/wsl-picker.png)
 
 The distributions are also in the **Manage** section of the [Connections block](connections.md#manage) (with the chip
 **WSL** and the text "WSL distribution"). Press `Enter` there to open one. The list is read from Windows when you open
@@ -37,8 +37,8 @@ its blocks. You can open further terminals in it with **Open in new block**.
 ## Tags and where blocks open
 
 Like other connections, a distribution can have tags and its own rule for where new blocks open. WSL distributions have
-no form, so these two values live in `connections.toml`, in the configuration folder (*☰ menu › Open configuration
-folder*; ☰ is the app menu in the tab bar):
+no form, so these two values live in `connections.toml`, in the configuration folder
+(*☰ menu › Configuration › Open configuration folder*; ☰ is the app menu in the tab bar):
 
 ```toml
 [[wsl]]
@@ -67,8 +67,8 @@ If you need a different start folder, user, or arguments, create your own shell 
 
 **Example:** You develop in Ubuntu on WSL and keep a project on a server. Tag the distribution and the server `project`
 (`tags = ["project"]` for the distribution, the **Tags** field for the server). Then press `Alt+G`, type `#project`, and
-choose **Open all 2 matches** to open both in one new tab: your local build environment on the left, the production
-server on the right.
+choose **Open all 2 matches** and then **New tab** to open both together: your local build environment on the left,
+the production server on the right.
 
 ## See also
 

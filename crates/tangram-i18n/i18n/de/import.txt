@@ -1,0 +1,63 @@
+# Verbindungen aus MobaXterm importieren (crates/tangram-config/src/mobaxterm.rs, app/src/connview/import.rs,
+# app/src/connui/import_ui.rs).
+
+# Knopf in „Verwalten“ und Dateiauswahl.
+btn-import = Importieren …
+tip-import = SSH- und RDP-Sitzungen aus MobaXterm importieren (.mxtsessions oder MobaXterm.ini)
+pick-title = Sitzungen aus MobaXterm importieren (.mxtsessions oder MobaXterm.ini)
+
+# Die Vorschau.
+title = Aus MobaXterm importieren
+file = Datei: {path}
+summary[one] = {n} Sitzung: {new} neu, {notes} mit Hinweis, {exists} schon vorhanden, {unusable} nicht übernehmbar
+summary[other] = {n} Sitzungen: {new} neu, {notes} mit Hinweis, {exists} schon vorhanden, {unusable} nicht übernehmbar
+no-passwords = Passwörter werden nicht übernommen. Vorhandene Verbindungen bleiben unverändert.
+status-new = neu
+status-notes = mit Hinweis
+status-exists = schon vorhanden
+status-unusable = nicht übernehmbar
+exists-as = Gleiches Ziel wie „{name}“
+target-via = {target} über {jump}
+renamed = {from} → {to}
+more-notes[one] = +{n} weiterer Hinweis
+more-notes[other] = +{n} weitere Hinweise
+btn-all = Alle auswählen
+btn-none = Keine auswählen
+btn-apply[one] = {n} Verbindung übernehmen
+btn-apply[other] = {n} Verbindungen übernehmen
+btn-cancel = Abbrechen
+hint-keys = {space} hakt an · {enter} übernimmt · {esc} bricht ab
+tip-folder = Ordner in MobaXterm: {folder}
+
+# Die Zeile unter der Liste danach.
+info-done[one] = {n} Verbindung übernommen.
+info-done[other] = {n} Verbindungen übernommen.
+info-none-found = Die Datei enthält keine MobaXterm-Sitzungen.
+err-read = Die Datei kann nicht gelesen werden: {error}
+err-too-large = Die Datei ist für einen MobaXterm-Export zu groß ({size} MB).
+err-not-saved = Nicht übernommen: {error}
+
+# Hinweise zu einer Sitzung (in der Vorschau).
+note-renamed = Der Name gehört schon einer anderen Verbindung: übernommen als „{name}“.
+note-rdp-gateway = RDP-Gateway „{host}“ wird nicht übernommen (nicht unterstützt).
+note-rdp-gateway-on = Das RDP-Gateway wird nicht übernommen (nicht unterstützt).
+note-rdp-ssh-tunnel = Das SSH-Gateway (Tunnel) dieser RDP-Sitzung wird nicht übernommen (nicht unterstützt).
+note-proxy = Der Proxy wird nicht übernommen (nicht unterstützt).
+note-gateway-key = Der Schlüssel des Gateways wird nicht übernommen; bei Bedarf in ~/.ssh/config eintragen.
+note-start-command = Der Befehl nach der Anmeldung wird nicht übernommen.
+note-key-missing = Schlüsseldatei „{path}“ wurde auf diesem Rechner nicht gefunden (trotzdem übernommen).
+note-key-network = Schlüsseldatei „{path}“ liegt im Netzwerk und wurde nicht geprüft (trotzdem übernommen).
+note-key-unchecked = Schlüsseldatei „{path}“ ist kein vollständiger lokaler Pfad und wurde nicht geprüft (trotzdem übernommen).
+note-drive = Das Laufwerk eines Pfads wurde als {drive}: angenommen (MobaXterm schrieb „_CurrentDrive_“).
+note-domain = Der Benutzername wurde getrennt: Domäne „{domain}“.
+
+# Warum eine Sitzung nicht übernommen werden kann.
+why-unreadable = Die Zeile lässt sich nicht als Sitzung lesen.
+why-other-type = Sitzungstyp {kind} (nur SSH und RDP werden übernommen).
+why-no-host = Kein Host.
+why-bad-host = Ungültiger Host „{host}“.
+why-bad-port = Ungültiger Port „{port}“.
+
+# Art einer Sitzung.
+kind-ssh = SSH
+kind-rdp = RDP

@@ -249,6 +249,11 @@ pub fn button_shortcut(text: impl AsRef<Text>, shortcut: impl AsRef<Text>) -> Bu
     Button::new(rich(text)).shortcut_text(rich(shortcut))
 }
 
+/// A menu entry button from a layout job (icon and text) with the grey `shortcut` on its right.
+pub fn button_job_shortcut(job: LayoutJob, shortcut: impl AsRef<Text>) -> Button<'static> {
+    Button::new(job).shortcut_text(rich(shortcut))
+}
+
 /// A drop-down whose closed box shows `text`.
 pub fn combo_selected_text(combo: egui::ComboBox, text: impl AsRef<Text>) -> egui::ComboBox {
     combo.selected_text(rich(text))

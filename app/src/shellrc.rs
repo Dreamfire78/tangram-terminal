@@ -502,6 +502,9 @@ mod tests {
                 self.wait_text("rc1>");
                 self.run("echo \"hook=$__user_rc\"");
                 self.wait_text("hook=1");
+                // The echo itself is still `Running` here: wait for its prompt, or `Running` below would be
+                // satisfied by the echo and Ctrl+C would go out before `read` runs.
+                self.wait_state(PromptState::Idle);
                 // A running built-in command is marked, Ctrl+C ends it.
                 self.run("read -t 300");
                 self.wait_state(PromptState::Running);

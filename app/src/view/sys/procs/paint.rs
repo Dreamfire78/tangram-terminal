@@ -86,6 +86,8 @@ impl Col {
 }
 
 const NAME_MIN: f32 = 150.0;
+/// Narrowest name column when only CPU and memory are left next to it.
+const NAME_FLOOR: f32 = 56.0;
 const COMMAND_MIN: f32 = 140.0;
 
 /// Column widths the user set by dragging (unzoomed points); a column without an entry has its standard
@@ -140,8 +142,18 @@ pub(super) fn columns(detailed: bool, width: f32, ov: &ColWidths) -> Vec<(Col, f
     // Width of a fixed column: the dragged one or the standard.
     let fixed = |c: Col| c.width().map(|d| ov.get(c).unwrap_or(d) * z);
     let need = |cols: &[Col]| -> f32 {
+        // With only the numbers left the name may shrink (and is cut with "…"): the numbers are what
+        // the list is for.
+        let name_min = if cols
+            .iter()
+            .any(|c| !matches!(c, Col::Name | Col::Cpu | Col::Memory))
+        {
+            NAME_MIN
+        } else {
+            NAME_FLOOR
+        };
         cols.iter().filter_map(|c| fixed(*c)).sum::<f32>()
-            + NAME_MIN * z
+            + name_min * z
             + if cols.contains(&Col::Command) {
                 COMMAND_MIN * z
             } else {
@@ -516,24 +528,19 @@ fn filter_bar(
         StrokeKind::Inside,
     );
     let inner = field.shrink2(vec2(sc(6.0), 0.0));
-    let resp = ui.interact(field, Id::unique(("proc-filter", block)), Sense::CLICK);
+    let resp = ui.interact(
+        field,
+        Id::unique(("proc-filter", block)),
+        Sense::click_and_drag(),
+    );
     let mut scroll = v.filter_scroll;
     if let Some(f) = &mut v.filter {
         if crate::view::lineedit::context_menu(&resp, f) {
             let t = f.text().to_owned();
             v.model.set_filter(&t);
         }
-        if resp.clicked()
-            && !modal
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
+        if !modal && crate::view::lineedit::mouse(ui, &resp, f, p, &font(13.0), inner, scroll) {
             v.filter_focus = true;
-            f.click(
-                p,
-                &font(13.0),
-                pos.x - inner.min.x - sc(2.0) + scroll,
-                false,
-            );
         }
         if f.text().is_empty() && !focused {
             p.text_t(
@@ -652,12 +659,13 @@ fn header_row(
 }
 
 /// Text of a cell.
-fn cell_text(col: Col, p: &tangram_sys::ProcessInfo) -> Text {
+fn cell_text(col: Col, p: &tangram_sys::ProcessInfo, mem_unreadable: bool) -> Text {
     match col {
         Col::Name => Text::data(p.name.clone()),
         Col::Command => Text::data(p.command.clone()),
         Col::Pid => Text::data(p.pid.to_string()),
         Col::Cpu => format::cpu_cell(p.cpu_percent),
+        Col::Memory if mem_unreadable => t::sys::dash(),
         Col::Memory => format::bytes(p.memory_bytes as f64),
         Col::User => Text::data(p.user.clone().unwrap_or_default()),
         Col::Started => {
@@ -767,6 +775,7 @@ fn list_rows(
             if modal { Sense::hover() } else { Sense::CLICK },
         );
         let selected = v.model.is_selected(proc.pid);
+        let mem_unreadable = v.model.memory_unreadable(proc);
         if selected {
             lp.rect_filled(r, style::round(style::RADIUS_SM), ui::SELECTED.c());
             if active && !v.filter_focus {
@@ -801,7 +810,7 @@ fn list_rows(
                         "caret-right"
                     };
                     let c = pos2(x0 + sc(9.0), cy);
-                    crate::icons::paint(&cp, icon, c, sc(10.0), ui::DIM.c());
+                    crate::icons::paint(&cp, icon, c, sc(10.0), ui::dim_on(selected));
                     let hit = Rect::from_center_size(c, vec2(sc(16.0), sc(ROW_H)));
                     let caret = ui.interact(
                         hit.intersect(list),
@@ -814,28 +823,46 @@ fn list_rows(
                 }
                 x0 += sc(16.0);
             }
-            let text = cell_text(*col, proc);
+            let full = cell_text(*col, proc, mem_unreadable);
+            // A text that does not fit is shortened with "…" (the full text is in the tooltip).
+            let text = if col.right() {
+                full.clone()
+            } else {
+                let room = x1 - (x0 + sc(6.0)) - sc(4.0);
+                let s = full.resolve();
+                if crate::view::colresize::is_cut(text_width(p, &s, &font(12.5)), room) {
+                    let short = crate::view::status::ellipsize(&s, room, &|c| {
+                        text_width(p, c, &font(12.5))
+                    });
+                    Text::data(short)
+                } else {
+                    full.clone()
+                }
+            };
             let (pos, align) = if col.right() {
                 (pos2(x1 - sc(18.0), cy), Align2::RIGHT_CENTER)
             } else {
                 (pos2(x0 + sc(6.0), cy), Align2::LEFT_CENTER)
             };
+            let unreadable = *col == Col::Memory && mem_unreadable;
             let color = if *col == Col::Name {
                 ui::TEXT.c()
             } else {
-                ui::DIM.c()
+                ui::dim_on(selected)
             };
-            if hover_x.is_some_and(|hx| hx >= cell_x0 && hx < x1) {
+            if unreadable && hover_x.is_some_and(|hx| hx >= cell_x0 && hx < x1) {
+                tip = Some(t::sys::mem_unavailable());
+            } else if hover_x.is_some_and(|hx| hx >= cell_x0 && hx < x1) {
                 let avail = if col.right() {
                     x1 - sc(18.0) - cell_x0
                 } else {
                     x1 - (x0 + sc(6.0))
                 };
                 if crate::view::colresize::is_cut(
-                    text_width(p, &text.resolve(), &font(12.5)),
+                    text_width(p, &full.resolve(), &font(12.5)),
                     avail,
                 ) {
-                    tip = Some(text.clone());
+                    tip = Some(full.clone());
                 }
             }
             cp.text_t(pos, align, text, font(12.5), color);
@@ -941,7 +968,15 @@ fn overlay(v: &mut ProcView, ui: &egui::Ui, body: Rect, block: tangram_layout::B
         .map(|(line, c)| (p.layout_t(line, font(13.0), c, inner_w), c))
         .collect();
     let text_h: f32 = galleys.iter().map(|(g, _)| g.size().y + sc(6.0)).sum();
-    let h = sc(16.0) + sc(26.0) + text_h + sc(46.0);
+    // The keys of the question, from the table its key handling reads.
+    let hint = crate::dialog_keys::layout(
+        &p,
+        &crate::dialog_keys::two_hints(&t::sys::end_button(), &t::sys::end_cancel(), a.focus),
+        ui::DIM.c(),
+        inner_w,
+    );
+    let hint_h = hint.as_ref().map_or(0.0, |h| h.size().y + sc(6.0));
+    let h = sc(16.0) + sc(26.0) + text_h + hint_h + sc(46.0);
     let rect = Rect::from_center_size(body.center(), vec2(w, h.min(body.height() - sc(8.0))));
     let shape = style::round(style::RADIUS);
     p.add(
@@ -974,6 +1009,9 @@ fn overlay(v: &mut ProcView, ui: &egui::Ui, body: Rect, block: tangram_layout::B
         let gh = g.size().y;
         pp.galley(pos2(rect.min.x + sc(16.0), y), g, c);
         y += gh + sc(6.0);
+    }
+    if let Some(h) = hint {
+        pp.galley(pos2(rect.min.x + sc(16.0), y), h, ui::DIM.c());
     }
     let by = rect.max.y - sc(16.0) - sc(28.0);
     let mut bx = rect.max.x - sc(16.0);
@@ -1040,6 +1078,22 @@ mod tests {
     fn narrow_lists_drop_columns_from_the_end() {
         let c = check(false, 380.0);
         assert!(c.iter().all(|c| c.0 != Col::User), "user goes first");
+        assert!(c.iter().any(|c| c.0 == Col::Cpu));
+        // Narrow: the PID goes, CPU and memory stay and the name gets what is left.
+        let c = check(false, 300.0);
+        assert!(
+            c.iter().all(|c| c.0 != Col::Pid),
+            "pid goes before the numbers"
+        );
+        assert!(c.iter().any(|c| c.0 == Col::Cpu) && c.iter().any(|c| c.0 == Col::Memory));
+        assert!(width_of(&c, Col::Name) >= NAME_FLOOR);
+        let c = check(false, 240.0);
+        assert!(c.iter().any(|c| c.0 == Col::Cpu) && c.iter().any(|c| c.0 == Col::Memory));
+        let c = check(false, 190.0);
+        assert!(
+            c.iter().all(|c| c.0 != Col::Memory),
+            "memory goes before the CPU"
+        );
         assert!(c.iter().any(|c| c.0 == Col::Cpu));
         for w in [0.0, 100.0, 200.0, 300.0, 500.0, 700.0, 1000.0] {
             check(false, w);

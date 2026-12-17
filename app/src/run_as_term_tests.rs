@@ -468,7 +468,9 @@ fn cancel_while_su_waits_ends_it_and_says_how_to_go_on() {
     // A normal shell with su (started by the user): su waits for the typing; "Abbrechen" ends the stage.
     let mut h = harness(Via::Su, Cfg::default(), false, false, false);
     let b = h.start();
-    h.wait("su runs", |_| h.target.starts() == vec![Stage::Su]);
+    // Act only once su asks: before that the stage is not connected yet and input or cancel goes nowhere.
+    h.wait("su asks", |_| h.seen().contains("Passwort: "));
+    assert_eq!(h.target.starts(), vec![Stage::Su]);
     assert_eq!(h.term.state(), RunAsState::Authenticating);
     h.term.cancel();
     let end = b.wait_end(Duration::from_secs(5)).unwrap();
@@ -526,7 +528,9 @@ fn a_restored_plain_su_starts_nothing_until_enter() {
     assert!(hint.resolve_in(Lang::En).contains("password of root"));
     // Enter: su starts; the user types into su's own prompt (let through).
     let b = h.start();
-    h.wait("su runs", |_| h.target.starts() == vec![Stage::Su]);
+    // Act only once su asks: before that the stage is not connected yet and input or cancel goes nowhere.
+    h.wait("su asks", |_| h.seen().contains("Passwort: "));
+    assert_eq!(h.target.starts(), vec![Stage::Su]);
     assert!(h.term.hint().is_some());
     b.write(format!("{PW}\r").as_bytes()).unwrap();
     h.wait("ready", ready);
@@ -580,7 +584,9 @@ fn a_right_remembered_password_is_accepted_and_a_failed_typed_su_leaves_no_busy_
     // A normal shell with su (started by the user): a wrong password typed into su ends it; no "signing in".
     let mut h = harness(Via::Su, Cfg::default(), false, false, false);
     let b = h.start();
-    h.wait("su runs", |_| h.target.starts() == vec![Stage::Su]);
+    // Act only once su asks: before that the stage is not connected yet and input or cancel goes nowhere.
+    h.wait("su asks", |_| h.seen().contains("Passwort: "));
+    assert_eq!(h.target.starts(), vec![Stage::Su]);
     b.write(b"wrong\r").unwrap();
     let end = b.wait_end(Duration::from_secs(5)).unwrap();
     assert!(end.notice.unwrap().contains("Enter: try again"));

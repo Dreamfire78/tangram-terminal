@@ -523,6 +523,17 @@ fn wrap_by_default_defaults_on_and_is_saved() {
 }
 
 #[test]
+fn connections_list_is_grouped_by_default_and_the_choice_is_saved() {
+    let (_d, paths) = setup("conn-flat", Some("[window]\nzoom = 1.0\n"));
+    assert!(!load(&paths).window.connections_flat);
+    set_setting(&paths, "window", "connections_flat", true).unwrap();
+    assert!(load(&paths).window.connections_flat);
+    assert!(read(&paths).contains("connections_flat = true"));
+    reset_setting(&paths, "window", "connections_flat").unwrap();
+    assert!(!load(&paths).window.connections_flat);
+}
+
+#[test]
 fn rdp_routes_are_written_and_removed_keeping_comments() {
     let example = Settings::example_file();
     let (_d, paths) = setup("rdp-route", Some(&example));

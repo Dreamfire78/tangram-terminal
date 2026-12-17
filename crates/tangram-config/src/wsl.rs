@@ -74,103 +74,24 @@ pub fn list_wsl_distributions() -> Vec<WslDistribution> {
 
 #[cfg(windows)]
 mod registry {
-    use std::ptr::null_mut;
-
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
-        RegOpenKeyExW,
-    };
-
     use super::{WslDistribution, distributions_from};
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    fn from_wide(buf: &[u16]) -> String {
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        String::from_utf16_lossy(&buf[..end])
-    }
-
-    /// Reads a `REG_SZ` value `name` of subkey `sub` below `key` (`sub` may be empty).
-    fn read_string(key: HKEY, sub: &str, name: &str) -> Option<String> {
-        let sub_w = wide(sub);
-        let name_w = wide(name);
-        let sub_ptr = if sub.is_empty() {
-            std::ptr::null()
-        } else {
-            sub_w.as_ptr()
-        };
-        let mut size: u32 = 0;
-        // SAFETY: all pointers refer to live, NUL-terminated buffers or are null as allowed.
-        let rc = unsafe {
-            RegGetValueW(
-                key,
-                sub_ptr,
-                name_w.as_ptr(),
-                RRF_RT_REG_SZ,
-                null_mut(),
-                null_mut(),
-                &mut size,
-            )
-        };
-        if rc != ERROR_SUCCESS || size == 0 {
-            return None;
-        }
-        let mut buf = vec![0u16; (size as usize).div_ceil(2) + 1];
-        let mut size_bytes = (buf.len() * 2) as u32;
-        // SAFETY: `buf` has `size_bytes` writable bytes.
-        let rc = unsafe {
-            RegGetValueW(
-                key,
-                sub_ptr,
-                name_w.as_ptr(),
-                RRF_RT_REG_SZ,
-                null_mut(),
-                buf.as_mut_ptr().cast(),
-                &mut size_bytes,
-            )
-        };
-        (rc == ERROR_SUCCESS).then(|| from_wide(&buf))
-    }
+    use crate::registry::Key;
 
     pub(super) fn read() -> Vec<WslDistribution> {
-        let path = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Lxss");
-        let mut key: HKEY = null_mut();
-        // SAFETY: `path` is NUL-terminated and `key` receives the opened handle.
-        let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_READ, &mut key) };
-        if rc != ERROR_SUCCESS {
+        let Some(key) =
+            Key::open_current_user("Software\\Microsoft\\Windows\\CurrentVersion\\Lxss")
+        else {
             return Vec::new();
-        }
-        let default_guid = read_string(key, "", "DefaultDistribution");
-        let mut items = Vec::new();
-        for index in 0u32.. {
-            let mut name = [0u16; 256];
-            let mut len = name.len() as u32;
-            // SAFETY: `name` has `len` writable UTF-16 units; unused out-parameters are null.
-            let rc = unsafe {
-                RegEnumKeyExW(
-                    key,
-                    index,
-                    name.as_mut_ptr(),
-                    &mut len,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                )
-            };
-            if rc != ERROR_SUCCESS {
-                break;
-            }
-            let guid = from_wide(&name);
-            if let Some(dist) = read_string(key, &guid, "DistributionName") {
-                items.push((guid, dist));
-            }
-        }
-        // SAFETY: `key` was opened above and is closed exactly once.
-        unsafe { RegCloseKey(key) };
+        };
+        let default_guid = key.string("", "DefaultDistribution");
+        let items = key
+            .subkeys()
+            .into_iter()
+            .filter_map(|guid| {
+                let dist = key.string(&guid, "DistributionName")?;
+                Some((guid, dist))
+            })
+            .collect();
         distributions_from(items, default_guid.as_deref())
     }
 }

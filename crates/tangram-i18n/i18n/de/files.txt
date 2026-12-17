@@ -132,6 +132,7 @@ pic-percent = {pct} %
 key-alt-left = Alt+←
 
 # Inner tabs of a file block.
+tab-list-tip = Alle geöffneten Dateien
 tab-close-tip = Datei-Tab schließen
 tab-menu-own-block = In eigenen Block verschieben
 tab-menu-move-to = Verschieben nach

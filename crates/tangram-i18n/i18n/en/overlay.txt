@@ -3,5 +3,5 @@
 # A key chord waits for its second key.
 chord-pending = {first} … (Esc cancels)
 close-notice = Close message
-# Hint in an empty tab.
-empty-tab = {key}: new terminal
+# Start actions in an empty tab (the other labels come from the app menu).
+empty-new-terminal = New terminal

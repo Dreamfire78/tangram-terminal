@@ -65,6 +65,12 @@ warn-secret-unreadable = Das Geheimnis „{name}“ ist nicht lesbar: {error}
 warn-remembered-unreadable = Gemerkte {what} nicht lesbar: {error}
 warn-not-remembered = {what} konnte nicht gemerkt werden: {error}
 warn-not-removed = Gemerkte {what} konnte nicht entfernt werden: {error}
+warn-key-file-unusable = Die Schlüsseldatei {file} ist nicht verwendbar: {why}
+ppk-version = PuTTY-Schlüsseldateien der Version {version} werden nicht unterstützt (nur 2 und 3).
+ppk-key-type = PuTTY-Schlüssel der Art „{kind}“ werden nicht unterstützt.
+ppk-encryption = Die Verschlüsselung „{name}“ der PuTTY-Schlüsseldatei wird nicht unterstützt.
+ppk-damaged = Die PuTTY-Schlüsseldatei ist unvollständig oder beschädigt (Prüfsumme stimmt nicht).
+ppk-too-expensive = Die PuTTY-Schlüsseldatei verlangt zum Entschlüsseln zu viel Speicher oder Zeit.
 
 # Fehler des Geheimnisspeichers.
 secret-invalid-name = Ungültiger Name für das Geheimnis: {why}.
@@ -77,6 +83,7 @@ secret-key-too-long = Der Name des Eintrags ist zu lang für den Anmeldeinformat
 secret-not-found = Das Geheimnis wurde nicht gefunden.
 secret-exists = Es gibt bereits ein Geheimnis mit diesem Namen. Wähle einen anderen Namen.
 secret-os = Der Windows-Anmeldeinformationsspeicher ist nicht erreichbar (Fehler 0x{code}).
+secret-still-present = Der Anmeldeinformationsspeicher hat den Eintrag nicht gelöscht: Er ist möglicherweise noch vorhanden (nach dem Umbenennen beide Einträge). Prüfe die Liste und versuche es erneut.
 secret-unavailable = Der Geheimnisspeicher ist auf diesem System nicht verfügbar.
 secret-no-service = Kein Geheimnisspeicher erreichbar: In dieser Sitzung läuft kein Schlüsselbund mit Secret Service (etwa GNOME-Schlüsselbund oder KWallet).
 secret-locked = Der Schlüsselbund ist gesperrt. Entsperre ihn, wenn der Desktop fragt, und versuche es dann erneut.

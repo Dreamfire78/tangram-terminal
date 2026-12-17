@@ -615,6 +615,8 @@ fn no_prompts_mode_reports_needs_input_and_can_be_upgraded() {
         wait_state(&m, &key, is_settled),
         ConnState::NeedsInput(NeedsInput::HostKey)
     );
+    // An unknown key is neither accepted nor written without a question (also not after a reconnect).
+    assert!(!dir.join("known_hosts").exists());
     trust(&dir, srv.port, &srv.host_key);
     let sh = m.open_shell(&p, shell_opts(), PromptPolicy::NoPrompts);
     assert_eq!(

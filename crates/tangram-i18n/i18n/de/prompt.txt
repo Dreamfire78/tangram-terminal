@@ -27,18 +27,20 @@ btn-trust-new-key = Neuem Schlüssel vertrauen
 
 # Unbekannter Host-Schlüssel.
 hostkey-title = Unbekannter Host-Schlüssel – {host}
-hostkey-intro = Die Echtheit von {host} kann nicht bestätigt werden – der Host ist noch nicht in known_hosts eingetragen.\nSchlüssel: {key_type}\nFingerabdruck: {fingerprint}\n
-hostkey-other = Hinweis: Für diesen Host sind bereits Schlüssel anderen Typs gespeichert ({types}).\n
-hostkey-outro = Vergleiche den Fingerabdruck mit dem des Servers. „Vertrauen und speichern“ merkt den Schlüssel dauerhaft, „Nur diesmal“ verbindet ohne Speichern, „Abbrechen“ bricht den Verbindungsaufbau ab.
+hostkey-short = {host} ist noch nicht in known_hosts eingetragen, die Echtheit lässt sich also nicht bestätigen. Vergleiche den Fingerabdruck mit dem des Servers.
+hostkey-short-other = Dieser Schlüssel von {host} ist noch nicht in known_hosts eingetragen, für diesen Host sind aber bereits Schlüssel anderen Typs gespeichert ({types}). Der Host bietet jetzt einen anderen Schlüssel an als bisher: Vergleiche den Fingerabdruck sorgfältig mit dem des Servers.
+# Beschriftung der Fingerabdruck-Zeile.
+hostkey-fingerprint = Fingerabdruck ({key_type})
+hostkey-details = „Vertrauen und speichern“ merkt den Schlüssel dauerhaft, „Nur diesmal“ verbindet ohne Speichern, „Abbrechen“ bricht den Verbindungsaufbau ab.
 hostkey-saved-in = \nGespeichert wird in {file}.
 
 # Passwort, Passphrase, Rückfragen des Servers.
 password-title = Passwort – {host}
 password-text = Passwort für {host}:\n(Abbrechen beendet den Verbindungsaufbau.)
-password-text-retry = Passwort falsch. Passwort für {host}:\n(Abbrechen beendet den Verbindungsaufbau.)
+password-wrong = Passwort falsch.
 passphrase-title = Passphrase – {host}
 passphrase-text = Passphrase für Schlüssel {key}:\n(Abbrechen beendet den Verbindungsaufbau.)
-passphrase-text-retry = Passphrase falsch. Passphrase für Schlüssel {key}:\n(Abbrechen beendet den Verbindungsaufbau.)
+passphrase-wrong = Passphrase falsch.
 field-password = Passwort
 field-passphrase = Passphrase
 field-answer = Antwort
@@ -60,12 +62,19 @@ rejected-named = {what} (Geheimnis „{name}“).
 
 # Geänderter Host-Schlüssel.
 changed-title = WARNUNG: Host-Schlüssel geändert
-changed-text = Der Host-Schlüssel von {host} hat sich geändert! Möglicherweise hört jemand die Verbindung ab (Man-in-the-Middle), oder der Server wurde neu installiert.\nDie Verbindung wurde abgelehnt; es wurden keine Anmeldedaten gesendet.\n\nNeuer Schlüssel ({key_type}): {new}\nGespeicherter Schlüssel: {old}\nEintrag: {file}, Zeile {line}\n\nEntferne den alten Schlüssel nur, wenn du sicher bist, dass der Server neu aufgesetzt wurde (im Zweifel beim Administrator nachfragen). „Schließen“ lässt alles unverändert.
+changed-text = Der Host-Schlüssel von {host} hat sich geändert! Möglicherweise hört jemand die Verbindung ab (Man-in-the-Middle), oder der Server wurde neu installiert.\nDie Verbindung wurde abgelehnt; es wurden keine Anmeldedaten gesendet.
+# Die Fingerabdrücke stehen in eigenen Zeilen zwischen den beiden Texten.
+changed-new = Neuer Schlüssel ({key_type})
+changed-old = Gespeicherter Schlüssel
+changed-after = Eintrag: {file}, Zeile {line}\n\nEntferne den alten Schlüssel nur, wenn du sicher bist, dass der Server neu aufgesetzt wurde (im Zweifel beim Administrator nachfragen). „Schließen“ lässt alles unverändert.
 confirm-title = Alten Host-Schlüssel wirklich entfernen?
-confirm-text = Der Eintrag für {lookup} in {file}, Zeile {line} wird gelöscht. Danach wird neu verbunden; der neue Schlüssel ({fingerprint}) muss dann noch einmal bestätigt werden.\n„Zurück“ lässt alles unverändert.
+confirm-text = Der Eintrag für {lookup} in {file}, Zeile {line} wird gelöscht. Danach wird neu verbunden; der neue Schlüssel (unten) muss dann noch einmal bestätigt werden.
+# Der neue Fingerabdruck steht in einer eigenen Zeile zwischen den beiden Texten.
+confirm-new = Neuer Schlüssel
+confirm-after = „Zurück“ lässt alles unverändert.
 # Der alte Eintrag steht in einer Datei, die nur gelesen wird (gemeinsame known_hosts im portablen Modus).
 confirm-title-read-only = Alten Host-Schlüssel wirklich ersetzen?
-confirm-text-read-only = Der Eintrag für {lookup} in {file}, Zeile {line} bleibt unverändert, denn diese Datei wird im portablen Modus nur gelesen. Stattdessen wird in {own} vermerkt, dass dieser Schlüssel für {lookup} ersetzt ist; er gilt dann nicht mehr. Danach wird neu verbunden; der neue Schlüssel ({fingerprint}) muss dann noch einmal bestätigt werden.\n„Zurück“ lässt alles unverändert.
+confirm-text-read-only = Der Eintrag für {lookup} in {file}, Zeile {line} bleibt unverändert, denn diese Datei wird im portablen Modus nur gelesen. Stattdessen wird in {own} vermerkt, dass dieser Schlüssel für {lookup} ersetzt ist; er gilt dann nicht mehr. Danach wird neu verbunden; der neue Schlüssel (unten) muss dann noch einmal bestätigt werden.
 
 # RDP-Zertifikat und Anmeldung.
 rdpcert-unknown-title = Unbekanntes Serverzertifikat – {name}

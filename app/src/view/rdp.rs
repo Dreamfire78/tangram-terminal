@@ -430,6 +430,7 @@ impl BlockContent for RdpView {
             return Painted::default();
         };
         b.size = want;
+        b.painted = true;
         // Opened by "Verbinden" in the connections block: connect with the size just measured.
         if std::mem::take(&mut b.connect_soon) {
             host.app.rdp_connect(id);
@@ -559,11 +560,11 @@ fn paint_state(
         Phase::Idle {
             reason: Some(r),
             error,
-            logoff,
+            first,
         } => (
             r.clone(),
             *error,
-            if *logoff {
+            if *first {
                 t::rdp::button_connect()
             } else {
                 t::rdp::button_reconnect()

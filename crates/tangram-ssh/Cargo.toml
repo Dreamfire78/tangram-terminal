@@ -30,6 +30,8 @@ tangram-sys = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 rand = "0.10"
 futures = { version = "0.3", default-features = false, features = ["std"] }
+# Test-only writer of PuTTY key files (tests/common/ppk_writer.rs); the version ssh-key reads them with.
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true

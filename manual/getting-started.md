@@ -10,7 +10,7 @@ example in a folder of your user, on a network share, or on a USB stick.
 
 ### Windows
 
-1. Download `tangram-<version>-windows-x64.zip` from the **Releases** page of the project.
+1. Download `tangram-<version>-windows-x64.zip` from the Releases page of the project.
 2. Check the download against the SHA256 value in the release notes, for example in PowerShell:
 
    ```
@@ -23,7 +23,7 @@ example in a folder of your user, on a network share, or on a USB stick.
 
 ### Linux
 
-1. Download `tangram-<version>-x86_64-linux.tar.gz` from the **Releases** page of the project.
+1. Download `tangram-<version>-x86_64-linux.tar.gz` from the Releases page of the project.
 2. Check it against the SHA256 value in the release notes:
 
    ```
@@ -66,16 +66,18 @@ not available.
 
 ## Start Tangram Terminal
 
-When you start Tangram Terminal for the first time, it opens one window with one tab and a terminal in it. On
-Windows this is Windows PowerShell, on Linux your login shell.
+When you start Tangram Terminal for the first time, it opens one window with an empty tab. The window fits on your
+monitor. The tab offers start actions: **New terminal**, **Shell or connection …**, **Connections**, **Directory**, and
+**Settings**, each with its key.
 
-![Tangram Terminal right after the first start: one tab with a PowerShell terminal, the sidebar on the right and the status bar at the bottom](images/first-start.png)
+![Tangram Terminal right after the first start: an empty tab with the start actions in the middle, the sidebar on the right, and the status bar at the bottom](images/first-start.png)
 
-You can type commands right away. A few keys get you going:
+Press `Alt+N` (or click **New terminal**) to open a terminal: on Windows this is Windows PowerShell, on Linux your
+login shell. A few keys get you going:
 
 | Keys | Action |
 |---|---|
-| `Alt+N` | Open another terminal next to the current one, in the same folder |
+| `Alt+N` | Open a terminal; in a tab with a terminal, the new one opens next to it, in the same folder |
 | `Alt+G` | Choose a shell or connection (local shells, WSL, SSH, and RDP) for a new block |
 | `Alt+T` | Open a new tab |
 | `Ctrl+,` | Open the settings |
@@ -131,9 +133,9 @@ The About dialog shows the folders in use: open the app menu (☰ in the tab bar
 
 ![The About dialog with version, license, the configuration and data folders, and the note "No telemetry, no network access"](images/about.png)
 
-The app menu also has **Open settings file** (opens `settings.toml` in your default editor) and **Open
-configuration folder**. All files are plain text; changes you make in an editor take effect as soon as you save
-them. See [Settings](settings.md) and [Reference](reference.md) for the details.
+The app menu also has *☰ menu › Configuration › Open settings file* (opens `settings.toml` in your default editor)
+and *☰ menu › Configuration › Open configuration folder*. All files are plain text; changes you make in an editor
+take effect as soon as you save them. See [Settings](settings.md) and [Reference](reference.md) for the details.
 
 If a configuration file contains an error, Tangram Terminal still starts: it uses the default values for what it
 cannot read and shows a message with the file and the line. If you break a file while the program is running, it
@@ -158,12 +160,12 @@ dialog says "Portable mode" and shows the data folder.
 
 What changes in portable mode:
 
-- **SSH host keys** are kept in the program's own `known_hosts` file in `data/config` instead of
+- **SSH host keys.** They are kept in the program's own `known_hosts` file in `data/config` instead of
   `~/.ssh/known_hosts`.
-- **Remembered passwords** still go to the Windows Credential Manager or the keyring of the account on this
+- **Remembered passwords.** They still go to the Windows Credential Manager or the keyring of the account on this
   computer; they do not travel with the folder. Leave **Remember password** off if the program should leave nothing
   behind on the computer.
-- On Linux a menu entry, if you create one, is still written to your user folder.
+- **Menu entry (Linux only).** If you create one, it is still written to your user folder.
 
 To go back to the normal mode, delete `portable.txt`. The data in `data` is not moved automatically.
 

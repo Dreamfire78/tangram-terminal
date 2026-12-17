@@ -458,9 +458,7 @@ mod tests {
             ssh_config: Default::default(),
             own: tangram_config::OwnConnections::parse(toml, std::path::Path::new("c.toml"))
                 .unwrap(),
-            locations: None,
-            own_known_hosts: None,
-            warnings: Vec::new(),
+            ..Connections::default()
         }
     }
 

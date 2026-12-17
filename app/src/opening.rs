@@ -1,6 +1,7 @@
-//! Where a newly opened block appears: next to the active
-//! block, splitting it like Alt+D, and focused. The same for the widgets, shortcuts, block menu,
-//! app menu and `tangram view`.
+//! Where a newly opened block appears: next to the active block (the one it was opened from),
+//! splitting it like Alt+D, beside it or below it when it is narrow ([`split_direction`]), and
+//! focused. The same for the widgets, shortcuts, block menu, app menu, the connection list (Alt+G),
+//! files opened in a directory block and `tangram view`.
 //!
 //! If the window is the slim window of a detached block, the block goes to the tab the
 //! detached block came from (or, without it, to the main window); in a settings tab it goes to
@@ -81,6 +82,45 @@ fn in_window(
             beside: None,
         }),
     }
+}
+
+/// The side a new block takes next to a block with the rectangle `r`: beside it (right), or below it
+/// when the block is narrow, that is taller than wide. The same rule for every way of opening a
+/// block, so that the user can tell where it lands.
+pub(crate) fn split_direction(r: tangram_layout::Rect) -> Direction {
+    if r.w >= r.h {
+        Direction::Right
+    } else {
+        Direction::Down
+    }
+}
+
+/// The block a new block in `tab` splits and the side it takes: the active (focused) block of the
+/// tab, measured in `area` (the real layout, also while a block is magnified). `None`: the tab has
+/// no active block (or no blocks); the block then goes where there is most room.
+pub(crate) fn beside_active(
+    session: &Session,
+    tab: TabId,
+    area: tangram_layout::Rect,
+    gap: f32,
+) -> Option<(BlockId, Direction)> {
+    let t = session.tab(tab)?;
+    let active = t.focused.filter(|b| t.contains(*b))?;
+    Some((active, split_side(session, tab, active, area, gap)?))
+}
+
+/// The side a new block takes next to `block` of `tab` ([`split_direction`] of its rectangle in
+/// `area`); `None` if the block is not in the tab.
+fn split_side(
+    session: &Session,
+    tab: TabId,
+    block: BlockId,
+    area: tangram_layout::Rect,
+    gap: f32,
+) -> Option<Direction> {
+    let (rects, _) = session.tab(tab)?.layout.compute(area, gap);
+    let (_, r) = rects.into_iter().find(|(b, _)| *b == block)?;
+    Some(split_direction(r))
 }
 
 fn in_tab(session: &Session, win: WindowId, tab: TabId) -> Target {
@@ -179,17 +219,12 @@ impl TangramApp {
         } else {
             job
         };
-        let created = match (t.tab, t.beside) {
-            (Some(tab), Some(b)) => {
+        let created = match t.tab {
+            Some(tab) => {
                 self.activate_tab(tab);
-                self.session.split_block(b, Direction::Right, spec)
+                self.add_beside(tab, t.beside, spec, area)
             }
-            (Some(tab), None) => {
-                self.activate_tab(tab);
-                self.session
-                    .add_block_balanced(tab, spec, to_layout(area), GAP)
-            }
-            (None, _) => self
+            None => self
                 .session
                 .add_tab(t.window, None, spec, true)
                 .map(|(_, b)| b),
@@ -210,6 +245,38 @@ impl TangramApp {
                 self.drop_follow(&follow);
                 None
             }
+        }
+    }
+
+    /// Adds `spec` to `tab` of this window next to its active block ([`beside_active`]); a tab
+    /// without an active block gets it where there is most room. `area` is the block area of this
+    /// window. Does not start or focus the block.
+    pub(crate) fn add_beside_active(
+        &mut self,
+        tab: TabId,
+        spec: BlockSpec,
+        area: Rect,
+    ) -> Result<BlockId, tangram_layout::SessionError> {
+        let active = beside_active(&self.session, tab, to_layout(area), GAP).map(|(b, _)| b);
+        self.add_beside(tab, active, spec, area)
+    }
+
+    /// Adds `spec` to `tab` next to block `beside` (beside it, below a narrow one); without it, or
+    /// if it is not in the tab, where there is most room.
+    fn add_beside(
+        &mut self,
+        tab: TabId,
+        beside: Option<BlockId>,
+        spec: BlockSpec,
+        area: Rect,
+    ) -> Result<BlockId, tangram_layout::SessionError> {
+        let side = beside
+            .and_then(|b| split_side(&self.session, tab, b, to_layout(area), GAP).map(|d| (b, d)));
+        match side {
+            Some((b, dir)) => self.session.split_block(b, dir, spec),
+            None => self
+                .session
+                .add_block_balanced(tab, spec, to_layout(area), GAP),
         }
     }
 
@@ -394,6 +461,80 @@ mod tests {
 
     fn term() -> BlockSpec {
         BlockSpec::terminal("")
+    }
+
+    #[test]
+    fn a_new_block_goes_beside_and_below_a_narrow_one() {
+        use tangram_layout::Rect as R;
+        assert_eq!(
+            split_direction(R::new(0.0, 0.0, 1200.0, 800.0)),
+            Direction::Right
+        );
+        assert_eq!(
+            split_direction(R::new(0.0, 0.0, 800.0, 800.0)),
+            Direction::Right
+        );
+        assert_eq!(
+            split_direction(R::new(0.0, 0.0, 600.0, 800.0)),
+            Direction::Down
+        );
+    }
+
+    #[test]
+    fn new_blocks_split_the_active_block_not_the_largest() {
+        let area = tangram_layout::Rect::new(0.0, 0.0, 1600.0, 900.0);
+        let mut s = Session::new();
+        let w = s.new_window(None, term());
+        // Wide: beside it.
+        assert_eq!(
+            beside_active(&s, w.tab, area, 4.0),
+            Some((w.block, Direction::Right))
+        );
+        // Two columns (each taller than wide): the active left block, though the right one was
+        // split last and the balanced rule would take it.
+        let right = s.split_block(w.block, Direction::Right, term()).unwrap();
+        s.tab_mut(w.tab).unwrap().focus(w.block).unwrap();
+        assert_eq!(
+            beside_active(&s, w.tab, area, 4.0),
+            Some((w.block, Direction::Down))
+        );
+        s.tab_mut(w.tab).unwrap().focus(right).unwrap();
+        assert_eq!(
+            beside_active(&s, w.tab, area, 4.0),
+            Some((right, Direction::Down))
+        );
+        // While a block is magnified the real layout counts.
+        s.tab_mut(w.tab)
+            .unwrap()
+            .set_magnified(Some(right))
+            .unwrap();
+        assert_eq!(
+            beside_active(&s, w.tab, area, 4.0),
+            Some((right, Direction::Down))
+        );
+        // An unknown tab has no active block.
+        assert_eq!(beside_active(&s, TabId(999), area, 4.0), None);
+    }
+
+    #[test]
+    fn a_block_for_an_empty_window_fills_its_empty_tab() {
+        let mut s = Session::new();
+        let (w, tab) = s.new_empty_window(None);
+        let none = |_| None;
+        // `tangram view` or Alt+N in a new window: the empty tab, nothing beside it.
+        assert_eq!(
+            target(&s, w, &none, &[]),
+            Some(Target {
+                window: w,
+                tab: Some(tab),
+                beside: None
+            })
+        );
+        let area = tangram_layout::Rect::new(0.0, 0.0, 1000.0, 800.0);
+        assert_eq!(beside_active(&s, tab, area, 4.0), None);
+        let b = s.add_block_balanced(tab, term(), area, 4.0).unwrap();
+        assert_eq!(s.window(w).unwrap().tabs.len(), 1);
+        assert_eq!(s.tab(tab).and_then(|t| t.focused), Some(b));
     }
 
     #[test]

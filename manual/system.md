@@ -1,7 +1,7 @@
 # System and processes
 
-The **System** block shows how busy a computer is: processor, memory, network, disks, and disk traffic over the last
-minute. The **Processes** block lists the programs that are running and lets you find and end them. Both work for
+The System block shows how busy a computer is: processor, memory, network, disks, and disk traffic over the last
+minute. The Processes block lists the programs that are running and lets you find and end them. Both work for
 your own computer and, through the helper, for SSH hosts you are connected to.
 
 ## Open the blocks
@@ -33,8 +33,10 @@ top of the panel.
 | **Disks** | One bar per drive (see below). |
 | **Disk I/O** | **Read** and **Write** rate of the disks. |
 
-The large number at the top left of a panel is the current value (for memory, the percentage in use). The charts
-show the last minute. Right after the start, the block says "Collecting measurements …" until there is enough data.
+The large number at the top left of a panel is the current value (for memory, the percentage in use). A small, pale
+label at the top line of a chart gives its scale, for example "max 100%" or "max 10 kB/s". In a small block, a panel
+without room for its title shows title and value in one line, for example "CPU 25%". The charts show the last
+minute. Right after the start, the block says "Collecting measurements …" until there is enough data.
 
 ### Show and hide curves
 
@@ -54,14 +56,15 @@ size (for example "4.8 / 1006.9 GB"). The bar turns yellow at 80% and red at 90%
 **Disk warning level (%)** (`system.disk_warn`) and **Disk error level (%)** (`system.disk_crit`) in the
 [settings](settings.md).
 
-- Click the heading (**↓ Name** or **↓ Used**) to change the order between name and used space.
+- Click the button **↓ Name** or **↓ Used** at the top right of the panel to sort the drives by name or by used
+  space.
 - Hover over a drive for a tooltip with its label, device, file system, used and free space, and, on Linux, the
   inodes.
 - Network drives carry the note "(network)" in the tooltip. A network drive that does not answer shows "not
   reachable"; one that cannot be read shows "not readable". The list does not hang while it waits.
 - When the System block shows a remote host that is itself a Windows Subsystem for Linux (WSL) distribution, for
   example an SSH connection to one, the Windows drives that WSL mounts (such as `/mnt/c`) are listed as local disks and
-  marked with a **Windows** badge. The same holds for the Linux version of Tangram Terminal when it runs inside WSL.
+  marked with a **Windows** chip. The same holds for the Linux version of Tangram Terminal when it runs inside WSL.
   On Windows, a WSL distribution that you open in Tangram Terminal has no System block of its own; see
   [WSL](wsl.md#what-wsl-does-not-offer).
 
@@ -77,10 +80,10 @@ restarting.
 
 ## The Processes block
 
-![The Processes block of demo-server in Compact mode](images/processes-block.png)
+![The Processes block of demo-server in Compact mode, sorted by Memory](images/processes-block.png)
 
 The Processes block shows a table of all running processes. The status line says how many there are ("51
-processes").
+processes"). It starts sorted by **CPU %**, the busiest process first.
 
 | Mode | Columns |
 |---|---|
@@ -90,8 +93,11 @@ processes").
 Switch the mode with the buttons **Compact** and **Detailed** above the table, or in the block menu (☰ in the
 block header).
 
-- Click a column heading to sort by it; click again to reverse the order. Drag the edge of a heading to change the
-  width of the column.
+- Click a column heading to sort by it; click again to reverse the order. Number columns start with the highest value.
+  Drag the edge of a heading to change the width of the column. In a narrow block, columns are left out (**PID**
+  first, then **Memory**, then **CPU %**), and long names are shortened with "…"; hover for the full text.
+- On Windows, the memory of some system processes cannot be read; they show "–" (hover for the reason) and come last
+  when you sort by memory.
 - **Tree view on/off** in the block menu shows the processes nested under their parent. This helps to see which
   program started which.
 - You can magnify and resize the block like any other block; see [Blocks, tabs, and windows](blocks-tabs-windows.md).
@@ -125,7 +131,7 @@ protected".
 
 > **Important**
 > Tangram Terminal protects itself: it will not end its own process, and on a remote host it will not end its
-> own helper and session service. The entries are disabled and the menu tells you the reason.
+> own helper and session service. The entries are grayed out, and the menu tells you the reason.
 
 **Example:** A build left a program behind that holds a file open. Open **Processes**, press `Ctrl+F`, type the
 program name, select the entry, press `Del`, and confirm with **End**.

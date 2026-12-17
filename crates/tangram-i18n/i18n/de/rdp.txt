@@ -118,3 +118,11 @@ warn-clipboard-too-large = Zwischenablage: Text ist zu groß (über 16 MiB) und 
 warn-resize = Größenänderung nicht möglich ({detail})
 warn-cert-not-saved = Zertifikat konnte nicht dauerhaft gespeichert werden ({detail}); es gilt nur für diese Verbindung
 warn-key-not-saved = Serverschlüssel konnte nicht dauerhaft gespeichert werden ({detail}); er gilt nur für diese Verbindung
+
+# Connecting at program start (`window.connect_on_start`, app/src/rdp.rs): why a restored block did not connect by itself.
+start-needs-login = Nicht verbunden: Für die Anmeldung ist kein Passwort gespeichert. Eingabe oder Klick verbindet und fragt danach.
+start-cert-unknown = Nicht verbunden: Das Serverzertifikat ist noch nicht vertraut. Eingabe oder Klick verbindet und zeigt es.
+start-cert-changed = Nicht verbunden: Das Serverzertifikat hat sich geändert. Eingabe oder Klick verbindet und zeigt es.
+start-legacy = Nicht verbunden: Der Server bietet nur die alte „Standard RDP Security“ an, das muss bestätigt werden. Eingabe oder Klick verbindet und fragt.
+start-refused-before = Nicht verbunden: Das gespeicherte Passwort wurde abgelehnt. Eingabe oder Klick verbindet und fragt nach dem Passwort.
+start-refused-other = Nicht verbunden: Dieselbe Anmeldung wurde in einem anderen Block abgelehnt, das Passwort wird nicht erneut gesendet. Eingabe oder Klick verbindet.

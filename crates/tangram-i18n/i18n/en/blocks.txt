@@ -10,7 +10,6 @@ target-drive = the server of this network drive
 netask-question = Open network path?\n\n{path}\n\nWindows will connect to {target}. The path comes from the shell's report or from a widget.
 netask-open = Open
 netask-cancel = Cancel
-netask-keys = Enter: chosen button · Esc: Cancel
 
 # State of the helper of a remote host (remote.rs).
 link-not-connected = Not connected to {host}.
@@ -34,8 +33,10 @@ offer-retry-hint = Tries once more.
 # Unavailable source and host menu.
 unavailable = The source of this block is not available in this version.
 menu-open-dir-here = Open directory here
-menu-system-of-computer = System of this computer
-menu-processes-of-computer = Processes of this computer
+menu-open-dir-here-host = Open directory here ({host})
+menu-system-of-host = System of {host}
+menu-processes-of-host = Processes of {host}
+menu-clear = Clear terminal
 not-all-saved = Not all files could be saved; nothing was closed.
 
 # Menu of an SSH or WSL block.

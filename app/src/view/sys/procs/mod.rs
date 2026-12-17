@@ -101,18 +101,20 @@ impl ProcView {
             _ => (
                 false,
                 false,
-                ProcSort::Name,
-                false,
+                ProcSort::Cpu,
+                true,
                 tangram_layout::DEFAULT_ZOOM_PERCENT,
             ),
         };
+        // Only a Windows machine reports "not readable" as 0 bytes (this program's own source on Windows).
+        let zero_unreadable = cfg!(windows) && src.is_local();
         Self {
             src,
             poll_job: None,
             next_poll: Instant::now(),
             polled: false,
             kill_job: None,
-            model: ProcModel::new(sort, descending, tree, detailed),
+            model: ProcModel::new(sort, descending, tree, detailed, zero_unreadable),
             detailed,
             filter: None,
             filter_focus: false,
@@ -138,7 +140,7 @@ impl ProcView {
                 ProcSort::Command | ProcSort::Started | ProcSort::Threads | ProcSort::Parent
             )
         {
-            self.model.set_sort(ProcSort::Name, false);
+            self.model.set_sort(ProcSort::Cpu, true);
         }
     }
 
@@ -530,17 +532,12 @@ impl BlockContent for ProcView {
         use egui::Key;
         let m = k.mods;
         if let Some(a) = &mut self.ask {
-            match k.key {
-                Key::Escape => self.ask = None,
-                Key::Tab | Key::ArrowLeft | Key::ArrowRight => a.focus = 1 - a.focus.min(1),
-                Key::Enter | Key::Space => {
-                    if a.focus == 0 {
-                        self.confirm_kill();
-                    } else {
-                        self.ask = None;
-                    }
-                }
-                _ => return m.is_none(),
+            // The keys of a question with two buttons (the same table the hints under it read).
+            match crate::dialog_keys::two_key(k.key, a.focus) {
+                Some(crate::dialog_keys::TwoKey::Answer(true)) => self.confirm_kill(),
+                Some(crate::dialog_keys::TwoKey::Answer(false)) => self.ask = None,
+                Some(crate::dialog_keys::TwoKey::Switch) => a.focus = 1 - a.focus.min(1),
+                None => return m.is_none(),
             }
             return true;
         }

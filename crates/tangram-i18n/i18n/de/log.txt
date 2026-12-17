@@ -44,6 +44,9 @@ tip-filter-close = Filter schließen (Esc)
 count-of = {shown} von {total} Zeilen
 tip-level-shown = Angezeigt – klicken zum Ausblenden
 tip-level-hidden = Ausgeblendet – klicken zum Anzeigen
+tip-level-compact = {level}: {state}
+tip-levels-more[one] = {n} weitere Stufe – Klick zum Ein- oder Ausblenden
+tip-levels-more[other] = {n} weitere Stufen – Klick zum Ein- oder Ausblenden
 label-show = Zeigen
 hint-show = nur Zeilen mit …
 label-hide = Ausblenden
@@ -56,6 +59,11 @@ no-hit = kein Treffer
 context = Kontext
 tip-ctx-less = Weniger Zeilen Kontext
 tip-ctx-more = Mehr Zeilen Kontext (davor und danach)
+tip-fold = Eingabefelder einklappen (der Filter wirkt weiter)
+tip-unfold = Eingabefelder ausklappen (Strg+F)
+tip-fold-summary = {summary}\nKlick klappt die Eingabefelder aus
+# One filled field in the folded bar: "Zeigen: db".
+fold-part = {label}: {text}
 new-lines = {n} neue Zeilen ↓
 to-end = Zum Ende ↓
 # Ausgabe eines Befehls oder einer Pipe (`tt view`).

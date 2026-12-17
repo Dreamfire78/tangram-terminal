@@ -3,6 +3,20 @@
 use super::*;
 use crate::view::source::tests::FakeFs;
 
+#[test]
+fn the_close_question_hints_read_the_key_table() {
+    let line = crate::dialog_keys::line(&close_key_hints())
+        .expect("hints")
+        .resolve_in(tangram_i18n::Lang::En);
+    assert_eq!(line, "Enter: Close · Esc: Cancel");
+    assert_eq!(close_key(egui::Key::Enter, true), Some(true));
+    assert_eq!(close_key(egui::Key::Escape, true), Some(false));
+    // Enter with a modifier is not the answer; Esc is, whatever is held.
+    assert_eq!(close_key(egui::Key::Enter, false), None);
+    assert_eq!(close_key(egui::Key::Escape, false), Some(false));
+    assert_eq!(close_key(egui::Key::Tab, true), None);
+}
+
 /// A file view: its file, and whether it has unsaved changes.
 struct Fake {
     file: OpenFile,
@@ -462,4 +476,21 @@ fn gaps_map_to_the_new_index() {
     assert_eq!(reorder_target(1, 1, 3), None);
     assert_eq!(reorder_target(1, 2, 3), None);
     assert_eq!(reorder_target(0, 9, 3), Some(2));
+}
+
+#[test]
+fn long_titles_are_cut_with_an_ellipsis() {
+    let w = |s: &str| s.chars().count() as f32 * 10.0;
+    assert_eq!(fit_text("a.md", 100.0, w), "a.md");
+    assert_eq!(fit_text("config.toml", 110.0, w), "config.toml");
+    assert_eq!(fit_text("configuration.toml", 70.0, w), "config\u{2026}");
+    assert_eq!(fit_text("abc", 5.0, w), "\u{2026}");
+    assert_eq!(fit_text("ä€😀xyz", 40.0, w), "ä€😀\u{2026}");
+}
+
+#[test]
+fn the_list_button_appears_when_tabs_do_not_fit() {
+    assert!(!overflows(3, 90.0, 270.0));
+    assert!(overflows(3, 90.0, 269.0));
+    assert!(!overflows(1, 90.0, 90.0));
 }

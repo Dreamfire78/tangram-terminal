@@ -120,6 +120,9 @@ pub struct WindowSettings {
     pub confirm_close_terminal: CloseTerminalGuard,
     /// Restore windows, tabs, blocks and terminal text from the last run at start.
     pub restore_session: bool,
+    /// Restored SSH and RDP blocks connect by themselves at start (without asking); off: they wait for a
+    /// click or Enter, and nothing connects before.
+    pub connect_on_start: bool,
     /// Name of the app design (colours of the UI): built in or `app-themes/<Name>.toml`.
     pub app_theme: String,
     /// Accent colour of the UI, `#rrggbb`, overriding the accent of the app design; empty (the
@@ -153,6 +156,14 @@ pub struct WindowSettings {
     /// Files opened from now on start with line wrapping in the editor and the text views (the log
     /// and stream views); a file whose state is remembered keeps its own choice.
     pub wrap_by_default: bool,
+    /// The list of "Verwalten" in the connections block is one flat list (a connection with several tags once, the
+    /// tags as chips) instead of sections per tag. The toggle of the block writes it.
+    pub connections_flat: bool,
+    /// Sessions of PuTTY and SuperPuTTY appear in the connection lists (read only, read in the background).
+    pub putty_sessions: bool,
+    /// Folder of SuperPuTTY's `Sessions.XML` (or the file itself); empty: found by itself (SuperPuTTY's own
+    /// setting, else `Documents\SuperPuTTY`). Only a folder set here may be on another computer.
+    pub superputty_folder: String,
 }
 
 /// `window.language`: language of the UI, error messages and command line output.
@@ -208,6 +219,7 @@ impl Default for WindowSettings {
             height: schema::DEFAULT_HEIGHT,
             confirm_close_terminal: CloseTerminalGuard::Running,
             restore_session: true,
+            connect_on_start: true,
             app_theme: crate::app_theme::DEFAULT_APP_THEME.to_owned(),
             accent_color: String::new(),
             magnified_block_size: schema::DEFAULT_MAGNIFIED_SIZE,
@@ -221,6 +233,9 @@ impl Default for WindowSettings {
             new_blocks_in_tabs: false,
             files_in_new_block: true,
             wrap_by_default: true,
+            connections_flat: false,
+            putty_sessions: true,
+            superputty_folder: String::new(),
         }
     }
 }
@@ -735,6 +750,7 @@ language = \"fr\"
             [window]
             zoom = 1.25
             restore_session = false
+            connect_on_start = false
             [keybindings]
             "tab:new" = ["Ctrl+T"]
             "#,
@@ -746,6 +762,7 @@ language = \"fr\"
         assert_eq!(s.terminal.scrollback_lines, 10_000);
         assert_eq!(s.window.zoom, 1.25);
         assert!(!s.window.restore_session);
+        assert!(!s.window.connect_on_start);
         assert_eq!(s.keybindings["tab:new"], vec!["Ctrl+T"]);
     }
 

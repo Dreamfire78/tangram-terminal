@@ -1139,6 +1139,41 @@ pub(crate) fn foreground_layer_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
     })
 }
 
+/// Where things lie over the blocks of this viewport (as of the last frame): popups, foreground
+/// layers and the overlays the window painted. Stored for the views, which read the wheel
+/// themselves ([`view_wheel`]) and have no access to the window state.
+#[derive(Clone, Default)]
+struct WheelCovers(Vec<egui::Rect>);
+
+/// Notes `covers` for [`view_wheel`] in this frame. Call before the views are painted.
+pub(crate) fn set_wheel_covers(ctx: &egui::Context, mut covers: Vec<egui::Rect>) {
+    covers.extend(popup_rects(ctx));
+    covers.extend(foreground_layer_rects(ctx));
+    let id = Id::unique(("wheel-covers", ctx.viewport_id()));
+    ctx.data_mut(|d| d.insert_temp(id, WheelCovers(covers)));
+}
+
+/// The wheel (smoothed scroll delta) for a view that scrolls its own content inside `rect`: zero
+/// unless the pointer is over `rect` and nothing lies over it there. Modal dialogs and the layers of
+/// menus are handled by egui (`rect_contains_pointer` asks the layer under the pointer); the overlays
+/// painted into the same layer as the views (search bar, pickers, notices) by the rects of
+/// [`set_wheel_covers`]. The dialog on top keeps the wheel; nothing below it moves.
+pub(crate) fn view_wheel(ui: &egui::Ui, rect: egui::Rect) -> egui::Vec2 {
+    if !ui.rect_contains_pointer(rect) {
+        return egui::Vec2::ZERO;
+    }
+    let ctx = ui.ctx();
+    let id = Id::unique(("wheel-covers", ctx.viewport_id()));
+    if let (Some(pos), Some(covers)) = (
+        ctx.pointer_hover_pos(),
+        ctx.data(|d| d.get_temp::<WheelCovers>(id)),
+    ) && covers.0.iter().any(|r| r.contains(pos))
+    {
+        return egui::Vec2::ZERO;
+    }
+    ui.input(|i| i.smooth_scroll_delta)
+}
+
 /// Keys an input field with the keyboard focus uses itself, so they must not run the app's
 /// shortcuts: editing combinations with Ctrl (and Shift), Shift+Insert/Delete, Alt+↑/↓. Never the
 /// keys bound to moving between blocks or tabs (factory: Ctrl+Shift+Arrow): they leave the field.
@@ -1200,6 +1235,70 @@ mod tests {
         assert_eq!(rects.len(), 1, "{rects:?}");
         assert!(rects[0].contains(egui::pos2(55.0, 55.0)));
         assert!(!rects[0].contains(egui::pos2(305.0, 305.0)));
+    }
+
+    /// One frame with the pointer at (60, 60) and a wheel notch; returns what `view_wheel` gave to a
+    /// view covering the screen, with an optional modal dialog or cover rect over it.
+    fn wheel_seen(
+        ctx: &egui::Context,
+        modal: bool,
+        cover: Option<egui::Rect>,
+        wheel: bool,
+    ) -> egui::Vec2 {
+        let mut events = vec![egui::Event::PointerMoved(egui::pos2(60.0, 60.0))];
+        if wheel {
+            events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -30.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let mut seen = egui::Vec2::ZERO;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 300.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                set_wheel_covers(ui.ctx(), cover.into_iter().collect());
+                let rect = ui.max_rect();
+                if modal {
+                    egui::Modal::new(Id::unique("m")).show(ui.ctx(), |ui| {
+                        ui.allocate_space(egui::vec2(80.0, 20.0));
+                    });
+                }
+                seen = view_wheel(ui, rect);
+            },
+        );
+        out.textures_delta.clear();
+        seen
+    }
+
+    #[test]
+    fn views_get_the_wheel_only_when_nothing_lies_over_them() {
+        // Free view: the wheel reaches it (after the pointer has been seen once).
+        let ctx = egui::Context::default();
+        wheel_seen(&ctx, false, None, false);
+        assert_ne!(wheel_seen(&ctx, false, None, true), egui::Vec2::ZERO);
+        // An overlay rect of the window over the pointer: nothing.
+        let ctx = egui::Context::default();
+        let cover = egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(100.0, 100.0));
+        wheel_seen(&ctx, false, Some(cover), false);
+        assert_eq!(wheel_seen(&ctx, false, Some(cover), true), egui::Vec2::ZERO);
+        // A cover elsewhere does not matter.
+        let away = egui::Rect::from_min_size(egui::pos2(200.0, 200.0), egui::vec2(50.0, 50.0));
+        assert_ne!(wheel_seen(&ctx, false, Some(away), true), egui::Vec2::ZERO);
+        // A modal dialog (egui layer over the view): nothing, even at the pointer outside the dialog.
+        let ctx = egui::Context::default();
+        wheel_seen(&ctx, true, None, false);
+        wheel_seen(&ctx, true, None, false);
+        assert_eq!(wheel_seen(&ctx, true, None, true), egui::Vec2::ZERO);
     }
 
     fn info(chars: usize, sel: (usize, usize)) -> FieldInfo {

@@ -1,6 +1,7 @@
 # Einstellungen, Abschnitt App-Design (app/src/settings/appthemes.rs).
 intro = Farben der Oberfläche: Fenster, Tabs, Seitenleiste, Blöcke, Menüs, Dialoge und Einstellungen. Die Farben der Terminals stellt das Farbschema ein.
 all = Alle App-Designs
+terminal-colors-hint = Terminals haben ein eigenes Farbschema und behalten es, wenn du das App-Design wechselst.
 missing = Das App-Design „{name}“ gibt es nicht; die Oberfläche nimmt „{fallback}“.
 chip-builtin = eingebaut
 chip-own = eigen

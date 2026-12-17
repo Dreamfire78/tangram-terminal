@@ -50,6 +50,18 @@ const ANSWERS: [Option<Answer>; 4] = [
     None,
 ];
 
+/// The key hints under the conflict question, read from the same table as [`DirView::key_question`]: Enter
+/// answers with the button under the keyboard (`focus`), Esc cancels the transfer, Space ticks "für alle".
+fn question_hints(focus: usize) -> Vec<crate::dialog_keys::KeyHint> {
+    let cancel = ANSWERS.iter().position(Option::is_none).unwrap_or(0);
+    vec![
+        crate::dialog_keys::KeyHint::new(egui::Key::Enter, answer_label(focus)),
+        crate::dialog_keys::KeyHint::new(egui::Key::Escape, answer_label(cancel)),
+        crate::dialog_keys::KeyHint::new(egui::Key::Tab, t::dialog::hint_next()),
+        crate::dialog_keys::KeyHint::new(egui::Key::Space, t::dir::q_all()),
+    ]
+}
+
 fn answer_label(i: usize) -> Text {
     match i {
         0 => t::dir::answer_replace(),
@@ -537,6 +549,13 @@ pub(super) fn paint_question(host: &mut Host, ui: &egui::Ui, body: Rect) {
             pitch = 32.0;
         }
     }
+    // The keys of the question follow the lines (and are the first to be cut in a short block).
+    let mut lines = lines;
+    if let Some(h) =
+        crate::dialog_keys::layout(&p, &question_hints(job.focus), ui::DIM.c(), inner_w)
+    {
+        lines.push((h, ui::DIM.c()));
+    }
     let all_g = p.layout_t(t::dir::q_all(), font(13.0), ui::TEXT.c(), inner_w - 22.0);
     let cb_h = (all_g.size().y + 10.0).max(30.0);
     let text_h: f32 = lines.iter().map(|(g, _)| g.size().y + 6.0).sum();
@@ -617,5 +636,33 @@ pub(super) fn paint_question(host: &mut Host, ui: &egui::Ui, body: Rect) {
             Some(a) => job.answer(a),
             None => job.cancel(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tangram_i18n::Lang;
+
+    #[test]
+    fn the_conflict_question_hints_name_the_button_under_the_keyboard() {
+        for focus in 0..ANSWERS.len() {
+            let line = crate::dialog_keys::line(&question_hints(focus))
+                .expect("hints")
+                .resolve_in(Lang::En);
+            let cancel = answer_label(ANSWERS.iter().position(Option::is_none).unwrap_or(0));
+            let enter = answer_label(focus);
+            assert_eq!(
+                line,
+                format!(
+                    "Enter: {} · Esc: {} · Tab: next · Space: {}",
+                    enter.resolve_in(Lang::En),
+                    cancel.resolve_in(Lang::En),
+                    t::dir::q_all().resolve_in(Lang::En)
+                )
+            );
+        }
+        // Esc cancels the transfer: the `None` answer is the last button, "Abbrechen".
+        assert_eq!(ANSWERS.iter().position(Option::is_none), Some(3));
     }
 }

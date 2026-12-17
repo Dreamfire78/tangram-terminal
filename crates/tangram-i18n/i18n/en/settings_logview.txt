@@ -43,6 +43,24 @@ yes-reset = Yes, reset
 rules-lost = Your own rules will be lost.
 reset-factory = Reset to factory rules
 
+# Levels of the log lines.
+levels = Levels
+levels-intro = Levels sort the lines of a log: each has a button with a count in the filter bar, in this order ("No level" always stands last). A rule decides the level of a line; the rule that matches first in the line counts, and of two rules at the same place the one further up. Your own levels can be used in every rule.
+level-builtin = built in
+level-rules[one] = {n} rule
+level-rules[other] = {n} rules
+level-unused = no rule
+new-level = New level
+edit-level = Edit level “{name}”
+field-words = Recognize by
+words-hint = Words separated by commas, whole words, upper and lower case alike. This creates a rule that sets the level (it stands before the built-in rules, so “FATAL” wins against “Error”); leave empty to create only the level.
+delete-level = Delete level?
+delete-level-rules[one] = Delete level? {n} rule uses it; it stays and only loses the level.
+delete-level-rules[other] = Delete level? {n} rules use it; they stay and only lose the level.
+too-many-levels = At most {max} levels of your own.
+level-file-note = logview.toml → [[level]]
+search-levels = Own levels (name, color, words) and the order of the level buttons in the filter bar
+
 # Search entries.
 search-open = File patterns that open as a log in the Directory block (*.log, *.out, …)
 search-rules = Colors, bold, whole line, levels (error, warning, info, debug) for logs

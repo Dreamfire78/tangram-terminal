@@ -44,6 +44,47 @@ struct History {
     undo: Vec<(String, usize, usize)>,
     /// States undone, for Ctrl+Y.
     redo: Vec<(String, usize, usize)>,
+    /// State of the mouse selection (kept here so that the field stays small).
+    mouse: Mouse,
+}
+
+/// What a pressed mouse button selects while it moves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Grab {
+    /// Nothing is held.
+    #[default]
+    None,
+    /// Single click: character by character.
+    Chars,
+    /// Double click: word by word, starting with this word (byte range).
+    Words(usize, usize),
+    /// Triple click: everything.
+    All,
+}
+
+/// Mouse state of a field: what is held and the last press (for counting clicks).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Mouse {
+    grab: Grab,
+    /// Clicks in a row (1..=3).
+    clicks: u8,
+    /// Time of the last press in ms and its x position, rounded.
+    last_ms: u64,
+    last_x: i32,
+}
+
+/// Two presses within this time (ms) and [`CLICK_SLOP`] pixels count as a double click.
+const DOUBLE_CLICK_MS: u64 = 500;
+const CLICK_SLOP: f32 = 4.0;
+
+/// Where the pointer is in the text: the nearest character boundary (for a click between
+/// two characters) and the character under it (for words), as byte offsets, and the x
+/// position (relative to the text start).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Hit {
+    pub near: usize,
+    pub under: usize,
+    pub x: f32,
 }
 
 /// How many steps Ctrl+Z goes back.
@@ -340,6 +381,131 @@ impl LineEdit {
         }
     }
 
+    /// The word at `off` (the character starting there, at the end the last one): a run of
+    /// letters, digits and `_`, or else a run of anything else (the word steps of Ctrl+Arrow).
+    fn word_span(&self, off: usize) -> (usize, usize) {
+        let n = self.text.len();
+        if n == 0 {
+            return (0, 0);
+        }
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let i = if off >= n { self.prev(n) } else { off };
+        let Some(c) = self.text[i..].chars().next() else {
+            return (n, n);
+        };
+        let class = is_word(c);
+        let mut s = i;
+        while s > 0
+            && self.text[..s]
+                .chars()
+                .last()
+                .is_some_and(|c| is_word(c) == class)
+        {
+            s = self.prev(s);
+        }
+        let mut e = self.next(i);
+        while e < n
+            && self.text[e..]
+                .chars()
+                .next()
+                .is_some_and(|c| is_word(c) == class)
+        {
+            e = self.next(e);
+        }
+        (s, e)
+    }
+
+    /// A mouse button went down at `hit` (`now_ms`: a clock for counting clicks). One click puts the
+    /// cursor there (Shift: extends the selection), a second one in a row selects the word,
+    /// a third everything; the next one starts again.
+    pub fn press(&mut self, hit: Hit, shift: bool, now_ms: u64) {
+        let m = self.hist.mouse;
+        let again = m.clicks > 0
+            && m.clicks < 3
+            && now_ms.saturating_sub(m.last_ms) <= DOUBLE_CLICK_MS
+            && (hit.x - m.last_x as f32).abs() <= CLICK_SLOP;
+        let clicks = if shift {
+            1
+        } else if again {
+            m.clicks + 1
+        } else {
+            1
+        };
+        self.hist.mouse = Mouse {
+            grab: Grab::Chars,
+            clicks,
+            last_ms: now_ms,
+            last_x: hit.x.round() as i32,
+        };
+        match clicks {
+            1 => self.move_to(hit.near, shift),
+            2 => {
+                let (s, e) = self.word_span(hit.under);
+                self.anchor = s;
+                self.cursor = e;
+                self.hist.mouse.grab = Grab::Words(s, e);
+            }
+            _ => {
+                self.select_all();
+                self.hist.mouse.grab = Grab::All;
+            }
+        }
+    }
+
+    /// The pointer moved to `hit` with the button held: extends the selection from where
+    /// the press began, by characters or (after a double click) by words.
+    pub fn drag(&mut self, hit: Hit) {
+        match self.hist.mouse.grab {
+            Grab::None | Grab::All => {}
+            Grab::Chars => self.cursor = hit.near,
+            Grab::Words(ws, we) => {
+                let (s, e) = self.word_span(hit.under);
+                if s < ws {
+                    self.anchor = we;
+                    self.cursor = s;
+                } else {
+                    self.anchor = ws;
+                    self.cursor = e.max(we);
+                }
+            }
+        }
+    }
+
+    /// The button went up.
+    pub fn release(&mut self) {
+        self.hist.mouse.grab = Grab::None;
+    }
+
+    /// The position one or more characters beyond the cursor, to the right (`dir > 0`) or
+    /// left: for a drag outside of the field, which then scrolls on.
+    pub fn hit_beyond(&self, dir: i32, steps: usize) -> Hit {
+        let mut i = self.cursor;
+        for _ in 0..steps.max(1) {
+            i = if dir > 0 { self.next(i) } else { self.prev(i) };
+        }
+        Hit {
+            near: i,
+            under: i,
+            x: 0.0,
+        }
+    }
+
+    /// Where the pointer is for x position `x` (relative to the text start).
+    pub fn hit_at(&self, painter: &Painter, font: &FontId, x: f32) -> Hit {
+        let near = self.offset_at(painter, font, x);
+        let mut under = 0;
+        let mut i = 0;
+        while i < self.text.len() {
+            let n = self.next(i);
+            if text_width(painter, &self.text[..n], font) > x {
+                break;
+            }
+            i = n;
+            under = i;
+        }
+        Hit { near, under, x }
+    }
+
     /// Byte offset nearest to x position `x` (relative to the text start).
     pub fn offset_at(&self, painter: &Painter, font: &FontId, x: f32) -> usize {
         let mut best = (0usize, f32::MAX);
@@ -356,12 +522,6 @@ impl LineEdit {
             i = self.next(i);
         }
         best.0
-    }
-
-    /// Puts the cursor at x position `x` (mouse click).
-    pub fn click(&mut self, painter: &Painter, font: &FontId, x: f32, extend: bool) {
-        let i = self.offset_at(painter, font, x);
-        self.move_to(i, extend);
     }
 
     /// Draws text, selection and caret into `rect` (left-aligned, vertically centred); the
@@ -413,6 +573,63 @@ impl LineEdit {
             p.line_segment([pos2(x, top), pos2(x, top + h)], Stroke::new(1.0, c));
         }
     }
+}
+
+/// Mouse handling of a painted field: press, double and triple click, Shift+click and drag
+/// (also beyond the field, which scrolls on), and the text cursor. `resp` is the response of the
+/// field's rectangle (sense: click and drag), `inner` the rectangle given to
+/// [`LineEdit::paint`] and `scroll` its scroll offset. Returns whether the primary button was
+/// pressed in the field (it takes the focus). The right button changes nothing: a selection stays
+/// for the menu ([`context_menu`]).
+pub(crate) fn mouse(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    edit: &mut LineEdit,
+    painter: &Painter,
+    font: &FontId,
+    inner: Rect,
+    scroll: f32,
+) -> bool {
+    if resp.hovered() || resp.is_pointer_button_down_on() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    let (pressed, down, pos, now) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.pointer.latest_pos(),
+            (i.time * 1000.0) as u64,
+        )
+    });
+    let Some(pos) = pos else {
+        return false;
+    };
+    let origin = inner.min.x + 2.0 - scroll;
+    if pressed && resp.is_pointer_button_down_on() {
+        let hit = edit.hit_at(painter, font, pos.x - origin);
+        edit.press(hit, ui.input(|i| i.modifiers.shift), now);
+        return true;
+    }
+    if !down {
+        edit.release();
+    } else if resp.is_pointer_button_down_on() {
+        let beyond = if pos.x > inner.max.x {
+            Some((1, pos.x - inner.max.x))
+        } else if pos.x < inner.min.x {
+            Some((-1, inner.min.x - pos.x))
+        } else {
+            None
+        };
+        let hit = match beyond {
+            Some((dir, dist)) => {
+                ui.ctx().request_repaint();
+                edit.hit_beyond(dir, 1 + (dist / 24.0) as usize)
+            }
+            None => edit.hit_at(painter, font, pos.x - origin),
+        };
+        edit.drag(hit);
+    }
+    false
 }
 
 /// The right-click menu of a painted field (the entries of the egui fields, see
@@ -605,5 +822,141 @@ mod tests {
         assert!(e.insert("a\r\nb\t"));
         assert_eq!(e.text(), "ab");
         assert!(!e.insert("\n"));
+    }
+
+    /// A hit at char boundary `i` of a text of 10 px wide characters.
+    fn hit(e: &LineEdit, px: f32) -> Hit {
+        let chars: Vec<usize> = e.text.char_indices().map(|(i, _)| i).collect();
+        let n = (px / 10.0).round() as usize;
+        let u = (px / 10.0).floor() as usize;
+        Hit {
+            near: chars.get(n).copied().unwrap_or(e.text.len()),
+            under: chars.get(u).copied().unwrap_or(e.text.len()),
+            x: px,
+        }
+    }
+
+    #[test]
+    fn press_and_drag_select_characters() {
+        let mut e = LineEdit::new("hello world");
+        e.press(hit(&e, 20.0), false, 1000);
+        assert!(e.selection().is_empty());
+        assert_eq!(e.cursor(), 2);
+        e.drag(hit(&e, 70.0));
+        assert_eq!(e.selected_text(), "llo w");
+        // Back past the start of the press.
+        e.drag(hit(&e, 0.0));
+        assert_eq!(e.selected_text(), "he");
+        e.release();
+        e.drag(hit(&e, 100.0));
+        assert_eq!(e.selected_text(), "he", "no drag without a press");
+    }
+
+    #[test]
+    fn shift_click_extends() {
+        let mut e = LineEdit::new("hello world");
+        e.press(hit(&e, 30.0), false, 1000);
+        e.release();
+        e.press(hit(&e, 80.0), true, 5000);
+        assert_eq!(e.selected_text(), "lo wo");
+        e.release();
+        e.press(hit(&e, 10.0), true, 9000);
+        assert_eq!(e.selected_text(), "el");
+    }
+
+    #[test]
+    fn double_click_selects_the_word_and_drags_by_words() {
+        let mut e = LineEdit::new("foo bar.baz qux");
+        e.press(hit(&e, 45.0), false, 1000);
+        e.release();
+        e.press(hit(&e, 45.0), false, 1200);
+        assert_eq!(e.selected_text(), "bar");
+        e.drag(hit(&e, 125.0));
+        assert_eq!(e.selected_text(), "bar.baz qux");
+        e.drag(hit(&e, 85.0));
+        assert_eq!(e.selected_text(), "bar.baz");
+        // Before the first word: the word start and the end of the pressed word.
+        e.drag(hit(&e, 5.0));
+        assert_eq!(e.selected_text(), "foo bar");
+        e.release();
+        // A separator run is a word too.
+        let mut e = LineEdit::new("foo  bar");
+        e.press(hit(&e, 35.0), false, 0);
+        e.press(hit(&e, 35.0), false, 100);
+        assert_eq!(e.selected_text(), "  ");
+    }
+
+    #[test]
+    fn triple_click_selects_all_and_the_fourth_starts_again() {
+        let mut e = LineEdit::new("foo bar");
+        for (i, t) in [0u64, 100, 200].into_iter().enumerate() {
+            e.press(hit(&e, 15.0), false, t);
+            e.release();
+            let want = ["", "foo", "foo bar"][i];
+            assert_eq!(e.selected_text(), want);
+        }
+        e.press(hit(&e, 15.0), false, 300);
+        assert_eq!(e.selected_text(), "");
+        assert_eq!(e.cursor(), 2);
+    }
+
+    #[test]
+    fn slow_or_distant_second_click_is_a_single_click() {
+        let mut e = LineEdit::new("foo bar");
+        e.press(hit(&e, 15.0), false, 0);
+        e.press(hit(&e, 15.0), false, 2000);
+        assert_eq!(e.selected_text(), "");
+        e.press(hit(&e, 55.0), false, 2100);
+        assert_eq!(e.selected_text(), "");
+    }
+
+    #[test]
+    fn words_with_umlauts_and_wide_characters() {
+        let mut e = LineEdit::new("Größe 日本語 ok");
+        let at = |e: &LineEdit, c: usize| {
+            let i = e
+                .text
+                .char_indices()
+                .nth(c)
+                .map_or(e.text.len(), |(i, _)| i);
+            Hit {
+                near: i,
+                under: i,
+                x: c as f32 * 10.0,
+            }
+        };
+        e.press(at(&e, 2), false, 0);
+        e.press(at(&e, 2), false, 50);
+        assert_eq!(e.selected_text(), "Größe");
+        e.release();
+        e.press(at(&e, 7), false, 5000);
+        e.press(at(&e, 7), false, 5050);
+        assert_eq!(e.selected_text(), "日本語");
+        // Drag to the end: the cursor stays on character boundaries.
+        e.drag(at(&e, 20));
+        assert_eq!(e.selected_text(), "日本語 ok");
+    }
+
+    #[test]
+    fn drag_beyond_the_field_steps_on() {
+        let mut e = LineEdit::new("abcdef");
+        e.press(
+            Hit {
+                near: 2,
+                under: 2,
+                x: 20.0,
+            },
+            false,
+            0,
+        );
+        let h = e.hit_beyond(1, 2);
+        e.drag(h);
+        assert_eq!(e.selected_text(), "cd");
+        let h = e.hit_beyond(1, 99);
+        e.drag(h);
+        assert_eq!(e.selected_text(), "cdef");
+        let h = e.hit_beyond(-1, 99);
+        e.drag(h);
+        assert_eq!(e.selected_text(), "ab");
     }
 }

@@ -11,13 +11,31 @@ use super::{Cx, SearchItem, SectionId, widgets};
 pub(crate) struct State;
 
 pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, _state: &mut State) {
-    for def in settings_in_section("window") {
+    // The app theme and the accent color live in the section "App theme" (one place each).
+    widgets::hint_with_link(
+        ui,
+        cx,
+        &t::settings::window_theme_moved(),
+        SectionId::AppThemes,
+    );
+    for def in settings_in_section("window").filter(|d| shown_here(d)) {
         widgets::setting_row(ui, cx, def);
     }
 }
 
+/// The settings of `[window]` this section shows: not those of "App theme" and "Connections".
+fn shown_here(def: &SettingDef) -> bool {
+    !is_app_theme_setting(def) && !super::connections::is_connections_setting(def)
+}
+
+/// The settings that are shown in the section "App theme", not in "Window".
+pub(crate) fn is_app_theme_setting(def: &SettingDef) -> bool {
+    matches!(def.key, "window.app_theme" | "window.accent_color")
+}
+
 pub(crate) fn search_items(_config: &Config) -> Vec<SearchItem> {
     settings_in_section("window")
+        .filter(|d| shown_here(d))
         .map(|d| SearchItem::setting(SectionId::Window, d))
         .collect()
 }

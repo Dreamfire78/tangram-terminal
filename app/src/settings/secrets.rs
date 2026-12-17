@@ -714,6 +714,9 @@ fn run_rename(
     to: &str,
 ) {
     if let Err(e) = store.rename(from, to) {
+        // A failed rename may have left a copy: show the real state.
+        state.stale = true;
+        cx.secrets.invalidate();
         cx.set_error(ROW, crate::conntext::secret_error_text(&e));
         state.mode = Some(Mode::Rename {
             from: from.to_owned(),

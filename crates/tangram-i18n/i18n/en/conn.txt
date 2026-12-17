@@ -13,7 +13,7 @@ tab-secrets = Secrets
 hint-keys-long = ←/→ section · {tab} buttons · {enter} opens
 hint-keys-short = ←/→ section · {enter} opens
 search-hint = Type to search (name, target, source, #tag) …
-list-empty-open = No connection is open. One can be opened under “Manage”.
+list-empty-open = No connection is open.
 list-empty-manage = No connections.
 list-nothing-found = Nothing found.
 
@@ -44,15 +44,15 @@ since-days[other] = for {n} days
 menu-end-session = End …
 menu-remove-helper = Remove helper …
 menu-show-sessions = Show durable sessions
-menu-end-all-sessions = End all …
+menu-end-all-sessions = End all durable sessions …
 tip-no-helper = No helper is installed on this remote host.
 
 # Rows of “Manage”.
 chip-ssh-config = ssh/config
-chip-own = own
-chip-ssh-config-own = ssh/config + own
+chip-own = connections.toml
+chip-ssh-config-own = ssh/config + connections.toml
 chip-wsl = WSL
-chip-local = local
+chip-local = Local
 detail-unresolvable = cannot be resolved
 detail-wsl = WSL distribution
 detail-local = local shell
@@ -164,9 +164,9 @@ label-certificate = Server certificate
 label-legacy-security = Legacy encryption
 label-send-user-name = Connection broker
 
-ph-name-ssh = e.g. build
-ph-name-rdp = e.g. office-pc
-ph-host = same as the name
+ph-name-ssh = same as the host
+ph-name-rdp = same as the host
+ph-host = computer name or address
 ph-host-rdp = computer name or address
 ph-user = local user name
 ph-user-rdp = ask when connecting
@@ -240,3 +240,40 @@ many-choice-title[one] = Open {n} connection in which tab? ({enter} chooses, {es
 many-choice-title[other] = Open {n} connections in which tab? ({enter} chooses, {esc} cancels)
 tab-new = New tab
 info-tag-empty = No connection has this tag.
+
+# right-click menu of a connection, the view switch, the empty popup.
+menu-connect = Connect
+menu-connect-new-tab = Connect in new tab
+menu-edit = Edit …
+menu-duplicate = Duplicate
+menu-delete = Delete …
+menu-remove-overrides = Remove overrides …
+menu-open-block = Open in new block
+menu-reconnect = Reconnect
+menu-disconnect = Disconnect
+view-grouped = Grouped by tags
+view-flat = Flat list
+view-grouped-short = By tags
+view-flat-short = Flat
+tip-view-grouped = Group the connections in sections per tag (a connection with several tags appears in each).
+tip-view-flat = One flat list: every connection once, its tags as chips.
+tip-chip-ssh-config = Host from ~/.ssh/config
+tip-chip-own = Stored in connections.toml
+tip-chip-ssh-config-own = Host from ~/.ssh/config; changes stored in connections.toml
+tip-chip-wsl = WSL distribution installed in Windows
+tip-chip-local = Local shell (profile)
+title-duplicate = Duplicate {name}
+duplicate-suffix = copy
+btn-open-connection = Open a connection …
+panel-end-all = End all …
+list-view-not-saved = The choice of the list view could not be saved: {error}
+
+# Structure of the SSH and RDP forms.
+group-connection = Connection
+group-sign-in = Sign-in
+group-advanced = Advanced
+btn-choose-key = Choose …
+pick-key-title = Choose key file
+err-host-or-name-missing = Enter a host or a name.
+err-name-host-chars = The host does not work as a name. Enter a name.
+err-name-taken-host = “{name}” already exists. Enter a different name.

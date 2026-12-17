@@ -118,3 +118,11 @@ warn-clipboard-too-large = Clipboard: the text is too large (over 16 MiB) and is
 warn-resize = The size cannot be changed ({detail})
 warn-cert-not-saved = The certificate could not be saved permanently ({detail}); it only applies to this connection
 warn-key-not-saved = The server key could not be saved permanently ({detail}); it only applies to this connection
+
+# Connecting at program start (`window.connect_on_start`, app/src/rdp.rs): why a restored block did not connect by itself.
+start-needs-login = Not connected: no password is stored for the sign-in. Typing or a click connects and asks for it.
+start-cert-unknown = Not connected: the server certificate is not trusted yet. Typing or a click connects and shows it.
+start-cert-changed = Not connected: the server certificate has changed. Typing or a click connects and shows it.
+start-legacy = Not connected: the server only offers the old “Standard RDP Security”, which needs a confirmation. Typing or a click connects and asks.
+start-refused-before = Not connected: the stored password was rejected. Typing or a click connects and asks for the password.
+start-refused-other = Not connected: the same sign-in was rejected in another block, so the password is not sent again. Typing or a click connects.

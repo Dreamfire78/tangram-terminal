@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align2, Id, Rect, pos2, vec2};
+use eframe::egui::{self, Id, Rect, pos2, vec2};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
 use tangram_layout::{BlockId, BlockSpec};
@@ -44,6 +44,12 @@ pub(crate) fn question(path: &str) -> Text {
 }
 
 impl NetAsk {
+    /// The button with the keyboard as [`two_key`](crate::dialog_keys::two_key) counts them: 0 = "Öffnen",
+    /// 1 = "Abbrechen".
+    fn focus(&self) -> usize {
+        usize::from(!self.on_open)
+    }
+
     pub fn new(spec: BlockSpec, src: Arc<SourceHandle>) -> Self {
         let path = match &spec {
             BlockSpec::Directory { path, .. } => path.clone(),
@@ -162,14 +168,19 @@ impl BlockContent for NetAsk {
             }
             x += w + sc(8.0);
         }
-        if active && row && x + sc(260.0) <= inner.max.x {
-            p.text_t(
-                pos2(x + sc(4.0), y + sc(13.0)),
-                Align2::LEFT_CENTER,
-                t::blocks::netask_keys(),
-                ui::font(11.0),
+        // The keys of the question below the buttons, when the block is high enough.
+        if active
+            && let Some(h) = crate::dialog_keys::layout(
+                &p,
+                &crate::dialog_keys::two_hints(&labels[0], &labels[1], self.focus()),
                 ui::MUTED.c(),
-            );
+                inner.width(),
+            )
+        {
+            let hy = y + sc(26.0) + sc(6.0);
+            if hy + h.size().y <= body.max.y - sc(4.0) {
+                p.galley(pos2(inner.min.x, hy), h, ui::MUTED.c());
+            }
         }
         if let Some(open) = clicked {
             self.answer(host, open);
@@ -184,18 +195,15 @@ impl BlockContent for NetAsk {
         if let Some(v) = &mut self.inner {
             return v.key(host, k);
         }
-        use egui::Key;
         if k.mods.ctrl || k.mods.alt || k.mods.command {
             return false;
         }
-        match k.key {
-            Key::Tab | Key::ArrowLeft | Key::ArrowRight => self.on_open = !self.on_open,
-            Key::Enter => {
-                let open = self.on_open;
-                self.answer(host, open);
-            }
-            Key::Escape => self.answer(host, false),
-            _ => return false,
+        // The table of the questions with two buttons ("Öffnen" is the action, "Abbrechen" keeps things as
+        // they are); the hints under the buttons read the same one.
+        match crate::dialog_keys::two_key(k.key, self.focus()) {
+            Some(crate::dialog_keys::TwoKey::Switch) => self.on_open = !self.on_open,
+            Some(crate::dialog_keys::TwoKey::Answer(open)) => self.answer(host, open),
+            None => return false,
         }
         true
     }

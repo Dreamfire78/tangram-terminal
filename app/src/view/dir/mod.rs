@@ -1281,18 +1281,12 @@ impl DirView {
                 true
             }
             Mode::Confirm(c) => {
-                use egui::Key;
-                match k.key {
-                    Key::Escape => self.mode = Mode::List,
-                    Key::Tab | Key::ArrowLeft | Key::ArrowRight => c.focus = 1 - c.focus.min(1),
-                    Key::Enter | Key::Space => {
-                        if c.focus == 0 {
-                            self.confirm_yes();
-                        } else {
-                            self.mode = Mode::List;
-                        }
-                    }
-                    _ => return k.mods.is_none(),
+                // The keys of a question with two buttons (the same table the hints under it read).
+                match crate::dialog_keys::two_key(k.key, c.focus) {
+                    Some(crate::dialog_keys::TwoKey::Answer(true)) => self.confirm_yes(),
+                    Some(crate::dialog_keys::TwoKey::Answer(false)) => self.mode = Mode::List,
+                    Some(crate::dialog_keys::TwoKey::Switch) => c.focus = 1 - c.focus.min(1),
+                    None => return k.mods.is_none(),
                 }
                 true
             }

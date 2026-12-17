@@ -29,6 +29,10 @@ panel-net = Netz
 panel-disks = Datenträger
 panel-disk-io = Datenträger-I/O
 
+# Graph cards: scale value at the top grid line; title and value in one line (small cards).
+axis-max = max. {value}
+card-value = {title} {value}
+
 # Curves (legend and tooltip).
 curve-cpu = CPU
 curve-cores = Kerne
@@ -87,6 +91,7 @@ col-command = Befehlszeile
 col-pid = PID
 col-cpu = CPU %
 col-memory = Speicher
+mem-unavailable = Nicht verfügbar (Administratorrechte nötig)
 col-user = Benutzer
 col-started = Start
 col-threads = Threads

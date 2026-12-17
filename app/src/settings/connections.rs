@@ -5,7 +5,7 @@
 //! written by the same code, and `~/.ssh/config` stays read-only.
 
 use eframe::egui;
-use tangram_config::Config;
+use tangram_config::{Config, SettingDef, settings_in_section};
 use tangram_i18n::{Text, t};
 
 use super::{Cx, Effect, SearchItem, SectionId, widgets};
@@ -16,8 +16,20 @@ const MIN_H: f32 = 240.0;
 #[derive(Default)]
 pub(crate) struct State;
 
+/// The settings of `[window]` shown in this section (PuTTY and SuperPuTTY), not in "Window".
+pub(crate) fn is_connections_setting(def: &SettingDef) -> bool {
+    matches!(
+        def.key,
+        "window.putty_sessions" | "window.superputty_folder"
+    )
+}
+
 pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, _state: &mut State) {
     widgets::description(ui, &t::settings::connections_intro());
+    ui.add_space(6.0);
+    for def in settings_in_section("window").filter(|d| is_connections_setting(d)) {
+        widgets::setting_row(ui, cx, def);
+    }
     ui.add_space(6.0);
     // In a narrow view the buttons wrap into more rows and need more height.
     let w = ui.available_width();
@@ -53,6 +65,11 @@ pub(crate) fn search_items(config: &Config) -> Vec<SearchItem> {
         t::settings::connections_search_description(),
         "connections",
     )];
+    v.extend(
+        settings_in_section("window")
+            .filter(|d| is_connections_setting(d))
+            .map(|d| SearchItem::setting(SectionId::Connections, d)),
+    );
     let mut names: Vec<&str> = config
         .connections
         .own

@@ -1,0 +1,63 @@
+# Importing connections from MobaXterm (crates/tangram-config/src/mobaxterm.rs, app/src/connview/import.rs,
+# app/src/connui/import_ui.rs).
+
+# Button of "Manage" and the file dialog.
+btn-import = Import …
+tip-import = Import SSH and RDP sessions from MobaXterm (.mxtsessions or MobaXterm.ini)
+pick-title = Import sessions from MobaXterm (.mxtsessions or MobaXterm.ini)
+
+# The preview.
+title = Import from MobaXterm
+file = File: {path}
+summary[one] = {n} session: {new} new, {notes} with notes, {exists} already present, {unusable} cannot be imported
+summary[other] = {n} sessions: {new} new, {notes} with notes, {exists} already present, {unusable} cannot be imported
+no-passwords = Passwords are not imported. Existing connections stay unchanged.
+status-new = new
+status-notes = with notes
+status-exists = already present
+status-unusable = cannot be imported
+exists-as = Same target as “{name}”
+target-via = {target} via {jump}
+renamed = {from} → {to}
+more-notes[one] = +{n} more note
+more-notes[other] = +{n} more notes
+btn-all = Select all
+btn-none = Select none
+btn-apply[one] = Import {n} connection
+btn-apply[other] = Import {n} connections
+btn-cancel = Cancel
+hint-keys = {space} checks · {enter} imports · {esc} cancels
+tip-folder = Folder in MobaXterm: {folder}
+
+# The line below the list afterwards.
+info-done[one] = {n} connection imported.
+info-done[other] = {n} connections imported.
+info-none-found = The file contains no MobaXterm sessions.
+err-read = The file cannot be read: {error}
+err-too-large = The file is too large for a MobaXterm export ({size} MB).
+err-not-saved = Not imported: {error}
+
+# Notes of a session (shown in the preview).
+note-renamed = The name is taken by another connection: imported as “{name}”.
+note-rdp-gateway = RDP gateway “{host}” is not imported (not supported).
+note-rdp-gateway-on = The RDP gateway is not imported (not supported).
+note-rdp-ssh-tunnel = The SSH gateway (tunnel) of this RDP session is not imported (not supported).
+note-proxy = The proxy is not imported (not supported).
+note-gateway-key = The key of the gateway is not imported; enter it in ~/.ssh/config if needed.
+note-start-command = The command run after signing in is not imported.
+note-key-missing = Key file “{path}” was not found on this computer (imported anyway).
+note-key-network = Key file “{path}” is on the network and was not checked (imported anyway).
+note-key-unchecked = Key file “{path}” is not a complete local path and was not checked (imported anyway).
+note-drive = The drive of a path was assumed as {drive}: (MobaXterm wrote “_CurrentDrive_”).
+note-domain = The user name was split: domain “{domain}”.
+
+# Why a session cannot be imported.
+why-unreadable = The line cannot be read as a session.
+why-other-type = Session type {kind} (only SSH and RDP are imported).
+why-no-host = No host.
+why-bad-host = Invalid host “{host}”.
+why-bad-port = Invalid port “{port}”.
+
+# Kind of a session.
+kind-ssh = SSH
+kind-rdp = RDP

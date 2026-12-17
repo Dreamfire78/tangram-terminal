@@ -1,0 +1,15 @@
+# Key hints under the questions and dialogs of the app (app/src/dialog_keys.rs). The key names come from
+# tangram-config (Key::label), the actions are the labels of the buttons the keys press.
+
+# One hint, e.g. "Enter: Save".
+hint-item = {key}: {does}
+# Two hints in one line.
+hint-join = {first} · {second}
+# Tab moves to the next button, field or fingerprint.
+hint-next = next
+# Enter in a field that is not the last one.
+hint-next-field = next field
+# The question is longer than the space; Page down shows the rest.
+hint-more = more
+# Tooltip of the "more" cue at the lower edge of a scrolled question.
+more-below = More below (Page down, mouse wheel)

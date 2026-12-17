@@ -200,24 +200,23 @@ impl SecretStore for WindowsStore {
         let target = wide(&key.target_name(&self.prefix));
         let _guard = write_lock();
         // The store sometimes reports a successful delete although the entry is still there
-        // for a moment (seen with many quick writes): confirm by a read and repeat.
-        for attempt in 0..20 {
-            // SAFETY: `target` is a NUL-terminated UTF-16 buffer that outlives the call.
-            let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
-            if ok == 0 {
-                return match last_error() {
+        // for a moment (seen with many quick writes): confirm by a read and repeat. The budget is time, not a
+        // count: on a loaded machine 20 quick attempts were over within a fraction of a second.
+        delete_confirmed(
+            std::time::Duration::from_secs(5),
+            || {
+                // SAFETY: `target` is a NUL-terminated UTF-16 buffer that outlives the call.
+                let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
+                if ok != 0 {
+                    return Ok(());
+                }
+                match last_error() {
                     ERROR_NOT_FOUND => Ok(()),
                     code => Err(SecretError::Os { code }),
-                };
-            }
-            if !matches!(self.read_raw(key), Ok(Some(_))) {
-                return Ok(());
-            }
-            if attempt > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        }
-        Ok(())
+                }
+            },
+            || matches!(self.read_raw(key), Ok(Some(_))),
+        )
     }
 
     fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -234,6 +233,8 @@ impl SecretStore for WindowsStore {
             return Err(SecretError::AlreadyExists);
         }
         self.write(&to, &value, &description)?;
+        // If this fails the copy stays: the store may drop the old entry a moment later, and then the copy is
+        // the only one left. The error is shown, the list shows both entries, and nothing is lost.
         self.delete(&from)
     }
 
@@ -328,4 +329,73 @@ fn filetime_to_system(ft: &FILETIME) -> Option<SystemTime> {
     // 100 ns ticks since 1601-01-01; Unix epoch is 11_644_473_600 s later.
     let secs = (ticks / 10_000_000).checked_sub(11_644_473_600)?;
     Some(UNIX_EPOCH + Duration::from_secs(secs) + Duration::from_nanos((ticks % 10_000_000) * 100))
+}
+
+/// Deletes with `delete_once` until `still_there` says the entry is gone, for at most `budget`. The store
+/// sometimes reports a successful delete although the entry stays for a moment, so it is confirmed by a read.
+/// An entry that stays is an error: the caller must not believe it is gone.
+fn delete_confirmed(
+    budget: std::time::Duration,
+    mut delete_once: impl FnMut() -> Result<()>,
+    mut still_there: impl FnMut() -> bool,
+) -> Result<()> {
+    let give_up = std::time::Instant::now() + budget;
+    for attempt in 0.. {
+        delete_once()?;
+        if !still_there() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= give_up {
+            break;
+        }
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    Err(SecretError::StillPresent)
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn an_entry_that_stays_is_an_error() {
+        let mut calls = 0;
+        let r = delete_confirmed(
+            Duration::from_millis(50),
+            || {
+                calls += 1;
+                Ok(())
+            },
+            || true,
+        );
+        assert_eq!(r, Err(SecretError::StillPresent));
+        assert!(calls > 1, "tried again until the budget was used");
+    }
+
+    #[test]
+    fn an_entry_that_goes_after_a_moment_is_deleted() {
+        let mut reads = 0;
+        let r = delete_confirmed(
+            Duration::from_secs(5),
+            || Ok(()),
+            || {
+                reads += 1;
+                reads < 3
+            },
+        );
+        assert_eq!(r, Ok(()));
+    }
+
+    #[test]
+    fn an_error_of_the_store_is_passed_on() {
+        let r = delete_confirmed(
+            Duration::from_secs(5),
+            || Err(SecretError::Os { code: 5 }),
+            || false,
+        );
+        assert_eq!(r, Err(SecretError::Os { code: 5 }));
+    }
 }

@@ -476,9 +476,23 @@ impl TangramApp {
     /// The rows of the app menu (☰) for the window being drawn, with the Multiexec switch of the active tab.
     pub(crate) fn app_menu_rows(&self) -> Vec<crate::menu::MenuRow> {
         let state = self.multiexec_tab().map(|t| self.multiexec.is_on(t));
-        let mut rows = crate::menu::rows(&self.config.keymap, state, state.is_some());
+        let mut rows = crate::menu::rows(&self.config.keymap, state);
         self.add_saved_rows(&mut rows);
         rows
+    }
+
+    /// The rows the open app menu shows: the main rows, or those of its submenu `sub`.
+    pub(crate) fn app_menu_rows_in(
+        &self,
+        sub: Option<crate::menu::Sub>,
+    ) -> Vec<crate::menu::MenuRow> {
+        match sub {
+            None => self.app_menu_rows(),
+            Some(sub) => {
+                let arrange = self.multiexec_tab().is_some();
+                crate::menu::sub_rows(&self.config.keymap, sub, arrange)
+            }
+        }
     }
 
     /// "Blöcke automatisch anordnen": arranges the blocks of `tab` for the tile area `area` (see

@@ -215,19 +215,89 @@ impl TangramApp {
         }
     }
 
-    pub(crate) fn paint_empty(&self, ui: &egui::Ui, area: Rect) {
-        let key = self
-            .config
-            .keymap
-            .bindings_for("block:new")
-            .first()
-            .map_or_else(|| "Alt+N".to_owned(), ToString::to_string);
-        ui.painter().text_t(
-            area.center(),
-            Align2::CENTER_CENTER,
-            t::overlay::empty_tab(key),
-            FontId::new(16.0, FontFamily::Proportional),
-            DIM_TEXT.c(),
-        );
+    /// The content of an empty tab: clickable start actions with their current shortcuts. Returns the
+    /// action that was clicked.
+    pub(crate) fn paint_empty(&self, ui: &egui::Ui, area: Rect) -> Option<crate::actions::Action> {
+        let entries = empty_tab_entries();
+        let (row_h, width) = (34.0_f32, 360.0_f32.min(area.width() - 24.0).max(160.0));
+        let top = area.center().y - row_h * entries.len() as f32 / 2.0;
+        let left = area.center().x - width / 2.0;
+        let font = FontId::new(15.0, FontFamily::Proportional);
+        let small = FontId::new(13.0, FontFamily::Proportional);
+        let mut clicked = None;
+        for (i, (icon, label, id)) in entries.into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(left, top + row_h * i as f32), vec2(width, row_h));
+            let resp = ui.interact(r, Id::unique(("empty-tab-start", id)), Sense::click());
+            let p = ui.painter();
+            if resp.hovered() {
+                p.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_HOVER);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            crate::icons::paint(
+                p,
+                icon,
+                r.left_center() + vec2(18.0, 0.0),
+                15.0,
+                DIM_TEXT.c(),
+            );
+            p.text_t(
+                r.left_center() + vec2(42.0, 0.0),
+                Align2::LEFT_CENTER,
+                &label,
+                font.clone(),
+                if resp.hovered() {
+                    STRONG_TEXT.c()
+                } else {
+                    DIM_TEXT.c()
+                },
+            );
+            if let Some(key) = self.config.keymap.bindings_for(id).first() {
+                p.text_t(
+                    r.right_center() - vec2(12.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                    key.label(),
+                    small.clone(),
+                    DIM_TEXT.c(),
+                );
+            }
+            if resp.clicked() {
+                clicked = crate::actions::Action::from_id(id);
+            }
+        }
+        clicked
+    }
+}
+
+/// The start actions of an empty tab (icon, label, ID of the action in the key map), in this order.
+fn empty_tab_entries() -> Vec<(&'static str, tangram_i18n::Text, &'static str)> {
+    vec![
+        ("terminal", t::overlay::empty_new_terminal(), "block:new"),
+        ("computer", t::menu::shell_or_connection(), "block:shell"),
+        ("plug", t::menu::connections(), "block:connections"),
+        ("folder-open", t::menu::directory(), "block:directory"),
+        ("gear", t::menu::settings(), "app:settings"),
+    ]
+}
+
+#[cfg(test)]
+mod empty_tab_tests {
+    use super::*;
+    use tangram_i18n::Lang;
+
+    #[test]
+    fn start_actions_exist_and_have_default_shortcuts() {
+        let km = tangram_config::Keymap::defaults();
+        let rows = empty_tab_entries();
+        assert_eq!(rows.len(), 5);
+        for (_, _, id) in &rows {
+            assert!(crate::actions::Action::from_id(id).is_some(), "{id}");
+        }
+        let key = |id| km.bindings_for(id).first().map(ToString::to_string);
+        assert_eq!(key("block:new").as_deref(), Some("Alt+N"));
+        assert_eq!(key("block:shell").as_deref(), Some("Alt+G"));
+        assert_eq!(key("block:connections").as_deref(), Some("Alt+Shift+G"));
+        assert_eq!(key("app:settings").as_deref(), Some("Ctrl+,"));
+        assert_eq!(rows[1].1.resolve_in(Lang::De), "Shell oder Verbindung …");
+        assert_eq!(rows[0].1.resolve_in(Lang::En), "New terminal");
     }
 }

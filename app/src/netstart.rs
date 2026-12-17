@@ -4,8 +4,7 @@
 //! nothing touches the path before the answer. Same rule and wording as the question before a
 //! directory block opens such a path (`view/netask.rs`); the default is the safe one.
 
-use eframe::egui::{self, Align2, Id, Painter, Rect, Ui, pos2, vec2};
-use tangram_config::Key;
+use eframe::egui::{self, Id, Painter, Rect, Ui, pos2, vec2};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
 use tangram_layout::BlockId;
@@ -45,24 +44,35 @@ impl NetStartAsk {
     /// A key while the question has the keyboard; `Some` once it is answered. Enter takes the
     /// selected button (default "Im Home-Ordner starten"), Esc the safe one.
     pub fn key(&mut self, key: egui::Key) -> Option<StartChoice> {
-        use egui::Key;
-        match key {
-            Key::Tab | Key::ArrowLeft | Key::ArrowRight => {
+        use crate::dialog_keys::{TwoKey, two_key};
+        // The table of the questions with two buttons: "Dort starten" is the action, "Im Home-Ordner
+        // starten" the one that keeps things as they are (Esc).
+        match two_key(key, self.focus())? {
+            TwoKey::Switch => {
                 self.on_there = !self.on_there;
                 None
             }
-            Key::Enter => Some(self.selected()),
-            Key::Escape => Some(StartChoice::Home),
-            _ => None,
+            TwoKey::Answer(there) => Some(if there {
+                StartChoice::There
+            } else {
+                StartChoice::Home
+            }),
         }
     }
 
-    fn selected(&self) -> StartChoice {
-        if self.on_there {
-            StartChoice::There
-        } else {
-            StartChoice::Home
-        }
+    /// The button with the keyboard as [`two_key`](crate::dialog_keys::two_key) counts them: 0 = "Dort
+    /// starten", 1 = "Im Home-Ordner starten".
+    fn focus(&self) -> usize {
+        usize::from(!self.on_there)
+    }
+
+    /// The hints under the question, from the table [`Self::key`] reads.
+    fn key_hints(&self) -> Vec<crate::dialog_keys::KeyHint> {
+        crate::dialog_keys::two_hints(
+            &t::netstart::button_there(),
+            &t::netstart::button_home(),
+            self.focus(),
+        )
     }
 
     /// The answer given with the mouse, if any (taken once).
@@ -120,14 +130,15 @@ impl NetStartAsk {
             }
             x += w + 8.0;
         }
-        if active && row && x + 260.0 <= inner.max.x {
-            p.text_t(
-                pos2(x + 4.0, y + 13.0),
-                Align2::LEFT_CENTER,
-                t::netstart::hint(Key::Enter.label(), Key::Escape.label()),
-                ui::font(11.0),
-                ui::MUTED.c(),
-            );
+        // The keys of the question below the buttons, when the block is high enough.
+        if active
+            && let Some(h) =
+                crate::dialog_keys::layout(p, &self.key_hints(), ui::MUTED.c(), inner.width())
+        {
+            let hy = y + 26.0 + 6.0;
+            if hy + h.size().y <= body.max.y - 4.0 {
+                p.galley(pos2(inner.min.x, hy), h, ui::MUTED.c());
+            }
         }
     }
 }
@@ -145,6 +156,30 @@ mod tests {
         assert_eq!(a.key(Key::Enter), Some(StartChoice::Home));
         assert_eq!(a.key(Key::Escape), Some(StartChoice::Home));
         assert_eq!(a.key(Key::A), None);
+    }
+
+    #[test]
+    fn the_hints_name_what_enter_and_esc_do() {
+        use tangram_i18n::Lang;
+        let line = |a: &NetStartAsk| {
+            crate::dialog_keys::line(&a.key_hints())
+                .unwrap()
+                .resolve_in(Lang::En)
+        };
+        let mut a = NetStartAsk::new(r"\\srv\share\x".into());
+        // The default is the safe button; Esc is that one too.
+        assert_eq!(
+            line(&a),
+            "Enter: Start in the home folder · Esc: Start in the home folder · Tab: next"
+        );
+        assert_eq!(a.key(Key::Enter), Some(StartChoice::Home));
+        a.key(Key::Tab);
+        assert_eq!(
+            line(&a),
+            "Enter: Start there · Esc: Start in the home folder · Tab: next"
+        );
+        assert_eq!(a.key(Key::Enter), Some(StartChoice::There));
+        assert_eq!(a.key(Key::Escape), Some(StartChoice::Home));
     }
 
     #[test]

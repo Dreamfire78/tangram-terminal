@@ -76,7 +76,7 @@ of the helper … is waiting".
 
 ## Remove the helper
 
-Right-click the SSH connection in the **Open** or **Manage** section of the [Connections block](connections.md#open)
+Right-click the SSH connection in the **Manage** or **Open** section of the [Connections block](connections.md#open)
 and choose **Remove helper …**. It does not matter whether the connection is open: if it is not, Tangram Terminal
 connects for this purpose only and closes the connection again afterward. Questions such as a host key confirmation or
 a password prompt appear above the Connections block; no terminal block opens.
@@ -111,7 +111,7 @@ computer or SSH host whose shell you typed it in.
 | `tt help` (also `tt`, `-h`, `--help`) | Shows the help |
 | `tt --version` (or `-V`) | Shows the version (on an SSH host, the version of the helper) |
 
-![An SSH terminal on demo-server next to the Directory block that tt view opened](images/helper-tt-view.png)
+![An SSH terminal on demo-server with the Directory block that tt view opened below it](images/helper-tt-view.png)
 
 The block shows the files of the SSH host where you typed the command, not those of your computer. Paths may be relative
 to the current folder of the shell. Put paths with spaces in quotes.
@@ -168,6 +168,10 @@ The block does not close. A bar tells what is going on:
 | Session lost: it no longer runs on the remote host (restarted?) | The session is gone, for example after a reboot. Click **New shell** to start a new one. |
 | Input discarded: the session is not connected right now. | Keys you typed while disconnected are not stored |
 
+A durable session does not reconnect by itself when the host key of the SSH host has changed, is marked as revoked, or
+is unknown while `StrictHostKeyChecking yes` forbids asking. The bar names the reason and waits until you press `Enter`;
+see [Host keys](ssh.md#host-keys).
+
 After reconnecting, the shell shows what it printed meanwhile. If the output was too long, a line "[Part of the output
 during the disconnection is lost]" marks the gap. On Linux, durable sessions reconnect at once after the computer wakes
 up or the network changes.
@@ -176,10 +180,10 @@ If the helper cannot start a session, the terminal says why and offers `Enter` t
 
 ### Turn durable sessions on or off
 
-- **For one block:** choose **Turn durable session off** (or **Turn durable session on**) in the block menu. Switching
+- **For one block.** Choose **Turn durable session off** (or **Turn durable session on**) in the block menu. Switching
   ends the running shell and starts a new one of the other kind; the program asks first.
-- **For a connection:** the **Durable sessions** field of the connection form.
-- **Orphaned sessions:** a durable session that no block is attached to ends after a time you choose per connection with
+- **For a connection.** The **Durable sessions** field of the connection form.
+- **Orphaned sessions.** A durable session that no block is attached to ends after a time you choose per connection with
   **End orphaned session**: never, after 1 day (default), 7 days, or 30 days.
 
 ### End a session on purpose
@@ -206,10 +210,10 @@ To see which durable sessions are running on an SSH host, even if no block shows
 | Entry | What it does |
 |---|---|
 | **Show durable sessions** | Lists the sessions that are running on the SSH host |
-| **End all …** | Ends all durable sessions of the SSH host, after a question |
+| **End all durable sessions …** | Ends all durable sessions of the SSH host, after a question |
 | **Remove helper …** | Removes the helper; see [Remove the helper](#remove-the-helper) |
 
-![The menu of an SSH connection in the Open section with Show durable sessions, End all …, and Remove helper …](images/connections-ssh-menu.png)
+![The menu of an SSH connection in the Open section with Open in new block, Reconnect, Disconnect, Show durable sessions, End all durable sessions …, and Remove helper …](images/connections-ssh-menu.png)
 
 The menu works for a connection that is not open, too: Tangram Terminal connects only for this purpose, asks the
 questions that the sign-in needs above the Connections block, and closes the connection again when it is done. It never
@@ -220,7 +224,7 @@ this remote host**), the line says so.
 
 The list appears over the Connections block:
 
-![The list "Durable sessions on demo-server" with one session, its chip open, and the buttons Go to block, End …, End all …, and Close](images/connections-durable-sessions.png)
+![The list "Durable sessions on demo-server" with two sessions, their chips open, and the buttons Go to block, End …, End all …, and Close](images/connections-durable-sessions.png)
 
 Each row shows the title of the session (the title of its block, or else the program that runs in it) and, if it was
 started with [Switch user …](#run-as-another-user), the user it runs as. The chip **open** means that a block of this
@@ -247,9 +251,9 @@ With the keyboard, `Up`, `Down`, `Home`, and `End` move the selection, `Enter` d
 Sometimes you need to work on an SSH host as another user, usually `root`. Choose **Switch user …** in the block menu
 of a block on an SSH host.
 
-![The block menu of an SSH terminal with Open directory here, System of this computer, Processes of this computer, Turn durable session off, Switch user …, Disconnect, and Reconnect](images/block-menu.png)
+![The block menu of an SSH terminal with Open directory here (demo-server), System of demo-server, Processes of demo-server, Turn durable session off, Switch user …, Disconnect, and Reconnect](images/block-menu.png)
 
-![The dialog Switch user with the field User name and the buttons root, Switch, and Cancel](images/helper-run-as.png)
+![The dialog Switch user with its explanation, which scrolls in a narrow block, and the buttons root, Switch, and Cancel](images/helper-run-as.png)
 
 The dialog is titled "Switch user – *host*". If the connection is an alias of `~/.ssh/config`, the title names the alias
 and the host behind it, for example "Switch user – web-01 (192.0.2.11)". The dialog has a field for the user name and

@@ -355,6 +355,7 @@ fn editor_style(size: f32) -> EditorStyle {
         text: ui::TEXT.c(),
         cursor: ui::STRONG.c(),
         selection: ui::TEXT_SELECTION.c(),
+        selection_text: ui::SELECTION_TEXT.c(),
         current_line: if dark {
             egui::Color32::from_white_alpha(8)
         } else {
@@ -364,10 +365,13 @@ fn editor_style(size: f32) -> EditorStyle {
         line_number: ui::MUTED.c(),
         line_number_current: ui::DIM.c(),
         search_match: if dark {
-            egui::Color32::from_rgba_unmultiplied(0xEB, 0xCB, 0x8B, 0x50)
+            egui::Color32::from_rgb(0xEB, 0xCB, 0x8B)
         } else {
-            egui::Color32::from_rgba_unmultiplied(0xF5, 0xC0, 0x40, 0x70)
+            egui::Color32::from_rgb(0xF5, 0xC0, 0x40)
         },
+        search_current: egui::Color32::from_rgb(0xFF, 0x96, 0x1F),
+        search_current_border: egui::Color32::from_rgb(0x8A, 0x3C, 0x00),
+        search_match_text: egui::Color32::from_rgb(0x1A, 0x1A, 0x1A),
         accent: ui::ACCENT.c(),
         bar_background: ui::PANEL.c(),
         weak_text: ui::DIM.c(),
@@ -1602,7 +1606,10 @@ impl FileBlock {
         let buttons = doc::buttons(ask);
         let w = (body.width() - 32.0).clamp(160.0, 460.0);
         let galley = p.layout_t(&text, font(14.0), ui::TEXT.c(), w - 32.0);
-        let h = galley.size().y + 32.0 + 40.0;
+        // The keys the question reacts to, from the table its key handling uses.
+        let hint = crate::dialog_keys::layout(&p, &doc::key_hints(ask), ui::DIM.c(), w - 32.0);
+        let hint_h = hint.as_ref().map_or(0.0, |h| h.size().y + 8.0);
+        let h = galley.size().y + 32.0 + 40.0 + hint_h;
         let card = Rect::from_center_size(body.center(), vec2(w, h));
         p.rect_filled(card, style::round(style::RADIUS), ui::PANEL.c());
         p.rect_stroke(
@@ -1638,6 +1645,13 @@ impl FileBlock {
             ) {
                 chosen = Some(*a);
             }
+        }
+        if let Some(h) = hint {
+            p.galley(
+                pos2(card.min.x + 16.0, card.max.y - 16.0 - h.size().y),
+                h,
+                ui::DIM.c(),
+            );
         }
         if let Some(a) = chosen {
             self.answer(host, a);
@@ -2054,10 +2068,8 @@ impl BlockContent for FileBlock {
     fn key(&mut self, host: &mut Host, k: &KeyPress) -> bool {
         use egui::Key;
         if self.ask.is_some() {
-            match k.key {
-                Key::Escape => self.answer(host, Answer::Cancel),
-                Key::Enter => self.answer(host, Answer::Yes),
-                _ => {}
+            if let Some(a) = doc::key_answer(k.key) {
+                self.answer(host, a);
             }
             return true;
         }

@@ -255,8 +255,9 @@ impl TableView {
         let max_y = (n as f32 * self.row_h - body_h).max(0.0);
 
         // Wheel (Shift: sideways).
-        if ui.rect_contains_pointer(view) {
-            let (d, shift) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers.shift));
+        let d = crate::inputs::view_wheel(ui, view);
+        if d != egui::Vec2::ZERO {
+            let shift = ui.input(|i| i.modifiers.shift);
             if shift && d.x == 0.0 {
                 self.scroll.x -= d.y;
             } else {

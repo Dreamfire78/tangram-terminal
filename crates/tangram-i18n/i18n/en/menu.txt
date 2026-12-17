@@ -17,11 +17,17 @@ multiexec = Multiexec on/off
 arrange = Arrange blocks automatically
 # Section heading: blocks to open.
 open = Open
+terminal = Terminal
+shell-or-connection = Shell or connection …
 directory = Directory
 system = System
 processes = Processes
 connections = Connections
 settings = Settings
+# Submenus of the app menu.
+view = View
+configuration = Configuration
+back = Back
 open-settings-file = Open settings file
 open-config-dir = Open configuration folder
 about = About Tangram Terminal

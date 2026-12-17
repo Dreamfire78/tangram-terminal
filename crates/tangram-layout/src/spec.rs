@@ -382,6 +382,10 @@ pub struct LogFilter {
     /// The filter bar is open.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
+    /// The rows with input fields are folded away (only the level row stays; filter and search
+    /// keep working). Older sessions have no such field: unfolded.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
     /// Levels that are hidden (`error`, `warning`, `info`, `debug`, `none`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_levels: Vec<String>,
@@ -862,13 +866,13 @@ impl BlockSpec {
         }
     }
 
-    /// A "Processes" block in the compact view, sorted by name.
+    /// A "Processes" block in the compact view, sorted by CPU load, highest first.
     pub fn processes() -> Self {
         Self::Processes {
             detailed: false,
             tree: false,
-            sort: ProcSort::Name,
-            descending: false,
+            sort: ProcSort::Cpu,
+            descending: true,
             source: Source::Local,
             zoom_percent: DEFAULT_ZOOM_PERCENT,
         }
@@ -1559,8 +1563,20 @@ mod tests {
     fn processes_roundtrip_and_old_files() {
         let d = BlockSpec::processes();
         let j = serde_json::to_string(&d).unwrap();
-        assert_eq!(j, r#"{"type":"processes"}"#);
+        assert_eq!(j, r#"{"type":"processes","sort":"cpu","descending":true}"#);
         assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), d);
+        // A list sorted by name is the stored default: old files and "Name ascending" stay as they are.
+        let by_name = BlockSpec::Processes {
+            detailed: false,
+            tree: false,
+            sort: ProcSort::Name,
+            descending: false,
+            source: Source::Local,
+            zoom_percent: 100,
+        };
+        let j = serde_json::to_string(&by_name).unwrap();
+        assert_eq!(j, r#"{"type":"processes"}"#);
+        assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), by_name);
         let full = BlockSpec::Processes {
             detailed: true,
             tree: true,
@@ -1577,7 +1593,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), full);
         let s: BlockSpec =
             serde_json::from_str(r#"{"type":"processes","sort":"io","extra":1}"#).unwrap();
-        assert_eq!(s, BlockSpec::processes());
+        assert_eq!(s, by_name);
     }
 
     #[test]
@@ -1593,6 +1609,7 @@ mod tests {
             wrap: Some(true),
             filter: LogFilter {
                 open: true,
+                folded: false,
                 hidden_levels: vec!["debug".into(), "none".into()],
                 show: LogPattern {
                     text: "GET".into(),
@@ -1616,6 +1633,40 @@ mod tests {
             r#"{"type":"log","path":"/var/log/syslog","follow":false,"wrap":true,"filter":{"open":true,"hidden_levels":["debug","none"],"show":{"text":"GET","case_sensitive":true},"hide":{"text":"/health","regex":true},"context":2},"below":{"type":"directory","path":"/var/log"}}"#
         );
         assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), full);
+    }
+
+    #[test]
+    fn log_filter_folded_roundtrip_and_old_sessions() {
+        let spec = BlockSpec::Log {
+            path: "a.log".into(),
+            follow: true,
+            wrap: Some(false),
+            filter: LogFilter {
+                open: true,
+                folded: true,
+                ..LogFilter::default()
+            },
+            source: Source::Local,
+            below: None,
+            zoom_percent: DEFAULT_ZOOM_PERCENT,
+        };
+        let j = serde_json::to_string(&spec).unwrap();
+        assert!(j.contains(r#""filter":{"open":true,"folded":true}"#), "{j}");
+        assert_eq!(serde_json::from_str::<BlockSpec>(&j).unwrap(), spec);
+        // A session from before the field: unfolded.
+        let old =
+            r#"{"type":"log","path":"a.log","wrap":false,"filter":{"open":true,"context":1}}"#;
+        let BlockSpec::Log { filter, .. } = serde_json::from_str::<BlockSpec>(old).unwrap() else {
+            panic!("not a log");
+        };
+        assert!(filter.open && !filter.folded);
+        // Unfolded is not written.
+        let j = serde_json::to_string(&LogFilter {
+            open: true,
+            ..LogFilter::default()
+        })
+        .unwrap();
+        assert_eq!(j, r#"{"open":true}"#);
     }
 
     #[test]

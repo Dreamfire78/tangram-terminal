@@ -20,6 +20,12 @@ struct FakeEnv {
     /// The helper cannot come (off, unsupported, failed): `session_link` says this.
     fail: Mutex<Option<SessionLinkError>>,
     connects: AtomicUsize,
+    /// When each connect was asked for.
+    connect_times: Mutex<Vec<Instant>>,
+    /// How often the block asked whether sessions are possible (the question's first look at the helper).
+    polls: AtomicUsize,
+    /// The helper turns up right after the first look at it (it is being checked at that moment).
+    helper_after_first_look: std::sync::atomic::AtomicBool,
     /// Whether the last connect allowed prompts.
     interactive: Mutex<Option<bool>>,
     plain: Mutex<Option<Arc<TestBackend>>>,
@@ -82,6 +88,9 @@ impl FakeEnv {
             no_helper: std::sync::atomic::AtomicBool::new(no_helper),
             fail: Mutex::new(None),
             connects: AtomicUsize::new(0),
+            connect_times: Mutex::new(Vec::new()),
+            polls: AtomicUsize::new(0),
+            helper_after_first_look: std::sync::atomic::AtomicBool::new(false),
             interactive: Mutex::new(None),
             plain: Mutex::new(None),
             declined: std::sync::atomic::AtomicBool::new(false),
@@ -113,6 +122,7 @@ impl DurableEnv for FakeEnv {
     }
     fn connect(&self, interactive: bool) {
         *lock(&self.interactive) = Some(interactive);
+        lock(&self.connect_times).push(Instant::now());
         self.connects.fetch_add(1, Ordering::SeqCst);
     }
     fn session_link(&self, _wait: Duration) -> Result<Connection, SessionLinkError> {
@@ -144,7 +154,13 @@ impl DurableEnv for FakeEnv {
         Ok(b)
     }
     fn sessions_ready(&self, wait: Duration) -> Result<(), SessionLinkError> {
-        self.session_link(wait).map(|_| ())
+        let first = self.polls.fetch_add(1, Ordering::SeqCst) == 0;
+        let seen = self.session_link(wait).map(|_| ());
+        if first && self.helper_after_first_look.load(Ordering::SeqCst) {
+            // On the block's own thread: no race with the test thread, however loaded the machine is.
+            *lock(&self.link) = Some(helper(&self.daemon));
+        }
+        seen
     }
     fn install_declined(&self) -> bool {
         self.declined.load(Ordering::SeqCst) && self.no_helper.load(Ordering::SeqCst)
@@ -163,6 +179,7 @@ fn cfg(id: Option<String>) -> DurableConfig {
         create_wait: Duration::from_secs(30),
         command: None,
         plain_command: None,
+        notes: Vec::new(),
     }
 }
 
@@ -187,7 +204,10 @@ fn start(env: &Arc<FakeEnv>, id: Option<String>) -> Block {
 }
 
 fn start_as(env: &Arc<FakeEnv>, id: Option<String>, mode: StartMode) -> Block {
-    let mut c = cfg(id);
+    start_with(env, cfg(id), mode)
+}
+
+fn start_with(env: &Arc<FakeEnv>, mut c: DurableConfig, mode: StartMode) -> Block {
     c.mode = mode;
     let starter = DurableStarter {
         env: env.clone(),
@@ -231,7 +251,7 @@ impl Block {
         String::from_utf8_lossy(&lock(&self.out)).into_owned()
     }
     fn wait_for(&self, what: &str, f: impl Fn(&Block) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !f(self) {
             assert!(
                 Instant::now() < deadline,
@@ -306,6 +326,24 @@ fn bar_texts() {
     assert!(t.contains("Enter: verbinden"), "{t}");
     let t = en(bar_text(&waits, now));
     assert!(t.contains("Enter: connect"), "{t}");
+    // A reason that ends with a full stop does not double it in front of "Enter: ...".
+    let stop = Phase::Disconnected {
+        reason: Why::SshLost(DisconnectReason::HostKeyNotTrusted {
+            host: "u@web".into(),
+            fingerprint: "SHA256:x".into(),
+        }),
+        retry_at: None,
+        needs_input: true,
+    };
+    let t = en(bar_text(&stop, now));
+    assert!(t.contains("Connection refused. Enter: connect"), "{t}");
+    assert!(!t.contains(".."), "{t}");
+    let t = de(bar_text(&stop, now));
+    assert!(t.contains("abgelehnt. Enter: verbinden"), "{t}");
+    assert!(!t.contains(".."), "{t}");
+    // ... and one without a full stop stays as it is.
+    let t = en(bar_text(&waits, now));
+    assert!(!t.contains(".."), "{t}");
     assert!(bar_text(&Phase::Attached, now).is_none());
     assert!(de(bar_text(&Phase::Lost, now)).contains("verloren"));
     assert!(en(bar_text(&Phase::Lost, now)).contains("lost"));
@@ -360,6 +398,38 @@ fn new_block_creates_a_session_and_survives_a_drop() {
     assert!(env.daemon.table().is_empty());
 }
 
+/// A new block of a PuTTY session says first what connecting leaves out; a restored one does not repeat it.
+#[test]
+fn a_new_block_shows_its_notes_first() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let mut c = cfg(None);
+    c.notes = vec![
+        Text::data("NOTE-A".to_owned()),
+        Text::data("NOTE-B".to_owned()),
+    ];
+    let b = start_with(&env, c, StartMode::Durable);
+    b.wait_phase(|p| *p == Phase::Attached);
+    b.backend.write(b"hi").unwrap();
+    b.wait_text("hi");
+    assert!(
+        b.text()
+            .starts_with("\x1b[2mNOTE-A\x1b[0m\r\n\x1b[2mNOTE-B\x1b[0m\r\n"),
+        "{:?}",
+        b.text()
+    );
+    let id = b.d().id().expect("id");
+    b.backend.kill();
+    b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
+    let mut c = cfg(Some(id));
+    c.notes = vec![Text::data("NOTE-A".to_owned())];
+    let r = start_with(&env, c, StartMode::Durable);
+    r.wait_text("hi");
+    assert!(!r.text().contains("NOTE-A"), "{:?}", r.text());
+    r.d().close_session();
+    r.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
+}
+
 /// A resize while the attach is on its way (sent, `SessionStarted` not back yet) reaches the shell once
 /// the block is attached; before, it was only stored and the shell kept the old width.
 #[test]
@@ -378,7 +448,7 @@ fn a_resize_during_the_attach_reaches_the_shell() {
     let hold = lock(&cut);
     b.d().retry_now(false);
     let table = env.daemon.table();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !table.list().first().is_some_and(|s| s.attached) {
         assert!(Instant::now() < deadline, "attach did not arrive");
         std::thread::sleep(Duration::from_millis(10));
@@ -397,7 +467,7 @@ fn a_resize_during_the_attach_reaches_the_shell() {
     drop(hold);
 
     b.wait_phase(|p| *p == Phase::Attached);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !pty.log().contains(&"resize 100x30".to_owned()) {
         assert!(Instant::now() < deadline, "{:?}", pty.log());
         std::thread::sleep(Duration::from_millis(10));
@@ -414,11 +484,11 @@ fn shell_exit_ends_the_block_with_its_code() {
     b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
     assert_eq!(b.d().phase(), Phase::Ended);
     assert_eq!(
-        b.backend.wait_end(Duration::from_secs(2)).unwrap().code,
+        b.backend.wait_end(Duration::from_secs(30)).unwrap().code,
         Some(5)
     );
     // Read to the end: the program closed it on the target.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !env.daemon.table().is_empty() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
@@ -432,7 +502,7 @@ fn a_lost_session_says_so() {
     let b = start(&env, Some("a".repeat(32)));
     b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
     assert_eq!(b.d().phase(), Phase::Lost);
-    let n = b.backend.wait_end(Duration::from_secs(1)).unwrap();
+    let n = b.backend.wait_end(Duration::from_secs(30)).unwrap();
     assert!(n.notice.unwrap().contains("new shell"));
     assert_eq!(b.d().id(), None);
 }
@@ -456,7 +526,7 @@ fn a_silent_daemon_ends_the_block_with_a_message() {
     b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
     assert!(t.elapsed() >= Duration::from_millis(300));
     assert_eq!(b.d().phase(), Phase::Failed(Why::DaemonSilent));
-    let n = b.backend.wait_end(Duration::from_secs(1)).unwrap();
+    let n = b.backend.wait_end(Duration::from_secs(30)).unwrap();
     let notice = n.notice.unwrap();
     assert!(
         notice.contains("The session service does not answer."),
@@ -566,12 +636,17 @@ fn a_slow_login_does_not_use_up_the_time_to_ask() {
     // The helper's time to decide counts from the connection being up, not from the block's start.
     let env = FakeEnv::new(false);
     *lock(&env.ssh) = Some(ConnState::Connecting);
+    env.helper_after_first_look.store(true, Ordering::SeqCst);
     let b = start_as(&env, None, StartMode::Ask);
     std::thread::sleep(Duration::from_millis(600)); // longer than `decide_wait` of `cfg`
-    // Up, but the helper is not there yet for a moment (being checked).
+    assert_eq!(
+        env.polls.load(Ordering::SeqCst),
+        0,
+        "nothing asked while connecting"
+    );
+    // Up, but the helper is not there yet for a moment (being checked): it turns up right after the block's first
+    // look, so the block must wait for it. Counting from its start it would have decided on that look already.
     *lock(&env.ssh) = Some(ConnState::Connected);
-    std::thread::sleep(Duration::from_millis(100));
-    *lock(&env.link) = Some(helper(&env.daemon));
     b.wait_phase(|p| *p == Phase::Asking);
     assert!(lock(&env.plain).is_none());
 }
@@ -764,7 +839,7 @@ fn ending_the_session_in_a_block_that_stays_says_so() {
     b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
     assert_eq!(b.d().phase(), Phase::Ended);
     assert_eq!(b.d().id(), None);
-    let st = b.backend.wait_end(Duration::from_secs(1)).unwrap();
+    let st = b.backend.wait_end(Duration::from_secs(30)).unwrap();
     assert!(st.notice.unwrap().contains("Session ended"));
     assert!(env.daemon.table().is_empty());
 }
@@ -827,28 +902,34 @@ fn system_events_end_the_backoff_wait() {
     b.wait_phase(|p| *p == Phase::Attached);
     env.down();
     // Wait until the next attempt is more than 1.5 s away (backoff 2 s or more).
+    let scheduled: Mutex<Option<Instant>> = Mutex::new(None);
     b.wait_for("a long backoff", |b| match b.d().phase() {
         Phase::Disconnected {
             retry_at: Some(t),
             needs_input: false,
             ..
-        } => t.saturating_duration_since(Instant::now()) > Duration::from_millis(1500),
+        } if t.saturating_duration_since(Instant::now()) > Duration::from_millis(1500) => {
+            *lock(&scheduled) = Some(t);
+            true
+        }
         _ => false,
     });
+    let scheduled = lock(&scheduled).unwrap_or_else(Instant::now);
     let before = env.connects.load(Ordering::SeqCst);
     // The injected event reaches the blocks the way the program passes it on each frame.
     let events = crate::sysevents::SystemEvents::for_test();
     events.inject(crate::sysevents::SystemEvent::Resumed);
-    let t0 = Instant::now();
     let woken = crate::durable::on_system_event(events.take(), [b.d()].into_iter());
     assert_eq!(woken, 1, "a waiting block is woken");
     b.wait_for("an attempt now", |_| {
         env.connects.load(Ordering::SeqCst) > before
     });
+    // The attempt was made when the event came, long before the backoff was due (judged by when the attempt was
+    // asked for, not by when this thread got to look: a loaded machine delays only the looking).
+    let attempt = lock(&env.connect_times).last().copied();
     assert!(
-        t0.elapsed() < Duration::from_millis(1000),
-        "{:?}",
-        t0.elapsed()
+        attempt.is_some_and(|t| t < scheduled),
+        "attempt {attempt:?}, due {scheduled:?}"
     );
     // The backoff starts again: the next attempt is about 1 s away.
     b.wait_for("a short backoff", |b| match b.d().phase() {
@@ -908,10 +989,28 @@ fn changed_key() -> ConnState {
     )))
 }
 
+fn revoked_key() -> ConnState {
+    ConnState::Disconnected(DisconnectReason::HostKeyRevoked {
+        host: "u@web".into(),
+        fingerprint: "SHA256:rev".into(),
+        file: std::path::PathBuf::from("kh"),
+        line: 3,
+    })
+}
+
+fn untrusted_key() -> ConnState {
+    ConnState::Disconnected(DisconnectReason::HostKeyNotTrusted {
+        host: "u@web".into(),
+        fingerprint: "SHA256:new".into(),
+    })
+}
+
 /// Which SSH states wait for the user and which are tried again by themselves.
 #[test]
 fn a_changed_host_key_waits_for_the_user() {
     assert!(waits_for_user(&changed_key()));
+    assert!(waits_for_user(&revoked_key()));
+    assert!(waits_for_user(&untrusted_key()));
     assert!(waits_for_user(&ConnState::NeedsInput(
         tangram_ssh::NeedsInput::Password
     )));
@@ -965,4 +1064,140 @@ fn a_changed_host_key_is_not_tried_again_by_itself() {
     assert_eq!(*lock(&env.interactive), Some(true));
     b.backend.kill();
     b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
+}
+
+/// Revoked and untrusted host keys: no attempt by itself (time, system event), Enter connects with prompts.
+#[test]
+fn a_revoked_or_untrusted_host_key_is_not_tried_again_by_itself() {
+    for (state, revoked) in [(revoked_key(), true), (untrusted_key(), false)] {
+        let env = FakeEnv::new(false);
+        env.up();
+        let b = start(&env, None);
+        b.wait_phase(|p| *p == Phase::Attached);
+        env.down();
+        *lock(&env.ssh) = Some(state);
+        b.wait_phase(|p| match p {
+            Phase::Disconnected {
+                reason: Why::SshLost(r),
+                retry_at: None,
+                needs_input: true,
+            } => match r {
+                DisconnectReason::HostKeyRevoked { .. } => revoked,
+                DisconnectReason::HostKeyNotTrusted { .. } => !revoked,
+                _ => false,
+            },
+            _ => false,
+        });
+        let n = env.connects.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!b.d().network_changed());
+        assert_eq!(
+            crate::durable::on_system_event(None, [b.d()].into_iter()),
+            0
+        );
+        std::thread::sleep(Duration::from_millis(1000));
+        assert_eq!(
+            env.connects.load(Ordering::SeqCst),
+            n,
+            "no attempt without the user"
+        );
+        b.d().retry_now(true);
+        b.wait_for("an attempt", |_| env.connects.load(Ordering::SeqCst) > n);
+        assert_eq!(*lock(&env.interactive), Some(true));
+        b.backend.kill();
+        b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
+    }
+}
+
+/// Enter connects with prompts; the automatic attempts after it do not (no dialog out of the blue).
+#[test]
+fn automatic_attempts_after_enter_do_not_ask() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let b = start(&env, None);
+    b.wait_phase(|p| *p == Phase::Attached);
+    env.down();
+    *lock(&env.ssh) = Some(untrusted_key());
+    b.wait_phase(|p| {
+        matches!(
+            p,
+            Phase::Disconnected {
+                needs_input: true,
+                ..
+            }
+        )
+    });
+    let n = env.connects.load(Ordering::SeqCst);
+    *lock(&env.ssh) = Some(ConnState::Connecting);
+    b.d().retry_now(true);
+    b.wait_for("the Enter attempt", |_| {
+        env.connects.load(Ordering::SeqCst) > n
+    });
+    assert_eq!(*lock(&env.interactive), Some(true));
+    // The connection came up and dropped again: the next attempt is automatic.
+    *lock(&env.ssh) = Some(ConnState::Disconnected(
+        DisconnectReason::KeepaliveTimeout {
+            after: Duration::from_secs(90),
+        },
+    ));
+    b.wait_for("an automatic attempt", |_| {
+        env.connects.load(Ordering::SeqCst) > n + 1
+    });
+    assert_eq!(*lock(&env.interactive), Some(false));
+    b.backend.kill();
+    b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
+}
+
+fn drop_then_automatic_attempt_does_not_ask(env: &FakeEnv, b: &Block) {
+    env.down();
+    b.wait_for("an automatic attempt", |_| {
+        env.connects.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(*lock(&env.interactive), Some(false));
+}
+
+/// Enter while SSH stands (after "Abgedockt") connects nothing; a drop hours later must not ask.
+#[test]
+fn enter_after_detaching_does_not_make_later_automatic_attempts_ask() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let b = start(&env, None);
+    b.wait_phase(|p| *p == Phase::Attached);
+    b.d().detach_by_user();
+    b.wait_phase(|p| {
+        matches!(
+            p,
+            Phase::Disconnected {
+                needs_input: true,
+                ..
+            }
+        )
+    });
+    b.d().reconnect();
+    b.wait_phase(|p| *p == Phase::Attached);
+    assert_eq!(env.connects.load(Ordering::SeqCst), 0, "SSH stood");
+    drop_then_automatic_attempt_does_not_ask(&env, &b);
+    b.backend.kill();
+}
+
+/// The same after an error of the helper link with SSH up.
+#[test]
+fn enter_after_a_helper_error_does_not_make_later_automatic_attempts_ask() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let b = start(&env, None);
+    b.wait_phase(|p| *p == Phase::Attached);
+    // The helper link breaks, SSH stays up: the block waits for its next automatic attempt.
+    if let Some((_, cut)) = lock(&env.link).take() {
+        lock(&cut).take();
+    }
+    b.wait_phase(|p| matches!(p, Phase::Disconnected { .. }));
+    b.d().retry_now(true);
+    std::thread::sleep(Duration::from_millis(200));
+    env.up();
+    b.d().retry_now(true);
+    b.wait_phase(|p| *p == Phase::Attached);
+    assert_eq!(env.connects.load(Ordering::SeqCst), 0, "SSH stood");
+    drop_then_automatic_attempt_does_not_ask(&env, &b);
+    b.backend.kill();
 }

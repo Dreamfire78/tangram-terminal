@@ -4,9 +4,13 @@ use std::ops::Range;
 
 use eframe::egui::Color32;
 use regex::Regex;
-use tangram_config::{LogLevel, LogRule, parse_hex_color};
+use tangram_config::{
+    LogLevelDef, LogRule, MAX_CUSTOM_LEVELS, default_log_levels, parse_hex_color,
+};
+use tangram_i18n::Text;
 
 use crate::palette::{AppColor, Tok};
+use crate::view::ui;
 
 /// A colour of a rule: a colour of the app design (fits dark and light) or a fixed one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,21 +71,82 @@ pub(crate) struct LineStyle {
     pub spans: Vec<Span>,
 }
 
+/// Most levels: the four built-in ones and the ones of the user.
+pub(crate) const MAX_LEVELS: usize = 4 + MAX_CUSTOM_LEVELS;
+
+/// The colour of a level (stripe at the left, buttons of the filter bar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LevelColor {
+    Error,
+    Warning,
+    Info,
+    Debug,
+    Own(LogColor),
+}
+
+/// A level as the view uses it: the lines carry its position in [`RuleSet::levels`] (the order of the buttons).
+pub(crate) struct LevelInfo {
+    pub id: String,
+    pub label: Text,
+    color: LevelColor,
+}
+
+impl LevelInfo {
+    fn new(def: &LogLevelDef) -> Self {
+        let color = match def.id.as_str() {
+            "error" => LevelColor::Error,
+            "warning" => LevelColor::Warning,
+            "info" => LevelColor::Info,
+            "debug" => LevelColor::Debug,
+            _ => LevelColor::Own(LogColor::parse(&def.color)),
+        };
+        Self {
+            id: def.id.clone(),
+            label: def.label(),
+            color,
+        }
+    }
+
+    pub fn color(&self) -> Color32 {
+        match self.color {
+            LevelColor::Error => ui::ERROR.c(),
+            LevelColor::Warning => ui::WARN.c(),
+            LevelColor::Info => Tok(AppColor::ChipInfo).c(),
+            LevelColor::Debug => ui::MUTED.c(),
+            LevelColor::Own(c) => c.color(),
+        }
+    }
+}
+
 struct Rule {
     re: Regex,
     style: Style,
     whole_line: bool,
-    level: Option<LogLevel>,
+    /// Position of the level in the list of levels.
+    level: Option<u8>,
 }
 
-/// The active rules of `logview.toml`, compiled (rules with a problem are left out).
-#[derive(Default)]
+/// The active rules of `logview.toml`, compiled (rules with a problem are left out), and the levels.
 pub(crate) struct RuleSet {
     rules: Vec<Rule>,
+    levels: Vec<LevelInfo>,
+}
+
+impl Default for RuleSet {
+    fn default() -> Self {
+        Self::new(&[])
+    }
 }
 
 impl RuleSet {
+    /// With the built-in levels only.
     pub fn new(rules: &[LogRule]) -> Self {
+        Self::with_levels(rules, &default_log_levels())
+    }
+
+    /// `levels` in the order of the buttons; a rule with a level that is not in the list has none.
+    pub fn with_levels(rules: &[LogRule], levels: &[LogLevelDef]) -> Self {
+        let levels: Vec<LevelInfo> = levels.iter().take(MAX_LEVELS).map(LevelInfo::new).collect();
         let rules = rules
             .iter()
             .filter(|r| r.is_active())
@@ -93,11 +158,28 @@ impl RuleSet {
                         bold: r.bold,
                     },
                     whole_line: r.whole_line,
-                    level: r.level,
+                    level: r.level.as_deref().and_then(|id| {
+                        levels
+                            .iter()
+                            .position(|l| l.id == id)
+                            .and_then(|i| u8::try_from(i).ok())
+                    }),
                 })
             })
             .collect();
-        Self { rules }
+        Self { rules, levels }
+    }
+
+    /// The levels in the order of the buttons.
+    pub fn levels(&self) -> &[LevelInfo] {
+        &self.levels
+    }
+
+    /// The colour of a slot of the filter (a level or "no level").
+    pub fn slot_color(&self, slot: usize) -> Color32 {
+        self.levels
+            .get(slot)
+            .map_or_else(|| ui::DIM.c(), LevelInfo::color)
     }
 
     /// The range a rule colours in a match: the first capture group if the pattern has one
@@ -116,8 +198,8 @@ impl RuleSet {
 
     /// The level of a line by itself: of the level rule whose match starts first in the line
     /// (on the same position the earlier rule wins). `None`: no level rule matches.
-    pub fn own_level(&self, line: &str) -> Option<LogLevel> {
-        let mut best: Option<(usize, LogLevel)> = None;
+    pub fn own_level(&self, line: &str) -> Option<u8> {
+        let mut best: Option<(usize, u8)> = None;
         for r in &self.rules {
             let Some(level) = r.level else { continue };
             if let Some(m) = r.re.find(line)
@@ -197,6 +279,11 @@ mod tests {
     use super::*;
     use tangram_config::default_log_rules;
 
+    const ERROR: u8 = 0;
+    const WARNING: u8 = 1;
+    const INFO: u8 = 2;
+    const DEBUG: u8 = 3;
+
     fn factory() -> RuleSet {
         RuleSet::new(&default_log_rules())
     }
@@ -207,34 +294,34 @@ mod tests {
         let lv = |s: &str| r.own_level(s);
         assert_eq!(
             lv("2026-11-29 10:00:00 ERROR db: connection lost"),
-            Some(LogLevel::Error)
+            Some(ERROR)
         );
-        assert_eq!(lv("[WARN] disk almost full"), Some(LogLevel::Warning));
-        assert_eq!(lv("12:00 INFO started"), Some(LogLevel::Info));
-        assert_eq!(lv("TRACE enter foo()"), Some(LogLevel::Debug));
-        assert_eq!(lv("level=debug msg=x"), Some(LogLevel::Debug));
-        assert_eq!(lv("FATAL out of memory"), Some(LogLevel::Error));
+        assert_eq!(lv("[WARN] disk almost full"), Some(WARNING));
+        assert_eq!(lv("12:00 INFO started"), Some(INFO));
+        assert_eq!(lv("TRACE enter foo()"), Some(DEBUG));
+        assert_eq!(lv("level=debug msg=x"), Some(DEBUG));
+        assert_eq!(lv("FATAL out of memory"), Some(ERROR));
         assert_eq!(lv("    at com.example.Foo.bar(Foo.java:12)"), None);
         assert_eq!(lv("plain text"), None);
         // Lower case and mixed case, plus the extra level words.
-        assert_eq!(lv("level=error msg=x"), Some(LogLevel::Error));
-        assert_eq!(lv("Error: boom"), Some(LogLevel::Error));
-        assert_eq!(lv("Severe: disk"), Some(LogLevel::Error));
-        assert_eq!(lv("panic: nil map"), Some(LogLevel::Error));
-        assert_eq!(lv("Critical failure"), Some(LogLevel::Error));
-        assert_eq!(lv("warn: slow"), Some(LogLevel::Warning));
-        assert_eq!(lv("Warning: slow"), Some(LogLevel::Warning));
-        assert_eq!(lv("Notice: restart"), Some(LogLevel::Info));
-        assert_eq!(lv("info: up"), Some(LogLevel::Info));
-        assert_eq!(lv("Verbose output"), Some(LogLevel::Debug));
-        assert_eq!(lv("trace: x"), Some(LogLevel::Debug));
+        assert_eq!(lv("level=error msg=x"), Some(ERROR));
+        assert_eq!(lv("Error: boom"), Some(ERROR));
+        assert_eq!(lv("Severe: disk"), Some(ERROR));
+        assert_eq!(lv("panic: nil map"), Some(ERROR));
+        assert_eq!(lv("Critical failure"), Some(ERROR));
+        assert_eq!(lv("warn: slow"), Some(WARNING));
+        assert_eq!(lv("Warning: slow"), Some(WARNING));
+        assert_eq!(lv("Notice: restart"), Some(INFO));
+        assert_eq!(lv("info: up"), Some(INFO));
+        assert_eq!(lv("Verbose output"), Some(DEBUG));
+        assert_eq!(lv("trace: x"), Some(DEBUG));
         // Whole words only.
         assert_eq!(lv("errors_total 5"), None);
         assert_eq!(lv("information about notices"), None);
         assert_eq!(lv("warnings=3 debugger attached"), None);
         assert_eq!(lv("user_error_count=2 tracer"), None);
         // The first level word in the line counts, not the first rule.
-        assert_eq!(lv("INFO no ERROR found in 3 files"), Some(LogLevel::Info));
+        assert_eq!(lv("INFO no ERROR found in 3 files"), Some(INFO));
         // Words that only contain a level word do not count.
         assert_eq!(lv("INFORMATION_SCHEMA ERRORS"), None);
     }
@@ -317,5 +404,44 @@ mod tests {
         let st = RuleSet::new(&rules).style("äbxxc");
         assert_eq!(st.spans.len(), 1);
         assert_eq!(st.spans[0].range, 3..5);
+    }
+
+    fn with_own(words: &str, own_first: bool) -> RuleSet {
+        let mut levels = default_log_levels();
+        let own = LogLevelDef::custom("c1", "Fatal", "orange");
+        if own_first {
+            levels.insert(0, own.clone());
+        } else {
+            levels.push(own.clone());
+        }
+        let mut rules = default_log_rules();
+        tangram_config::insert_level_rule(
+            &mut rules,
+            tangram_config::level_words_rule(&own, words).unwrap(),
+        );
+        RuleSet::with_levels(&rules, &levels)
+    }
+
+    #[test]
+    fn a_level_of_the_user_wins_against_the_built_in_rule() {
+        // FATAL is a word of the built-in error rule too.
+        let r = with_own("fatal, audit", false);
+        assert_eq!(r.own_level("12:00 FATAL out of memory"), Some(4));
+        assert_eq!(r.own_level("Audit: user logged in"), Some(4));
+        assert_eq!(r.own_level("12:00 ERROR boom"), Some(ERROR));
+        // the slot is the position in the list: the order of the buttons
+        let r = with_own("fatal", true);
+        assert_eq!(r.own_level("FATAL x"), Some(0));
+        assert_eq!(r.own_level("ERROR x"), Some(1));
+        assert_eq!(r.levels().len(), 5);
+        assert_eq!(r.levels()[0].id, "c1");
+    }
+
+    #[test]
+    fn a_rule_with_an_unknown_level_sets_none() {
+        let mut rule = LogRule::new("x", "xyz");
+        rule.level = Some("c7".into());
+        let r = RuleSet::new(&[rule]);
+        assert_eq!(r.own_level("xyz"), None);
     }
 }

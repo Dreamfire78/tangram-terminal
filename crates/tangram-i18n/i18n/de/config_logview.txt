@@ -43,14 +43,23 @@ rule-not-a-block = Die {n}. Regel ist kein [[rule]]-Block (übersprungen)
 rule-unknown-field = Regel {n}: unbekanntes Feld `{key}` (wird ignoriert)
 rule-must-be-text = Regel {n}: `{key}` muss ein Text sein
 rule-must-be-bool = Regel {n}: `{key}` muss true oder false sein
-rule-unknown-level = Regel {n}: unbekannte Stufe „{level}“ (erlaubt: error, warning, info, debug)
+rule-unknown-level = Regel {n}: unbekannte Stufe „{level}“ (die Regel behält keine Stufe)
+level-not-a-block = Stufe {n} ist kein [[level]]-Block (übersprungen)
+level-unknown-field = Stufe {n}: unbekanntes Feld `{key}` (ignoriert)
+level-bad-id = Stufe {n}: `id` fehlt oder ist nicht erlaubt (a-z, 0-9, - und _; nicht error, warning, info, debug, none) (übersprungen)
+level-no-name = Stufe {n}: `name` fehlt (übersprungen)
+level-bad-color = Stufe {n}: unbekannte Farbe „{color}“ (Akzent verwendet)
+level-duplicate = Stufe {n}: die Kennung ist doppelt vergeben (übersprungen)
+level-too-many = Höchstens {max} eigene Stufen (der Rest wird übersprungen)
 rule-skipped = {message} (Regel übersprungen)
 rule-disabled = Regel „{name}“: {problem} (Regel ist deaktiviert)
 list-expected = `{key}` muss eine Liste von [[{key}]]-Blöcken sein (Werkseinstellung)
 problem-empty = Das Muster ist leer
 problem-regex = Ungültiger regulärer Ausdruck: {detail}
 problem-color = Unbekannte Farbe „{color}“
+problem-level-empty = Der Name darf nicht leer sein.
+problem-level-taken = Eine andere Stufe hat diesen Namen schon.
 save-empty-pattern = Muster {n}: das Muster darf nicht leer sein
 
 # Header comment of logview.toml (every line becomes a comment line).
-file-header = Log-Ansicht von Tangram Terminal: welche Dateien als Log öffnen und Regeln für die Hervorhebung.\nWird in den Einstellungen (Abschnitt „Log-Ansicht“) bearbeitet.\n\n[[open]]\npattern = "*.log"         # * beliebiger Text, ? ein Zeichen, # eine oder mehr Ziffern\nmin_size_mb = 10          # optional: nur ab dieser Größe\n\n[[rule]]\nname = "Fehler"\npattern = 'ERROR'\nregex = false             # true: regulärer Ausdruck\ncase_sensitive = true\ncolor = "error"           # error, warning, ok, info, accent, purple, cyan, orange, strong, secondary, muted oder #rrggbb\nbold = true\nwhole_line = false        # true: ganze Zeile färben\nlevel = "error"           # optional: error, warning, info, debug (bestimmt die Stufe der Zeile)\nenabled = true
+file-header = Log-Ansicht von Tangram Terminal: welche Dateien als Log öffnen und Regeln für die Hervorhebung.\nWird in den Einstellungen (Abschnitt „Log-Ansicht“) bearbeitet.\n\n[[open]]\npattern = "*.log"         # * beliebiger Text, ? ein Zeichen, # eine oder mehr Ziffern\nmin_size_mb = 10          # optional: nur ab dieser Größe\n\n[[rule]]\nname = "Fehler"\npattern = 'ERROR'\nregex = false             # true: regulärer Ausdruck\ncase_sensitive = true\ncolor = "error"           # error, warning, ok, info, accent, purple, cyan, orange, strong, secondary, muted oder #rrggbb\nbold = true\nwhole_line = false        # true: ganze Zeile färben\nlevel = "error"           # optional: error, warning, info, debug (bestimmt die Stufe der Zeile)\nenabled = true\n\n[[level]]               # optional: Reihenfolge und eigene Stufen (eingebaute: nur die Kennung)\nid = "c1"                 # c1, c2, … (ändert sich nie)\nname = "Audit"\ncolor = "purple"          # wie die Farbe einer Regel; eine Regel nennt die Kennung bei `level`

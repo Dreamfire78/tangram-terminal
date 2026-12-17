@@ -22,13 +22,11 @@ goto-help = Line or line:column
 # Status bar.
 status-position = Ln {line}, Col {col}
 status-selected = ({n} selected)
-status-zoom = {percent}%
 status-mixed = {label} (mixed)
 status-plain = Plain text
 status-modified = modified
 status-read-only = Read only
 status-wrap = Wrap
-status-zoom-tip = Reset zoom
 status-wrap-tip = Word wrap (Alt+Z)
 status-omitted = Hidden (block too narrow): {parts}
 

@@ -22,9 +22,9 @@ This manual explains every feature from the user's point of view. If you are new
    paste protection, and Multiexec.
 4. [Blocks, tabs, and windows](blocks-tabs-windows.md): splitting, moving, docking, magnifying, and arranging blocks;
    tabs, windows, undocked blocks, session restore, and saved workspaces and tabs.
-5. [Connections](connections.md): the connection picker, the Connections block, tags, secrets, and the menu of an SSH
-   connection.
-6. [SSH](ssh.md): SSH hosts and connections, signing in, host keys, jump hosts, and reconnecting.
+5. [Connections](connections.md): the connection picker, the Connections block, sessions of PuTTY and SuperPuTTY,
+   importing connections, tags, secrets, and the menu of an SSH connection.
+6. [SSH](ssh.md): SSH hosts and connections, signing in, PuTTY key files, host keys, jump hosts, and reconnecting.
 7. [WSL](wsl.md): Windows Subsystem for Linux distributions.
 8. [Remote desktop (RDP)](rdp.md): Windows desktops in a block or in full screen.
 9. [Remote helper](remote-helper.md): the helper on SSH hosts and how to remove it, the `tt` command, durable sessions
@@ -37,8 +37,8 @@ This manual explains every feature from the user's point of view. If you are new
 14. [Appearance](appearance.md): app themes, color schemes, fonts, transparency, and sidebar widgets.
 15. [Keyboard shortcuts](keyboard-shortcuts.md): all shortcuts and how to change them.
 16. [Use cases](use-cases.md): typical tasks step by step, such as administering servers, working on several servers
-    at once, following logs, editing remote configuration files, RDP, WSL, long jobs, portable use, and setting up
-    your workplace.
+    at once, following logs, editing remote configuration files, RDP, WSL, long jobs, portable use, switching from
+    PuTTY or MobaXterm, and setting up your workplace.
 17. [Reference](reference.md): folders and files, the `tangram` command line, `tt`, and action names for shortcuts.
 18. [Troubleshooting](troubleshooting.md): questions, error messages, and known limits.
 

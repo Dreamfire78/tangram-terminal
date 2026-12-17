@@ -19,8 +19,8 @@ use tangram_ssh::{ConnState, ConnectionKey, ShellStatus};
 
 use crate::app::{ACCENT, DIM_TEXT, GAP, HEADER_TEXT, NoticeSource, TangramApp, to_layout};
 use crate::connview::{
-    Btn, BtnAct, Confirm, ConnCmd, ConnView, Focus, FormOutcome, Link, ListCtx, MRow, ManageItem,
-    OpenItem, OpenRow, Section, SshInfo, Target, ValidateCtx, chip_text, filter_manage,
+    Btn, BtnAct, Confirm, ConnCmd, ConnView, Focus, FormGroup, FormOutcome, Link, ListCtx, MRow,
+    ManageItem, OpenItem, OpenRow, Section, SshInfo, Target, ValidateCtx, chip_text, filter_manage,
     format_duration, manage_items, open_rows, row_key,
 };
 use crate::inputs;
@@ -34,6 +34,8 @@ use crate::tabchoice::{OpenWhat, TabDest};
 use crate::tiles::{LINK_BUSY, LINK_DOWN, LINK_UP};
 use crate::view::zscale::sc;
 
+mod import_ui;
+
 pub(crate) const BG: Tok = Tok(AppColor::PanelBg);
 const PANEL: Tok = Tok(AppColor::MenuBg);
 const SELECTED_BG: Tok = Tok(AppColor::SelectionBg);
@@ -45,6 +47,8 @@ const ERROR_TEXT: Tok = Tok(AppColor::ErrorText);
 const OK_TEXT: Tok = Tok(AppColor::OkText);
 /// Hints, placeholders, disabled labels.
 const MUTED: Tok = Tok(AppColor::TextMuted);
+/// Secondary text on the tinted selected row.
+const ON_SELECTION: Tok = Tok(AppColor::TextOnSelection);
 const LINE: Tok = Tok(AppColor::Border);
 
 const TAB_H: f32 = 28.0;
@@ -76,6 +80,8 @@ const INFO_H: f32 = 20.0;
 const OPEN_ROW_H: f32 = 28.0;
 const MANAGE_ROW_H: f32 = 26.0;
 const FORM_ROW_H: f32 = 30.0;
+/// Height of the heading of a group of the form.
+const FORM_GROUP_H: f32 = 26.0;
 const FORM_LABEL_W: f32 = 170.0;
 const FORM_MAX_W: f32 = 680.0;
 
@@ -116,6 +122,32 @@ fn button(
     keyboard: bool,
     sense_click: bool,
 ) -> bool {
+    button_ex(
+        ui,
+        p,
+        rect,
+        id,
+        label,
+        (enabled, danger, false),
+        keyboard,
+        sense_click,
+    )
+}
+
+/// A button like [`button`]; `style` = (enabled, danger, primary). The primary one (the default button of a
+/// form) is filled with the accent colour.
+#[allow(clippy::too_many_arguments)]
+fn button_ex(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: Id,
+    label: &Text,
+    style: (bool, bool, bool),
+    keyboard: bool,
+    sense_click: bool,
+) -> bool {
+    let (enabled, danger, primary) = style;
     let label = label.resolve();
     let resp = ui.interact(
         rect,
@@ -126,19 +158,27 @@ fn button(
             Sense::hover()
         },
     );
+    let hovered = resp.hovered() && enabled && sense_click;
+    let accent = style::accent();
     let fill = if danger && enabled {
-        DANGER_BG
-    } else if resp.hovered() && enabled && sense_click {
-        BTN_HOVER
+        DANGER_BG.c()
+    } else if primary && enabled {
+        if hovered {
+            style::mix(accent, Color32::WHITE, 0.18)
+        } else {
+            accent
+        }
+    } else if hovered {
+        BTN_HOVER.c()
     } else {
-        BTN_BG
+        BTN_BG.c()
     };
     p.rect_filled(rect, style::round(style::RADIUS_SM), fill);
     if keyboard {
         p.rect_stroke(
             rect,
             style::round(style::RADIUS_SM),
-            Stroke::new(1.5, ACCENT),
+            Stroke::new(1.5, if primary { HEADER_TEXT.c() } else { ACCENT.c() }),
             StrokeKind::Outside,
         );
     }
@@ -150,7 +190,13 @@ fn button(
         Align2::CENTER_CENTER,
         Text::data(shown.clone()),
         font(13.0),
-        if enabled { HEADER_TEXT.c() } else { MUTED.c() },
+        if !enabled {
+            MUTED.c()
+        } else if primary && !danger {
+            style::text_on(fill)
+        } else {
+            HEADER_TEXT.c()
+        },
     );
     if shown != label {
         return resp.on_hover_t(Text::data(label)).clicked() && enabled && sense_click;
@@ -344,6 +390,44 @@ pub(crate) fn paint(
                 .is_some_and(|pos| body.intersect(ui.clip_rect()).contains(pos))
     });
     let inner = body.shrink2(vec2(sc(12.0), sc(8.0)));
+    // "Importieren …": PuTTY and SuperPuTTY are looked for; with one of them there the choice where from, else
+    // at once the file dialog; its answer becomes the preview.
+    if matches!(view.import, Some(crate::connview::ImportState::Start)) {
+        let ctx = ui.ctx().clone();
+        view.import = Some(crate::connview::ImportState::Probing(
+            crate::connview::start_probe(cx.superputty_folder.to_owned(), move || {
+                ctx.request_repaint()
+            }),
+        ));
+    }
+    view.poll_import(cx.connections);
+    if matches!(view.import, Some(crate::connview::ImportState::PickFile)) {
+        let ctx = ui.ctx().clone();
+        view.import = Some(crate::connview::ImportState::Waiting(
+            crate::connview::start_import(move || ctx.request_repaint()),
+        ));
+    }
+    if view.import_choice().is_some() {
+        inputs::sync_focus(
+            ui.ctx(),
+            Id::unique(("conn-search", id)),
+            &[search_id(id)],
+            inputs::Want::Nothing,
+        );
+        import_ui::paint_choice(ui, &p, inner, id, view, cx);
+        return out;
+    }
+    if view.import_panel().is_some() {
+        // The search field gives the keyboard back: the keys belong to the preview.
+        inputs::sync_focus(
+            ui.ctx(),
+            Id::unique(("conn-search", id)),
+            &[search_id(id)],
+            inputs::Want::Nothing,
+        );
+        import_ui::paint(ui, &p, inner, id, view, &mut out);
+        return out;
+    }
     if view.form.is_some() {
         paint_form(ui, &p, inner, id, view, cx, active, &mut out);
         return out;
@@ -353,15 +437,16 @@ pub(crate) fn paint(
 
     // Section tabs.
     let mut x = inner.min.x;
+    // "Verwalten" first, then "Offen".
     let mut full = vec![
-        t::conn::tab_open(cx.open.len()).resolve(),
         t::conn::tab_manage(cx.manage.len()).resolve(),
+        t::conn::tab_open(cx.open.len()).resolve(),
     ];
     let mut short = vec![
-        t::conn::tab_open_short().resolve(),
         t::conn::tab_manage_short().resolve(),
+        t::conn::tab_open_short().resolve(),
     ];
-    let mut kinds = vec![Section::Open, Section::Manage];
+    let mut kinds = vec![Section::Manage, Section::Open];
     if !view.no_secrets_tab {
         full.push(t::conn::tab_secrets().resolve());
         short.push(t::conn::tab_secrets().resolve());
@@ -432,7 +517,7 @@ pub(crate) fn paint(
                 Align2::RIGHT_CENTER,
                 hint,
                 font(11.5),
-                MUTED.c(),
+                DIM_TEXT.c(),
             );
             break;
         }
@@ -441,7 +526,25 @@ pub(crate) fn paint(
     // Search field ("Verwalten").
     let mut top = inner.min.y + sc(TAB_H) + sc(6.0);
     if view.section == Section::Manage {
-        let r = Rect::from_min_size(pos2(inner.min.x, top), vec2(inner.width(), sc(SEARCH_H)));
+        // The switch "Nach Tags gruppiert / Flache Liste" right of the search field, as far as it fits.
+        let flat = view.flat(cx);
+        let switch = view_switch_layout(&p, inner.width());
+        let switch_w = switch.as_ref().map_or(0.0, |s| s.width + sc(6.0));
+        if let Some(sw) = &switch {
+            let sr = Rect::from_min_size(
+                pos2(inner.max.x - sw.width, top),
+                vec2(sw.width, sc(SEARCH_H)),
+            );
+            if let Some(to_flat) = paint_view_switch(ui, &p, sr, id, sw, flat, modal)
+                && let Some(c) = view.set_flat(to_flat, cx)
+            {
+                out.cmds.push(c);
+            }
+        }
+        let r = Rect::from_min_size(
+            pos2(inner.min.x, top),
+            vec2(inner.width() - switch_w, sc(SEARCH_H)),
+        );
         // egui's text field. Typing into the list also searches: the field then
         // takes the keyboard with the caret at the end.
         let sid = search_id(id);
@@ -556,6 +659,91 @@ pub(crate) fn paint(
         paint_tab_choice(ui, &p, body, id, view, &mut out);
     }
     out
+}
+
+/// The labels of the switch of the list view and its width.
+struct ViewSwitch {
+    grouped: Text,
+    flat: Text,
+    widths: [f32; 2],
+    width: f32,
+}
+
+/// The switch fits right of a search field of at least this width (points before scaling).
+const SEARCH_MIN_W: f32 = 110.0;
+
+/// The labels of the switch that fit in `avail`: the full ones, else the short ones, else none (the search field
+/// keeps its room).
+fn view_switch_layout(p: &egui::Painter, avail: f32) -> Option<ViewSwitch> {
+    let pad = sc(18.0);
+    let make = |grouped: Text, flat: Text| {
+        let widths = [
+            text_width(p, &grouped.resolve(), 12.5) + pad,
+            text_width(p, &flat.resolve(), 12.5) + pad,
+        ];
+        ViewSwitch {
+            grouped,
+            flat,
+            widths,
+            width: widths[0] + widths[1],
+        }
+    };
+    [
+        (t::conn::view_grouped(), t::conn::view_flat()),
+        (t::conn::view_grouped_short(), t::conn::view_flat_short()),
+    ]
+    .into_iter()
+    .map(|(g, f)| make(g, f))
+    .find(|s| avail - s.width - sc(6.0) >= sc(SEARCH_MIN_W))
+}
+
+/// Paints the switch in `r`; returns the choice made by a click (`true`: flat list).
+fn paint_view_switch(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    r: Rect,
+    id: BlockId,
+    sw: &ViewSwitch,
+    flat: bool,
+    modal: bool,
+) -> Option<bool> {
+    let round = style::round(style::RADIUS_SM);
+    p.rect_filled(r, round, BTN_BG.c());
+    let mut chosen = None;
+    let mut x = r.min.x;
+    for (k, (label, tip)) in [
+        (&sw.grouped, t::conn::tip_view_grouped()),
+        (&sw.flat, t::conn::tip_view_flat()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let seg = Rect::from_min_size(pos2(x, r.min.y), vec2(sw.widths[k], r.height()));
+        x += sw.widths[k];
+        let on = (k == 1) == flat;
+        let resp = ui.interact(
+            seg,
+            Id::unique(("conn-view-switch", id, k)),
+            if modal { Sense::hover() } else { Sense::CLICK },
+        );
+        if on {
+            p.rect_filled(seg, round, SELECTED_BG.c());
+        } else if resp.hovered() && !modal {
+            p.rect_filled(seg, round, HOVER_BG.c());
+        }
+        p.text_t(
+            seg.center(),
+            Align2::CENTER_CENTER,
+            label.clone(),
+            font(12.5),
+            if on { HEADER_TEXT.c() } else { DIM_TEXT.c() },
+        );
+        if resp.clicked() && !on {
+            chosen = Some(k == 1);
+        }
+        resp.on_hover_t(tip);
+    }
+    chosen
 }
 
 /// Height below the tabs under which the content scrolls: one list row plus the button rows.
@@ -875,7 +1063,8 @@ fn paint_list(
         {
             view.toggle_fold(&k);
         }
-        if resp.clicked() && !folded_now {
+        // A right click selects the row, so it is clear what the menu is about.
+        if (resp.clicked() || resp.secondary_clicked()) && !folded_now {
             view.focus = crate::connview::Focus::List;
             match section {
                 Section::Open => view.select_open(idx, cx),
@@ -885,14 +1074,16 @@ fn paint_list(
             view.info = None;
         }
         let double = resp.double_clicked();
+        // The command chosen in the context menu of the row (it acts on the selected row).
+        let mut menu_act: Option<BtnAct> = None;
         match section {
             Section::Open => match items.get(idx).copied() {
                 Some(OpenItem::Conn(c)) => {
                     if let Some(row) = cx.open.get(c) {
                         let folded = row_key(row).is_some_and(|k| view.folded.contains(k));
-                        let (tick, cut) = paint_open_row(&lp, r, row, now, folded);
+                        let (tick, cut) = paint_open_row(&lp, r, row, now, folded, idx == sel);
                         want_tick |= tick;
-                        connection_menu(&resp, row, out);
+                        menu_act = connection_menu(&resp, row, out);
                         if cut || row.ended > 0 {
                             resp.on_hover_t(row_tooltip(row));
                         }
@@ -905,7 +1096,7 @@ fn paint_list(
                     if let Some(row) = cx.open.get(c)
                         && let Some(sess) = row.children.get(si)
                     {
-                        if let Some(tip) = paint_session_row(&lp, r, sess) {
+                        if let Some(tip) = paint_session_row(&lp, r, sess, idx == sel) {
                             resp.clone().on_hover_t(tip);
                         }
                         // A click acts at once: attaches a new block, or goes to the open one.
@@ -938,9 +1129,14 @@ fn paint_list(
             Section::Manage => match mrows.get(idx) {
                 Some(MRow::Entry { idx: i, depth }) => {
                     if let Some(item) = cx.manage.get(*i) {
-                        paint_manage_row(&lp, r, item, *depth);
-                        if let Some(Target::Ssh { name, key }) = item.target() {
-                            ssh_menu(&resp, &name, key.as_ref(), None, out);
+                        let tip = paint_manage_row(ui, &lp, r, item, *depth, id, idx, idx == sel);
+                        menu_act = manage_menu(&resp, item, out);
+                        // A session of PuTTY or SuperPuTTY: what connecting to it leaves out.
+                        if let Some(text) = crate::connview::unused_tip(&item.unused) {
+                            resp.clone().on_hover_t(text);
+                        }
+                        if let Some(tip) = tip {
+                            tip.on_hover_t(chip_tip(item.entry.source));
                         }
                         if double && let Some(t) = item.target() {
                             out.cmds.push(ConnCmd::OpenBlock(t));
@@ -952,7 +1148,7 @@ fn paint_list(
                     count,
                     folded,
                 }) => {
-                    paint_tag_row(&lp, r, name, *count, *folded);
+                    paint_tag_row(&lp, r, name, *count, *folded, idx == sel);
                     if double && !group_folded_now {
                         view.toggle_tag(name);
                     }
@@ -981,6 +1177,16 @@ fn paint_list(
                 }
                 None => {}
             },
+        }
+        if let Some(a) = menu_act {
+            match section {
+                Section::Open => view.select_open(idx, cx),
+                Section::Manage => view.manage_sel = idx,
+                Section::Secrets => {}
+            }
+            if let Some(c) = view.activate(a, cx) {
+                out.cmds.push(c);
+            }
         }
     }
     // A scroll bar thumb when not everything fits.
@@ -1053,8 +1259,12 @@ fn paint_open_row(
     row: &OpenRow,
     now: Instant,
     folded: bool,
+    sel: bool,
 ) -> (bool, bool) {
     let cy = r.center().y;
+    // On the tinted selected row the secondary colours are lightened so that it stays readable.
+    let dim_text = if sel { ON_SELECTION.c() } else { DIM_TEXT.c() };
+    let muted = if sel { ON_SELECTION.c() } else { MUTED.c() };
     if !row.children.is_empty() {
         // The tree of sessions below: a triangle that points right when folded, down when unfolded.
         let c = pos2(r.min.x + sc(FOLD_W) / 2.0, cy);
@@ -1071,7 +1281,7 @@ fn paint_open_row(
                 c + vec2(0.0, sc(3.0)),
             ]
         };
-        p.add(egui::Shape::convex_polygon(pts, DIM_TEXT.c(), Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(pts, dim_text, Stroke::NONE));
     }
     p.circle_filled(
         pos2(r.min.x + sc(FOLD_W) + sc(8.0), cy),
@@ -1101,13 +1311,9 @@ fn paint_open_row(
     let fit = open_row_fit(budget - chip_floor - gap, dur_col, gap, blocks_w);
     if fit.duration {
         if let Some(d) = &since_text {
-            let g = p.layout_no_wrap_data(d, font(12.5), DIM_TEXT.c());
+            let g = p.layout_no_wrap_data(d, font(12.5), dim_text);
             // Fixed width column so that the other columns do not jump while the time counts.
-            p.galley(
-                pos2(right - g.size().x, cy - g.size().y / 2.0),
-                g,
-                DIM_TEXT.c(),
-            );
+            p.galley(pos2(right - g.size().x, cy - g.size().y / 2.0), g, dim_text);
             ticking = true;
         }
         right -= dur_col;
@@ -1126,7 +1332,7 @@ fn paint_open_row(
         }
     };
     if !blocks_shown.is_empty() {
-        let bg = p.layout_no_wrap_data(&blocks_shown, font(12.5), DIM_TEXT.c());
+        let bg = p.layout_no_wrap_data(&blocks_shown, font(12.5), dim_text);
         let col_w = bg.size().x.max(if fit.blocks == BlocksFit::Full {
             60.0
         } else {
@@ -1135,7 +1341,7 @@ fn paint_open_row(
         p.galley(
             pos2(right - bg.size().x, cy - bg.size().y / 2.0),
             bg,
-            DIM_TEXT.c(),
+            dim_text,
         );
         right -= col_w + gap;
     }
@@ -1160,7 +1366,7 @@ fn paint_open_row(
         Align2::LEFT_CENTER,
         Text::data(row.detail.clone()),
         font(12.0),
-        MUTED.c(),
+        muted,
     );
     (ticking, cut)
 }
@@ -1168,20 +1374,45 @@ fn paint_open_row(
 /// Width of the fold triangle's column in the "Offen" rows.
 const FOLD_W: f32 = 20.0;
 
-/// The context menu of an SSH connection (a row of "Offen" or an entry of "Verwalten"): "Dauerhafte Sitzungen
-/// anzeigen", "Alle beenden …", "Helfer entfernen …" (`sessmanage.rs`). `installed`: `Some(false)` when the
-/// helper is known not to be there (then it cannot be removed).
-fn ssh_menu(
-    resp: &egui::Response,
-    name: &str,
-    key: Option<&ConnectionKey>,
+/// The SSH part of the context menu of a connection: "Dauerhafte Sitzungen anzeigen", "Alle dauerhaften Sitzungen
+/// beenden …", "Helfer entfernen …" (`sessmanage.rs`).
+struct SshMenu<'a> {
+    name: &'a str,
+    key: Option<&'a ConnectionKey>,
+    /// `Some(false)` when the helper is known not to be there (then it cannot be removed).
     installed: Option<bool>,
+}
+
+/// The context menu of a connection (a row of "Offen" or an entry of "Verwalten"): first the commands that act
+/// on the row (`acts`: the same as the buttons), below the SSH commands. Returns the chosen command of `acts`;
+/// the SSH commands go to `out` themselves.
+fn row_menu(
+    resp: &egui::Response,
+    acts: &[(BtnAct, bool)],
+    ssh: Option<SshMenu>,
     out: &mut Painted,
-) {
+) -> Option<BtnAct> {
+    let mut chosen = None;
     resp.context_menu(|ui| {
+        for &(act, enabled) in acts {
+            if let Some(label) = act.menu_label()
+                && ui
+                    .add_enabled(enabled, tangram_i18n_egui::button(label))
+                    .clicked()
+            {
+                chosen = Some(act);
+                ui.close();
+            }
+        }
+        let Some(ssh) = ssh else {
+            return;
+        };
+        if !acts.is_empty() {
+            ui.separator();
+        }
         let survey = |purpose| ConnCmd::Survey {
-            name: name.to_owned(),
-            key: key.cloned(),
+            name: ssh.name.to_owned(),
+            key: ssh.key.cloned(),
             purpose,
         };
         if ui.button_t(t::conn::menu_show_sessions()).clicked() {
@@ -1193,7 +1424,7 @@ fn ssh_menu(
             ui.close();
         }
         // Not known while the connection is down: the program connects first.
-        let can_remove = installed != Some(false);
+        let can_remove = ssh.installed != Some(false);
         let b = ui.add_enabled(
             can_remove,
             tangram_i18n_egui::button(t::conn::menu_remove_helper()),
@@ -1206,13 +1437,46 @@ fn ssh_menu(
             ui.close();
         }
     });
+    chosen
 }
 
-/// The context menu of a row of "Offen": the menu of an SSH connection.
-fn connection_menu(resp: &egui::Response, row: &OpenRow, out: &mut Painted) {
-    if let Target::Ssh { name, key } = &row.target {
-        ssh_menu(resp, name, key.as_ref(), row.helper, out);
-    }
+/// The context menu of a row of "Offen": open, reconnect, disconnect, and for an SSH connection its sessions and
+/// helper.
+fn connection_menu(resp: &egui::Response, row: &OpenRow, out: &mut Painted) -> Option<BtnAct> {
+    let can_end = row.live && matches!(row.target, Target::Ssh { .. } | Target::Rdp(_));
+    let acts = [
+        (BtnAct::OpenBlock, true),
+        (BtnAct::Reconnect, true),
+        (BtnAct::Disconnect, can_end),
+    ];
+    let ssh = match &row.target {
+        Target::Ssh { name, key } => Some(SshMenu {
+            name,
+            key: key.as_ref(),
+            installed: row.helper,
+        }),
+        _ => None,
+    };
+    row_menu(resp, &acts, ssh, out)
+}
+
+/// The context menu of an entry of "Verwalten".
+fn manage_menu(resp: &egui::Response, item: &ManageItem, out: &mut Painted) -> Option<BtnAct> {
+    let acts: Vec<(BtnAct, bool)> = item.menu_acts().into_iter().map(|a| (a, true)).collect();
+    let ssh = match item.target() {
+        Some(Target::Ssh { name, key }) => Some((name, key)),
+        _ => None,
+    };
+    row_menu(
+        resp,
+        &acts,
+        ssh.as_ref().map(|(name, key)| SshMenu {
+            name,
+            key: key.as_ref(),
+            installed: None,
+        }),
+        out,
+    )
 }
 
 /// Which parts at the right of a session row are drawn.
@@ -1269,14 +1533,22 @@ fn session_row_parts(
 /// A durable session below its connection: a branch mark, the title, "offen" when a block shows it, how long it
 /// runs. In a narrow block the title keeps its room and the parts at the right are left out;
 /// returns the text for the tooltip then.
-fn paint_session_row(p: &egui::Painter, r: Rect, s: &crate::connview::SessionRow) -> Option<Text> {
+fn paint_session_row(
+    p: &egui::Painter,
+    r: Rect,
+    s: &crate::connview::SessionRow,
+    sel: bool,
+) -> Option<Text> {
+    // On the tinted selected row the secondary colours are lightened so that it stays readable.
+    let dim_text = if sel { ON_SELECTION.c() } else { DIM_TEXT.c() };
+    let muted = if sel { ON_SELECTION.c() } else { MUTED.c() };
     let cy = r.center().y;
     let x0 = r.min.x + sc(FOLD_W) + sc(8.0);
     let line = Stroke::new(1.0, LINE);
     p.line_segment([pos2(x0, r.min.y), pos2(x0, cy)], line);
     p.line_segment([pos2(x0, cy), pos2(x0 + sc(9.0), cy)], line);
     let title_x = x0 + sc(14.0);
-    let g = p.layout_no_wrap_t(s.since.clone(), font(12.5), DIM_TEXT.c());
+    let g = p.layout_no_wrap_t(s.since.clone(), font(12.5), dim_text);
     let since_w = g.size().x.max(70.0) + sc(10.0);
     let open_w = s
         .open
@@ -1297,7 +1569,7 @@ fn paint_session_row(p: &egui::Painter, r: Rect, s: &crate::connview::SessionRow
         p.galley(
             pos2(right - g.size().x, cy - g.size().y / 2.0),
             g.clone(),
-            DIM_TEXT.c(),
+            dim_text,
         );
         right -= since_w;
     }
@@ -1313,7 +1585,7 @@ fn paint_session_row(p: &egui::Painter, r: Rect, s: &crate::connview::SessionRow
         right = chip.min.x - sc(8.0);
     }
     let clip = Rect::from_min_max(pos2(title_x, r.min.y), pos2(right.max(title_x), r.max.y));
-    let color = if s.ended { MUTED.c() } else { HEADER_TEXT.c() };
+    let color = if s.ended { muted } else { HEADER_TEXT.c() };
     p.with_clip_rect(clip.intersect(r)).text_t(
         pos2(title_x, cy),
         Align2::LEFT_CENTER,
@@ -1342,7 +1614,9 @@ fn paint_session_row(p: &egui::Painter, r: Rect, s: &crate::connview::SessionRow
 const GROUP_INDENT: f32 = 16.0;
 
 /// A tag section row: the fold triangle, the name of the tag and the number of connections in it.
-fn paint_tag_row(p: &egui::Painter, r: Rect, name: &str, count: usize, folded: bool) {
+fn paint_tag_row(p: &egui::Painter, r: Rect, name: &str, count: usize, folded: bool, sel: bool) {
+    let dim_text = if sel { ON_SELECTION.c() } else { DIM_TEXT.c() };
+    let muted = if sel { ON_SELECTION.c() } else { MUTED.c() };
     let cy = r.center().y;
     let x0 = r.min.x;
     let c = pos2(x0 + sc(FOLD_W) / 2.0 + sc(4.0), cy);
@@ -1359,7 +1633,7 @@ fn paint_tag_row(p: &egui::Painter, r: Rect, name: &str, count: usize, folded: b
             c + vec2(0.0, sc(3.0)),
         ]
     };
-    p.add(egui::Shape::convex_polygon(pts, DIM_TEXT.c(), Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(pts, dim_text, Stroke::NONE));
     let title = p.layout_no_wrap_data(name, font(14.0), HEADER_TEXT.c());
     let tx = x0 + sc(FOLD_W) + sc(10.0);
     let tw = title.size().x;
@@ -1369,7 +1643,7 @@ fn paint_tag_row(p: &egui::Painter, r: Rect, name: &str, count: usize, folded: b
         Align2::LEFT_CENTER,
         Text::data(count.to_string()),
         font(12.0),
-        MUTED.c(),
+        muted,
     );
 }
 
@@ -1395,10 +1669,35 @@ pub(crate) fn paint_tag_chips(
     x
 }
 
-fn paint_manage_row(p: &egui::Painter, r: Rect, item: &ManageItem, depth: usize) {
+/// How the name and the source chip share a row of "Verwalten": the room for the name and whether the chip is
+/// drawn. `left`/`right`: the free span of the row; the name keeps its whole width, or at least `min_name`, and
+/// the chip only appears where it leaves that much room (a chip never covers the name).
+fn name_and_chip(name_w: f32, chip_w: f32, left: f32, right: f32, min_name: f32) -> (f32, bool) {
+    let gap = sc(8.0);
+    let with_chip = right - chip_w - gap - left;
+    if with_chip >= name_w.min(min_name) {
+        (with_chip.min(name_w.max(0.0)).max(0.0), true)
+    } else {
+        ((right - left).max(0.0), false)
+    }
+}
+
+/// A row of "Verwalten": name, detail, tags and the source chip. Returns the response of the chip (for its
+/// tooltip) when it is drawn.
+#[allow(clippy::too_many_arguments)]
+fn paint_manage_row(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    r: Rect,
+    item: &ManageItem,
+    depth: usize,
+    id: BlockId,
+    idx: usize,
+    sel: bool,
+) -> Option<egui::Response> {
+    // On the tinted selected row the secondary colours are lightened so that it stays readable.
+    let muted = if sel { ON_SELECTION.c() } else { MUTED.c() };
     let cy = r.center().y;
-    let title = p.layout_no_wrap_data(&item.entry.name, font(14.0), HEADER_TEXT.c());
-    let tw = title.size().x;
     let left = r.min.x
         + sc(10.0)
         + if depth > 0 {
@@ -1406,36 +1705,62 @@ fn paint_manage_row(p: &egui::Painter, r: Rect, item: &ManageItem, depth: usize)
         } else {
             0.0
         };
+    let right = r.max.x - sc(10.0);
+    let chip_text = chip_text(item.entry.source);
+    let chip_w = style::chip_width(p, &chip_text);
+    let full = p.layout_no_wrap_data(&item.entry.name, font(14.0), HEADER_TEXT.c());
+    let (name_room, show_chip) = name_and_chip(full.size().x, chip_w, left, right, sc(100.0));
+    // A name that does not fit ends with an ellipsis (the chip stays clear of it).
+    let title = if full.size().x <= name_room {
+        full
+    } else {
+        let cut = crate::view::status::ellipsize(&item.entry.name, name_room, &|t| {
+            text_width(p, t, 14.0)
+        });
+        p.layout_no_wrap_data(&cut, font(14.0), HEADER_TEXT.c())
+    };
+    let tw = title.size().x;
     p.galley(
         pos2(left, cy - title.size().y / 2.0),
         title,
         HEADER_TEXT.c(),
     );
-    // The source chip at the right edge.
-    let chip = style::paint_chip_right(
-        p,
-        r.max.x - sc(10.0),
-        cy,
-        &chip_text(item.entry.source),
-        Tone::Source,
-    );
+    let mut chip_hit = None;
+    let mut tags_right = right;
+    if show_chip {
+        let chip = style::paint_chip_right(p, right, cy, &chip_text, Tone::Source);
+        chip_hit = Some(ui.interact(chip, Id::unique(("conn-chip", id, idx)), Sense::hover()));
+        tags_right = chip.min.x - sc(6.0);
+    }
     // The tags as chips left of it.
-    let tags_left = paint_tag_chips(
-        p,
-        chip.min.x - sc(6.0),
-        cy,
-        &item.entry.tags,
-        left + tw + sc(12.0),
-    );
+    let tags_left = paint_tag_chips(p, tags_right, cy, &item.entry.tags, left + tw + sc(12.0));
     let detail_x = (left + tw + sc(12.0)).max(r.min.x + r.width() * 0.30);
     let clip = Rect::from_min_max(pos2(detail_x, r.min.y), pos2(tags_left - sc(8.0), r.max.y));
-    p.with_clip_rect(clip.intersect(r)).text_t(
-        pos2(detail_x, cy),
-        Align2::LEFT_CENTER,
-        item.detail.clone(),
-        font(12.5),
-        MUTED.c(),
-    );
+    // A sliver of the detail is no information: it is left out below a few letters' width.
+    if clip.width() >= sc(48.0) {
+        p.with_clip_rect(clip.intersect(r)).text_t(
+            pos2(detail_x, cy),
+            Align2::LEFT_CENTER,
+            item.detail.clone(),
+            font(12.5),
+            muted,
+        );
+    }
+    chip_hit
+}
+
+/// The tooltip of the source chip.
+fn chip_tip(source: tangram_config::ConnectionSource) -> Text {
+    use tangram_config::ConnectionSource as S;
+    match source {
+        S::SshConfig => t::conn::tip_chip_ssh_config(),
+        S::Own => t::conn::tip_chip_own(),
+        S::SshConfigWithOverrides => t::conn::tip_chip_ssh_config_own(),
+        S::Wsl => t::conn::tip_chip_wsl(),
+        S::Local => t::conn::tip_chip_local(),
+        S::Putty => t::putty::tip_chip_putty(),
+        S::SuperPutty => t::putty::tip_chip_superputty(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1502,11 +1827,43 @@ fn paint_form(
     // The tags to suggest below the tags field (a click on one takes it over).
     let suggestions = form.tag_suggestions();
     // Row heights (a field with an error is taller); scroll so the focused row is visible.
+    form.poll_key_pick();
+    // Space above a row: the heading of its group, or a gap before "Erweitert"; hidden rows have no height.
+    let n_fields = form.fields.len();
+    let mut above = vec![0.0_f32; n_fields];
+    let mut headings: Vec<Option<Text>> = vec![None; n_fields];
+    let mut prev_group = None;
+    for (i, f) in form.fields.iter().enumerate() {
+        if !form.grouped || !form.is_shown(i) {
+            continue;
+        }
+        let g = f.id.group();
+        if prev_group != Some(g) {
+            let first = prev_group.is_none();
+            match g {
+                FormGroup::Advanced => above[i] = sc(14.0),
+                FormGroup::Connection | FormGroup::SignIn => {
+                    above[i] = sc(FORM_GROUP_H) + if first { 0.0 } else { sc(12.0) };
+                    headings[i] = Some(if g == FormGroup::Connection {
+                        t::conn::group_connection()
+                    } else {
+                        t::conn::group_sign_in()
+                    });
+                }
+            }
+            prev_group = Some(g);
+        }
+    }
     let heights: Vec<f32> = form
         .fields
         .iter()
-        .map(|f| {
-            sc(FORM_ROW_H)
+        .enumerate()
+        .map(|(i, f)| {
+            if !form.is_shown(i) {
+                return 0.0;
+            }
+            above[i]
+                + sc(FORM_ROW_H)
                 + if f.error.is_some() { 16.0 } else { 0.0 }
                 + if f.id == crate::connview::FieldId::Tags && !suggestions.is_empty() {
                     sc(FORM_SUGGEST_H)
@@ -1538,6 +1895,20 @@ fn paint_form(
     let mut wui = inputs::child_ui(ui, Id::unique(("conn-form", id)), rows_clip, rows_clip);
     let mut ids = Vec::with_capacity(form.fields.len());
     let mut cursor_id = None;
+    let mut name_id = None;
+    let host_now = form.value(crate::connview::FieldId::Host).to_owned();
+    let advanced_open = form.advanced_open;
+    let mut advanced_click = None;
+    let mut browse_clicked = false;
+    // A field under the pointer gets a light border; the accent frame belongs to the focused one alone.
+    wui.style_mut().visuals.widgets.hovered.bg_stroke = Stroke::new(
+        1.0,
+        style::mix(
+            Tok(AppColor::InputBorder).c(),
+            Tok(AppColor::LabelText).c(),
+            0.55,
+        ),
+    );
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("conn-form-scroll", id))
         .auto_shrink([false, false])
@@ -1559,11 +1930,76 @@ fn paint_form(
         let rp = wui.painter().clone();
         let left = origin.min.x;
         let field_x = left + sc(FORM_LABEL_W);
-        let mut fy = origin.min.y;
+        let mut cell_y = origin.min.y;
         for (i, f) in form.fields.iter_mut().enumerate() {
             let h = heights[i];
+            if h == 0.0 {
+                continue;
+            }
+            let fy = cell_y + above[i];
+            if let Some(title) = &headings[i] {
+                // The heading of a group, with a thin rule under it.
+                let cy = cell_y + above[i] - sc(FORM_GROUP_H) / 2.0 + sc(2.0);
+                rp.text_t(
+                    pos2(left, cy),
+                    Align2::LEFT_CENTER,
+                    title.clone(),
+                    font(13.5),
+                    HEADER_TEXT.c(),
+                );
+                let ry = cy + sc(11.0);
+                rp.hline(left..=left + width, ry, Stroke::new(1.0, LINE.c()));
+            }
             let r = Rect::from_min_size(pos2(field_x, fy), vec2(field_w, sc(FORM_ROW_H) - sc(4.0)));
             let visible = r.max.y > rp.clip_rect().min.y && r.min.y < rp.clip_rect().max.y;
+            if f.id == crate::connview::FieldId::Advanced {
+                // The row that folds the rarely needed fields in and out.
+                let row = Rect::from_min_size(
+                    pos2(left, fy),
+                    vec2(
+                        width.min(sc(FORM_LABEL_W) + sc(160.0)),
+                        sc(FORM_ROW_H) - sc(4.0),
+                    ),
+                );
+                let hit = wui.interact(row, Id::unique(("conn-advanced", id)), Sense::CLICK);
+                if visible {
+                    if hit.hovered() {
+                        rp.rect_filled(row, style::round(style::RADIUS_SM), HOVER_BG.c());
+                    }
+                    if cursor == i && active {
+                        rp.rect_stroke(
+                            row,
+                            style::round(style::RADIUS_SM),
+                            Stroke::new(1.5, ACCENT),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let mark = if advanced_open {
+                        "\u{25BE}"
+                    } else {
+                        "\u{25B8}"
+                    };
+                    rp.text_t(
+                        pos2(row.min.x + sc(8.0), row.center().y),
+                        Align2::LEFT_CENTER,
+                        Text::data(mark.to_owned()),
+                        font(13.0),
+                        DIM_TEXT.c(),
+                    );
+                    rp.text_t(
+                        pos2(row.min.x + sc(26.0), row.center().y),
+                        Align2::LEFT_CENTER,
+                        f.label.clone(),
+                        font(13.5),
+                        HEADER_TEXT.c(),
+                    );
+                }
+                if hit.clicked() {
+                    advanced_click = Some(i);
+                }
+                cell_y += h;
+                continue;
+            }
             if visible {
                 rp.text_t(
                     pos2(left, fy + (sc(FORM_ROW_H) - sc(4.0)) / 2.0),
@@ -1634,15 +2070,54 @@ fn paint_form(
                 )
             } else {
                 let masked = f.id == crate::connview::FieldId::Password;
+                // The key file has a button for the file dialog beside its field.
+                let browse = f.id == crate::connview::FieldId::Identity;
+                let btn_w = if browse {
+                    text_width(&rp, &t::conn::btn_choose_key().resolve(), 13.0) + sc(24.0)
+                } else {
+                    0.0
+                };
+                let tr = Rect::from_min_size(
+                    r.min,
+                    vec2(
+                        (r.width() - if browse { btn_w + sc(6.0) } else { 0.0 }).max(60.0),
+                        r.height(),
+                    ),
+                );
+                // The name is the host while it is empty.
+                let ph = if f.id == crate::connview::FieldId::Name && !host_now.is_empty() {
+                    Text::data(host_now.clone())
+                } else {
+                    f.placeholder.clone()
+                };
                 let field = inputs::Field::new(
                     Id::unique(("conn-field", id, i)),
                     tangram_i18n_egui::hint_text(
-                        egui::TextEdit::singleline(&mut f.value).min_size(r.size()),
-                        f.placeholder.clone(),
+                        egui::TextEdit::singleline(&mut f.value).min_size(tr.size()),
+                        ph,
                     ),
                 );
                 // The password to remember is masked (dots, no copy, no undo history).
-                let resp = wui.put(r, if masked { field.password() } else { field });
+                let resp = wui.put(tr, if masked { field.password() } else { field });
+                if browse && visible {
+                    let b = Rect::from_min_size(
+                        pos2(tr.max.x + sc(6.0), r.min.y),
+                        vec2(btn_w, r.height()),
+                    );
+                    if button(
+                        wui,
+                        &rp,
+                        b,
+                        Id::unique(("conn-key-browse", id)),
+                        &t::conn::btn_choose_key(),
+                        true,
+                        false,
+                        false,
+                        true,
+                    ) {
+                        browse_clicked = true;
+                    }
+                }
                 if resp.changed() {
                     if f.id == crate::connview::FieldId::Port {
                         f.value.retain(|c| c.is_ascii_digit());
@@ -1654,6 +2129,9 @@ fn paint_form(
             // The read-only name belongs to the form too (it is never wanted, but a click on it must
             // not keep egui's focus away from the form's own Tab order).
             ids.push(resp.id);
+            if readonly {
+                name_id = Some(resp.id);
+            }
             if !readonly {
                 if cursor == i {
                     cursor_id = Some(resp.id);
@@ -1716,7 +2194,7 @@ fn paint_form(
                     );
                 }
             }
-            fy += h;
+            cell_y += h;
         }
     });
     form.scroll_y = shown.state.clamped_offset().y;
@@ -1725,10 +2203,7 @@ fn paint_form(
     let last_cursor_id = Id::unique(("conn-form-cursor", id));
     let moved = ui.ctx().data(|d| d.get_temp::<usize>(last_cursor_id)) != Some(cursor);
     ui.ctx().data_mut(|d| d.insert_temp(last_cursor_id, cursor));
-    let on_name = locked
-        && ids
-            .first()
-            .is_some_and(|&n| ui.ctx().memory(|m| m.has_focus(n)));
+    let on_name = locked && name_id.is_some_and(|n: Id| ui.ctx().memory(|m| m.has_focus(n)));
     let want = match cursor_id {
         _ if active && on_name && !moved => inputs::Want::Keep,
         Some(w) if active && focus_field.is_none() => inputs::Want::Field(w),
@@ -1761,14 +2236,13 @@ fn paint_form(
         let r = Rect::from_min_size(pos2(x, btn_y), vec2(w, sc(BTN_H)));
         x += w + sc(8.0);
         let keyboard = active && cursor == save_pos + j;
-        if button(
+        if button_ex(
             ui,
             p,
             r,
             Id::unique(("conn-form-btn", id, j)),
             &label,
-            true,
-            false,
+            (true, false, j == 0),
             keyboard,
             true,
         ) {
@@ -1781,9 +2255,22 @@ fn paint_form(
     }
     if let Some(i) = focus_field {
         form.cursor = i;
-        if form.name_locked() && i == 0 {
-            form.cursor = 1;
-        }
+    }
+    if let Some(i) = advanced_click {
+        form.cursor = i;
+        form.set_advanced(!form.advanced_open);
+    }
+    if browse_clicked && form.key_pick.is_none() {
+        let ctx = ui.ctx().clone();
+        let rx = crate::filedlg::show(
+            crate::filedlg::Ask::OpenFiles {
+                title: t::conn::pick_key_title(),
+            },
+            move || ctx.request_repaint(),
+        );
+        form.key_pick = Some(crate::connview::KeyPick(std::sync::Arc::new(
+            std::sync::Mutex::new(rx),
+        )));
     }
     if let Some(o) = outcome
         && let Some(c) = view.form_outcome(o, cx)
@@ -1813,7 +2300,10 @@ fn paint_confirm(
         HEADER_TEXT.c(),
         width - sc(28.0),
     );
-    let height = text.size().y + sc(28.0) + sc(BTN_H) + sc(20.0);
+    // The keys of the question, from the table its key handling uses.
+    let hint = crate::dialog_keys::layout(p, &c.key_hints(), MUTED.c(), width - sc(28.0));
+    let hint_h = hint.as_ref().map_or(0.0, |h| h.size().y + sc(8.0));
+    let height = text.size().y + sc(28.0) + sc(BTN_H) + sc(20.0) + hint_h;
     let rect = Rect::from_center_size(body.center(), vec2(width, height));
     p.rect_filled(rect, style::round(style::RADIUS), PANEL);
     p.rect_stroke(
@@ -1847,6 +2337,13 @@ fn paint_confirm(
         ) {
             answer = Some(j == 0);
         }
+    }
+    if let Some(h) = hint {
+        p.galley(
+            pos2(rect.min.x + sc(14.0), y + sc(BTN_H) + sc(8.0)),
+            h,
+            MUTED.c(),
+        );
     }
     if let Some(yes) = answer
         && let Some(cmd) = view.confirm_answer(yes)
@@ -1948,11 +2445,16 @@ fn paint_sessions(
         }
         let cy = r.center().y;
         let mut right = r.max.x - sc(10.0);
-        let g = lp.layout_no_wrap_t(row.started.clone(), font(12.0), DIM_TEXT.c());
+        let dim = if k == panel.cursor {
+            ON_SELECTION.c()
+        } else {
+            DIM_TEXT.c()
+        };
+        let g = lp.layout_no_wrap_t(row.started.clone(), font(12.0), dim);
         lp.galley(
             pos2(right - g.size().x, cy - g.size().y / 2.0),
             g.clone(),
-            DIM_TEXT.c(),
+            dim,
         );
         right -= g.size().x + sc(10.0);
         let mark = if row.row.open {
@@ -1993,7 +2495,7 @@ fn paint_sessions(
     let acts = [
         (PanelAct::Open, open_label),
         (PanelAct::End, t::conn::menu_end_session()),
-        (PanelAct::EndAll, t::conn::menu_end_all_sessions()),
+        (PanelAct::EndAll, t::conn::panel_end_all()),
         (PanelAct::Close, t::conn::btn_close()),
     ];
     let mut x = rect.min.x + sc(14.0);
@@ -2189,7 +2691,11 @@ pub(crate) fn paint_choice(
                             Align2::RIGHT_CENTER,
                             t::conn::tab_active(),
                             small.clone(),
-                            MUTED.c(),
+                            if i == c.cursor {
+                                ON_SELECTION.c()
+                            } else {
+                                MUTED.c()
+                            },
                         );
                     }
                     if resp.clicked() {
@@ -2231,6 +2737,9 @@ pub(crate) struct SecretsTab {
 /// Size of the status bar popup (about a medium block).
 const POPUP_W: f32 = 640.0;
 const POPUP_H: f32 = 420.0;
+/// Size of the popup while nothing is open: the tabs, one line and the button.
+const POPUP_EMPTY_W: f32 = 400.0;
+const POPUP_EMPTY_H: f32 = 140.0;
 
 impl TangramApp {
     /// The open connections, for the block and the status bar.
@@ -2303,6 +2812,8 @@ impl TangramApp {
         if view.wsl.is_none() {
             // The registry is read when the block is first used, never at program start.
             view.wsl = Some(tangram_config::list_wsl_distributions());
+            // The sessions of PuTTY and SuperPuTTY are read again in the background.
+            self.refresh_foreign();
         }
         let mut open = self.open_rows();
         // The durable sessions below each connection (asked in the background, never blocks).
@@ -2361,6 +2872,8 @@ impl TangramApp {
             rdp_known_hosts: &rdp_known_hosts,
             rdp_one_shot_passwords: &rdp_one_shot_passwords,
             spread,
+            flat: self.config.settings.window.connections_flat,
+            superputty_folder: &self.config.settings.window.superputty_folder,
         };
         view.clamp(&cx);
         if let Some(p) = view.sessions.as_mut() {
@@ -2532,8 +3045,14 @@ impl TangramApp {
 
     /// Opens the connections popup of the status bar with a fresh view.
     pub(crate) fn open_status_popup(&mut self) {
-        self.conn_views
-            .insert(POPUP_CONN, crate::connview::ConnView::default());
+        // The popup is about what is open: it starts on "Offen" (a block starts on "Verwalten").
+        self.conn_views.insert(
+            POPUP_CONN,
+            crate::connview::ConnView {
+                section: Section::Open,
+                ..Default::default()
+            },
+        );
         self.win.status_popup = true;
     }
 
@@ -2556,8 +3075,19 @@ impl TangramApp {
             return None;
         }
         let button = self.win.status_button?;
-        let w = POPUP_W.min(area.width() - 8.0).max(200.0);
-        let h = POPUP_H.min(bar.min.y - area.min.y - 8.0).max(160.0);
+        // Nothing open and the list "Offen" shown: a small popup with the one next step, not the whole field.
+        let empty = self
+            .conn_views
+            .get(&POPUP_CONN)
+            .is_some_and(|v| v.section == Section::Open && v.form.is_none())
+            && self.open_rows().is_empty();
+        let (want_w, want_h, min_h) = if empty {
+            (POPUP_EMPTY_W, POPUP_EMPTY_H, POPUP_EMPTY_H)
+        } else {
+            (POPUP_W, POPUP_H, 160.0)
+        };
+        let w = want_w.min(area.width() - 8.0).max(200.0);
+        let h = want_h.min(bar.min.y - area.min.y - 8.0).max(min_h);
         let x = button.min.x.min(bar.max.x - w - 4.0).max(bar.min.x + 4.0);
         let rect = Rect::from_min_size(pos2(x, bar.min.y - h - sc(4.0)), vec2(w, h));
         let shape = style::round(style::RADIUS);
@@ -2609,6 +3139,8 @@ impl TangramApp {
             .or_insert_with(|| crate::connview::ConnView {
                 // The secrets have their own section next to this view.
                 no_secrets_tab: true,
+                // The section is for managing; the open ones are in the status bar popup.
+                section: crate::connview::Section::Manage,
                 ..Default::default()
             });
         let visible = rect.intersect(clip);
@@ -2758,8 +3290,8 @@ impl TangramApp {
                 {
                     let _ = w.activate(tab);
                 }
-                self.session
-                    .add_block_balanced(tab, spec, to_layout(area), GAP)
+                // Next to the active block of that tab, as every new block (`opening.rs`).
+                self.add_beside_active(tab, spec, area)
             }
             None => self.session.add_tab(win, None, spec, true).map(|(_, b)| b),
         };
@@ -2838,6 +3370,36 @@ impl TangramApp {
             ));
             v.info = None;
         }
+    }
+
+    /// "In neuem Tab verbinden": a new tab with one block for `target` in the window of connections block `block`.
+    fn open_connect_tab(
+        &mut self,
+        block: Option<BlockId>,
+        target: Target,
+        area: Rect,
+        m: &Metrics,
+        ppp: f32,
+    ) {
+        let win = block
+            .filter(|b| *b != POPUP_CONN && *b != SETTINGS_CONN)
+            .and_then(|b| self.session.locate_block(b))
+            .map_or(self.win.id, |(w, _)| w);
+        // The slim window of a detached block has no tabs: the window worked in last takes the new one.
+        let window = if self.window_is_detached(win) {
+            self.recent_windows().first().copied().unwrap_or(win)
+        } else {
+            win
+        };
+        let dest = TabDest {
+            window,
+            tab: None,
+            window_tab: None,
+            window_number: None,
+            tab_label: String::new(),
+            active: false,
+        };
+        self.open_group_in(block, std::slice::from_ref(&target), &dest, area, m, ppp);
     }
 
     /// The tab was chosen for many connections at once: one block per target there (a new tab for
@@ -2932,6 +3494,7 @@ impl TangramApp {
             Ok(()) => {
                 if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
                     v.form = None;
+                    v.select_after_save(name);
                 }
                 self.reload_connections(ctx);
                 self.set_conn_info(
@@ -2972,10 +3535,7 @@ impl TangramApp {
             crate::opentabs::ByRule::Done(_) => return,
             crate::opentabs::ByRule::NotApplied(job) => job.spec,
         };
-        if let Ok(id) = self
-            .session
-            .add_block_balanced(tab, spec, to_layout(area), GAP)
-        {
+        if let Ok(id) = self.add_beside_active(tab, spec, area) {
             let size = self.size_of_block(id, area, m, ppp);
             self.spawn_block(id, size);
             if let Some(t) = self.tab_mut() {
@@ -3047,6 +3607,28 @@ impl TangramApp {
                 }
                 self.open_from_connections(block, OpenWhat::Target(t), area, m, ppp);
             }
+            ConnCmd::OpenNewTab(target) => {
+                if block == Some(POPUP_CONN) {
+                    self.close_status_popup();
+                }
+                self.open_connect_tab(block, target, area, m, ppp);
+            }
+            ConnCmd::SetFlat(flat) => {
+                if let Err(e) = tangram_config::set_setting(
+                    &self.config.paths,
+                    "window",
+                    "connections_flat",
+                    flat,
+                ) {
+                    self.notify(
+                        NoticeSource::Config,
+                        true,
+                        t::conn::list_view_not_saved(e.text()),
+                    );
+                } else {
+                    self.config.settings.window.connections_flat = flat;
+                }
+            }
             ConnCmd::Reconnect(t) => self.reconnect(&t, area, m, ppp),
             ConnCmd::Disconnect(Target::Ssh { key: Some(k), .. }) => {
                 self.request_disconnect_key(k);
@@ -3086,6 +3668,8 @@ impl TangramApp {
                 if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
                     v.wsl = Some(tangram_config::list_wsl_distributions());
                 }
+                // PuTTY and SuperPuTTY: in the background, the list shows the new state when it is read.
+                self.refresh_foreign();
             }
             ConnCmd::Save {
                 entry,
@@ -3154,6 +3738,7 @@ impl TangramApp {
                 }
             }
             ConnCmd::OpenIn { what, dest } => self.open_in_tab(block, &what, &dest),
+            ConnCmd::ImportApply(entries) => self.import_connections(block, &entries, ctx),
             ConnCmd::OpenAll { targets } => {
                 self.ask_group_tab(block, targets);
             }
@@ -3244,6 +3829,33 @@ impl TangramApp {
         }
     }
 
+    /// Appends the checked sessions of the import preview to `connections.toml` (nothing else changes).
+    fn import_connections(
+        &mut self,
+        block: Option<BlockId>,
+        entries: &[tangram_config::mobaxterm::ImportEntry],
+        ctx: &egui::Context,
+    ) {
+        match tangram_config::import_entries(&self.config.paths, entries) {
+            Ok(n) => {
+                if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+                    v.import = None;
+                    v.section = Section::Manage;
+                }
+                self.reload_connections(ctx);
+                self.set_conn_info(block, t::import::info_done(n), false);
+            }
+            Err(e) => {
+                if let Some(p) = block
+                    .and_then(|b| self.conn_views.get_mut(&b))
+                    .and_then(|v| v.import_panel())
+                {
+                    p.error = Some(t::import::err_not_saved(e.text()));
+                }
+            }
+        }
+    }
+
     fn set_conn_info(&mut self, block: Option<BlockId>, text: Text, error: bool) {
         if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
             v.info = Some((text, error));
@@ -3276,6 +3888,9 @@ impl TangramApp {
             Ok(()) => {
                 if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
                     v.form = None;
+                }
+                if !remove && let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+                    v.select_after_save(&name);
                 }
                 let shown = Text::data(name.clone());
                 let text = if remove {
@@ -3355,6 +3970,9 @@ impl TangramApp {
             (Ok(()), None) => {
                 if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
                     v.form = None;
+                }
+                if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+                    v.select_after_save(&name);
                 }
                 self.set_conn_info(block, t::conn::info_saved(Text::data(name)), false);
                 self.reload_connections(ctx);
@@ -3704,6 +4322,30 @@ mod layout_tests {
             values(&f) != before
         });
         assert!(choice.is_some(), "a choice field changes with Space");
+    }
+
+    #[test]
+    fn the_source_chip_never_covers_the_name() {
+        let right = 400.0;
+        // Plenty of room: the name whole, the chip drawn.
+        let (room, chip) = name_and_chip(120.0, 70.0, 10.0, right, 100.0);
+        assert!(chip);
+        assert_eq!(room, 120.0);
+        // Less room: the name is cut to what is left beside the chip.
+        let (room, chip) = name_and_chip(300.0, 70.0, 10.0, right, 100.0);
+        assert!(chip);
+        assert!(room >= 100.0 && 10.0 + room + 70.0 + 8.0 <= right + 0.01);
+        // A narrow row: the chip leaves, the name takes the whole row (it is cut at the end).
+        let (room, chip) = name_and_chip(300.0, 70.0, 10.0, 150.0, 100.0);
+        assert!(!chip);
+        assert_eq!(room, 140.0);
+        // A short name keeps its place beside the chip even in a narrow row.
+        let (room, chip) = name_and_chip(50.0, 70.0, 10.0, 150.0, 100.0);
+        assert!(chip);
+        assert_eq!(room, 50.0);
+        // Nothing negative, whatever the width.
+        let (room, _) = name_and_chip(50.0, 70.0, 10.0, 5.0, 100.0);
+        assert_eq!(room, 0.0);
     }
 
     #[test]

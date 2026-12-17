@@ -15,8 +15,12 @@ fn missing_file_gives_the_factory_defaults() {
     for r in &cfg.rules {
         assert!(r.problem().is_none(), "factory rule {} is broken", r.name);
     }
-    let levels: Vec<_> = cfg.rules.iter().filter_map(|r| r.level).collect();
-    assert_eq!(levels, LogLevel::ALL);
+    let levels: Vec<_> = cfg
+        .rules
+        .iter()
+        .filter_map(|r| r.level.as_deref())
+        .collect();
+    assert_eq!(levels, BUILTIN_LEVELS);
 }
 
 #[test]
@@ -49,7 +53,7 @@ fn round_trip_keeps_everything() {
     rule.color = "#12ab9F".into();
     rule.bold = true;
     rule.whole_line = true;
-    rule.level = Some(LogLevel::Debug);
+    rule.level = Some("debug".into());
     rule.enabled = false;
     let cfg = LogViewConfig {
         open: vec![
@@ -57,6 +61,7 @@ fn round_trip_keeps_everything() {
             LogOpenPattern::new("*.csv", 50),
         ],
         rules: vec![rule, LogRule::new("Plain", "a.b")],
+        levels: default_log_levels(),
     };
     save_log_view(&paths, &cfg).unwrap();
     let (back, warnings) = load_log_view(&paths).unwrap();
@@ -71,6 +76,7 @@ fn empty_lists_stay_empty() {
     let cfg = LogViewConfig {
         open: Vec::new(),
         rules: Vec::new(),
+        levels: default_log_levels(),
     };
     save_log_view(&paths, &cfg).unwrap();
     let (back, warnings) = load_log_view(&paths).unwrap();
@@ -123,13 +129,15 @@ fn bad_entries_are_skipped_with_warnings() {
          [[rule]]\npattern = \"c\"\ncolor = \"pink\"\n",
     );
     assert_eq!(cfg.open, vec![LogOpenPattern::new("*.x", 0)]);
-    // Unknown level and wrong type are skipped; the unknown colour stays (inactive).
-    assert_eq!(cfg.rules.len(), 1);
-    assert_eq!(cfg.rules[0].pattern, "c");
-    assert!(!cfg.rules[0].is_active());
-    assert_eq!(cfg.rules[0].name, "Rule 3");
+    // The wrong type is skipped; the unknown level is dropped (the rule stays); the unknown colour stays (inactive).
+    assert_eq!(cfg.rules.len(), 2);
+    assert_eq!(cfg.rules[0].pattern, "a");
+    assert_eq!(cfg.rules[0].level, None);
+    assert_eq!(cfg.rules[1].pattern, "c");
+    assert!(!cfg.rules[1].is_active());
+    assert_eq!(cfg.rules[1].name, "Rule 3");
     assert_eq!(
-        cfg.rules[0]
+        cfg.rules[1]
             .display_name()
             .resolve_in(tangram_i18n::Lang::De),
         "Regel 3"
@@ -206,9 +214,175 @@ pattern = \"y\"
                 "{c}"
             );
         }
-        for l in LogLevel::ALL {
+        for l in default_log_levels() {
             assert!(!l.label().resolve_in(lang).is_empty());
         }
     }
     assert!(log_color_label("#112233").is_none());
+}
+
+fn custom_cfg() -> LogViewConfig {
+    let mut cfg = LogViewConfig::default();
+    cfg.levels
+        .insert(1, LogLevelDef::custom("c1", "Audit", "purple"));
+    // An own level between the built-in ones, another one at the front.
+    cfg.levels
+        .insert(0, LogLevelDef::custom("c2", "Trace", "#12ab9F"));
+    cfg
+}
+
+#[test]
+fn factory_levels_are_not_written() {
+    let text = log_view_to_toml(&LogViewConfig::default());
+    assert!(!text.contains("[[level]]\n"), "{text}");
+    // ... and a file without levels loads the factory levels.
+    let (cfg, w) = parse("[[rule]]\nname = \"x\"\npattern = \"x\"\n");
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(cfg.levels, default_log_levels());
+}
+
+#[test]
+fn own_levels_and_their_order_survive_saving() {
+    let dir = TempDir::new("logview-levels");
+    let paths = Paths::in_home(&dir.0);
+    let mut cfg = custom_cfg();
+    let mut rule = LogRule::new("Audit", "audit");
+    rule.level = Some("c1".into());
+    cfg.rules.push(rule);
+    save_log_view(&paths, &cfg).unwrap();
+    let text = std::fs::read_to_string(paths.log_view_file()).unwrap();
+    assert!(text.contains("id = \"c1\""), "{text}");
+    let (back, warnings) = load_log_view(&paths).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(back, cfg);
+    let ids: Vec<_> = back.levels.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["c2", "error", "c1", "warning", "info", "debug"]);
+}
+
+#[test]
+fn renaming_a_level_changes_neither_id_nor_rules() {
+    let mut cfg = custom_cfg();
+    let mut rule = LogRule::new("Audit", "audit");
+    rule.level = Some("c1".into());
+    cfg.rules.push(rule.clone());
+    cfg.levels[2].name = "Audits".into();
+    assert_eq!(cfg.levels[2].id, "c1");
+    assert_eq!(cfg.rules.last(), Some(&rule));
+    assert_eq!(cfg.rules_with_level("c1"), 1);
+}
+
+#[test]
+fn old_files_with_an_unknown_level_keep_the_rule_without_it() {
+    let (cfg, warnings) = parse("[[rule]]\nname = \"a\"\npattern = \"a\"\nlevel = \"c9\"\n");
+    assert_eq!(cfg.rules.len(), 1);
+    assert_eq!(cfg.rules[0].level, None);
+    assert_eq!(warnings.len(), 1);
+}
+
+#[test]
+fn bad_level_entries_are_skipped_with_warnings_and_builtins_are_completed() {
+    let (cfg, warnings) = parse(
+        "[[level]]\nid = \"info\"\n\
+         [[level]]\nid = \"c1\"\nname = \"Audit\"\ncolor = \"nope\"\n\
+         [[level]]\nid = \"c1\"\nname = \"Twice\"\n\
+         [[level]]\nid = \"none\"\nname = \"X\"\n\
+         [[level]]\nid = \"c2\"\n\
+         [[level]]\nid = \"Big Id\"\nname = \"Y\"\n",
+    );
+    // 5 skipped or changed entries: unknown colour, duplicate, reserved id, no name, bad id.
+    assert_eq!(warnings.len(), 5, "{warnings:?}");
+    let ids: Vec<_> = cfg.levels.iter().map(|l| l.id.as_str()).collect();
+    for b in BUILTIN_LEVELS {
+        assert!(ids.contains(&b), "{b} missing: {ids:?}");
+    }
+    let c1 = cfg.levels.iter().find(|l| l.id == "c1").unwrap();
+    assert_eq!(c1.color, "accent");
+}
+
+#[test]
+fn at_most_twelve_own_levels() {
+    let mut src = String::new();
+    for n in 1..=14 {
+        src.push_str(&format!("[[level]]\nid = \"c{n}\"\nname = \"L{n}\"\n"));
+    }
+    let (cfg, warnings) = parse(&src);
+    assert_eq!(
+        cfg.levels.iter().filter(|l| !l.is_builtin()).count(),
+        MAX_CUSTOM_LEVELS
+    );
+    assert_eq!(warnings.len(), 2);
+}
+
+#[test]
+fn deleting_a_level_keeps_its_rules_without_the_level() {
+    let mut cfg = custom_cfg();
+    for n in ["a", "b"] {
+        let mut r = LogRule::new(n, n);
+        r.level = Some("c1".into());
+        cfg.rules.push(r);
+    }
+    assert_eq!(cfg.rules_with_level("c1"), 2);
+    let before = cfg.rules.len();
+    assert!(cfg.remove_level("c1"));
+    assert_eq!(cfg.rules.len(), before);
+    assert_eq!(cfg.rules_with_level("c1"), 0);
+    assert!(cfg.levels.iter().all(|l| l.id != "c1"));
+    // built-in or unknown: nothing happens
+    assert!(!cfg.remove_level("error"));
+    assert!(!cfg.remove_level("c9"));
+}
+
+#[test]
+fn names_must_be_new_and_not_empty() {
+    let cfg = custom_cfg();
+    assert!(cfg.level_name_problem("  ", None).is_some());
+    assert!(cfg.level_name_problem("audit", None).is_some());
+    assert!(cfg.level_name_problem("Audit", Some("c1")).is_none());
+    assert!(cfg.level_name_problem("Audit", Some("c2")).is_some());
+    // the built-in names count in both languages
+    assert!(cfg.level_name_problem("error", None).is_some());
+    assert!(cfg.level_name_problem("Fehler", None).is_some());
+    assert!(cfg.level_name_problem("Fatal", None).is_none());
+}
+
+#[test]
+fn words_make_a_rule_that_wins_against_the_built_in_one() {
+    let level = LogLevelDef::custom("c1", "Fatal", "orange");
+    assert!(level_words_rule(&level, " , ").is_none());
+    let rule = level_words_rule(&level, "fatal, [KO] ,a.b").unwrap();
+    assert!(rule.problem().is_none(), "{:?}", rule.problem());
+    assert_eq!(rule.level.as_deref(), Some("c1"));
+    assert_eq!(rule.color, "orange");
+    let re = rule.compile().unwrap();
+    assert!(re.is_match("a FATAL b"));
+    assert!(re.is_match("x [ko] y"));
+    assert!(re.is_match("x a.b y"));
+    assert!(!re.is_match("x axb y"), "dot is plain text");
+    assert!(!re.is_match("unfatalistic"), "whole words only");
+    // goes before the first rule with a level (the built-in ones), after rules without one
+    let mut rules = default_log_rules();
+    insert_level_rule(&mut rules, rule);
+    assert_eq!(rules[0].level.as_deref(), Some("c1"));
+    let mut plain = vec![LogRule::new("p", "p")];
+    insert_level_rule(&mut plain, level_words_rule(&level, "x").unwrap());
+    assert_eq!(plain[1].level.as_deref(), Some("c1"));
+}
+
+#[test]
+fn new_ids_are_not_given_twice_and_old_ones_stay_valid() {
+    let mut cfg = LogViewConfig::default();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..200 {
+        let id = new_level_id(&cfg.levels);
+        assert!(is_custom_id(&id), "{id}");
+        assert!(seen.insert(id.clone()), "{id} given twice");
+        cfg.levels
+            .push(LogLevelDef::custom(id.clone(), "x", "accent"));
+        // deleted at once: the id still is not given again
+        cfg.remove_level(&id);
+    }
+    // ids of earlier versions (c1, c2, ...) load as before
+    let (c, w) = parse("[[level]]\nid = \"c1\"\nname = \"A\"\n");
+    assert!(w.is_empty(), "{w:?}");
+    assert!(c.levels.iter().any(|l| l.id == "c1"));
 }

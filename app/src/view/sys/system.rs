@@ -282,6 +282,34 @@ fn big_value_size(plot_w: f32, plot_h: f32, chars: usize, z: f32) -> Option<f32>
     (size >= min).then_some(size)
 }
 
+/// What a card without a header row shows: title and value in one line in the big font, else the same
+/// line smaller, else the title alone (the value stays in the tooltip). Returns the font size and
+/// whether the value is included; `None` when not even the title fits.
+fn card_text_plan(
+    plot_w: f32,
+    plot_h: f32,
+    title_chars: usize,
+    value_chars: usize,
+    z: f32,
+) -> Option<(f32, bool)> {
+    const SMALLEST: f32 = 8.0;
+    let size = |chars: usize| {
+        let by_h = plot_h * 0.4;
+        let by_w = plot_w * 0.95 / (chars.max(1) as f32 * 0.6);
+        by_h.min(by_w).min(30.0 * z)
+    };
+    let both = size(title_chars + 1 + value_chars);
+    if both >= 11.0 * z {
+        return Some((both, true));
+    }
+    // Smaller, as long as the value stays readable.
+    if both >= SMALLEST * z {
+        return Some((both, true));
+    }
+    let only = size(title_chars);
+    (only >= SMALLEST * z).then_some((only.min(14.0 * z), false))
+}
+
 /// Splits `area` into `n` equally sized cells (row by row), choosing the number of columns
 /// that makes the cells look most like wide graphs.
 pub(super) fn grid(area: Rect, n: usize, gap: f32) -> Vec<Rect> {
@@ -757,25 +785,12 @@ fn paint_panel(ui: &egui::Ui, p: &egui::Painter, cell: Rect, s: &PlotSpec) -> Op
             font(11.5 * s.z),
             ui::DIM.c(),
         );
-        let top_label = if rate_axis {
-            format::rate(scale)
-        } else {
-            format::percent(100.0)
-        };
-        let label_w = text_width(&cp, &top_label.resolve(), &font(11.0 * s.z));
-        cp.text_t(
-            pos2(cell.max.x - 6.0, cell.min.y + 4.0),
-            Align2::RIGHT_TOP,
-            top_label,
-            font(11.0 * s.z),
-            ui::MUTED.c(),
-        );
         if matches!(s.panel, Panel::DiskIo | Panel::Net)
             && (s.panel == Panel::DiskIo || s.choices.len() > 1)
         {
             let title_w = text_width(&cp, &s.panel.title().resolve(), &font(11.5 * s.z));
             let x0 = cell.min.x + 7.0 + title_w + 8.0;
-            let x1 = cell.max.x - 6.0 - label_w - 8.0;
+            let x1 = cell.max.x - 6.0;
             picked = io_selector(
                 ui,
                 &cp,
@@ -793,7 +808,7 @@ fn paint_panel(ui: &egui::Ui, p: &egui::Painter, cell: Rect, s: &PlotSpec) -> Op
         return picked;
     }
     let pp = p.with_clip_rect(plot.expand(2.0));
-    for f in [0.25, 0.5, 0.75] {
+    for f in [0.25, 0.5, 0.75, 1.0] {
         let y = plot.max.y - plot.height() * f;
         pp.line_segment(
             [pos2(plot.min.x, y), pos2(plot.max.x, y)],
@@ -804,6 +819,21 @@ fn paint_panel(ui: &egui::Ui, p: &egui::Painter, cell: Rect, s: &PlotSpec) -> Op
         [pos2(plot.min.x, plot.max.y), pos2(plot.max.x, plot.max.y)],
         Stroke::new(1.0, ui::LINE),
     );
+    if labels {
+        // The value of the top grid line: small and pale so that it is not taken for a measurement.
+        let top_label = t::sys::axis_max(if rate_axis {
+            format::rate(scale)
+        } else {
+            format::percent(100.0)
+        });
+        pp.text_t(
+            pos2(plot.max.x - 3.0, plot.min.y + 2.0),
+            Align2::RIGHT_TOP,
+            top_label,
+            font(9.5 * s.z),
+            ui::MUTED.c().gamma_multiply(0.75),
+        );
+    }
     let n = s.hist.len();
     let dx = plot.width() / (s.cap as f32 - 1.0);
     let x_of = |i: usize| plot.max.x - (n - 1 - i) as f32 * dx;
@@ -869,13 +899,25 @@ fn paint_panel(ui: &egui::Ui, p: &egui::Painter, cell: Rect, s: &PlotSpec) -> Op
         pp.add(Shape::line(pts, Stroke::new(1.6, col)));
     }
     if let (Some(_), Some(last)) = (s.curves.first(), s.hist.last()) {
-        let text = main_text(s.curves, last, s.io());
-        if let Some(size) = big_value_size(
-            plot.width(),
-            plot.height(),
-            text.resolve().chars().count(),
-            s.z,
-        ) {
+        let value = main_text(s.curves, last, s.io());
+        let title = s.panel.title();
+        let (title_chars, value_chars) = (
+            title.resolve().chars().count(),
+            value.resolve().chars().count(),
+        );
+        let plan = if labels {
+            big_value_size(plot.width(), plot.height(), value_chars, s.z).map(|z| (z, true))
+        } else {
+            card_text_plan(plot.width(), plot.height(), title_chars, value_chars, s.z)
+        };
+        if let Some((size, with_value)) = plan {
+            let text = match (labels, with_value) {
+                (true, _) => value,
+                // No room for the card title above: it joins the value in one line ("CPU 25 %").
+                (false, true) => t::sys::card_value(title, value),
+                // Even smaller does not fit: the title wins, the value is in the tooltip.
+                (false, false) => title,
+            };
             pp.text_t(
                 plot.min + vec2(5.0, 2.0),
                 Align2::LEFT_TOP,
@@ -1125,6 +1167,22 @@ mod tests {
         assert_eq!(big_value_size(40.0, 200.0, 4, 1.0), None);
         // A longer text shrinks earlier.
         assert!(big_value_size(150.0, 200.0, 9, 1.0) < big_value_size(150.0, 200.0, 4, 1.0));
+    }
+
+    #[test]
+    fn small_cards_keep_their_title() {
+        // Plenty of room: title and value in the big font.
+        let (size, value) = card_text_plan(300.0, 120.0, 3, 3, 1.0).unwrap();
+        assert!(value && size >= 11.0);
+        // Narrower: still both, smaller.
+        let (small, value) = card_text_plan(200.0, 120.0, 6, 12, 1.0).unwrap();
+        assert!(value && small < size);
+        // Longer text, narrow card: the value goes first, the title stays.
+        let (t_size, value) = card_text_plan(80.0, 120.0, 7, 22, 1.0).unwrap();
+        assert!(!value && t_size >= 8.0);
+        // Not even the title fits.
+        assert_eq!(card_text_plan(20.0, 120.0, 7, 22, 1.0), None);
+        assert_eq!(card_text_plan(300.0, 12.0, 3, 3, 1.0), None);
     }
 
     fn mem_sample() -> SystemSample {

@@ -36,6 +36,18 @@ pub(crate) fn accent() -> Color32 {
     palette::color(AppColor::Accent)
 }
 
+/// The accent as colour of text (and of links): the accent itself where it reads well,
+/// else darker or lighter until it reaches 4.5:1 on every surface (derived with the palette).
+pub(crate) fn accent_text() -> Color32 {
+    palette::color(AppColor::AccentText)
+}
+
+/// The accent as colour of symbols (icons): the accent itself where it stands out from the
+/// surfaces (3:1), else darker or lighter (derived with the palette).
+pub(crate) fn accent_icon() -> Color32 {
+    palette::color(AppColor::AccentIcon)
+}
+
 /// Mixes `b` into `a`; `t` = 0.0 gives `a`, 1.0 gives `b`.
 pub(crate) fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -187,7 +199,7 @@ pub(crate) fn visuals() -> egui::Visuals {
     let sel = c(AppColor::TextSelection);
     v.selection.bg_fill = sel;
     v.selection.stroke = Stroke::new(1.0, text_on(sel));
-    v.hyperlink_color = a;
+    v.hyperlink_color = accent_text();
     v.text_cursor.stroke.color = a;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, a);
     v.widgets.active.bg_stroke = Stroke::new(1.0, a);

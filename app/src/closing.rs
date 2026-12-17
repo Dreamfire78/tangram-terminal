@@ -732,6 +732,21 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_window_closes_without_blocks_to_ask_about() {
+        let mut s = Session::new();
+        let (w, tab) = s.new_empty_window(None);
+        for target in [
+            CloseTarget::Tab(tab),
+            CloseTarget::Window(w),
+            CloseTarget::App(w),
+        ] {
+            let p = plan(&s, target).unwrap();
+            assert!(p.blocks.is_empty(), "{target:?}");
+            assert!(p.quits, "{target:?}");
+        }
+    }
+
+    #[test]
     fn last_tab_closes_window_and_last_window_quits() {
         let mut s = Session::new();
         let a = s.new_window(None, term());

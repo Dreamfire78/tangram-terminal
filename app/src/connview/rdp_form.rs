@@ -114,6 +114,27 @@ impl EditForm {
         )
     }
 
+    /// A new RDP connection with the values of the entry `entry` ("Duplizieren"); the remembered password and the
+    /// pinned certificate stay with the original.
+    pub fn duplicate_rdp(
+        entry: &ConnectionEntry,
+        connections: &Connections,
+        taken: &[String],
+    ) -> Self {
+        let mut form = Self::edit_rdp(entry, connections, false, None);
+        let name = super::copy_name(&entry.id, taken);
+        form.title = t::conn::title_duplicate(Text::data(entry.name.clone()));
+        form.original = None;
+        if let Some(meta) = form.rdp.as_mut() {
+            meta.base.name = name.clone();
+        }
+        if let Some(f) = form.fields.iter_mut().find(|f| f.id == FieldId::Name) {
+            f.value = name;
+        }
+        form.cursor = 0;
+        form
+    }
+
     /// Marks that a password typed without "merken" waits for the next connection attempt of the entry
     /// (the password field then says so, unless a remembered one exists).
     pub fn with_one_shot_password(mut self, pending: bool) -> Self {
@@ -264,12 +285,16 @@ impl EditForm {
             scrolled_to: None,
             wsl: None,
             known_tags: Vec::new(),
+            grouped: false,
+            advanced_open: false,
+            key_pick: None,
             rdp: Some(RdpMeta {
                 base,
                 remembered,
                 pin,
             }),
         }
+        .arrange()
     }
 
     /// Checks the RDP fields; on success what to write. Errors go into the fields (the keyboard
@@ -281,13 +306,20 @@ impl EditForm {
         }
         self.error = None;
         let mut errors: Vec<(FieldId, Text)> = Vec::new();
-        let name = self.value(FieldId::Name).to_owned();
+        let (name, derived) = self.effective_name();
+        // An empty name with an empty host: the missing host is reported below.
         if name.is_empty() {
-            errors.push((FieldId::Name, t::conn::err_name_missing()));
-        } else if name.chars().any(|c| c.is_whitespace() || c.is_control())
+        } else if (!derived && name.chars().any(|c| c.is_whitespace() || c.is_control()))
             || name.contains(NAME_FORBIDDEN)
         {
-            errors.push((FieldId::Name, t::conn::err_name_chars()));
+            errors.push((
+                FieldId::Name,
+                if derived {
+                    t::conn::err_name_host_chars()
+                } else {
+                    t::conn::err_name_chars()
+                },
+            ));
         } else {
             let renamed = self
                 .original
@@ -300,7 +332,14 @@ impl EditForm {
                     .chain(&cx.rdp_names)
                     .any(|n| n.eq_ignore_ascii_case(&name))
             {
-                errors.push((FieldId::Name, t::conn::err_name_taken()));
+                errors.push((
+                    FieldId::Name,
+                    if derived {
+                        t::conn::err_name_taken_host(Text::data(name.clone()))
+                    } else {
+                        t::conn::err_name_taken()
+                    },
+                ));
             }
         }
         let host = self.value(FieldId::Host).to_owned();
@@ -348,6 +387,7 @@ impl EditForm {
                 f.error = Some(e.clone());
             }
         }
+        self.open_advanced_for_errors();
         if let Some((id, _)) = errors.first() {
             if let Some(i) = self.fields.iter().position(|f| f.id == *id) {
                 self.cursor = i;

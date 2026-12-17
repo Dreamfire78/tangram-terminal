@@ -12,10 +12,12 @@ dialogs, and the Settings tab. It does not change the colors inside terminals; t
 
 Two app themes are built in: **Tangram Dark** (the default) and **Tangram Light**.
 
-![The App theme section of the Settings tab with the built-in themes Tangram Dark and Tangram Light](images/appearance-app-themes.png)
+![The App theme section of the Settings tab with the settings App theme and Accent color and the built-in themes Tangram Dark and Tangram Light](images/appearance-app-themes.png)
 
-To switch, open **Settings** (`Ctrl+,`), choose **App theme**, and click **Use** next to a theme. The active theme is
-marked **active**.
+To switch, open **Settings** (`Ctrl+,`), choose **App theme**, and click **Use** next to a theme, or pick the theme in
+the setting **App theme** at the top of the section. The active theme is marked **active**. The section also holds the
+setting **Accent color** (see [Accent color](#accent-color)). Terminals keep their own colors when you change the app
+theme; the button **Go to “Color schemes”** leads to them.
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
@@ -40,7 +42,7 @@ names a `base` theme; colors that the file does not set come from the base. You 
 To make your own theme, click **Copy as …** next to a theme you like, enter a name, and click **Create copy**. The copy
 is made the active theme and its editor opens at once, so you see every change live.
 
-![The app theme editor: a preview, the groups of colors and the opened group Accent and selection with color swatches, color values, and Reset buttons](images/appearance-app-theme-editor.png)
+![The app theme editor: the groups of colors and the opened group Accent and selection with color swatches, color values, and Reset buttons](images/appearance-app-theme-editor.png)
 
 The editor lists the colors in groups that you open with a click: **Window**, **Tabs**, **Sidebar**, **Status bar**,
 **Blocks** (header, focus frame, magnify dimming, and Multiexec), **Menus, popups, and dialogs**, **Notices and pop-up
@@ -50,7 +52,8 @@ messages**, **Text**, **Input fields**, **Buttons and controls**, **Accent and s
 - a swatch that opens a color picker, and a field in which you can type a value as `#rrggbb` or, with transparency,
   `#rrggbbaa`. Colors that can be see-through also have an opacity slider and a percentage field.
 - the word **auto** behind colors that are derived from other colors as long as you do not set them yourself. Setting
-  such a color overrides the derived one.
+  such a color overrides the derived one. The derived colors keep text readable: for example, **Accent as text color**
+  is the accent color, made lighter or darker where it would be hard to read on its background.
 - a **Reset** button that returns the color to the value of the base theme. Colors that you have not changed come from
   the base theme.
 
@@ -60,9 +63,14 @@ viewed; copy one to edit it. Your own themes also have **Edit**, **Rename**, and
 ### Accent color
 
 The **accent color** is the highlight color of the interface: the frame of the active block, the active tab, selections,
-and switches. It is orange in Tangram Dark. To use another one without making a theme, enter a color as `#rrggbb` in
-**Accent color** (`window.accent_color`) in the **Window** section. An override is shown in the theme editor as well,
-with the **Remove override** button.
+switches, and highlights. It is orange in Tangram Dark. To use another one without making a theme, enter a color as
+`#rrggbb` in **Accent color** (`window.accent_color`) at the top of the **App theme** section. An override is shown in
+the theme editor as well, with the **Remove override** button.
+
+Text and symbols in the accent color stay readable with any accent color, in both built-in themes: the group **Accent
+and selection** derives **Accent as text color**, **Accent as symbol color**, **Text on selected text**, and **Secondary
+text on the selected entry** from the accent color and the selection. Selected text in the editor is drawn in one
+readable color.
 
 ## Color schemes
 
@@ -156,12 +164,14 @@ The sidebar is the strip with buttons (widgets) that open new blocks. It is on t
 
 | To … | Do this |
 |---|---|
-| Show or hide the sidebar | `Ctrl+Shift+B`, *☰ menu › Show/hide sidebar* (☰ is the app menu in the tab bar), or right-click a widget and choose **Hide** |
+| Show or hide the sidebar | `Ctrl+Shift+B`, *☰ menu › View › Show/hide sidebar* (☰ is the app menu in the tab bar), or right-click a widget and choose **Hide** |
 | Move it to the other side | *Settings › Sidebar*, **Side of the sidebar** (`sidebar.side`): **Right** or **Left** |
 | Show only icons | Turn off **Show labels** (`sidebar.labels`) |
 | Show it again after hiding it | `Ctrl+Shift+B` or turn on **Show sidebar** (`sidebar.visible`) |
 
-Right-click a widget for **Customize sidebar …**, which opens the widget editor, and **Hide**.
+Right-click a widget for **Hide labels** (or **Show labels**), **Customize sidebar …**, which opens the widget editor,
+and **Hide**. The sidebar is as wide as its longest label; in a narrow window it shows only the icons until the window
+is wide enough again.
 
 ### Sidebar widgets
 

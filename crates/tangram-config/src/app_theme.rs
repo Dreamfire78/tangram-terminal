@@ -321,8 +321,12 @@ app_colors! {
     LabelText => "label_text", Controls, color_label_text, false;
     Scrollbar => "scrollbar", Controls, color_scrollbar, false;
     Accent => "accent", Accent, color_accent, false;
+    AccentText => "accent_text", Accent, color_accent_text, false;
+    AccentIcon => "accent_icon", Accent, color_accent_icon, false;
     SelectionBg => "selection_bg", Accent, color_selection_bg, false;
     TextSelection => "text_selection", Accent, color_text_selection, false;
+    SelectionText => "selection_text", Accent, color_selection_text, false;
+    TextOnSelection => "text_on_selection", Accent, color_text_on_selection, false;
     DropZone => "drop_zone", Accent, color_drop_zone, true;
     DropEdge => "drop_edge", Accent, color_drop_edge, true;
     SearchMatch => "search_match", Search, color_search_match, true;
@@ -379,6 +383,10 @@ impl AppColor {
                 Some(m::derived_accent())
             }
             Self::DropZone => Some(m::derived_accent_translucent()),
+            Self::AccentText => Some(m::derived_accent_readable()),
+            Self::AccentIcon => Some(m::derived_accent_icon()),
+            Self::SelectionText => Some(m::derived_selection_text()),
+            Self::TextOnSelection => Some(m::derived_text_on_selection()),
             _ => None,
         }
     }
@@ -441,7 +449,7 @@ fn dark_value(c: AppColor) -> Option<Rgba> {
         SidebarHover => Rgba::rgb(0x2C2C32),
         StatusbarBg => Rgba::rgb(0x171717),
         StatusbarHover => Rgba::rgb(0x2C2C32),
-        StatusbarText => Rgba::rgb(0x77777C),
+        StatusbarText => Rgba::rgb(0x939397),
         BlockHeaderBg => Rgba::rgb(0x2B2B2B),
         ConnUp => Rgba::rgb(0x4CC35A),
         ConnBusy => Rgba::rgb(0xE5C07B),
@@ -465,8 +473,8 @@ fn dark_value(c: AppColor) -> Option<Rgba> {
         ToastBorder => Rgba::gray(90),
         ToastText => Rgba::rgb(0xFFFFFF),
         Text => Rgba::rgb(0xE0E0E0),
-        TextSecondary => Rgba::rgb(0x999999),
-        TextMuted => Rgba::rgb(0x77777C),
+        TextSecondary => Rgba::rgb(0xA0A0A4),
+        TextMuted => Rgba::rgb(0x939397),
         TextStrong => Rgba::rgb(0xFFFFFF),
         ErrorText => Rgba::rgb(0xFF6B6B),
         WarnText => Rgba::rgb(0xE5C07B),
@@ -492,7 +500,7 @@ fn dark_value(c: AppColor) -> Option<Rgba> {
         ChipOk => Rgba::rgb(0x4CC35A),
         ChipOkText => Rgba::rgb(0x4CC35A),
         ChipWarn => Rgba::rgb(0xE5C07B),
-        ChipWarnText => Rgba::rgb(0xE5C07B),
+        ChipWarnText => Rgba::rgb(0xEACD95),
         ChipErr => Rgba::rgb(0xEE6A74),
         ChipErrText => Rgba::rgb(0xEE6A74),
         ChipNeutral => Rgba::rgb(0xA8A8B0),
@@ -514,7 +522,8 @@ fn dark_value(c: AppColor) -> Option<Rgba> {
         ChipFillOpacity => Rgba::rrggbbaa(0xFFFFFF1E),
         ChipBorderOpacity => Rgba::rrggbbaa(0xFFFFFF6E),
         TabActiveBg | BlockHeaderFocused | BlockHeaderLine | BlockFocusBorder | MenuBorder
-        | InputFocus | SelectionBg | TextSelection | DropZone => return None,
+        | InputFocus | SelectionBg | TextSelection | DropZone | AccentText | AccentIcon
+        | SelectionText | TextOnSelection => return None,
     };
     Some(v)
 }
@@ -559,7 +568,7 @@ fn light_value(c: AppColor) -> Option<Rgba> {
         ToastText => Rgba::rgb(0x1E1E22),
         Text => Rgba::rgb(0x1E1E24),
         TextSecondary => Rgba::rgb(0x55555E),
-        TextMuted => Rgba::rgb(0x76767F),
+        TextMuted => Rgba::rgb(0x686871),
         TextStrong => Rgba::rgb(0x000000),
         ErrorText => Rgba::rgb(0xC0262D),
         WarnText => Rgba::rgb(0x8A6200),
@@ -585,7 +594,7 @@ fn light_value(c: AppColor) -> Option<Rgba> {
         ChipOk => Rgba::rgb(0x1B7A2B),
         ChipOkText => Rgba::rgb(0x1B7A2B),
         ChipWarn => Rgba::rgb(0x8A6200),
-        ChipWarnText => Rgba::rgb(0x8A6200),
+        ChipWarnText => Rgba::rgb(0x6A4C00),
         ChipErr => Rgba::rgb(0xB01E2C),
         ChipErrText => Rgba::rgb(0xB01E2C),
         ChipNeutral => Rgba::rgb(0x55555E),
@@ -607,7 +616,8 @@ fn light_value(c: AppColor) -> Option<Rgba> {
         ChipFillOpacity => Rgba::rrggbbaa(0xFFFFFF1E),
         ChipBorderOpacity => Rgba::rrggbbaa(0xFFFFFF6E),
         TabActiveBg | BlockHeaderFocused | BlockHeaderLine | BlockFocusBorder | MenuBorder
-        | InputFocus | SelectionBg | TextSelection | DropZone => return None,
+        | InputFocus | SelectionBg | TextSelection | DropZone | AccentText | AccentIcon
+        | SelectionText | TextOnSelection => return None,
     };
     Some(v)
 }
@@ -623,9 +633,154 @@ fn derive(c: AppColor, get: impl Fn(AppColor) -> Rgba) -> Option<Rgba> {
         AppColor::BlockHeaderLine => accent.mix(Rgba::rgb(0), 0.45),
         AppColor::BlockFocusBorder | AppColor::MenuBorder | AppColor::InputFocus => accent,
         AppColor::DropZone => accent.with_alpha(0x50),
+        // Needs the other derived colours (the surfaces); see `derive_readable`.
         _ => return None,
     };
     Some(v)
+}
+
+/// Minimum contrast of text (WCAG AA, normal size).
+pub const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+/// The colours that accent-coloured text can stand on: windows, panels, menus, the
+/// selected-row tints (themselves derived from the accent), inputs, headers.
+pub const ACCENT_TEXT_SURFACES: [AppColor; 15] = [
+    AppColor::WindowBg,
+    AppColor::PanelBg,
+    AppColor::MenuBg,
+    AppColor::MenuHover,
+    AppColor::TabBg,
+    AppColor::TabActiveBg,
+    AppColor::SelectionBg,
+    AppColor::SidebarBg,
+    AppColor::SettingsNav,
+    AppColor::SettingsRow,
+    AppColor::InputBg,
+    AppColor::PopupInputBg,
+    AppColor::BlockHeaderBg,
+    AppColor::BlockHeaderFocused,
+    AppColor::ControlBg,
+];
+
+impl Rgba {
+    /// WCAG contrast ratio (1..21) between two opaque colours.
+    pub fn contrast(self, other: Self) -> f32 {
+        let (a, b) = (self.luminance(), other.luminance());
+        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+}
+
+/// The surfaces a symbol in accent colour stands on: the plain ones. On the tinted selected-row
+/// surfaces symbols use `accent_text` instead (already readable there).
+pub const ACCENT_ICON_SURFACES: [AppColor; 12] = [
+    AppColor::WindowBg,
+    AppColor::PanelBg,
+    AppColor::MenuBg,
+    AppColor::MenuHover,
+    AppColor::TabBg,
+    AppColor::SidebarBg,
+    AppColor::SettingsNav,
+    AppColor::SettingsRow,
+    AppColor::InputBg,
+    AppColor::PopupInputBg,
+    AppColor::BlockHeaderBg,
+    AppColor::ControlBg,
+];
+
+/// Minimum contrast of symbols (WCAG non-text contrast).
+pub const MIN_ICON_CONTRAST: f32 = 3.0;
+
+fn opaque(colors: &[Rgba; AppColor::COUNT], list: &[AppColor]) -> Vec<Rgba> {
+    list.iter()
+        .map(|c| colors[c.index()].with_alpha(255))
+        .collect()
+}
+
+/// `fg` where it reaches `min` contrast on every surface, else `fg` moved towards black (light
+/// surfaces) or white (dark surfaces) by the least amount that does it. The hue is kept as far
+/// as the contrast allows. Computed once per palette, not per frame.
+fn readable_on(fg: Rgba, surfaces: &[Rgba], min: f32) -> Rgba {
+    let accent = fg.with_alpha(255);
+    let worst = |fg: Rgba| {
+        surfaces
+            .iter()
+            .map(|s| fg.contrast(*s))
+            .fold(f32::MAX, f32::min)
+    };
+    if worst(accent) >= min {
+        return accent;
+    }
+    // Towards the end that stands out from the surfaces: light surfaces get black, dark ones
+    // white (decided by the mean luminance, so a mixed set still picks the better end).
+    let mean = surfaces.iter().map(|s| s.luminance()).sum::<f32>() / surfaces.len() as f32;
+    let end = if mean > 0.18 {
+        Rgba::rgb(0x000000)
+    } else {
+        Rgba::rgb(0xFFFFFF)
+    };
+    let other = if end.r == 0 {
+        Rgba::rgb(0xFFFFFF)
+    } else {
+        Rgba::rgb(0x000000)
+    };
+    for end in [end, other] {
+        if worst(end) < min {
+            continue;
+        }
+        // The contrast rises steadily along the mix, so bisection finds the smallest step.
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..8 {
+            let mid = (lo + hi) / 2.0;
+            if worst(accent.mix(end, mid)) >= min {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        return accent.mix(end, hi);
+    }
+    // No surface set reaches it with either end (extreme custom surfaces): the better end.
+    if worst(end) >= worst(other) {
+        end
+    } else {
+        other
+    }
+}
+
+/// The derived colours that need the others (surfaces): accent as text and as symbol, text on
+/// selected text, secondary text on the selected-row tint. Set unless the design sets them.
+fn derive_readable(raw: &[Option<Rgba>; AppColor::COUNT], colors: &mut [Rgba; AppColor::COUNT]) {
+    let accent = colors[AppColor::Accent.index()];
+    let surfaces = opaque(colors, &ACCENT_TEXT_SURFACES);
+    let text = colors[AppColor::Text.index()];
+    let secondary = colors[AppColor::TextSecondary.index()];
+    let icon_surfaces = opaque(colors, &ACCENT_ICON_SURFACES);
+    let sel_text = opaque(colors, &[AppColor::TextSelection]);
+    let sel_row = opaque(colors, &[AppColor::SelectionBg]);
+    let values = [
+        (
+            AppColor::AccentText,
+            readable_on(accent, &surfaces, MIN_TEXT_CONTRAST),
+        ),
+        (
+            AppColor::AccentIcon,
+            readable_on(accent, &icon_surfaces, MIN_ICON_CONTRAST),
+        ),
+        (
+            AppColor::SelectionText,
+            readable_on(text, &sel_text, MIN_TEXT_CONTRAST),
+        ),
+        (
+            AppColor::TextOnSelection,
+            readable_on(secondary, &sel_row, MIN_TEXT_CONTRAST),
+        ),
+    ];
+    for (c, v) in values {
+        if raw[c.index()].is_none() {
+            colors[c.index()] = v;
+        }
+    }
 }
 
 /// An app design: a name, the built-in design it builds on and the colours it sets itself.
@@ -691,11 +846,12 @@ impl AppTheme {
                 .or_else(|| fallback.get(c))
                 .unwrap_or(Rgba::rgb(0xFF00FF))
         };
-        let colors = AppColor::ALL.map(|c| {
+        let mut colors = AppColor::ALL.map(|c| {
             raw[c.index()]
                 .or_else(|| derive(c, normal))
                 .unwrap_or_else(|| normal(c))
         });
+        derive_readable(&raw, &mut colors);
         AppPalette { colors }
     }
 

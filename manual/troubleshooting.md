@@ -15,9 +15,9 @@ the window with the file, the line, and what is wrong, for example "settings.tom
 - As soon as you save a corrected file, the change applies; you do not need to restart.
 - Keys that Tangram Terminal does not know are ignored.
 
-Open the file with *☰ menu › Open settings file* (☰ is the app menu in the tab bar) or the folder with
-*☰ menu › Open configuration folder*. To go back to the defaults, quit the program and rename or delete the file;
-see [Reference](reference.md#files-in-the-configuration-folder) for what each file holds.
+Open the file with *☰ menu › Configuration › Open settings file* (☰ is the app menu in the tab bar) or the folder with
+*☰ menu › Configuration › Open configuration folder*. To go back to the defaults, quit the program and rename or
+delete the file; see [Reference](reference.md#files-in-the-configuration-folder) for what each file holds.
 
 ### The last session did not come back
 
@@ -84,7 +84,8 @@ The block names the reason. Common causes:
 |---|---|
 | Sign-in to … refused: no matching key | Check the key with `IdentityFile` in `~/.ssh/config` or in the connection form. With `IdentitiesOnly yes`, only the configured key is offered. Is the public key in `~/.ssh/authorized_keys` on the SSH host? |
 | The SSH agent is not used | On Windows, the service **OpenSSH Authentication Agent** must run and hold your key (`ssh-add`). On Linux, the agent is found through `SSH_AUTH_SOCK`. `IdentityAgent none` turns the agent off for a host. |
-| Wrong password. Password for … | The password is asked again. You can delete a remembered password that is no longer valid in *Settings › Secrets*. |
+| Wrong password. | The password is asked again. You can delete a remembered password that is no longer valid in *Settings › Secrets*. |
+| The key file … cannot be used: … | The key file could not be read; the sign-in goes on with the next key. For a PuTTY key (`.ppk`), the reason names an unsupported version (only 2 and 3), key type, or encryption, or a damaged file. Convert such a key with PuTTYgen, or use another key. |
 | Host “…” not found / not reachable | A typo in the name, no DNS, the server is off, or a firewall blocks the port; for jump hosts, the message names the hop |
 
 More messages and what they mean: [SSH](ssh.md#what-the-messages-mean).
@@ -93,8 +94,17 @@ More messages and what they mean: [SSH](ssh.md#what-the-messages-mean).
 
 The connection is refused on purpose. The dialog "WARNING: Host key changed" shows the stored and the new
 fingerprints, and it comes back every time you connect manually. Click **Close** if you are not sure. Remove the old
-entry only if you know that the server was set up anew, as described in [Host keys](ssh.md#host-keys). In portable mode,
+entry only if you know that the server was set up again, as described in [Host keys](ssh.md#host-keys). In portable mode,
 the entry is in the program's own `known_hosts` file in the configuration folder, not in `~/.ssh/known_hosts`.
+
+A [durable session](remote-helper.md#durable-sessions) does not try again by itself in this case; it waits until you
+press `Enter`. The same applies to a revoked host key.
+
+### `Enter` does nothing in the host key dialog
+
+This is on purpose: `Enter` and `Space` act only after the dialog has been visible for a moment and you have stopped
+typing, so that a key press meant for the terminal cannot trust a host key. Wait a moment and press the key again, or
+click the button.
 
 ### The connection drops or hangs
 
@@ -133,8 +143,8 @@ See [The `tt` command](remote-helper.md#the-tt-command) for the exit codes and t
 
 ### Durable sessions cannot be listed or the helper cannot be removed
 
-The menu of an SSH connection in the Connections block (**Show durable sessions**, **End all …**, and
-**Remove helper …**) shows a line below the list when it cannot do its work, or asks a question:
+The menu of an SSH connection in the Connections block (**Show durable sessions**, **End all durable sessions …**,
+and **Remove helper …**) shows a line below the list when it cannot do its work, or asks a question:
 
 | Message | What to do |
 |---|---|

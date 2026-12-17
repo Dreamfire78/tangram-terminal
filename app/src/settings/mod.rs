@@ -50,7 +50,7 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText, rich};
 use tangram_layout::{TabId, TabKind};
 
-use crate::app::{ACCENT, DIM_TEXT, HEADER_TEXT, NoticeSource, TangramApp};
+use crate::app::{ACCENT_TEXT, DIM_TEXT, HEADER_TEXT, NoticeSource, TangramApp};
 use crate::palette::{AppColor, Tok};
 
 pub(crate) use fontlist::FontList;
@@ -729,7 +729,10 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         footer_rect.min.y + 0.5,
         Stroke::new(1.0, LINE),
     );
-    let file = cx.paths().settings_file();
+    let file = footer_file(*v.section, cx.paths());
+    let file_name = file
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let compact_footer = footer_rect.width() < 520.0;
     ui.scope_builder(
         UiBuilder::new().max_rect(footer_rect.shrink2(vec2(12.0, 4.0))),
@@ -757,7 +760,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
                             "file-lines",
                             &t::settings::open_file(),
                         ))
-                        .on_hover_t(t::settings::open_file_tip())
+                        .on_hover_t(t::settings::open_file_tip(Text::data(file_name.clone())))
                         .clicked()
                     {
                         cx.effects.push(Effect::OpenPath(file.clone()));
@@ -773,6 +776,15 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
             });
         },
     );
+}
+
+/// The file the section writes to (shown in the footer, opened by "Open file").
+fn footer_file(section: SectionId, paths: &tangram_config::Paths) -> std::path::PathBuf {
+    match section {
+        SectionId::Connections => paths.connections_file(),
+        SectionId::LogView => paths.log_view_file(),
+        _ => paths.settings_file(),
+    }
 }
 
 /// A footer button: icon and label, or only the icon in a narrow footer.
@@ -806,7 +818,8 @@ fn nav_item(ui: &mut egui::Ui, s: SectionId, selected: bool, compact: bool) -> e
         );
     }
     let color = if selected {
-        crate::style::accent()
+        // On the tinted selected row: the accent as readable text colour.
+        crate::style::accent_text()
     } else {
         HEADER_TEXT.c()
     };
@@ -880,9 +893,14 @@ fn search_results(ui: &mut egui::Ui, query: &str, cx: &mut Cx<'_>) {
                 ui.label_rich(
                     crate::icons::resolve_or_fallback(item.section.icon())
                         .rich(13.0)
-                        .color(crate::style::accent()),
+                        .color(crate::style::accent_icon()),
                 );
-                ui.label_rich(rich(item.section.title()).size(13.0).strong().color(ACCENT));
+                ui.label_rich(
+                    rich(item.section.title())
+                        .size(13.0)
+                        .strong()
+                        .color(ACCENT_TEXT),
+                );
             });
         }
         match &item.target {
@@ -930,6 +948,25 @@ mod tests {
     }
 
     #[test]
+    fn footer_names_the_file_the_section_writes() {
+        let paths = Paths::in_home(std::env::temp_dir());
+        let name = |s| footer_file(s, &paths).file_name().unwrap().to_owned();
+        assert_eq!(name(SectionId::Connections), "connections.toml");
+        assert_eq!(name(SectionId::LogView), "logview.toml");
+        assert_eq!(name(SectionId::Window), "settings.toml");
+    }
+
+    #[test]
+    fn app_theme_and_accent_are_not_in_the_window_section() {
+        let config = Config::defaults(&Paths::in_home(std::env::temp_dir()));
+        let in_window: Vec<_> = window::search_items(&config);
+        for key in ["window.app_theme", "window.accent_color"] {
+            assert!(!in_window.iter().any(|i| i.key == key), "{key}");
+        }
+        assert!(in_window.iter().any(|i| i.key == "window.zoom"));
+    }
+
+    #[test]
     fn every_schema_setting_is_searchable_in_its_section() {
         let config = Config::defaults(&Paths::in_home(std::env::temp_dir()));
         let items = all_search_items(&config);
@@ -937,6 +974,8 @@ mod tests {
             // `terminal.theme` is under "Color schemes" too, but its home is "Terminal".
             let home = match def.section() {
                 "shell" => SectionId::Shells,
+                "window" if window::is_app_theme_setting(def) => SectionId::AppThemes,
+                "window" if connections::is_connections_setting(def) => SectionId::Connections,
                 "window" => SectionId::Window,
                 "sidebar" => SectionId::Sidebar,
                 "system" => SectionId::System,

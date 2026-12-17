@@ -40,6 +40,7 @@ means the action has no key by default; you can assign one, or reach it through 
 | `Alt+Shift+G` | **Open connections**: the Connections block |
 | none | **Open directory**, **Open system**, **Open processes** |
 | `Alt+M` | **Magnify block** and back |
+| none | **Move block to new tab**: the block moves into a new tab of its own at the end of the tab bar and keeps running; see [Blocks, tabs, and windows](blocks-tabs-windows.md#move-a-block-to-a-new-tab) |
 | `Ctrl+Alt+Pause` | **RDP full screen**: shows the focused, connected RDP block on the whole monitor and leaves it again; see [Full screen](rdp.md#full-screen) |
 | `Ctrl+Shift+1` … `Ctrl+Shift+9` | **Focus on block 1** … **9** (the number in the block header) |
 | `Ctrl+Shift+Left`, `Ctrl+Shift+H` | **Focus left** |
@@ -85,7 +86,7 @@ means the action has no key by default; you can assign one, or reach it through 
 | Keys | Action |
 |---|---|
 | none | **End session**: ends the SSH session of this block only; the connection stays |
-| none | **Disconnect**: disconnects the SSH connection of this block, so all its blocks end |
+| none | **Disconnect**: disconnects the SSH connection of this block, so the sessions in all its blocks end; the blocks stay |
 
 These two actions are also behind the plug button in the block header; see [SSH](ssh.md).
 

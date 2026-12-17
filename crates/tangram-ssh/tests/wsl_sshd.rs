@@ -10,6 +10,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
+#[path = "common/ppk_writer.rs"]
+mod ppk_writer;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -338,6 +340,113 @@ fn encrypted_key_with_passphrase() {
     );
     pr.answer_secret(PASSPHRASE);
     assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
+}
+
+/// PuTTY key files (`.ppk` v2 and v3, written by the test writer from the test keys): unencrypted
+/// ones log in directly, encrypted ones after the passphrase prompt (a wrong one asks again).
+#[test]
+#[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
+fn ppk_key_files_log_in() {
+    use ppk_writer::{Argon, Options, to_ppk};
+    let dir = temp_dir("wsl-ppk");
+    trust_all(&dir);
+    for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
+        let key = russh::keys::load_secret_key(test_dir().join(name), None).unwrap();
+        for version in [2, 3] {
+            let path = dir.join(format!("{name}-v{version}.ppk"));
+            std::fs::write(&path, to_ppk(&key, &Options::v(version))).unwrap();
+            let mut p = params(&dir, &[AuthMethod::PublicKey]);
+            p.identity_files = vec![path];
+            let m = manager();
+            let c = m.connect(&p, PromptPolicy::Interactive);
+            assert_eq!(
+                wait_state(&m, &c, is_settled),
+                ConnState::Connected,
+                "{name} v{version}"
+            );
+        }
+    }
+    let key = russh::keys::load_secret_key(test_dir().join("id_ed25519"), None).unwrap();
+    for version in [2, 3] {
+        // No extension: recognised by content. PuTTY's Argon2 defaults (8 MiB, one lane).
+        let path = dir.join(format!("putty-enc-v{version}"));
+        let o = Options {
+            passphrase: Some(PASSPHRASE),
+            argon: Argon {
+                memory: 8192,
+                passes: 8,
+                ..Argon::default()
+            },
+            ..Options::v(version)
+        };
+        std::fs::write(&path, to_ppk(&key, &o)).unwrap();
+        let mut p = params(&dir, &[AuthMethod::PublicKey]);
+        p.identity_files = vec![path.clone()];
+        let m = manager();
+        let c = m.connect(&p, PromptPolicy::Interactive);
+        let mut log = Vec::new();
+        let pr = wait_prompt(&m, &mut log);
+        assert_eq!(
+            pr.kind,
+            PromptKind::Passphrase {
+                key_file: path.clone(),
+                retry: false
+            }
+        );
+        pr.answer_secret("wrong");
+        let pr = wait_prompt(&m, &mut log);
+        assert_eq!(
+            pr.kind,
+            PromptKind::Passphrase {
+                key_file: path,
+                retry: true
+            }
+        );
+        pr.answer_secret(PASSPHRASE);
+        assert_eq!(
+            wait_state(&m, &c, is_settled),
+            ConnState::Connected,
+            "v{version}"
+        );
+    }
+}
+
+/// A damaged PuTTY key file is reported (warning), the next key is still tried.
+#[test]
+#[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
+fn damaged_ppk_is_reported_and_the_next_key_used() {
+    use ppk_writer::{Options, to_ppk};
+    let dir = temp_dir("wsl-ppk-bad");
+    trust_all(&dir);
+    let key = russh::keys::load_secret_key(test_dir().join("id_ed25519"), None).unwrap();
+    let bad = dir.join("bad.ppk");
+    let text = to_ppk(&key, &Options::v(3)).replace("Private-MAC: ", "Private-MAC: 00");
+    std::fs::write(&bad, text).unwrap();
+    let mut p = params(&dir, &[AuthMethod::PublicKey]);
+    p.identity_files = vec![bad.clone(), test_dir().join("id_rsa")];
+    let m = manager();
+    let c = m.connect(&p, PromptPolicy::Interactive);
+    let start = std::time::Instant::now();
+    let mut warned = false;
+    loop {
+        for ev in m.drain_events() {
+            if let SshEvent::Warning {
+                warning: SshWarning::KeyFileUnusable { file, problem },
+                ..
+            } = ev
+            {
+                assert_eq!((file, problem), (bad.clone(), KeyFileProblem::PpkDamaged));
+                warned = true;
+            }
+        }
+        if m.state(&c).as_ref().is_some_and(is_settled) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "timeout");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(warned);
+    assert_eq!(m.state(&c), Some(ConnState::Connected));
 }
 
 /// Key files written by OpenSSH in the older PEM formats (`ssh-keygen -m PEM|PKCS8`) still

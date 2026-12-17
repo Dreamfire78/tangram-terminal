@@ -14,6 +14,7 @@ use crate::app::{
     HEADER_BG_FOCUSED, HEADER_H, HEADER_TEXT, PAD, TangramApp, from_layout, to_layout,
 };
 use crate::block::LinkState;
+use crate::hdrfit::{ChipIn, ChipRank, ChipShow, TitleShow};
 use crate::palette::{AppColor, Tok};
 use crate::render::{self, CursorStyle, Metrics};
 use crate::style::{self, Tone};
@@ -63,8 +64,12 @@ pub(crate) enum HeaderCmd {
     Multiexec(BlockId),
     /// A click on the chip "connected" or "durable": the menu of that chip below it.
     ChipMenu(BlockId, Rect, ChipMenu),
+    /// A click on the zoom chip of this block: its zoom back to 100 %.
+    ZoomReset(BlockId),
     /// A click on the chip "+N" (chips that did not fit): the list of the hidden chips below it.
     OverflowMenu(BlockId, Rect),
+    /// A click on "⋯" of a narrow header: the folded buttons (split, undock, magnify) below it.
+    MoreMenu(BlockId, Rect),
 }
 
 /// What a click on a chip does (in the header and in the list of the hidden chips).
@@ -78,6 +83,8 @@ pub(crate) enum ChipClick {
     User,
     /// The chip "Multi": exclude the terminal or take it back in.
     Multi,
+    /// The zoom chip: back to 100 %.
+    Zoom,
 }
 
 /// A chip that did not fit into the header (shown by the tooltip and the list of "+N").
@@ -101,7 +108,11 @@ pub(crate) fn overflow_rows(id: BlockId, hidden: &[HiddenChip]) -> Vec<crate::me
         .iter()
         .map(|h| match h.click {
             Some(click) => MenuRow {
-                label: Some(h.text.clone()),
+                label: Some(if click == ChipClick::Zoom {
+                    t::block::zoom_row(h.text.clone())
+                } else {
+                    h.text.clone()
+                }),
                 icon: "",
                 shortcut: String::new(),
                 cmd: Some(MenuCmd::ChipClick(id, click)),
@@ -139,48 +150,84 @@ impl TangramApp {
             ChipClick::Durable => self.open_chip_menu(id, anchor, ChipMenu::Durable),
             ChipClick::User => self.view_menu_item(id, crate::run_as_ui::ITEM_RUN_AS),
             ChipClick::Multi => self.toggle_multiexec_block(id),
+            ChipClick::Zoom => self.reset_block_zoom(id),
         }
     }
 }
 
-/// How many of `widths` (chips, left to right) fit into `avail` points: the last `visible` ones
-/// stay (the right ones are the status, they win), the others are hidden. `extra_hidden` chips
-/// are hidden anyway (the "Multi" chip that found no room); `more_w(n)` is the width of the
-/// chip "+n". When something is hidden, that chip needs room, too (left of the visible ones).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ChipFit {
-    pub visible: usize,
-    pub show_more: bool,
+/// Width of the hit area of a header button (its icon stays smaller); the full header height.
+pub(crate) const HEADER_BTN_W: f32 = 24.0;
+/// Extra room between "×" and the other buttons: a slip next to it must not close the block.
+const CLOSE_GAP: f32 = 6.0;
+/// Room between the title and the chips or buttons right of it.
+const TITLE_PAD: f32 = 6.0;
+/// The title keeps up to this width before chips go into "+N" (`hdrfit`).
+const TITLE_KEEP: f32 = 120.0;
+/// The title is not cut shorter than this (then it goes away).
+const TITLE_MIN: f32 = 44.0;
+
+/// A header button: icon, tooltip, what a click does.
+type HeaderButton = (Icon, Text, HeaderCmd);
+
+/// A chip of the header before it is placed.
+struct HeaderChip {
+    text: Text,
+    /// A shorter text for a narrow header.
+    short: Option<Text>,
+    tone: Tone,
+    rank: ChipRank,
+    click: Option<ChipClick>,
+    /// The chip "Multi" (painted in its own way).
+    multi: Option<crate::multiexec::Chip>,
+    /// The location of the block (location chips).
+    kind: Option<crate::block::BlockKind>,
+    /// The connection of a view block's location chip.
+    name: Option<String>,
 }
 
-pub(crate) fn chip_fit(
-    widths: &[f32],
-    avail: f32,
-    gap: f32,
-    extra_hidden: usize,
-    more_w: impl Fn(usize) -> f32,
-) -> ChipFit {
-    let n = widths.len();
-    for visible in (0..=n).rev() {
-        let hidden = n - visible + extra_hidden;
-        let shown: f32 = widths[n - visible..].iter().sum();
-        let needed = if hidden == 0 {
-            shown + gap * visible.saturating_sub(1) as f32
-        } else {
-            shown + gap * visible as f32 + more_w(hidden)
-        };
-        if needed <= avail {
-            return ChipFit {
-                visible,
-                show_more: hidden > 0,
-            };
+impl HeaderChip {
+    fn new(text: Text, tone: Tone, rank: ChipRank) -> Self {
+        Self {
+            text,
+            short: None,
+            tone,
+            rank,
+            click: None,
+            multi: None,
+            kind: None,
+            name: None,
         }
     }
-    // Not even "+N" fits: nothing is shown.
-    ChipFit {
-        visible: 0,
-        show_more: false,
+}
+
+/// The icon of a location shown as a symbol.
+fn location_icon(kind: crate::block::BlockKind) -> &'static str {
+    match kind {
+        crate::block::BlockKind::Local => "desktop",
+        crate::block::BlockKind::Ssh => "server",
+        crate::block::BlockKind::Wsl => "linux",
     }
+}
+
+/// A header button: senses clicks on `hit` (the full header height, [`HEADER_BTN_W`] wide) and
+/// paints the icon and the hover background as an 18-point square in its middle.
+fn header_button(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    hit: Rect,
+    key: Id,
+    icon: Icon,
+    filled: bool,
+) -> egui::Response {
+    let resp = ui.interact(hit, key, Sense::CLICK);
+    let r = Rect::from_center_size(hit.center(), vec2(HEADER_H - 6.0, HEADER_H - 6.0));
+    if resp.hovered() {
+        painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_HOVER);
+    } else if filled {
+        painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_BG);
+    }
+    paint_icon(painter, r.shrink(4.0), icon, HEADER_TEXT.c());
+    resp
 }
 
 /// The chips of a terminal block that open a menu.
@@ -362,7 +409,7 @@ impl TangramApp {
     pub(crate) fn with_shortcut(&self, text: Text, action: &str) -> Text {
         match self.config.keymap.bindings_for(action).first() {
             // The keys as configured (canonical names; shown per language).
-            Some(c) => t::block::with_shortcut(c, text),
+            Some(c) => t::block::with_shortcut(c.label(), text),
             None => text,
         }
     }
@@ -440,68 +487,73 @@ impl TangramApp {
             self.with_shortcut(t::block::close(), "block:close")
         };
         let close = (Icon::Close, close_tip, HeaderCmd::Close(id));
-        // A detached block has its window to itself: no magnify, no splitting.
+        // A detached block has its window to itself: no magnify, no splitting. Its window buttons
+        // act on the window and stay; a docked block folds split, undock and magnify into "⋯"
+        // first when it is narrow (`hdrfit`).
         let detached = self.in_detached_window();
-        let mut buttons: Vec<(Icon, Text, HeaderCmd)> = if detached {
-            // Right to left: close, maximize / restore, minimize (like Windows), dock. The
-            // window buttons look like the system's: they act on the window, not
-            // inside the program like magnify.
-            vec![
-                close,
-                (
-                    if window_maximized {
-                        Icon::WindowRestore
-                    } else {
-                        Icon::WindowMaximize
-                    },
-                    if window_maximized {
-                        t::block::restore_window()
-                    } else {
-                        t::block::maximize_window()
-                    },
-                    HeaderCmd::ToggleMaximize,
-                ),
-                (
-                    Icon::Minimize,
-                    t::block::minimize_window(),
-                    HeaderCmd::Minimize,
-                ),
-                (Icon::Dock, t::block::dock(), HeaderCmd::Dock(id)),
-            ]
-        } else {
-            vec![
-                close,
-                (
-                    if magnified {
-                        Icon::Restore
-                    } else {
-                        Icon::Magnify
-                    },
-                    self.with_shortcut(
-                        if magnified {
-                            t::block::unmagnify()
+        // Right to left.
+        let (foldable, mut fixed): (Vec<HeaderButton>, Vec<HeaderButton>) = if detached {
+            // Close, maximize / restore, minimize (like Windows), dock.
+            (
+                Vec::new(),
+                vec![
+                    (
+                        if window_maximized {
+                            Icon::WindowRestore
                         } else {
-                            t::block::magnify()
+                            Icon::WindowMaximize
                         },
-                        "block:magnify",
+                        if window_maximized {
+                            t::block::restore_window()
+                        } else {
+                            t::block::maximize_window()
+                        },
+                        HeaderCmd::ToggleMaximize,
                     ),
-                    HeaderCmd::Magnify(id),
-                ),
-                (Icon::Detach, t::block::undock(), HeaderCmd::Detach(id)),
-                (
-                    Icon::SplitDown,
-                    self.with_shortcut(t::block::split_down(), "block:split-down"),
-                    HeaderCmd::Split(id, Direction::Down),
-                ),
-                (
-                    Icon::SplitRight,
-                    self.with_shortcut(t::block::split_right(), "block:split-right"),
-                    HeaderCmd::Split(id, Direction::Right),
-                ),
-            ]
+                    (
+                        Icon::Minimize,
+                        t::block::minimize_window(),
+                        HeaderCmd::Minimize,
+                    ),
+                    (Icon::Dock, t::block::dock(), HeaderCmd::Dock(id)),
+                ],
+            )
+        } else {
+            (
+                vec![
+                    (
+                        if magnified {
+                            Icon::Restore
+                        } else {
+                            Icon::Magnify
+                        },
+                        self.with_shortcut(
+                            if magnified {
+                                t::block::unmagnify()
+                            } else {
+                                t::block::magnify()
+                            },
+                            "block:magnify",
+                        ),
+                        HeaderCmd::Magnify(id),
+                    ),
+                    (Icon::Detach, t::block::undock(), HeaderCmd::Detach(id)),
+                    (
+                        Icon::SplitDown,
+                        self.with_shortcut(t::block::split_down(), "block:split-down"),
+                        HeaderCmd::Split(id, Direction::Down),
+                    ),
+                    (
+                        Icon::SplitRight,
+                        self.with_shortcut(t::block::split_right(), "block:split-right"),
+                        HeaderCmd::Split(id, Direction::Right),
+                    ),
+                ],
+                Vec::new(),
+            )
         };
         if let Some(t) = self.view_toggle(id) {
-            buttons.push((
+            fixed.push((
                 if t.on { Icon::Preview } else { Icon::Edit },
                 t.tip,
                 HeaderCmd::ViewItem(id, t.item),
@@ -509,14 +561,14 @@ impl TangramApp {
         }
         if link.is_some() {
             // Placeholder rect; the real one is filled in when the button is laid out.
-            buttons.push((
+            fixed.push((
                 Icon::Plug,
                 t::block::connection_menu(),
                 HeaderCmd::ConnMenu(id, Rect::NOTHING),
             ));
         }
         if !running {
-            buttons.push((
+            fixed.push((
                 Icon::Restart,
                 if link.is_some() {
                     t::block::reconnect()
@@ -540,40 +592,38 @@ impl TangramApp {
             ));
         }
 
-        let size = HEADER_H - 6.0;
-        let mut x = rect.max.x - 4.0;
-        for (icon, tip, cmd) in buttons {
-            let r = Rect::from_min_size(pos2(x - size, rect.min.y + 3.0), vec2(size, size));
-            if r.min.x < rect.min.x + 40.0 {
-                break; // block too narrow for more buttons
-            }
-            x -= size + 3.0;
-            // Not focusable: Tab/Enter must reach the terminal, never a button.
-            button_rects.push(r);
-            let resp = ui
-                .interact(r, Id::unique(("hdr-btn", id, icon)), Sense::CLICK)
-                .on_hover_t(tip);
-            if resp.hovered() {
-                painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_HOVER);
-            } else if icon == Icon::Restart {
-                painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_BG);
-            }
-            paint_icon(&painter, r.shrink(4.0), icon, HEADER_TEXT.c());
-            if resp.clicked() {
-                cmds.push(match cmd {
-                    HeaderCmd::ConnMenu(b, _) => HeaderCmd::ConnMenu(b, r),
-                    c => c,
-                });
-            }
-        }
-
+        // Left part: number, menu button, "Back"; the title starts after them.
         let number = self
             .tab()
             .and_then(|t| t.number_of(id))
             .map_or(String::new(), |n| n.to_string());
-        // Chips: kind and status, right-aligned next to the buttons; the title is
-        // clipped before them. Chips that do not fit are replaced by a chip "+N" (the status
-        // chips on the right stay longest).
+        // On the tinted focused header the plain secondary colour is too faint.
+        let num_color = if focused {
+            Tok(AppColor::TextOnSelection).c()
+        } else {
+            DIM_TEXT.c()
+        };
+        let num_galley = painter.layout_no_wrap_t(Text::data(number), font.clone(), num_color);
+        let nx = rect.min.x + 8.0;
+        let nw = num_galley.size().x;
+        let mut tx = nx + nw + 10.0;
+        let has_menu = self.has_block_menu(id);
+        let menu_x = tx;
+        if has_menu {
+            tx += HEADER_BTN_W;
+        }
+        let back_x = tx;
+        if can_back {
+            tx += HEADER_BTN_W;
+        }
+
+        // Right part: "×" with a gap, then the other buttons.
+        let mut x = rect.max.x - 2.0;
+        let close_r = Rect::from_min_max(pos2(x - HEADER_BTN_W, rect.min.y), pos2(x, rect.max.y));
+        x = close_r.min.x - CLOSE_GAP;
+
+        // Chips: kind and status, right-aligned next to the buttons. What does not fit goes into
+        // "⋯" (buttons) and "+N" (chips) in the order of `hdrfit`.
         // An admin block before its UAC prompt.
         let admin_status = view
             .and_then(|v| v.admin.as_ref())
@@ -598,132 +648,164 @@ impl TangramApp {
             None if !running => Some((t::block::ended(), Tone::Neutral)),
             None => None,
         };
-        let mut chips: Vec<(Text, Tone)> = Vec::new();
+        let switchable = content.is_some() || self.block_helper_key(id).is_some();
+        let mut chips: Vec<HeaderChip> = Vec::new();
         if let Some(v) = view {
-            chips.push((v.kind().label(), v.kind().tone()));
+            // Where a terminal runs: Lokal, SSH, WSL.
+            chips.push(HeaderChip::new(
+                v.kind().label(),
+                v.kind().tone(),
+                ChipRank::Location,
+            ));
+            chips[0].kind = Some(v.kind());
+            // The tooltip of the symbol: "SSH: connection" (the full chip shows it on hover too).
+            chips[0].name = v.location_name();
             // The shell runs as administrator: red, like no other chip.
             if v.admin.is_some() {
-                chips.push(crate::admin::chip());
+                let (text, tone) = crate::admin::chip();
+                chips.push(HeaderChip::new(text, tone, ChipRank::Admin));
             }
         }
         // A view block (directory, files, system, processes) shows where it works, like a terminal.
-        let location_index =
-            content
-                .as_ref()
-                .and_then(|c| c.location.as_ref())
-                .map(|(kind, name)| {
-                    chips.push((kind.label(), kind.tone()));
-                    (chips.len() - 1, name.clone())
-                });
+        if let Some((kind, name)) = content.as_ref().and_then(|c| c.location.as_ref()) {
+            let mut c = HeaderChip::new(kind.label(), kind.tone(), ChipRank::Location);
+            c.kind = Some(*kind);
+            c.name = name.clone();
+            chips.push(c);
+        }
         // The shell runs as a durable session on the target.
-        let durable_index = self.durable_chip(id).then(|| {
-            chips.push((t::block::durable(), Tone::Ok));
-            chips.len() - 1
-        });
+        if self.durable_chip(id) {
+            let mut c = HeaderChip::new(t::block::durable(), Tone::Ok, ChipRank::Durable);
+            c.click = Some(ChipClick::Durable);
+            chips.push(c);
+        }
         if let Some(chip) = content.as_ref().and_then(|c| c.chip.clone()) {
-            chips.push((chip.label, chip.tone));
+            chips.push(HeaderChip::new(chip.label, chip.tone, ChipRank::Extra));
+        }
+        // The zoom of the block, when it is not 100 %; a click resets it (for this block, not the focused one).
+        let percent = self.block_percent(id);
+        if percent != DEFAULT_ZOOM_PERCENT {
+            let mut c = HeaderChip::new(t::block::zoom(percent), Tone::Neutral, ChipRank::Zoom);
+            c.click = Some(ChipClick::Zoom);
+            chips.push(c);
         }
         // The user a remote block works as; a click opens the user list.
-        let user_chip = self.run_as_chip(id);
-        let user_index = user_chip.as_ref().map(|_| chips.len());
-        if let Some((text, tone)) = &user_chip {
-            chips.push((text.clone(), *tone));
+        if let Some((text, tone)) = self.run_as_chip(id) {
+            let mut c = HeaderChip::new(text, tone, ChipRank::User);
+            c.click = switchable.then_some(ChipClick::User);
+            chips.push(c);
         }
         // The link chip opens its menu for terminals that have one (SSH, WSL); the waiting state has none.
-        let link_index = (matches!(
+        let link_menu = matches!(
             link,
             Some(LinkState::Connected | LinkState::Disconnected | LinkState::Connecting)
-        ) && status.is_some()
-            && !self.link_chip_rows(id).is_empty())
-        .then_some(chips.len());
-        chips.extend(status);
-
-        let min_title_x = rect.min.x + 90.0;
-        let mut chip_right = x - 2.0;
-        // Right end of the title when no other chip is placed.
-        let mut title_right = x;
-        // Multiexec: the chip "Multi" next to the buttons, placed first so that it stays when
-        // the block is narrow; a click excludes the terminal or takes it back in.
-        let mut multi_hidden: Option<HiddenChip> = None;
+        ) && !self.link_chip_rows(id).is_empty();
+        if let Some((text, tone)) = status {
+            let mut c = HeaderChip::new(text, tone, ChipRank::Status);
+            c.click = link_menu.then_some(ChipClick::Link);
+            chips.push(c);
+        }
+        // Multiexec: the chip "Multi"; a click excludes the terminal or takes it back in. A
+        // waiting chip falls back to the short "Multi" (the tooltip says why).
         if let Some(state) = self.multiexec_chip(id) {
-            let mut text = state.text();
-            let mut w = style::chip_width(&painter, &text);
-            // Narrow block: a waiting chip falls back to the short "Multi" (muted; the tooltip says why).
-            if chip_right - w < rect.min.x + 40.0 {
-                text = t::multiexec::chip();
-                w = style::chip_width(&painter, &text);
+            let mut c = HeaderChip::new(state.text(), Tone::Neutral, ChipRank::Multi);
+            if matches!(state, crate::multiexec::Chip::Waiting(_)) {
+                c.short = Some(t::multiexec::chip());
             }
-            if chip_right - w >= rect.min.x + 40.0 {
-                let left = chip_right - w;
-                let chip = Rect::from_min_size(
-                    pos2(left, rect.center().y - style::CHIP_H / 2.0),
-                    vec2(w, style::CHIP_H),
-                );
-                crate::multiexec::paint_chip(&painter, chip, &text, state);
-                let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
-                button_rects.push(r);
-                let resp = ui
-                    .interact(r, Id::unique(("hdr-multi", id)), Sense::CLICK)
-                    .on_hover_t(state.tip());
-                if resp.hovered() && self.drag.is_none() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    cmds.push(HeaderCmd::Multiexec(id));
-                }
-                chip_right = left - style::CHIP_GAP;
-                title_right = chip_right;
+            c.multi = Some(state);
+            c.click = Some(ChipClick::Multi);
+            chips.push(c);
+        }
+
+        let text_w = |text: Text| {
+            painter
+                .layout_no_wrap_t(text, font.clone(), HEADER_TEXT.c())
+                .size()
+                .x
+        };
+        let chip_in: Vec<ChipIn> = chips
+            .iter()
+            .map(|c| ChipIn {
+                w: style::chip_width(&painter, &c.text),
+                short_w: c.short.as_ref().map(|s| style::chip_width(&painter, s)),
+                rank: c.rank,
+            })
+            .collect();
+        let symbol_w = style::CHIP_H + 4.0;
+        let more_w = |n: usize| style::chip_width(&painter, &t::block::more_chips(n));
+        let fit_in = crate::hdrfit::HeaderIn {
+            avail: x - tx - TITLE_PAD,
+            btn_w: HEADER_BTN_W,
+            fixed: fixed.len(),
+            foldable: foldable.len(),
+            chips: &chip_in,
+            symbol_w,
+            gap: style::CHIP_GAP,
+            title_w: text_w(Text::data(title_text.clone())),
+            title_keep: TITLE_KEEP,
+            title_min: TITLE_MIN,
+        };
+        let plan = crate::hdrfit::plan(&fit_in, &more_w);
+
+        // The buttons, right to left: "×", then "⋯" or the foldable ones, then the others.
+        let mut shown: Vec<HeaderButton> = vec![close];
+        if plan.folded {
+            shown.push((
+                Icon::More,
+                t::block::more_commands(),
+                HeaderCmd::MoreMenu(id, Rect::NOTHING),
+            ));
+        } else {
+            shown.extend(foldable);
+        }
+        shown.extend(fixed.into_iter().take(plan.fixed));
+        for (i, (icon, tip, cmd)) in shown.into_iter().enumerate() {
+            let r = if i == 0 {
+                close_r
             } else {
-                multi_hidden = Some(HiddenChip {
-                    text,
-                    tone: Tone::Neutral,
-                    click: Some(ChipClick::Multi),
+                let r = Rect::from_min_max(pos2(x - HEADER_BTN_W, rect.min.y), pos2(x, rect.max.y));
+                x = r.min.x;
+                r
+            };
+            // Not focusable: Tab/Enter must reach the terminal, never a button.
+            button_rects.push(r);
+            let resp = header_button(
+                ui,
+                &painter,
+                r,
+                Id::unique(("hdr-btn", id, icon)),
+                icon,
+                icon == Icon::Restart,
+            )
+            .on_hover_t(tip);
+            if resp.clicked() {
+                cmds.push(match cmd {
+                    HeaderCmd::ConnMenu(b, _) => HeaderCmd::ConnMenu(b, r),
+                    HeaderCmd::MoreMenu(b, _) => HeaderCmd::MoreMenu(b, r),
+                    c => c,
                 });
             }
         }
-        let switchable = content.is_some() || self.block_helper_key(id).is_some();
-        let click_of = |i: usize| -> Option<ChipClick> {
-            if durable_index == Some(i) {
-                Some(ChipClick::Durable)
-            } else if link_index == Some(i) {
-                Some(ChipClick::Link)
-            } else if switchable && user_index == Some(i) {
-                Some(ChipClick::User)
-            } else {
-                None
-            }
-        };
-        let widths: Vec<f32> = chips
+
+        // The chips: "+N" next to the buttons, the shown ones left of it.
+        let mut chip_right = x - 2.0;
+        let hidden: Vec<HiddenChip> = chips
             .iter()
-            .map(|(text, _)| style::chip_width(&painter, text))
+            .zip(&plan.chips)
+            .filter(|(_, s)| **s == ChipShow::Hidden)
+            .map(|(c, _)| HiddenChip {
+                text: c.text.clone(),
+                tone: c.tone,
+                click: c.click,
+            })
             .collect();
-        let fit = chip_fit(
-            &widths,
-            chip_right - min_title_x,
-            style::CHIP_GAP,
-            usize::from(multi_hidden.is_some()),
-            |n| style::chip_width(&painter, &t::block::more_chips(n)),
-        );
-        let first_visible = chips.len() - fit.visible;
-        // "+N" stands at the right end of the chips (next to the buttons); the chips that fit
-        // lie left of it.
-        let mut more_left = None;
-        if fit.show_more {
-            let mut hidden: Vec<HiddenChip> = chips[..first_visible]
-                .iter()
-                .enumerate()
-                .map(|(i, (text, tone))| HiddenChip {
-                    text: text.clone(),
-                    tone: *tone,
-                    click: click_of(i),
-                })
-                .collect();
-            hidden.extend(multi_hidden.take());
+        let mut leftmost = None;
+        if !hidden.is_empty() {
             let text = t::block::more_chips(hidden.len());
             let w = style::chip_width(&painter, &text);
             let left = chip_right - w;
             chip_right = left - style::CHIP_GAP;
-            more_left = Some(left);
+            leftmost = Some(left);
             style::paint_chip(&painter, left, rect.center().y, &text, Tone::Neutral);
             let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
             button_rects.push(r);
@@ -750,65 +832,117 @@ impl TangramApp {
                 cmds.push(HeaderCmd::OverflowMenu(id, r));
             }
         }
-        let mut placed: Vec<(usize, f32)> = Vec::new();
-        for i in (first_visible..chips.len()).rev() {
-            chip_right -= widths[i];
-            placed.push((i, chip_right));
-            chip_right -= style::CHIP_GAP;
-        }
-        let leftmost = placed.last().map(|c| c.1).or(more_left);
-        for &(i, left) in &placed {
-            let (text, tone) = &chips[i];
-            style::paint_chip(&painter, left, rect.center().y, text, *tone);
-            // The location chip of a view block names the connection (hover only: the header
-            // keeps dragging from it).
-            if let Some((_, Some(name))) = &location_index
-                && location_index.as_ref().is_some_and(|l| l.0 == i)
-            {
-                let w = style::chip_width(&painter, text);
-                let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
-                ui.interact(r, Id::unique(("hdr-loc", id)), Sense::hover())
-                    .on_hover_t(Text::data(name.clone()));
-            }
-            // Clickable for remote views and SSH terminals (a new terminal block as the chosen user).
-            let menu = match click_of(i) {
-                Some(ChipClick::Durable) => Some(ChipMenu::Durable),
-                Some(ChipClick::Link) => Some(ChipMenu::Link),
-                _ => None,
+        for (i, (c, show)) in chips.iter().zip(&plan.chips).enumerate().rev() {
+            let (text, w) = match show {
+                ChipShow::Hidden => continue,
+                ChipShow::Full => (&c.text, chip_in[i].w),
+                ChipShow::Short => (
+                    c.short.as_ref().unwrap_or(&c.text),
+                    chip_in[i].short_w.unwrap_or(chip_in[i].w),
+                ),
+                ChipShow::Symbol => (&c.text, symbol_w),
             };
-            if let Some(kind) = menu {
-                let w = style::chip_width(&painter, text);
-                let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
-                button_rects.push(r);
-                let resp = ui.interact(r, Id::unique(("hdr-chip", id, i)), Sense::CLICK);
-                if resp.hovered() && self.drag.is_none() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    let chip = Rect::from_min_size(
-                        pos2(left, rect.center().y - style::CHIP_H / 2.0),
-                        vec2(w, style::CHIP_H),
-                    );
-                    painter.rect_filled(chip, style::RADIUS, Color32::from_white_alpha(28));
-                }
-                if resp.clicked() {
-                    cmds.push(HeaderCmd::ChipMenu(id, r, kind));
-                }
+            let left = chip_right - w;
+            chip_right = left - style::CHIP_GAP;
+            leftmost = Some(left);
+            let chip = Rect::from_min_size(
+                pos2(left, rect.center().y - style::CHIP_H / 2.0),
+                vec2(w, style::CHIP_H),
+            );
+            let hit = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
+            if *show == ChipShow::Symbol {
+                // The location as a coloured symbol; the tooltip names it.
+                let colors = style::chip_colors(c.tone);
+                style::paint_chip_colored_in(&painter, chip, &Text::data(""), colors);
+                let icon = c.kind.map_or("location-dot", location_icon);
+                crate::icons::paint(
+                    &painter,
+                    icon,
+                    chip.center(),
+                    style::CHIP_H - 7.0,
+                    colors.text,
+                );
+                let tip = match &c.name {
+                    Some(name) => t::block::location_tip(c.text.clone(), name.as_str()),
+                    None => c.text.clone(),
+                };
+                ui.interact(hit, Id::unique(("hdr-loc", id)), Sense::hover())
+                    .on_hover_t(tip);
+                continue;
             }
-            if click_of(i) == Some(ChipClick::User) {
-                let w = style::chip_width(&painter, text);
-                let r = Rect::from_min_size(pos2(left, rect.min.y), vec2(w, rect.height()));
-                button_rects.push(r);
-                let resp = ui
-                    .interact(r, Id::unique(("hdr-user", id)), Sense::CLICK)
-                    .on_hover_t(t::block::switch_user());
-                if resp.hovered() && self.drag.is_none() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            if let Some(state) = c.multi {
+                crate::multiexec::paint_chip(&painter, chip, text, state);
+            } else {
+                style::paint_chip(&painter, left, rect.center().y, text, c.tone);
+            }
+            match c.click {
+                // Clickable for remote views and SSH terminals (a new terminal block as the chosen user).
+                Some(ChipClick::Durable | ChipClick::Link) => {
+                    let kind = if c.click == Some(ChipClick::Durable) {
+                        ChipMenu::Durable
+                    } else {
+                        ChipMenu::Link
+                    };
+                    button_rects.push(hit);
+                    let resp = ui.interact(hit, Id::unique(("hdr-chip", id, i)), Sense::CLICK);
+                    if resp.hovered() && self.drag.is_none() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        painter.rect_filled(chip, style::RADIUS, Color32::from_white_alpha(28));
+                    }
+                    if resp.clicked() {
+                        cmds.push(HeaderCmd::ChipMenu(id, hit, kind));
+                    }
                 }
-                if resp.clicked() {
-                    cmds.push(HeaderCmd::ViewItem(id, crate::run_as_ui::ITEM_RUN_AS));
+                Some(ChipClick::User) => {
+                    button_rects.push(hit);
+                    let resp = ui
+                        .interact(hit, Id::unique(("hdr-user", id)), Sense::CLICK)
+                        .on_hover_t(t::block::switch_user());
+                    if resp.hovered() && self.drag.is_none() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        cmds.push(HeaderCmd::ViewItem(id, crate::run_as_ui::ITEM_RUN_AS));
+                    }
+                }
+                Some(ChipClick::Zoom) => {
+                    button_rects.push(hit);
+                    let resp = ui
+                        .interact(hit, Id::unique(("hdr-zoom", id)), Sense::CLICK)
+                        .on_hover_t(t::block::zoom_tip());
+                    if resp.hovered() && self.drag.is_none() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        painter.rect_filled(chip, style::RADIUS, Color32::from_white_alpha(28));
+                    }
+                    if resp.clicked() {
+                        cmds.push(HeaderCmd::ZoomReset(id));
+                    }
+                }
+                Some(ChipClick::Multi) => {
+                    button_rects.push(hit);
+                    let resp = ui.interact(hit, Id::unique(("hdr-multi", id)), Sense::CLICK);
+                    let resp = match c.multi {
+                        Some(state) => resp.on_hover_t(state.tip()),
+                        None => resp,
+                    };
+                    if resp.hovered() && self.drag.is_none() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        cmds.push(HeaderCmd::Multiexec(id));
+                    }
+                }
+                None => {
+                    // The location chip of a view block names the connection (hover only: the
+                    // header keeps dragging from it).
+                    if let Some(name) = &c.name {
+                        ui.interact(hit, Id::unique(("hdr-loc", id)), Sense::hover())
+                            .on_hover_t(Text::data(name.clone()));
+                    }
                 }
             }
         }
-        let chips_left = leftmost.map_or(title_right, |l| l - style::CHIP_GAP);
+        let chips_left = leftmost.map_or(x, |l| l - style::CHIP_GAP);
         let title_rect = Rect::from_min_max(rect.min, pos2(chips_left, rect.max.y));
         // The title only senses clicks for the tooltip and the double click of a detached block
         // (maximize / restore); pressing and moving drags the block (the header below senses
@@ -824,7 +958,7 @@ impl TangramApp {
             }));
         // The title widget lies above the header one: it takes the right click there.
         if title_resp.secondary_clicked()
-            && self.has_block_menu(id)
+            && has_menu
             && let Some(at) = title_resp.interact_pointer_pos()
         {
             cmds.push(HeaderCmd::BlockMenu(
@@ -835,61 +969,65 @@ impl TangramApp {
         if detached && title_resp.double_clicked() {
             cmds.push(HeaderCmd::ToggleMaximize);
         }
-        let percent = self.block_percent(id);
-        let title = if percent == DEFAULT_ZOOM_PERCENT {
-            Text::data(title_text.clone())
-        } else {
-            t::block::title_zoom(percent, title_text.as_str())
-        };
         let p = painter.with_clip_rect(title_rect);
-        let num_galley = p.layout_no_wrap_t(Text::data(number), font.clone(), DIM_TEXT.c());
-        let nx = rect.min.x + 8.0;
-        let nw = num_galley.size().x;
         p.galley(
             pos2(nx, rect.center().y - num_galley.size().y / 2.0),
             num_galley,
-            DIM_TEXT.c(),
+            num_color,
         );
-        let mut tx = nx + nw + 10.0;
-        if self.has_block_menu(id) {
+        if has_menu {
             // Menu button right after the number: opens the block menu below it.
-            let r = Rect::from_min_size(pos2(tx - 4.0, rect.min.y + 3.0), vec2(size, size));
+            let r = Rect::from_min_max(
+                pos2(menu_x - 7.0, rect.min.y),
+                pos2(menu_x - 7.0 + HEADER_BTN_W, rect.max.y),
+            );
             button_rects.push(r);
-            let resp = ui
-                .interact(r, Id::unique(("hdr-menu", id)), Sense::CLICK)
-                .on_hover_t(t::block::menu());
-            if resp.hovered() {
-                painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_HOVER);
-            }
-            paint_icon(&painter, r.shrink(4.0), Icon::Menu, HEADER_TEXT.c());
+            let resp = header_button(
+                ui,
+                &painter,
+                r,
+                Id::unique(("hdr-menu", id)),
+                Icon::Menu,
+                false,
+            )
+            .on_hover_t(t::block::menu());
             if resp.clicked() {
                 cmds.push(HeaderCmd::BlockMenu(id, r));
             }
-            tx += size + 2.0;
         }
         if can_back {
             // "Back" of a view block, in front of the title.
-            let r = Rect::from_min_size(pos2(tx - 4.0, rect.min.y + 3.0), vec2(size, size));
+            let r = Rect::from_min_max(
+                pos2(back_x - 7.0, rect.min.y),
+                pos2(back_x - 7.0 + HEADER_BTN_W, rect.max.y),
+            );
             button_rects.push(r);
-            let resp = ui
-                .interact(r, Id::unique(("hdr-back", id)), Sense::CLICK)
-                .on_hover_t(t::block::back());
-            if resp.hovered() {
-                painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_HOVER);
-            }
-            paint_icon(&painter, r.shrink(4.0), Icon::Back, HEADER_TEXT.c());
+            let resp = header_button(
+                ui,
+                &painter,
+                r,
+                Id::unique(("hdr-back", id)),
+                Icon::Back,
+                false,
+            )
+            .on_hover_t(t::block::back());
             if resp.clicked() {
                 cmds.push(HeaderCmd::Back(id));
             }
-            tx += size + 2.0;
         }
-        p.text_t(
-            pos2(tx, rect.center().y),
-            Align2::LEFT_CENTER,
-            title,
-            font,
-            HEADER_TEXT.c(),
-        );
+        // The title gets what the chips leave; cut with "…" (the tooltip shows it all).
+        if plan.title != TitleShow::Hidden {
+            let room = chips_left - tx - 2.0;
+            let shown =
+                crate::hdrfit::elide(&title_text, room, &|s| text_w(Text::data(s.to_owned())));
+            p.text_t(
+                pos2(tx, rect.center().y),
+                Align2::LEFT_CENTER,
+                Text::data(shown),
+                font.clone(),
+                HEADER_TEXT.c(),
+            );
+        }
         if let Some(p) = drag_from
             && header_drag_starts(detached, p, &button_rects)
         {
@@ -1003,12 +1141,24 @@ impl TangramApp {
         // Blinking: only while focused and for a while after the last input.
         let elapsed = now.saturating_duration_since(blink_start);
         let blink = focused && window_focused && snap.cursor.blinking && elapsed < BLINK_TIMEOUT;
-        let on = !blink || (elapsed.as_millis() / BLINK_INTERVAL.as_millis()).is_multiple_of(2);
+        let mut on = !blink || (elapsed.as_millis() / BLINK_INTERVAL.as_millis()).is_multiple_of(2);
         if blink {
             let next =
                 BLINK_INTERVAL.as_millis() - elapsed.as_millis() % BLINK_INTERVAL.as_millis();
             let next = Duration::from_millis(u64::try_from(next).unwrap_or(500));
             wait = Some(wait.map_or(next, |w| w.min(next)));
+        }
+        if focused && window_focused {
+            // After a key in the dark phase the cursor shows together with the echo, not in a
+            // picture of its own just before it (`cursor_hold.rs`).
+            if Some((g.id, snap.cursor.line, snap.cursor.col)) != self.last_cursor {
+                self.cursor_hold.moved();
+            }
+            let (shown, again) = self.cursor_hold.paint(on, now);
+            on = shown;
+            if let Some(a) = again {
+                wait = Some(wait.map_or(a, |w| w.min(a)));
+            }
         }
         render::paint(
             &painter,
@@ -1188,12 +1338,12 @@ impl TangramApp {
         }
     }
 
-    pub(crate) fn paint_numbers(&self, ui: &egui::Ui, geoms: &[BlockGeom]) {
+    pub(crate) fn paint_numbers(&self, ui: &egui::Ui, geoms: &[BlockGeom], shown: &[usize]) {
         let Some(tab) = self.tab() else {
             return;
         };
         for g in geoms {
-            let Some(n) = tab.number_of(g.id) else {
+            let Some(n) = tab.number_of(g.id).filter(|n| shown.contains(n)) else {
                 continue;
             };
             let size = (g.body.height().min(g.body.width()) * 0.4).clamp(16.0, 96.0);
@@ -1245,6 +1395,8 @@ pub(crate) enum Icon {
     /// Switch of a view block: to the editor ("Bearbeiten") / back to the preview.
     Edit,
     Preview,
+    /// "⋯": the buttons that folded in a narrow header.
+    More,
 }
 
 /// The point a header drag starts at: the press point, once the pointer is farther than the
@@ -1276,6 +1428,7 @@ pub(crate) fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, color: Color32)
         Icon::Back => Some("arrow-left"),
         Icon::Edit => Some("pen"),
         Icon::Preview => Some("eye"),
+        Icon::More => Some("ellipsis"),
         Icon::SplitRight
         | Icon::SplitDown
         | Icon::Minimize
@@ -1307,10 +1460,6 @@ pub(crate) fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, color: Color32)
 mod tests {
     use super::*;
 
-    fn fit(widths: &[f32], avail: f32, extra: usize) -> ChipFit {
-        chip_fit(widths, avail, 4.0, extra, |_| 20.0)
-    }
-
     #[test]
     fn the_overflow_list_of_plain_chips_cannot_be_chosen() {
         use crate::menu::{Menu, MenuOutcome};
@@ -1335,90 +1484,23 @@ mod tests {
     }
 
     #[test]
-    fn all_chips_fit_without_more() {
-        // 30 + 4 + 40 + 4 + 50 = 128
-        let f = fit(&[30.0, 40.0, 50.0], 128.0, 0);
+    fn the_hidden_zoom_chip_is_a_row_that_resets_the_zoom() {
+        use tangram_i18n::Lang;
+        let id = BlockId(1);
+        let hidden = HiddenChip {
+            text: t::block::zoom(125),
+            tone: Tone::Neutral,
+            click: Some(ChipClick::Zoom),
+        };
+        let rows = overflow_rows(id, &[hidden]);
+        assert!(rows[0].selectable());
+        let label = rows[0].label.clone().expect("label");
+        assert_eq!(label.resolve_in(Lang::En), "Reset zoom (125%)");
         assert_eq!(
-            f,
-            ChipFit {
-                visible: 3,
-                show_more: false
-            }
+            label.resolve_in(Lang::De),
+            "Zoom zur\u{fc}cksetzen (125\u{a0}%)"
         );
-        assert_eq!(
-            fit(&[], 0.0, 0),
-            ChipFit {
-                visible: 0,
-                show_more: false
-            }
-        );
-    }
-
-    #[test]
-    fn the_left_chips_give_way_to_more() {
-        // One point less: the first chip goes; "+1" (20) and the two others need 90 + 2 * 4 + 20 = 118.
-        let f = fit(&[30.0, 40.0, 50.0], 127.0, 0);
-        assert_eq!(
-            f,
-            ChipFit {
-                visible: 2,
-                show_more: true
-            }
-        );
-        assert_eq!(fit(&[30.0, 40.0, 50.0], 117.0, 0).visible, 1);
-        assert_eq!(fit(&[30.0, 40.0, 50.0], 74.0, 0).visible, 1);
-        assert_eq!(fit(&[30.0, 40.0, 50.0], 73.0, 0).visible, 0);
-        assert_eq!(
-            fit(&[30.0, 40.0, 50.0], 24.0, 0),
-            ChipFit {
-                visible: 0,
-                show_more: true
-            }
-        );
-    }
-
-    #[test]
-    fn nothing_is_shown_without_room_for_more() {
-        assert_eq!(
-            fit(&[30.0], 10.0, 0),
-            ChipFit {
-                visible: 0,
-                show_more: false
-            }
-        );
-    }
-
-    #[test]
-    fn a_hidden_extra_chip_always_needs_more() {
-        let f = fit(&[30.0], 100.0, 1);
-        assert_eq!(
-            f,
-            ChipFit {
-                visible: 1,
-                show_more: true
-            }
-        );
-    }
-
-    #[test]
-    fn more_width_follows_the_hidden_count() {
-        let more = |n: usize| if n >= 2 { 30.0 } else { 10.0 };
-        let f = chip_fit(&[20.0; 3], 55.0, 0.0, 0, more);
-        assert_eq!(
-            f,
-            ChipFit {
-                visible: 2,
-                show_more: true
-            }
-        );
-        let f = chip_fit(&[20.0; 3], 45.0, 0.0, 0, more);
-        assert_eq!(
-            f,
-            ChipFit {
-                visible: 0,
-                show_more: true
-            }
-        );
+        assert_eq!(t::block::zoom(90).resolve_in(Lang::En), "90%");
     }
 
     #[test]

@@ -282,7 +282,7 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                             "check",
                             &t::settings_themes::active(),
                             14.0,
-                            crate::style::accent(),
+                            crate::style::accent_text(),
                         )));
                     } else if ui
                         .add(widgets::icon_button(

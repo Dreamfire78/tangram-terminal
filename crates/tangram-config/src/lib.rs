@@ -26,8 +26,12 @@ mod error;
 pub mod keymap;
 pub mod keys;
 mod logview;
+pub mod mobaxterm;
 mod own;
 mod paths;
+pub mod putty;
+#[cfg(windows)]
+mod registry;
 mod resolve;
 pub mod schema;
 mod settings;
@@ -54,22 +58,24 @@ pub use keymap::{
 };
 pub use keys::{CHORD_TIMEOUT, Chord, Key, KeyCombo, KeyParseError, Modifiers};
 pub use logview::{
-    LOG_COLORS, LOG_REGEX_SIZE_LIMIT, LogLevel, LogOpenPattern, LogRule, LogViewConfig,
-    build_regex, default_log_patterns, default_log_rules, glob_match, is_valid_color,
-    load_log_view, log_color_label, log_view_to_toml, parse_hex_color, parse_log_view,
-    save_log_view,
+    BUILTIN_LEVELS, LOG_COLORS, LOG_REGEX_SIZE_LIMIT, LogLevelDef, LogOpenPattern, LogRule,
+    LogViewConfig, MAX_CUSTOM_LEVELS, NO_LEVEL_ID, build_regex, default_log_levels,
+    default_log_patterns, default_log_rules, glob_match, insert_level_rule, is_valid_color,
+    level_words_rule, load_log_view, log_color_label, log_view_to_toml, new_level_id,
+    parse_hex_color, parse_log_view, save_log_view,
 };
 pub use own::{
     ConnectionFieldDef, DurableOrphan, HelperUpdate, OpenInTab, OwnConnections, OwnRdp, OwnSsh,
     OwnWsl, RdpKeyboardLayout, connection_fields, ensure_connections_file,
-    example_connections_file, rdp_keyboard_locales, remember_rdp, remember_target, remove_rdp,
-    remove_ssh, set_ssh_durable, set_ssh_helper, set_wsl_options, upsert_rdp, upsert_ssh,
+    example_connections_file, import_entries, rdp_keyboard_locales, remember_rdp, remember_target,
+    remove_rdp, remove_ssh, set_ssh_durable, set_ssh_helper, set_wsl_options, upsert_rdp,
+    upsert_ssh,
 };
 pub use paths::{APP_NAME, HOME_ENV, PORTABLE_MARKER, PRODUCT_NAME, PathMode, Paths, PathsError};
 pub use resolve::{
-    ConnectionEntry, ConnectionKind, ConnectionSource, Connections, HostAppSettings, RdpTarget,
-    ResolveError, ResolvedHost, StrictHostKeyChecking, Target, all_connections, parse_rdp_target,
-    parse_target,
+    ConnectionEntry, ConnectionKind, ConnectionSource, Connections, ForeignList, HostAppSettings,
+    RdpTarget, ResolveError, ResolvedHost, StrictHostKeyChecking, Target, all_connections,
+    parse_rdp_target, parse_target,
 };
 pub use schema::{
     DefaultValue, Kind, SectionDef, SettingDef, find_setting, section_title, sections,

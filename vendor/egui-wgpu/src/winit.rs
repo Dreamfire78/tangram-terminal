@@ -947,9 +947,11 @@ impl Painter {
             profiling::scope!("Queue::submit");
             // wgpu doesn't document where vsync can happen. Maybe here?
             let start = web_time::Instant::now();
-            render_state
+            let index = render_state
                 .queue
                 .submit(core::iter::chain(user_cmd_bufs, [encoded]));
+            // tangram patch: map the buffers this frame draws from again (`tangram_mapped`).
+            render_state.renderer.write().tangram_submitted(&index);
             vsync_sec += start.elapsed().as_secs_f32();
         };
 

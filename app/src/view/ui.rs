@@ -12,6 +12,22 @@ use crate::style;
 pub(crate) const BG: Tok = Tok(AppColor::PanelBg);
 pub(crate) const TEXT: Tok = Tok(AppColor::Text);
 pub(crate) const DIM: Tok = Tok(AppColor::TextSecondary);
+/// Secondary text on the tinted selected row (the plain secondary colour is too faint there).
+pub(crate) const DIM_SELECTED: Tok = Tok(AppColor::TextOnSelection);
+
+/// Secondary text colour on a row that is (`selected`) or is not on the selected-row tint.
+pub(crate) fn dim_on(selected: bool) -> Color32 {
+    if selected { DIM_SELECTED.c() } else { DIM.c() }
+}
+
+/// Dimmed text colour on a row that is (`selected`) or is not on the selected-row tint.
+pub(crate) fn muted_on(selected: bool) -> Color32 {
+    if selected {
+        DIM_SELECTED.c()
+    } else {
+        MUTED.c()
+    }
+}
 pub(crate) const MUTED: Tok = Tok(AppColor::TextMuted);
 pub(crate) const STRONG: Tok = Tok(AppColor::TextStrong);
 pub(crate) const LINE: Tok = Tok(AppColor::Border);
@@ -21,6 +37,8 @@ pub(crate) const FIELD: Tok = Tok(AppColor::PopupInputBg);
 pub(crate) const FIELD_BORDER: Tok = Tok(AppColor::InputBorder);
 pub(crate) const FIELD_FOCUS: Tok = Tok(AppColor::InputFocus);
 pub(crate) const TEXT_SELECTION: Tok = Tok(AppColor::TextSelection);
+/// Fixed text colour on selected text (readable on `TEXT_SELECTION`).
+pub(crate) const SELECTION_TEXT: Tok = Tok(AppColor::SelectionText);
 pub(crate) const ERROR: Tok = Tok(AppColor::ErrorText);
 pub(crate) const WARN: Tok = Tok(AppColor::WarnText);
 pub(crate) const BTN: Tok = Tok(AppColor::ButtonBg);
@@ -30,6 +48,8 @@ pub(crate) const PANEL: Tok = Tok(AppColor::MenuBg);
 pub(crate) const PANEL_BORDER: Tok = Tok(AppColor::MenuBorder);
 pub(crate) const SCROLLBAR: Tok = Tok(AppColor::Scrollbar);
 pub(crate) const ACCENT: Tok = Tok(AppColor::Accent);
+/// Text in accent colour (readable on every surface).
+pub(crate) const ACCENT_TEXT: Tok = Tok(AppColor::AccentText);
 pub(crate) const NOTICE: Tok = Tok(AppColor::NoticeBg);
 pub(crate) const NOTICE_ERROR: Tok = Tok(AppColor::NoticeErrorBg);
 

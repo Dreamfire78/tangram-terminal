@@ -16,15 +16,17 @@ words *app menu* (☰ in the tab bar) and *block menu* (☰ in the block header)
 | Open the Connections block | `Alt+Shift+G`, the **Connections** widget, or *☰ menu › Open › Connections* |
 | Open a Directory, System, or Processes block | The widgets in the sidebar, or *☰ menu › Open › Directory*, *System*, or *Processes* |
 | Open a Directory block for the connection of a block | *block menu › Open directory here* |
-| Open System or Processes for the connection of a block | *block menu › System of this computer* or *Processes of this computer* |
+| Open System or Processes for the connection of a block | *block menu › System of this computer* or *Processes of this computer* (for an SSH terminal, the entries name the host, for example **System of demo-server**) |
 
-A new block takes space from the active block. A new tab starts empty and shows "Alt+N: new terminal".
+A new block takes space from the active block: it opens next to it, or below it when the active block is taller than
+wide. A new tab starts empty and offers start actions: **New terminal**, **Shell or connection …**, **Connections**,
+**Directory**, and **Settings**, each with its key. Click one or press the key.
 
 ### Split a block
 
 Split the active block to get a new block next to it, with the same connection and the same folder:
 
-| To split … | Press |
+| To split … | Do this |
 |---|---|
 | to the right | `Alt+D` or the **Split right** button in the block header |
 | below | `Alt+Shift+D` or the **Split down** button in the block header |
@@ -65,8 +67,15 @@ Drag a block by its header and drop it on another block. The target shows where 
 - A small square in the middle: the two blocks swap places.
 - In between: nothing happens when you drop.
 
-Drop a block on one of the narrow strips along the four edges of the tab to turn it into a full-height column (left or
+The preview shows one target at a time. Move the block close to an edge of the tab to dock it there: the preview then
+covers the whole side and says "Dock to tab edge". Dropping it turns the block into a full-height column (left or
 right edge) or a full-width row (top or bottom edge).
+
+### Move a block to a new tab
+
+Drag a block by its header onto the **+** in the tab bar (it says "Move to new tab"), or choose *block menu › Move to
+new tab*. The block moves into a new tab of its own and keeps running. If the block is alone in its tab, the menu entry
+is grayed out. You can bind the action **Move block to new tab** to a key; it has none by default.
 
 Dropping a file block onto the middle of another file block of the same connection joins them (**As tab**); see
 [Editor and viewers](editor-and-viewers.md).
@@ -75,7 +84,7 @@ Dropping a file block onto the middle of another file block of the same connecti
 
 Choose **Arrange blocks automatically** to let Tangram Terminal tidy up: small blocks (System, Directory, and Processes)
 go to a column at the side or a row at the bottom, depending on the shape of the window, and the other blocks fill an
-even grid. It is in the app menu and in the context menu of a tab, and you can bind it to a key.
+even grid. It is in *☰ menu › View* and in the context menu of a tab, and you can bind it to a key.
 
 ![A tab after Arrange blocks automatically: a large terminal on the left and the Directory and System blocks stacked in a column on the right](images/blocks-arranged.png)
 
@@ -88,6 +97,10 @@ The block with the keyboard focus has a frame in the accent color. Click a block
 | `Ctrl+Shift+Left`, `Right`, `Up`, `Down` | Focus the block in that direction |
 | `Ctrl+Shift+H`, `J`, `K`, `L` | The same, Vim style (left, down, up, right) |
 | `Ctrl+Shift+1` … `Ctrl+Shift+9` | Focus the block with that number (shown in the block header) |
+
+While you hold `Ctrl+Shift`, every block shows its number in large digits, so you can see which key to press. The
+large digits appear only for numbers that have such a key: if you change these keys, for example to `Ctrl+Alt+1`, they
+appear while you hold `Ctrl+Alt`, and numbers without a key are not shown.
 
 ### Magnify a block
 
@@ -120,13 +133,14 @@ You can make everything bigger or smaller, or only the text of one block.
 
 | To … | Do this |
 |---|---|
-| Zoom the text of one block | `Ctrl` + mouse wheel over the block. The block header shows the percentage. Works in terminals, Directory, System, Processes, and Connections blocks and in the log view; the editor has its own zoom. See [Editor and viewers](editor-and-viewers.md). |
-| Zoom the content of all blocks | `Ctrl+Plus` (or `Ctrl+=`), `Ctrl+Minus`, `Ctrl+0` to reset, or *☰ menu › Zoom in / Zoom out / Reset zoom* |
+| Zoom the text of one block | `Ctrl` + mouse wheel over the block. The block header shows the percentage as a chip; click the chip to go back to 100%. Works in terminals, Directory, System, Processes, and Connections blocks and in the log view; the editor has its own zoom. See [Editor and viewers](editor-and-viewers.md). |
+| Zoom the content of all blocks | `Ctrl+Plus` (or `Ctrl+=`), `Ctrl+Minus`, `Ctrl+0` to reset, or *☰ menu › View › Zoom in / Zoom out / Reset zoom* |
 
 Block zoom changes the font size of that block only. Global zoom scales the content of all blocks, not the tab bar, the
-block headers, or the menus, and not RDP blocks. The status bar shows "Zoom 83%" while the global zoom is not 100%. You
-can bind keys to **Block font larger**, **Block font smaller**, and **Reset block zoom**. The setting **Zoom**
-(`window.zoom`, 1.0 = 100%) holds the global zoom.
+block headers, or the menus, and not RDP blocks. The status bar shows "Zoom 83%" while the global zoom is not 100%;
+click it to go back to 100%. (`Ctrl+0` goes back to the value of the setting **Zoom**.) You can bind keys to **Block
+font larger**, **Block font smaller**, and **Reset block zoom**. The setting **Zoom** (`window.zoom`, 1.0 = 100%) holds
+the global zoom.
 
 ## Tabs
 
@@ -181,10 +195,10 @@ the tab there.
 
 ## Windows
 
-Press `Alt+Shift+N` or choose *☰ menu › New window* to open another window. Each window has its own tabs. **Close
-window** closes only the current window.
+Press `Alt+Shift+N` or choose *☰ menu › New window* to open another window. It starts with an empty tab that offers
+the start actions. Each window has its own tabs. **Close window** closes only the current window.
 
-`F11` or *☰ menu › Full screen* switches full screen on and off.
+`F11` or *☰ menu › View › Full screen* switches full screen on and off.
 
 ### Undock a block
 
@@ -211,9 +225,15 @@ because Windows has to connect to that server. Choose **Open** or **Cancel**.
 
 By default, Tangram Terminal remembers everything: at the next start, all windows, tabs, and blocks come back with their
 folders and connections, and each terminal shows its previous text above a line like "── restored 12/13 16:05 ──".
-Remote blocks reconnect by themselves unless they need a password or a confirmation first; see
-[SSH](ssh.md#disconnect-and-reconnect). The setting **Restore session** (`window.restore_session`, on by default) turns
-this off. Quitting from the app menu keeps all windows; closing windows one by one keeps only the last one.
+SSH and RDP blocks connect by themselves unless they need a password or a confirmation first; such a block waits and
+says why. See [SSH](ssh.md#disconnect-and-reconnect) and [Remote desktop (RDP)](rdp.md). The setting **Restore
+session** (`window.restore_session`, on by default) turns restoring off.
+
+If you would rather connect yourself, turn off **Connect at startup** (`window.connect_on_start`, on by default). The
+restored SSH and RDP blocks, and blocks that show a remote host such as a remote Directory block, then wait until you
+click into them or press `Enter`; a terminal shows its previous text above the new output once it is connected. Local
+terminals and WSL start as always. The setting takes effect at the next start. Quitting from the app menu keeps all
+windows; closing windows one by one keeps only the last one.
 
 The program saves its state all the time, so a crash costs you little. Settings that affect how it starts are described
 in [Getting started](getting-started.md).

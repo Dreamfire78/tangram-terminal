@@ -27,18 +27,20 @@ btn-trust-new-key = Trust new key
 
 # Unknown host key.
 hostkey-title = Unknown host key – {host}
-hostkey-intro = The authenticity of {host} cannot be verified – the host is not in known_hosts yet.\nKey: {key_type}\nFingerprint: {fingerprint}\n
-hostkey-other = Note: Keys of another type are already stored for this host ({types}).\n
-hostkey-outro = Compare the fingerprint with the one of the server. “Trust and save” remembers the key permanently, “Only this time” connects without saving, “Cancel” ends the connection attempt.
+hostkey-short = {host} is not in known_hosts yet, so its authenticity cannot be verified. Compare the fingerprint with the server’s.
+hostkey-short-other = This key of {host} is not in known_hosts yet, but keys of another type are already stored for this host ({types}). The host now offers a different key than before: compare the fingerprint carefully with the server’s.
+# Label of the fingerprint line.
+hostkey-fingerprint = Fingerprint ({key_type})
+hostkey-details = “Trust and save” remembers the key permanently, “Only this time” connects without saving, “Cancel” ends the connection attempt.
 hostkey-saved-in = \nIt is saved in {file}.
 
 # Password, passphrase, keyboard-interactive.
 password-title = Password – {host}
 password-text = Password for {host}:\n(Cancel ends the connection attempt.)
-password-text-retry = Wrong password. Password for {host}:\n(Cancel ends the connection attempt.)
+password-wrong = Wrong password.
 passphrase-title = Passphrase – {host}
 passphrase-text = Passphrase for the key {key}:\n(Cancel ends the connection attempt.)
-passphrase-text-retry = Wrong passphrase. Passphrase for the key {key}:\n(Cancel ends the connection attempt.)
+passphrase-wrong = Wrong passphrase.
 field-password = Password
 field-passphrase = Passphrase
 field-answer = Answer
@@ -60,12 +62,19 @@ rejected-named = {what} (secret “{name}”).
 
 # Changed host key.
 changed-title = WARNING: Host key changed
-changed-text = The host key of {host} has changed! Someone may be eavesdropping on the connection (man-in-the-middle), or the server was reinstalled.\nThe connection was refused; no sign-in data was sent.\n\nNew key ({key_type}): {new}\nStored key: {old}\nEntry: {file}, line {line}\n\nRemove the old key only if you are sure the server was set up anew (when in doubt, ask the administrator). “Close” leaves everything unchanged.
+changed-text = The host key of {host} has changed! Someone may be eavesdropping on the connection (man-in-the-middle), or the server was reinstalled.\nThe connection was refused; no sign-in data was sent.
+# The fingerprints stand in their own lines between the two texts.
+changed-new = New key ({key_type})
+changed-old = Stored key
+changed-after = Entry: {file}, line {line}\n\nRemove the old key only if you are sure the server was set up anew (when in doubt, ask the administrator). “Close” leaves everything unchanged.
 confirm-title = Really remove the old host key?
-confirm-text = The entry for {lookup} in {file}, line {line} will be deleted. Then the connection is made again; the new key ({fingerprint}) must then be confirmed once more.\n“Back” leaves everything unchanged.
+confirm-text = The entry for {lookup} in {file}, line {line} will be deleted. Then the connection is made again; the new key (below) must then be confirmed once more.
+# The new fingerprint stands in its own line between the two texts.
+confirm-new = New key
+confirm-after = “Back” leaves everything unchanged.
 # The old entry is in a file that is only read (shared known_hosts in portable mode).
 confirm-title-read-only = Really replace the old host key?
-confirm-text-read-only = The entry for {lookup} in {file}, line {line} stays unchanged, because this file is only read in portable mode. Instead, {own} records that this key was replaced for {lookup}; it then no longer counts. Then the connection is made again; the new key ({fingerprint}) must then be confirmed once more.\n“Back” leaves everything unchanged.
+confirm-text-read-only = The entry for {lookup} in {file}, line {line} stays unchanged, because this file is only read in portable mode. Instead, {own} records that this key was replaced for {lookup}; it then no longer counts. Then the connection is made again; the new key (below) must then be confirmed once more.
 
 # RDP certificate and sign-in.
 rdpcert-unknown-title = Unknown server certificate – {name}

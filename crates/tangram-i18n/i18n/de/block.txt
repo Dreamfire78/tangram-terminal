@@ -3,10 +3,12 @@
 # Tooltips der Knöpfe in der Kopfzeile; `with-shortcut` hängt das Tastenkürzel an.
 with-shortcut = {text} ({keys})
 close = Block schließen
-magnify = Maximieren
+magnify = Vergrößern
 unmagnify = Verkleinern
 undock = Abdocken (eigenes Fenster)
 dock = Andocken (zurück in den Tab)
+to-new-tab = In neuen Tab verschieben
+to-new-tab-disabled = Der Block ist schon allein in seinem Tab
 split-down = Unten teilen
 split-right = Rechts teilen
 connection-menu = Verbindung: Sitzung beenden oder Verbindung trennen
@@ -14,14 +16,19 @@ reconnect = Neu verbinden (Enter)
 restart = Neu starten (Enter)
 switch-user = Benutzer wechseln …
 menu = Menü
+# Knopf „⋯“ eines schmalen Blockkopfs: die eingeklappten Knöpfe.
+more-commands = Weitere Befehle (Teilen, Vergrößern, Abdocken)
 back = Zurück (Alt+←)
 # Fensterknöpfe eines abgedockten Blocks.
 restore-window = Wiederherstellen
 maximize-window = Maximieren
 minimize-window = Minimieren
 
-# Titel mit dem Zoom des Blocks.
-title-zoom = {title}  · {percent} %
+# Chip mit dem Zoom des Blocks (nur wenn nicht 100 %); ein Klick setzt ihn zurück.
+zoom = {percent} %
+zoom-tip = Zoom auf 100 % zurücksetzen
+# Zeile des verborgenen Zoom-Chips in der Liste von „+N“.
+zoom-row = Zoom zurücksetzen ({zoom})
 
 # Chips: Art und Zustand.
 local = Lokal
@@ -35,6 +42,8 @@ connecting = verbindet …
 connected = verbunden
 # Chip "+N": N Chips passen nicht in die Kopfzeile (Tooltip: die Chips; Klick: Liste).
 more-chips = +{n}
+# Tooltip des Ort-Symbols (schmaler Kopf): Art und Verbindung.
+location-tip = {kind}: {name}
 ended = beendet
 
 # Fehler, wenn ein Block nicht starten kann.

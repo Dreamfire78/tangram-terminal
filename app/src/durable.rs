@@ -265,6 +265,9 @@ pub(crate) struct DurableConfig {
     /// <stage script>`); `plain_command` is the same for a normal shell channel (the answer "Normal").
     pub command: Option<Vec<String>>,
     pub plain_command: Option<String>,
+    /// Lines shown dim when a new session starts (a session of PuTTY or SuperPuTTY: what connecting to it leaves
+    /// out).
+    pub notes: Vec<Text>,
 }
 
 /// Where a durable block's worker gets its connection from (SSH and helper in the program; fakes in tests).
@@ -326,6 +329,8 @@ impl DurableEnv for SshEnv {
             slot: Arc::clone(&self.slot),
             name: self.name.clone(),
             command,
+            // The durable block wrote them already.
+            notes: Vec::new(),
         };
         tangram_term::Starter::start(&mut s, size)
     }
@@ -950,14 +955,18 @@ fn ssh_reason(state: Option<&ConnState>) -> Why {
 }
 
 /// Whether the worker waits for the user in SSH state `s` instead of trying again by itself: input is needed,
-/// the user disconnected, or the host key changed. A changed key blocks until the user decides (dialog after
-/// Enter); trying again by itself would only meet the same key every few seconds.
+/// the user disconnected, or the host key is not settled: changed (dialog after Enter), revoked, or not trusted
+/// (`StrictHostKeyChecking yes`). Trying again by itself would only meet the same key every few seconds; Enter
+/// connects again with the usual questions, and a revoked key stays refused.
 pub(crate) fn waits_for_user(s: &ConnState) -> bool {
     matches!(
         s,
         ConnState::NeedsInput(_)
             | ConnState::Disconnected(
-                DisconnectReason::ByUser | DisconnectReason::HostKeyChanged(_)
+                DisconnectReason::ByUser
+                    | DisconnectReason::HostKeyChanged(_)
+                    | DisconnectReason::HostKeyRevoked { .. }
+                    | DisconnectReason::HostKeyNotTrusted { .. }
             )
     )
 }
@@ -976,6 +985,10 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
     // Counted from the connection being up: a login that takes long (password, host key) must not use up
     // the helper's time to decide.
     let mut decide_until: Option<Instant> = None;
+    // A new block says first what connecting leaves out (also before a normal shell).
+    if !created && !out.send(crate::remote::note_lines(&cfg.notes).into_bytes()) {
+        return stop(d, env, &mut offset);
+    }
     if !created && cfg.mode == StartMode::Normal {
         return run_plain(d, env, cfg, out, Why::Chosen);
     }
@@ -995,6 +1008,10 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
             Some(ConnState::Connected) => {
                 connected_once = true;
                 asked = false;
+                // The user's wish to connect (Enter) is fulfilled: only the attempt they asked for may ask.
+                // Without this a "yes" given while SSH stood would make the first automatic attempt after a
+                // later drop ask, too.
+                interactive = false;
             }
             Some(ConnState::Connecting | ConnState::WaitingForInput) => {
                 let _ = d.wait(Some(Instant::now() + Duration::from_millis(50)));
@@ -1016,8 +1033,9 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
                 });
                 match d.wait(None) {
                     Some(i) => {
-                        interactive = i;
-                        env.connect(interactive);
+                        // The user's Enter may ask; the automatic attempts after it never do.
+                        env.connect(i);
+                        interactive = false;
                         asked = true;
                     }
                     None => continue,
@@ -1497,15 +1515,20 @@ pub(crate) fn bar_text(phase: &Phase, now: Instant) -> Option<Text> {
         } => Some(if *at <= now {
             // The time of the next attempt has come: it is running (a connection attempt to an
             // unreachable host lasts until its timeout), so no counter that stands at 1.
-            t::durable::bar_connecting(reason.text())
+            t::durable::bar_connecting(reason.text().without_final_stop())
         } else {
-            t::durable::bar_reconnecting(reason.text(), seconds_until(*at, now).max(1))
+            t::durable::bar_reconnecting(
+                reason.text().without_final_stop(),
+                seconds_until(*at, now).max(1),
+            )
         }),
         Phase::Disconnected {
             reason,
             retry_at: None,
             ..
-        } => Some(t::durable::bar_disconnected(reason.text())),
+        } => Some(t::durable::bar_disconnected(
+            reason.text().without_final_stop(),
+        )),
         Phase::Lost => Some(t::durable::bar_lost()),
         Phase::Waiting(why) => Some(why.text()),
         _ => None,

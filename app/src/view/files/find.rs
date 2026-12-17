@@ -164,20 +164,20 @@ impl FindBar {
                 rect.max.y - 5.0,
             ),
         );
-        let resp = ui.interact(field, id.with("field"), egui::Sense::CLICK);
+        let resp = ui.interact(field, id.with("field"), egui::Sense::click_and_drag());
         if super::super::lineedit::context_menu(&resp, &mut self.edit) {
             self.menu_changed = true;
         }
-        if resp.clicked() {
+        if super::super::lineedit::mouse(
+            ui,
+            &resp,
+            &mut self.edit,
+            &p,
+            &font(13.0),
+            field.shrink2(vec2(6.0, 0.0)),
+            self.scroll,
+        ) {
             self.focused = true;
-            if let Some(pos) = resp.interact_pointer_pos() {
-                self.edit.click(
-                    &p,
-                    &font(13.0),
-                    pos.x - field.min.x - 6.0 + self.scroll,
-                    false,
-                );
-            }
         }
         let focused = self.focused && active;
         p.rect_filled(field, style::round(style::RADIUS_SM), ui::FIELD.c());
