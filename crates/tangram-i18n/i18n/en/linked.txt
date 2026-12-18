@@ -1,0 +1,118 @@
+# Linked connection files shared in a team (crates/tangram-config/src/linked*.rs, app/src/linked.rs).
+# Terms: "connection file" (Verbindungsdatei), "link" (einbinden), "override" (Abweichung).
+
+# The comment at the top of connection-files.toml.
+file-header = Connection files linked into Tangram Terminal (shared in a team).\nEach [[file]] has a fixed id (part of the ids of its connections), the name of its block, the path\n(~, environment variables, UNC paths; relative to this folder) and whether Tangram Terminal may change it.\n[[password_target]] records for which target a password of such a connection was stored.
+what-linked-files = Connection files
+
+# Problems of connection-files.toml (the file is used without the entry).
+registry-entry-incomplete = Linked connection file no. {index} has no id, name or path and is not used.
+registry-bad-id = Linked connection file no. {index} has an invalid or repeated id "{id}" and is not used.
+registry-unknown-id = No linked connection file has the id "{id}".
+registry-unusual-form = "file" or "password_target" is not written as a list of tables ([[file]]); the file was not changed.
+
+# Problems of a linked file: the entry or field is skipped, the rest is used.
+issue-unknown-section = Section "{section}" is unknown and was ignored.
+issue-unusual-form = "{kind}" is not written as a list of tables ([[{kind}]]); such entries were ignored.
+issue-unknown-field = [[{kind}]] "{entry}": unknown field "{field}" ignored.
+issue-no-name = [[{kind}]] no. {index} has no name and was skipped.
+issue-bad-entry = [[{kind}]] "{entry}" was skipped: {detail}
+issue-duplicate = [[{kind}]] "{name}" appears more than once; only the first one is used.
+issue-secret-ignored = [[{kind}]] "{entry}": stored passwords are never taken from a connection file.
+syntax-at = Syntax error in line {line}, column {column}: {detail}
+syntax = Syntax error: {detail}
+
+# State of a linked file (why its connections are missing or old).
+problem-unreachable = The file cannot be reached: {error}
+problem-hanging = The file does not answer (network drive not reachable?).
+problem-missing = The file does not exist (any more).
+problem-not-a-file = The path does not name a file.
+problem-too-large = The file is too large ({size} MB).
+
+# A saved block or proxy names a connection of a linked file that is not there (any more, or not read yet).
+resolve-unknown = Connection "{name}" of a linked connection file not found
+
+# Source chip in the connection lists (while the lists show no block of its own per file): the file's name; the tooltip.
+chip = Connection file
+tip-chip = From the linked connection file "{name}" (only read; overrides of your own are kept in connections.toml)
+
+# Notice when a linked file cannot be used (once per new problem).
+notice-problem = Connection file "{name}": {problem} The connections read last stay. (Settings → Connections → Connection files)
+notice-problem-nothing = Connection file "{name}": {problem} (Settings → Connections → Connection files)
+
+# Blocks of the linked files in the connection lists ("Manage", "Open", Alt+G, settings): head row.
+head-count[one] = {n} connection
+head-count[other] = {n} connections
+state-reading = reading …
+state-unreachable = not reachable
+state-hanging = not answering
+state-missing = not found
+state-broken = faulty
+# The state with the time the shown connections were read.
+state-since = {state}, as of {time}
+tip-head = Connection file "{name}"\n{path}
+tip-head-problem = Connection file "{name}"\n{path}\n{problem}
+tip-fold = Click (or Enter): fold or unfold the block
+# Chips in the head of a block: whether the file may be changed from here, and entries left out of it.
+chip-changeable = changes allowed
+chip-read-only = read-only
+chip-protected = write-protected
+chip-skipped = {n} skipped
+tip-access-changeable = Changes allowed: "Edit" changes the connection in the file for everyone who uses it. (Settings → Connections → Connection files)
+tip-access-read-only = Read-only: Tangram Terminal only reads this file, "Edit" keeps overrides of your own. To change the file from here, switch on "Allow changes" (Settings → Connections → Connection files).
+tip-access-protected = "Allow changes" is on, but the file is write-protected for you (file attribute or access rights), so it is only read: "Edit" keeps overrides of your own.
+tip-skipped = Left out or ignored in the file:
+tip-skipped-more[one] = … and {n} more
+tip-skipped-more[other] = … and {n} more
+# An empty block with a problem: why, and where to look.
+reason-empty = {problem} Check the path or the file (Settings → Connections → Connection files).
+# An empty block (file without connections or not read yet).
+
+# Buttons.
+btn-link = Link connection file …
+btn-manage-files = Manage connection files …
+btn-reset-team = Reset to connection file values
+tip-no-overrides = This connection has no overrides of your own.
+tip-no-overrides-protected = This connection has no overrides of your own. The connection file is write-protected for you, so nothing can be deleted from it.
+
+# Form of the own overrides of a connection from a connection file.
+title-overrides = Overrides for {name} (from connection file)
+password-target-changed = The password was saved for {was}; the connection now points to {now}. That is why it is not used.
+password-not-bound = The password is not bound to a target and is therefore not used.
+label-rebind = Bind password
+switch-rebind = bind to the new target {now}
+switch-rebind-plain = bind to the current target
+
+# Settings → Connections: the linked files.
+section-files = Connection files
+files-hint = Connection files bring in the shared connections of a team. Tangram Terminal reads them and changes a file only while "Allow changes" is on; your own overrides are kept in connections.toml.
+files-empty = No connection file linked.
+label-name = Name
+label-path = Path
+label-allow-changes = Allow changes
+hint-allow-changes = Lets Tangram Terminal change the file (for whoever maintains it): "Edit" and "Delete" then act on the file for everyone who uses it, and your own connections can be copied into it.
+btn-browse = Browse …
+btn-cancel = Cancel
+btn-up = Move up
+btn-down = Move down
+btn-unlink = Unlink …
+btn-unlink-confirm = Unlink
+confirm-unlink = Unlink "{name}"? The file itself stays unchanged. Your own overrides of its connections and bound passwords stay in your settings but no longer apply (not even when you link the file again); passwords remembered for its RDP connections are deleted.
+btn-do-link = Link
+title-link = Link connection file
+hint-path = Path of the file (also ~, environment variables or a UNC path)
+hint-name = Name of the block in the connection lists
+probe-reading = Reading the file …
+probe-found = Found {ssh} SSH and {rdp} RDP connections.
+linked-done = Linked "{name}".
+linked-found = Linked "{name}": {ssh} SSH and {rdp} RDP connections.
+probe-issues[one] = {n} entry is skipped (details in the notices after linking).
+probe-issues[other] = {n} entries are skipped (details in the notices after linking).
+probe-trust = Commands from the file (shell, init script) run without asking when you connect, as with your own connections. Only link files you trust.
+err-path-empty = Please enter a path.
+err-name-empty = Please enter a name.
+err-save = Could not save: {error}
+confirm-remove-overrides = Remove your own overrides for "{name}"?\nAfterwards only the values from the connection file apply (the file is not changed). "{cancel}" leaves everything as it is.
+info-overrides-removed = Overrides for "{name}" removed.
+head-detail = {count} · {state}
+form-hint = Fields left empty apply as in the connection file (gray values). Fields you fill in are saved as your own override in connections.toml; the connection file itself stays unchanged.

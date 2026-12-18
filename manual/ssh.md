@@ -8,7 +8,7 @@ checked, and what happens when a connection breaks. Finding and managing connect
 
 ## Where SSH connections come from
 
-Four sources feed the connection picker; all of them look the same once they are listed.
+Five sources feed the connection picker; all of them look the same once they are listed.
 
 - **Your `~/.ssh/config`.** Every named `Host` entry appears automatically in the picker (`Alt+G`) and in the
   Connections block. Tangram Terminal only reads this file and never changes it. Entries that consist of patterns only,
@@ -21,6 +21,9 @@ Four sources feed the connection picker; all of them look the same once they are
 - **Sessions of PuTTY and SuperPuTTY** (Windows; on Linux the sessions of PuTTY in `~/.putty/sessions`). They are
   listed with the chip **PuTTY** or **SuperPuTTY** and only read; see
   [Sessions from PuTTY and SuperPuTTY](connections.md#sessions-from-putty-and-superputty).
+- **Connection files.** The connections of a connection file that you linked, for example one that your team keeps on
+  a network drive, appear in a block of their own; see
+  [Connection files for a team](connections.md#connection-files-for-a-team).
 - **Typed targets.** Type `user@host:port` in the picker and press `Enter`. After a successful connection, the target is
   remembered and appears in the list from then on. A plain host name that matches nothing in the list connects as
   well, but is not remembered.
@@ -77,7 +80,9 @@ Tangram Terminal tries the sign-in methods in this order:
    key file are used.
 2. **Key files.** The **Key file** of the connection first, then the `IdentityFile` entries of `~/.ssh/config`, then the
    default keys `id_rsa`, `id_ecdsa`, and `id_ed25519` in `~/.ssh`. If a key has a passphrase, a dialog asks for it.
-   Key files can be in OpenSSH format or in PuTTY format (`.ppk`); see [PuTTY key files](#putty-key-files-ppk).
+   Key files can be in OpenSSH format, in PuTTY format (`.ppk`; see [PuTTY key files](#putty-key-files-ppk)), or in
+   PEM format. For encrypted keys in the PKCS#8 format (they start with `BEGIN ENCRYPTED PRIVATE KEY`), a dialog asks
+   for the passphrase as well. Of the older encrypted PEM keys, only RSA keys with AES-128-CBC can be used.
 3. **Keyboard-interactive.** If the server asks questions (one-time codes, for example), a **Sign-in** dialog shows
    them.
 4. **Password.** A dialog asks for the password. Many servers ask for it as a keyboard-interactive question; then it
@@ -89,7 +94,13 @@ In the dialogs, `Enter` confirms, `Esc` cancels (at once, even while the cursor 
 between the field, the checkbox, and the buttons. The title names the connection as `user@alias (hostname:port)` when
 you connect through an alias of `~/.ssh/config` whose host name is different; otherwise it shows `user@host`.
 **Cancel** ends the connection attempt. If the password is wrong, the dialog asks again and says "Wrong password."
-directly above the field. A line at the bottom of the dialog names its keys.
+directly above the field; in the **Sign-in** dialog, a red line says "Sign-in refused: the user name, password or code
+was wrong. Try again." The button that `Enter` triggers is highlighted, and a line at the bottom of the dialog names its
+keys.
+
+If no sign-in method succeeds, the message names every key file that could not be used and why, for example "wrong
+passphrase" or an encryption that is not supported. For such a key the message suggests a command that converts the
+file to the OpenSSH format: `ssh-keygen -p -f "<file>"`.
 
 The checkbox **Remember in the Windows Credential Manager** (on Linux **Remember in the keyring**) stores the password
 or passphrase in the secret store of your system, so that the next sign-in to this target does not ask again. See
@@ -248,7 +259,7 @@ host, for example **Open directory here (demo-server)**, **System of demo-server
 
 For each connection, you can set the font, font size, color scheme, helper and durable-session behavior, where new
 blocks open, and tags. See [The SSH form](connections.md#the-ssh-form) for all fields and
-[Connection files](connections.md#connection-files) for their names in `connections.toml`.
+[The file `connections.toml`](connections.md#the-file-connectionstoml) for their names in `connections.toml`.
 
 ## See also
 

@@ -26,6 +26,7 @@ mod appthemes;
 mod connections;
 mod fontlist;
 pub(crate) mod keybindings;
+pub(crate) mod linked_files;
 mod logview;
 mod search;
 pub(crate) mod secrets;
@@ -212,6 +213,8 @@ pub(crate) struct SettingsView {
     pub focus_search: bool,
     /// Scroll the options back to the top (section changed).
     scroll_top: bool,
+    /// The shortcut hits of the current search text that stay on screen (see [`SearchPin`]).
+    search_pin: SearchPin,
     pub rows: Rows,
     pub terminal: terminal::State,
     pub shells: shells::State,
@@ -224,6 +227,15 @@ pub(crate) struct SettingsView {
     pub system: system::State,
     pub secrets: secrets::State,
     pub log_view: logview::State,
+}
+
+/// The search text (as words) and section a view was last drawn for, and the shortcut actions
+/// that were hits of that search text: a hit stays while the text is the same, even if the
+/// user's change (a removed or taken-over shortcut) makes it stop matching.
+#[derive(Default)]
+struct SearchPin {
+    context: Option<(Vec<String>, SectionId)>,
+    actions: Vec<String>,
 }
 
 impl SettingsView {
@@ -275,6 +287,8 @@ pub(crate) struct Cx<'a> {
     pub effects: &'a mut Vec<Effect>,
     /// The secret store (section "Secrets").
     pub secrets: &'a mut crate::secrets::AppSecrets,
+    /// The heads of the linked connection files (state, number of connections).
+    pub linked: &'a [crate::connview::FileHead],
 }
 
 /// Text of a write error for a row (with file and line only if the file is the problem).
@@ -439,6 +453,7 @@ impl TangramApp {
             || self.paste_ask_open();
 
         let mut effects = Vec::new();
+        let linked = self.linked.heads(&self.config.connections);
         {
             let SettingsHub { views, fonts } = &mut self.settings_ui;
             let (parts, rows) = view_parts(views.entry(tab).or_default());
@@ -448,6 +463,7 @@ impl TangramApp {
                 fonts,
                 effects: &mut effects,
                 secrets: &mut self.remote.secrets,
+                linked: &linked,
             };
             let mut page = ui.new_child(
                 UiBuilder::new()
@@ -516,6 +532,7 @@ struct ViewParts<'a> {
     query: &'a mut String,
     focus_search: &'a mut bool,
     scroll_top: &'a mut bool,
+    pin: &'a mut SearchPin,
     sections: Sections<'a>,
 }
 
@@ -541,6 +558,7 @@ fn view_parts(v: &mut SettingsView) -> (ViewParts<'_>, &mut Rows) {
             query: &mut v.query,
             focus_search: &mut v.focus_search,
             scroll_top: &mut v.scroll_top,
+            pin: &mut v.search_pin,
             sections: Sections {
                 terminal: &mut v.terminal,
                 shells: &mut v.shells,
@@ -686,6 +704,15 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         },
     );
 
+    // A changed search text or section ends a running shortcut recording or question: the row
+    // it belongs to may be gone, and the keys must go back to the window.
+    let context = (search::words(v.query), *v.section);
+    if v.pin.context.as_ref() != Some(&context) {
+        v.pin.context = Some(context);
+        v.pin.actions.clear();
+        v.sections.keybindings.end_edit();
+    }
+
     // --- options ------------------------------------------------------------------------
     ui.scope_builder(
         UiBuilder::new().max_rect(content_rect.shrink2(vec2(
@@ -706,7 +733,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
             scroll.show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if searching {
-                    search_results(ui, v.query, cx);
+                    search_results(ui, v.query, cx, &mut v.pin.actions, v.sections.keybindings);
                 } else {
                     widgets::section_heading(ui, *v.section);
                     draw_section(ui, *v.section, &mut v.sections, cx);
@@ -729,10 +756,12 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         footer_rect.min.y + 0.5,
         Stroke::new(1.0, LINE),
     );
-    let file = footer_file(*v.section, cx.paths());
-    let file_name = file
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    // The search shows hits of all sections: no single file to name.
+    let files = if searching {
+        Vec::new()
+    } else {
+        footer_files(*v.section, cx.paths())
+    };
     let compact_footer = footer_rect.width() < 520.0;
     ui.scope_builder(
         UiBuilder::new().max_rect(footer_rect.shrink2(vec2(12.0, 4.0))),
@@ -753,37 +782,79 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
                         cx.effects
                             .push(Effect::OpenPath(cx.paths().config_dir.clone()));
                     }
-                    if ui
-                        .add(footer_button(
-                            ui,
-                            compact_footer,
-                            "file-lines",
-                            &t::settings::open_file(),
-                        ))
-                        .on_hover_t(t::settings::open_file_tip(Text::data(file_name.clone())))
-                        .clicked()
-                    {
-                        cx.effects.push(Effect::OpenPath(file.clone()));
+                    if let [file] = files.as_slice() {
+                        let file_name = file
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                        if ui
+                            .add(footer_button(
+                                ui,
+                                compact_footer,
+                                "file-lines",
+                                &t::settings::open_file(),
+                            ))
+                            .on_hover_t(t::settings::open_file_tip(Text::data(file_name)))
+                            .clicked()
+                        {
+                            cx.effects.push(Effect::OpenPath(file.clone()));
+                        }
+                    } else if !files.is_empty() {
+                        // Several files: the button opens a list to choose from.
+                        ui.menu_button_t(t::settings::open_file(), |ui| {
+                            for file in &files {
+                                let name = file
+                                    .file_name()
+                                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                                if ui
+                                    .add(tangram_i18n_egui::button(Text::data(name)))
+                                    .clicked()
+                                {
+                                    cx.effects.push(Effect::OpenPath(file.clone()));
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                     // The path is data.
-                    let full = t::settings::saved_in(Text::data(file.display().to_string()));
-                    ui.add(
-                        tangram_i18n_egui::label_styled(&full, |r| r.size(12.0).color(DIM_TEXT))
+                    let full = match files.as_slice() {
+                        [] => None,
+                        [file] => Some(t::settings::saved_in(Text::data(
+                            file.display().to_string(),
+                        ))),
+                        many => Some(t::settings::saved_in_many(Text::data(
+                            many.iter()
+                                .filter_map(|f| f.file_name())
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ))),
+                    };
+                    if let Some(full) = full {
+                        ui.add(
+                            tangram_i18n_egui::label_styled(&full, |r| {
+                                r.size(12.0).color(DIM_TEXT)
+                            })
                             .truncate(),
-                    )
-                    .on_hover_t(full);
+                        )
+                        .on_hover_t(full);
+                    }
                 });
             });
         },
     );
 }
 
-/// The file the section writes to (shown in the footer, opened by "Open file").
-fn footer_file(section: SectionId, paths: &tangram_config::Paths) -> std::path::PathBuf {
+/// The files the section writes to (shown in the footer, opened by "Open file"): the connections section keeps
+/// its connections, the list of linked connection files and a few options in three files.
+fn footer_files(section: SectionId, paths: &tangram_config::Paths) -> Vec<std::path::PathBuf> {
     match section {
-        SectionId::Connections => paths.connections_file(),
-        SectionId::LogView => paths.log_view_file(),
-        _ => paths.settings_file(),
+        SectionId::Connections => vec![
+            paths.connections_file(),
+            paths.linked_files_file(),
+            paths.settings_file(),
+        ],
+        SectionId::LogView => vec![paths.log_view_file()],
+        _ => vec![paths.settings_file()],
     }
 }
 
@@ -876,9 +947,23 @@ fn is_ctrl_f(ev: &egui::Event) -> bool {
 }
 
 /// The hits of the search, grouped by section; settings are editable in place.
-fn search_results(ui: &mut egui::Ui, query: &str, cx: &mut Cx<'_>) {
+fn search_results(
+    ui: &mut egui::Ui,
+    query: &str,
+    cx: &mut Cx<'_>,
+    pinned: &mut Vec<String>,
+    keys: &mut keybindings::State,
+) {
     let items = all_search_items(cx.config);
-    let hits = search::filter(&items, query);
+    let hits = search::filter_keeping(&items, query, pinned);
+    for item in &hits {
+        if let search::Target::Action(a) = &item.target
+            && !pinned.contains(a)
+        {
+            pinned.push(a.clone());
+        }
+    }
+    let mut key_hits = None;
     widgets::section_title(ui, &t::settings::search_results());
     if hits.is_empty() {
         ui.label_rich(rich(t::settings::nothing_found(Text::data(query.trim()))).color(DIM_TEXT));
@@ -905,6 +990,10 @@ fn search_results(ui: &mut egui::Ui, query: &str, cx: &mut Cx<'_>) {
         }
         match &item.target {
             search::Target::Setting(def) => widgets::setting_row(ui, cx, def),
+            search::Target::Action(id) => {
+                let set = key_hits.get_or_insert_with(|| keybindings::begin_hits(ui, cx, keys));
+                keybindings::hit_row(ui, cx, keys, set, id);
+            }
             search::Target::Section => link_row(ui, cx, item),
         }
     }
@@ -950,10 +1039,19 @@ mod tests {
     #[test]
     fn footer_names_the_file_the_section_writes() {
         let paths = Paths::in_home(std::env::temp_dir());
-        let name = |s| footer_file(s, &paths).file_name().unwrap().to_owned();
-        assert_eq!(name(SectionId::Connections), "connections.toml");
-        assert_eq!(name(SectionId::LogView), "logview.toml");
-        assert_eq!(name(SectionId::Window), "settings.toml");
+        let names = |s| -> Vec<String> {
+            footer_files(s, &paths)
+                .iter()
+                .filter_map(|f| f.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            names(SectionId::Connections),
+            ["connections.toml", "connection-files.toml", "settings.toml"]
+        );
+        assert_eq!(names(SectionId::LogView), ["logview.toml"]);
+        assert_eq!(names(SectionId::Window), ["settings.toml"]);
     }
 
     #[test]

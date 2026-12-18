@@ -317,11 +317,12 @@ impl BlockContent for RdpView {
     }
 
     fn title(&self) -> String {
-        self.connection.clone()
+        // A connection of a linked connection file shows its own name, not its id.
+        tangram_config::putty::display_name(&self.connection).to_owned()
     }
 
     fn tooltip(&self) -> String {
-        let name = Text::data(self.connection.clone());
+        let name = Text::data(tangram_config::putty::display_name(&self.connection).to_owned());
         let mut tip = if self.target.is_empty() {
             t::rdp::tooltip(name).resolve()
         } else {
@@ -582,7 +583,7 @@ fn paint_state(
     };
     let width = inner.width().max(40.0);
     let title = p.layout_t(
-        Text::data(b.connection.clone()),
+        Text::data(tangram_config::putty::display_name(&b.connection).to_owned()),
         ui::font(16.0),
         ui::STRONG.c(),
         width,

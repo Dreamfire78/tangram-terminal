@@ -123,7 +123,7 @@ Tangram Terminal keeps its settings and its state in two folders of your user ac
 
 | What | Windows | Linux |
 |---|---|---|
-| Settings (`settings.toml`), your connections (`connections.toml`), sidebar widgets, log view rules, color schemes, app themes, saved workspaces and tabs, and trusted RDP certificates | `%APPDATA%\tangram` | `~/.config/tangram` (or `$XDG_CONFIG_HOME/tangram`) |
+| Settings (`settings.toml`), your connections (`connections.toml`), the list of linked connection files, sidebar widgets, log view rules, color schemes, app themes, saved workspaces and tabs, and trusted RDP certificates | `%APPDATA%\tangram` | `~/.config/tangram` (or `$XDG_CONFIG_HOME/tangram`) |
 | State: windows, tabs, and blocks of the last session, log files | `%LOCALAPPDATA%\tangram` | `~/.local/state/tangram` (or `$XDG_STATE_HOME/tangram`) |
 | Passwords you chose to remember | Windows Credential Manager | the keyring of your desktop |
 | Helper on SSH hosts (only if you allow it) | `~/.tangram` on the remote host | `~/.tangram` on the remote host |

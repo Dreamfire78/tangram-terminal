@@ -9,8 +9,8 @@ use tangram_i18n_egui::{PainterText, ResponseText};
 use tangram_layout::BlockId;
 
 use super::{
-    BTN_GAP, BTN_H, BTN_ROW_GAP, ERROR_TEXT, HOVER_BG, MUTED, Painted, SELECTED_BG, button_ex,
-    fit_text, font, text_width, wrap_slots,
+    BTN_GAP, BTN_H, BTN_ROW_GAP, ERROR_TEXT, HOVER_BG, MUTED, Painted, SCROLLED_LIST_ROWS,
+    SELECTED_BG, button_ex, fit_text, font, text_width, wrap_slots,
 };
 use crate::app::{DIM_TEXT, HEADER_TEXT};
 use crate::connview::{ConnView, ImportAct, ImportPanel};
@@ -116,7 +116,7 @@ fn tags_of(item: &ImportItem) -> &[String] {
 }
 
 /// The check box of a line.
-fn paint_box(p: &egui::Painter, center: egui::Pos2, checked: bool, enabled: bool) {
+pub(super) fn paint_box(p: &egui::Painter, center: egui::Pos2, checked: bool, enabled: bool) {
     let r = Rect::from_center_size(center, vec2(sc(BOX), sc(BOX)));
     let accent = style::accent();
     if checked {
@@ -140,7 +140,101 @@ fn paint_box(p: &egui::Painter, center: egui::Pos2, checked: bool, enabled: bool
     }
 }
 
-/// Draws the preview into `inner` and handles the mouse.
+/// Heights of the fixed parts of the preview: title, three head lines and the gap below them.
+fn head_height() -> f32 {
+    sc(28.0) + 3.0 * sc(19.0) + sc(4.0)
+}
+
+/// Height the preview needs for the list `list_h` high: head, list, the error line (if any), the gap
+/// and the button rows.
+fn needed_height(list_h: f32, has_error: bool, btn_block: f32) -> f32 {
+    head_height() + list_h + if has_error { sc(22.0) } else { 0.0 } + sc(8.0) + btn_block
+}
+
+/// True when the preview must scroll as a whole: not even one list row fits above the buttons.
+fn scrolls_as_a_whole(avail: f32, has_error: bool, btn_block: f32) -> bool {
+    avail < needed_height(sc(ROW_H), has_error, btn_block)
+}
+
+/// Whether the scroll area must be brought to the selection or the focused button: only when
+/// they changed since the last frame (the first frame only records them, so the title stays in view).
+fn follow_target<T: PartialEq>(last: Option<T>, now: &T) -> bool {
+    last.is_some_and(|l| l != *now)
+}
+
+/// Whether the list under the pointer takes the wheel (`delta` positive: up) instead of the scroll area: it
+/// has more lines than shown and can move that way. At its end the wheel passes on to the area, so a low
+/// block whose viewport shows only the list can still be scrolled to the buttons or the title.
+fn list_can_scroll(first: usize, n: usize, shown: usize, delta: f32) -> bool {
+    if delta > 0.0 {
+        first > 0
+    } else if delta < 0.0 {
+        first + shown < n
+    } else {
+        n > shown
+    }
+}
+
+/// The buttons of the preview, wrapped into rows for a width.
+struct Lay {
+    labels: Vec<Text>,
+    widths: Vec<f32>,
+    slots: Vec<(f32, usize)>,
+    btn_block: f32,
+}
+
+impl Lay {
+    fn new(p: &egui::Painter, panel: &ImportPanel, width: f32) -> Self {
+        let labels: Vec<Text> = ImportPanel::BUTTONS
+            .iter()
+            .map(|a| panel.label(*a))
+            .collect();
+        let widths: Vec<f32> = labels
+            .iter()
+            .map(|l| (text_width(p, &l.resolve(), 13.0) + sc(30.0)).min(width))
+            .collect();
+        let (slots, btn_rows) = wrap_slots(&widths, width, sc(BTN_GAP));
+        let btn_block =
+            btn_rows as f32 * sc(BTN_H) + btn_rows.saturating_sub(1) as f32 * sc(BTN_ROW_GAP);
+        Self {
+            labels,
+            widths,
+            slots,
+            btn_block,
+        }
+    }
+}
+
+/// Runs `content` with the rectangle of the whole content (`total` high, `w` wide) in a vertical scroll
+/// area over `area`. The wheel scrolls the area, except while `list_takes_wheel`.
+fn in_scroll_area(
+    ui: &egui::Ui,
+    area: Rect,
+    salt: (&'static str, BlockId),
+    (w, total): (f32, f32),
+    list_takes_wheel: bool,
+    content: impl FnOnce(&egui::Ui, Rect),
+) {
+    let mut wui = super::inputs::child_ui(ui, Id::unique((salt.0, salt.1)), area, area);
+    let source = if list_takes_wheel {
+        egui::scroll_area::ScrollSource::SCROLL_BAR
+    } else {
+        egui::scroll_area::ScrollSource::SCROLL_BAR | egui::scroll_area::ScrollSource::MOUSE_WHEEL
+    };
+    egui::ScrollArea::vertical()
+        .id_salt((salt.0, "area", salt.1))
+        .auto_shrink([false, false])
+        .min_scrolled_height(0.0)
+        .max_height(area.height())
+        .scroll_source(source)
+        .show(&mut wui, |wui| {
+            let (origin, _) = wui.allocate_exact_size(vec2(w, total), Sense::hover());
+            content(wui, origin);
+        });
+}
+
+/// Draws the preview into `inner` and handles the mouse. In a block too low for the list, everything
+/// (title, list, buttons) scrolls as a whole, like the connection list.
 pub(super) fn paint(
     ui: &egui::Ui,
     p: &egui::Painter,
@@ -152,6 +246,72 @@ pub(super) fn paint(
     let Some(panel) = view.import_panel() else {
         return;
     };
+    let has_error = panel.error.is_some();
+    let state_key = Id::unique(("conn-import-follow", id));
+    let chosen = {
+        let lay = Lay::new(&p.with_clip_rect(inner), panel, inner.width());
+        if !scrolls_as_a_whole(inner.height(), has_error, lay.btn_block) {
+            ui.ctx()
+                .data_mut(|d| d.remove::<(usize, Option<usize>)>(state_key));
+            let mut chosen = None;
+            paint_body(ui, p, inner, id, panel, &lay, false, &mut chosen);
+            chosen
+        } else {
+            // The scroll bar takes some room on the right.
+            let w = (inner.width() - sc(10.0)).max(40.0);
+            let lay = Lay::new(&p.with_clip_rect(inner), panel, w);
+            let rows = panel.items.len().clamp(1, SCROLLED_LIST_ROWS);
+            let total = needed_height(rows as f32 * sc(ROW_H), has_error, lay.btn_block);
+            // Where the list was drawn last frame: the wheel over it scrolls the list while it can.
+            let over_list = ui.input(|i| i.pointer.hover_pos()).is_some_and(|pos| {
+                ui.ctx()
+                    .data(|d| d.get_temp::<Rect>(Id::unique(("conn-import-list", id))))
+                    .is_some_and(|r| r.contains(pos))
+            });
+            let delta = ui.input(|i| i.smooth_scroll_delta.y);
+            let list_takes_wheel = over_list
+                && list_can_scroll(
+                    panel.first,
+                    panel.items.len(),
+                    rows.min(SCROLLED_LIST_ROWS),
+                    delta,
+                );
+            let mut chosen = None;
+            in_scroll_area(
+                ui,
+                inner,
+                ("conn-import-scrolled", id),
+                (w, total),
+                list_takes_wheel,
+                |wui, origin| {
+                    let rp = wui.painter().clone();
+                    let rect = Rect::from_min_size(origin.min, vec2(w, total));
+                    paint_body(wui, &rp, rect, id, panel, &lay, true, &mut chosen);
+                },
+            );
+            chosen
+        }
+    };
+    if let Some(a) = chosen
+        && let Some(c) = view.import_act(a)
+    {
+        out.cmds.push(c);
+    }
+}
+
+/// The preview in `rect` (tall enough for the head, the list and the buttons). `scrolled`: `rect` is the
+/// content of a scroll area, the list shows few lines and the area follows selection and focus.
+#[allow(clippy::too_many_arguments)]
+fn paint_body(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    inner: Rect,
+    id: BlockId,
+    panel: &mut ImportPanel,
+    lay: &Lay,
+    scrolled: bool,
+    chosen: &mut Option<ImportAct>,
+) {
     let pp = p.with_clip_rect(inner);
     let mut y = inner.min.y;
     // Title and key hint.
@@ -205,19 +365,8 @@ pub(super) fn paint(
     y += sc(4.0);
 
     // Buttons at the bottom, the error above them.
-    // The buttons wrap into rows when the block is narrow.
-    let labels: Vec<Text> = ImportPanel::BUTTONS
-        .iter()
-        .map(|a| panel.label(*a))
-        .collect();
-    let widths: Vec<f32> = labels
-        .iter()
-        .map(|l| (text_width(&pp, &l.resolve(), 13.0) + sc(30.0)).min(inner.width()))
-        .collect();
-    let (slots, btn_rows) = wrap_slots(&widths, inner.width(), sc(BTN_GAP));
-    let btn_block =
-        btn_rows as f32 * sc(BTN_H) + btn_rows.saturating_sub(1) as f32 * sc(BTN_ROW_GAP);
-    let btn_y = inner.max.y - btn_block;
+    let (labels, widths, slots) = (&lay.labels, &lay.widths, &lay.slots);
+    let btn_y = inner.max.y - lay.btn_block;
     let mut list_bottom = btn_y - sc(8.0);
     if let Some(err) = &panel.error {
         let shown = fit_text(&pp, &err.resolve(), 12.0, inner.width());
@@ -236,27 +385,24 @@ pub(super) fn paint(
     let list = Rect::from_min_max(pos2(inner.min.x, y), pos2(inner.max.x, list_bottom.max(y)));
     let n = panel.items.len();
     let visible = ((list.height() / row_h).floor() as usize).max(1);
+    let mut wheel = None;
     if ui.input(|i| i.pointer.hover_pos().is_some_and(|pos| list.contains(pos))) {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
-        if delta != 0.0 {
+        if delta != 0.0 && (!scrolled || list_can_scroll(panel.first, n, visible, delta)) {
             let rows = (delta / row_h).round() as isize;
-            let rows = if rows == 0 {
+            wheel = Some(if rows == 0 {
                 delta.signum() as isize
             } else {
                 rows
-            };
-            panel.first = (panel.first as isize - rows).clamp(0, n as isize) as usize;
-        } else if panel.cursor < panel.first {
-            panel.first = panel.cursor;
-        } else if panel.cursor >= panel.first + visible {
-            panel.first = panel.cursor + 1 - visible;
+            });
         }
-    } else if panel.cursor < panel.first {
-        panel.first = panel.cursor;
-    } else if panel.cursor >= panel.first + visible {
-        panel.first = panel.cursor + 1 - visible;
     }
-    panel.first = panel.first.min(n.saturating_sub(visible));
+    if scrolled {
+        // The area gives the wheel to the list only where the list scrolls itself.
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(Id::unique(("conn-import-list", id)), list));
+    }
+    panel.follow(wheel, visible);
     if list.height() >= row_h {
         let lp = pp.with_clip_rect(list);
         let mut clicked = None;
@@ -267,6 +413,16 @@ pub(super) fn paint(
                 pos2(list.min.x, list.min.y + (k - panel.first) as f32 * row_h),
                 vec2(list.width(), row_h - sc(2.0)),
             );
+            if scrolled && k == panel.cursor && panel.focus.is_none() {
+                // Selection moved by a key: bring the line into view in the outer area.
+                let key = Id::unique(("conn-import-follow", id));
+                let now = (panel.cursor, None::<usize>);
+                let last = ui.ctx().data(|d| d.get_temp::<(usize, Option<usize>)>(key));
+                if follow_target(last, &now) {
+                    ui.scroll_to_rect(r, None);
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(key, now));
+            }
             let resp = ui.interact(r, Id::unique(("conn-import-row", id, k)), Sense::CLICK);
             if k == panel.cursor && panel.focus.is_none() {
                 lp.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
@@ -352,10 +508,29 @@ pub(super) fn paint(
             panel.focus = None;
             panel.toggle(k);
         }
+        super::paint_scroll_thumb(&lp, list, n, visible, panel.first);
     }
 
     // The buttons.
-    let mut chosen = None;
+    if scrolled && let Some(j) = panel.focus {
+        // Tab onto a button brings it into view in the outer area.
+        let key = Id::unique(("conn-import-follow", id));
+        let now = (panel.cursor, Some(j));
+        let last = ui.ctx().data(|d| d.get_temp::<(usize, Option<usize>)>(key));
+        if follow_target(last, &now)
+            && let Some(&(dx, row)) = slots.get(j)
+        {
+            let r = Rect::from_min_size(
+                pos2(
+                    inner.min.x + dx,
+                    btn_y + row as f32 * (sc(BTN_H) + sc(BTN_ROW_GAP)),
+                ),
+                vec2(widths[j], sc(BTN_H)),
+            );
+            ui.scroll_to_rect(r, None);
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(key, now));
+    }
     for (j, act) in ImportPanel::BUTTONS.iter().enumerate() {
         let label = &labels[j];
         let (dx, row) = slots[j];
@@ -376,17 +551,27 @@ pub(super) fn paint(
             panel.focus == Some(j),
             true,
         ) {
-            chosen = Some(*act);
+            *chosen = Some(*act);
         }
-    }
-    if let Some(a) = chosen
-        && let Some(c) = view.import_act(a)
-    {
-        out.cmds.push(c);
     }
 }
 
+/// Vertical offsets of the buttons of the choice (relative to the top of the content) and the total height.
+fn choice_layout(picks_before_cancel: &[bool]) -> (Vec<f32>, f32) {
+    let mut y = sc(28.0) + sc(6.0);
+    let mut ys = Vec::with_capacity(picks_before_cancel.len());
+    for gap in picks_before_cancel {
+        ys.push(y);
+        y += sc(BTN_H) + sc(BTN_ROW_GAP) + sc(2.0);
+        if *gap {
+            y += sc(8.0);
+        }
+    }
+    (ys, y)
+}
+
 /// Draws the choice "Importieren aus" (a MobaXterm file, PuTTY, SuperPuTTY) into `inner` and handles the mouse.
+/// In a block too low for all buttons the content scrolls as a whole.
 pub(super) fn paint_choice(
     ui: &egui::Ui,
     p: &egui::Painter,
@@ -398,13 +583,59 @@ pub(super) fn paint_choice(
     let Some(choice) = view.import_choice() else {
         return;
     };
+    let acts = choice.acts();
+    let gaps: Vec<bool> = acts
+        .iter()
+        .enumerate()
+        .map(|(j, act)| {
+            matches!(act, crate::connview::ChoiceAct::Pick(_))
+                && acts.get(j + 1) == Some(&crate::connview::ChoiceAct::Cancel)
+        })
+        .collect();
+    let (ys, total) = choice_layout(&gaps);
+    let state_key = Id::unique(("conn-import-choice-follow", id));
+    let mut chosen = None;
+    if total <= inner.height() {
+        ui.ctx().data_mut(|d| d.remove::<usize>(state_key));
+        paint_choice_body(ui, p, inner, id, choice, (&acts, &ys), false, &mut chosen);
+    } else {
+        let w = (inner.width() - sc(10.0)).max(40.0);
+        in_scroll_area(
+            ui,
+            inner,
+            ("conn-import-choice-scrolled", id),
+            (w, total),
+            false,
+            |wui, origin| {
+                let rp = wui.painter().clone();
+                let rect = Rect::from_min_size(origin.min, vec2(w, total));
+                paint_choice_body(wui, &rp, rect, id, choice, (&acts, &ys), true, &mut chosen);
+            },
+        );
+    }
+    if let Some(a) = chosen {
+        view.choice_act(a, cx.connections);
+    }
+}
+
+/// The choice in `inner`, which is as high as `total` of [`choice_layout`] (or higher).
+#[allow(clippy::too_many_arguments)]
+fn paint_choice_body(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    inner: Rect,
+    id: BlockId,
+    choice: &mut crate::connview::ImportChoice,
+    (acts, ys): (&[crate::connview::ChoiceAct], &[f32]),
+    scrolled: bool,
+    chosen: &mut Option<crate::connview::ChoiceAct>,
+) {
     let pp = p.with_clip_rect(inner);
-    let mut y = inner.min.y;
     let title_h = sc(28.0);
     let title = t::putty::choose_title();
     let title_w = text_width(&pp, &title.resolve(), 15.0);
     pp.text_t(
-        pos2(inner.min.x, y + title_h / 2.0),
+        pos2(inner.min.x, inner.min.y + title_h / 2.0),
         Align2::LEFT_CENTER,
         title,
         font(15.0),
@@ -419,24 +650,33 @@ pub(super) fn paint_choice(
     let hint_w = text_width(&pp, &hint.resolve(), 11.5);
     if inner.max.x - hint_w >= inner.min.x + title_w + sc(16.0) {
         pp.text_t(
-            pos2(inner.max.x, y + title_h / 2.0),
+            pos2(inner.max.x, inner.min.y + title_h / 2.0),
             Align2::RIGHT_CENTER,
             hint,
             font(11.5),
             DIM_TEXT.c(),
         );
     }
-    y += title_h + sc(6.0);
-    let acts = choice.acts();
     let labels: Vec<Text> = acts.iter().map(|a| choice.label(*a)).collect();
     let width = labels
         .iter()
         .map(|l| text_width(&pp, &l.resolve(), 13.0) + sc(30.0))
         .fold(sc(220.0), f32::max)
         .min(inner.width());
-    let mut chosen = None;
+    let key = Id::unique(("conn-import-choice-follow", id));
     for (j, act) in acts.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(inner.min.x, y), vec2(width, sc(BTN_H)));
+        let r = Rect::from_min_size(
+            pos2(inner.min.x, inner.min.y + ys[j]),
+            vec2(width, sc(BTN_H)),
+        );
+        if scrolled && choice.cursor == j {
+            // The selection moved: bring its button into view in the outer area.
+            let last = ui.ctx().data(|d| d.get_temp::<usize>(key));
+            if follow_target(last, &j) {
+                ui.scroll_to_rect(r, None);
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(key, j));
+        }
         if button_ex(
             ui,
             &pp,
@@ -447,16 +687,56 @@ pub(super) fn paint_choice(
             choice.cursor == j,
             true,
         ) {
-            chosen = Some(*act);
-        }
-        y += sc(BTN_H) + sc(BTN_ROW_GAP) + sc(2.0);
-        if matches!(act, crate::connview::ChoiceAct::Pick(_))
-            && acts.get(j + 1) == Some(&crate::connview::ChoiceAct::Cancel)
-        {
-            y += sc(8.0);
+            *chosen = Some(*act);
         }
     }
-    if let Some(a) = chosen {
-        view.choice_act(a, cx.connections);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrolls_only_when_a_list_row_and_the_buttons_do_not_fit() {
+        let btn = sc(BTN_H);
+        let need = needed_height(sc(ROW_H), false, btn);
+        assert!(!scrolls_as_a_whole(need, false, btn));
+        assert!(!scrolls_as_a_whole(need + 100.0, false, btn));
+        assert!(scrolls_as_a_whole(need - 1.0, false, btn));
+        // An error line and more button rows raise the threshold.
+        assert!(scrolls_as_a_whole(need, true, btn));
+        assert!(scrolls_as_a_whole(need, false, 2.0 * btn));
+        // Scrolled content (at most the shown list rows) is never lower than the threshold.
+        assert!(needed_height(sc(ROW_H), false, btn) <= needed_height(4.0 * sc(ROW_H), false, btn));
+    }
+
+    #[test]
+    fn list_gives_the_wheel_on_at_its_ends() {
+        // 10 lines, 4 shown.
+        assert!(list_can_scroll(3, 10, 4, 1.0) && list_can_scroll(3, 10, 4, -1.0));
+        assert!(!list_can_scroll(0, 10, 4, 1.0) && list_can_scroll(0, 10, 4, -1.0));
+        assert!(list_can_scroll(6, 10, 4, 1.0) && !list_can_scroll(6, 10, 4, -1.0));
+        // Everything shown: never.
+        assert!(!list_can_scroll(0, 3, 3, 1.0) && !list_can_scroll(0, 3, 3, -1.0));
+    }
+
+    #[test]
+    fn follows_only_a_change_not_the_first_frame() {
+        assert!(!follow_target(None, &(0usize, None::<usize>)));
+        assert!(!follow_target(Some((3usize, None::<usize>)), &(3, None)));
+        assert!(follow_target(Some((3usize, None::<usize>)), &(4, None)));
+        // Tab onto a button, and back to the list.
+        assert!(follow_target(Some((3usize, None)), &(3, Some(1usize))));
+        assert!(follow_target(Some((3usize, Some(1usize))), &(3, None)));
+    }
+
+    #[test]
+    fn choice_layout_is_monotonic_and_has_the_gap_before_cancel() {
+        let (ys, total) = choice_layout(&[false, false, true, false]);
+        assert_eq!(ys.len(), 4);
+        assert!(ys.windows(2).all(|w| w[1] > w[0]));
+        assert!(total > ys[3] + sc(BTN_H));
+        // The gap before "Cancel" is larger than between the others.
+        assert!(ys[3] - ys[2] > ys[2] - ys[1]);
     }
 }

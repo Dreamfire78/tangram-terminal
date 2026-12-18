@@ -106,6 +106,13 @@ pub enum AuthIssue {
     PasswordNotAllowed,
     /// The server allows none of the methods.
     NoMethodAllowed,
+    /// A key file that was found could not be used.
+    KeyFile {
+        /// The key file.
+        file: PathBuf,
+        /// Why.
+        problem: KeyFileProblem,
+    },
 }
 
 impl fmt::Display for AuthIssue {
@@ -128,6 +135,9 @@ impl fmt::Display for AuthIssue {
                 f.write_str("password authentication not allowed by the server")
             }
             AuthIssue::NoMethodAllowed => f.write_str("no authentication method allowed"),
+            AuthIssue::KeyFile { file, problem } => {
+                write!(f, "key file {}: {problem}", file.display())
+            }
         }
     }
 }
@@ -421,7 +431,7 @@ pub enum SshWarning {
         /// Why.
         error: tangram_secrets::SecretError,
     },
-    /// A key file was recognised (PuTTY `.ppk`) but cannot be used; the other keys are still tried.
+    /// A configured key file was recognised but cannot be used; the other keys are still tried.
     KeyFileUnusable {
         /// The key file.
         file: PathBuf,
@@ -443,6 +453,28 @@ pub enum KeyFileProblem {
     PpkDamaged,
     /// The key derivation of the PuTTY key file asks for more memory or time than allowed.
     PpkTooExpensive,
+    /// A PEM key file with legacy encryption (`Proc-Type: 4,ENCRYPTED`) other than RSA with
+    /// AES-128-CBC (key kind and cipher as written in the file).
+    PemEncryption {
+        /// `EC`, `DSA`, …
+        kind: String,
+        /// `AES-128-CBC`, `DES-EDE3-CBC`, …
+        cipher: String,
+    },
+    /// An encrypted PKCS#8 key file whose scheme cannot be decrypted (the SSH library's error).
+    Pkcs8Encryption(String),
+    /// No passphrase (stored or typed) decrypted the key file.
+    PassphraseWrong,
+}
+
+impl KeyFileProblem {
+    /// Whether converting the file with `ssh-keygen -p -f <file>` (to the OpenSSH format) helps.
+    pub fn convert_helps(&self) -> bool {
+        matches!(
+            self,
+            KeyFileProblem::PemEncryption { .. } | KeyFileProblem::Pkcs8Encryption(_)
+        )
+    }
 }
 
 impl fmt::Display for KeyFileProblem {
@@ -459,6 +491,13 @@ impl fmt::Display for KeyFileProblem {
             KeyFileProblem::PpkTooExpensive => {
                 f.write_str("PuTTY key file asks for too much memory or time to decrypt")
             }
+            KeyFileProblem::PemEncryption { kind, cipher } => {
+                write!(f, "encrypted PEM key ({kind}, {cipher}) not supported")
+            }
+            KeyFileProblem::Pkcs8Encryption(e) => {
+                write!(f, "encryption of the PKCS#8 key file not supported ({e})")
+            }
+            KeyFileProblem::PassphraseWrong => f.write_str("wrong passphrase"),
         }
     }
 }

@@ -219,8 +219,8 @@ On the left are the sections: **Terminal**, **Shells**, **Connections**, **Windo
 **Color schemes**, **Keyboard shortcuts**, **Sidebar**, **System**, **Secrets**, and **Log view**. The search field at
 the top (`Ctrl+F`) searches all sections. Each setting shows a short description, its default value, and its name in
 the settings file; **Reset** sets it back to the default. Changes take effect at once and are saved to a file; the
-footer names the file of the section (`settings.toml` for most sections, `connections.toml` for **Connections**, and
-`logview.toml` for **Log view**), with **Open file** and **Open folder**. Every setting is described in
+footer names the file of the section (`settings.toml` for most sections, `logview.toml` for **Log view**, and three
+files for **Connections**), with **Open file** and **Open folder**. Every setting is described in
 [Settings](settings.md).
 
 ## Dialogs, menus, and pop-up messages

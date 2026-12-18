@@ -276,6 +276,7 @@ fn keyboard_interactive_login() {
             name,
             instructions,
             prompts,
+            ..
         } => {
             assert_eq!(name, "Test");
             assert_eq!(instructions, "Bitte antworten");

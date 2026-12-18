@@ -38,6 +38,9 @@ fn fingerprint(paths: &Paths, extra: &[PathBuf]) -> Fingerprint {
     let mut files = vec![
         paths.settings_file(),
         paths.connections_file(),
+        // The list of linked connection files (local); the linked files themselves are never touched here, they
+        // have reading threads of their own in the app (`LinkedWatcher`).
+        paths.linked_files_file(),
         paths.widgets_file(),
         paths.log_view_file(),
     ];

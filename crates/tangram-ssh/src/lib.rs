@@ -18,6 +18,7 @@ mod auth;
 mod connection;
 pub mod error;
 mod exec;
+mod keyfile;
 pub mod known_hosts;
 mod manager;
 pub mod params;

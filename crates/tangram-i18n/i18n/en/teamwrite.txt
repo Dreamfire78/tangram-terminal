@@ -1,0 +1,102 @@
+# Changing linked connection files from Tangram Terminal ("Allow changes" on) and copying own connections into them
+# (crates/tangram-config/src/linked_write.rs, app/src/connui/team_write.rs, app/src/connview/team_copy.rs).
+# Terms: "connection file" (Verbindungsdatei), "override" (Abweichung), "for everyone" / "only for me".
+
+# The comment at the top of a new connection file.
+file-header = Connections shared in a team (format of connections.toml).\nTangram Terminal never writes stored passwords into this file.
+
+# Why a change was not written.
+changed = "{name}" was changed in the connection file in the meantime (now {now}). Your change was not saved, so nothing of your colleague's is overwritten. Open the connection again to change the new state.
+gone = "{name}" was removed from the connection file in the meantime. Your change was not saved.
+name-taken = The connection file already has a connection named "{name}".
+read-only = The file is write-protected.
+exists = There is a file at this path already; it is not replaced.
+syntax = The file has an error and is not changed: {detail}
+busy = The file kept changing while it was being written (others are writing to it). Please try again.
+io = The file could not be written: {error}
+not-allowed = Changes to the connection file "{name}" are not allowed (settings → Connections → Connection files).
+protected = The connection file "{name}" is write-protected for you (file attribute or access rights); the program does not change it.
+file-gone = The connection file is no longer linked.
+
+not-written = Connection file "{file}" was not changed: {error}
+
+# Forms: whom a connection is for.
+label-applies-to = Applies to
+applies-me-own = only me
+applies-me-override = only me (override)
+applies-file = everyone in "{name}"
+title-edit-file = Edit {name} in "{file}" (for everyone)
+hint-file = Applies to everyone who uses the connection file "{file}". Stored passwords are never saved there; use "Only for me …" for them.
+hint-only-me = Only for you: fields you fill in are saved as your own override in connections.toml; the connection file stays unchanged. "Edit" changes the connection for everyone.
+err-no-secret = Stored passwords are never written into a connection file. Leave this empty and choose the password with "Only for me …" afterwards.
+saving = Saving in the connection file …
+
+# Buttons and context menu.
+btn-only-me = Only for me …
+btn-copy = Copy to connection file …
+
+# Deleting from a connection file.
+confirm-delete = Delete "{name}" from the connection file "{file}"? It is gone for everyone who uses the file. "{cancel}" leaves everything as it is.
+confirm-delete-many[one] = {n} connection is deleted from its connection file for everyone: {names}.
+confirm-delete-many[other] = {n} connections are deleted from their connection files for everyone: {names}.
+
+# Copying own connections into a connection file.
+title-copy[one] = Copy {n} connection to a connection file
+title-copy[other] = Copy {n} connections to a connection file
+hint-copy = The connections are copied into the connection file and apply to everyone who uses it; your own ones stay. Never copied: stored passwords and the program's answers (remote helper, durable sessions). User name and key file are often personal: switch them off if needed.
+label-copy-file = Connection file
+label-preview = Will be copied
+btn-browse = Browse …
+pick-new-title = New connection file
+copy-new-file = Create new file …
+label-new-path = Path of the new file
+ph-new-path = e.g. \\\\server\\share\\team-connections.toml
+label-new-name = Name of the block
+ph-new-name = from the file name
+switch-copy-user = copy the user name
+switch-copy-key = copy the key file
+label-same = Same name
+same-skip = skip
+same-replace = replace
+same-rename = rename
+preview-skip = name exists: skipped
+preview-replace = name exists: replaced
+preview-rename = name exists: saved as {name}
+err-no-file = Please choose a connection file.
+err-nothing-to-copy = Only your own SSH and RDP connections can be copied.
+
+# Messages after writing.
+info-saved = Saved in the connection file "{file}" (applies to everyone).
+info-deleted[one] = {n} connection deleted from the connection file "{file}".
+info-deleted[other] = {n} connections deleted from the connection file "{file}".
+info-copied[one] = {n} connection copied into "{file}".
+info-copied[other] = {n} connections copied into "{file}".
+info-created[one] = Connection file "{file}" created with {n} connection and linked (changes allowed).
+info-created[other] = Connection file "{file}" created with {n} connections and linked (changes allowed).
+info-copy-skipped[one] = {n} skipped (name exists).
+info-copy-skipped[other] = {n} skipped (names exist).
+
+# Tooltip of the source chip of a connection of a file that may be changed.
+tip-chip = From the linked connection file "{name}" (changes allowed: "Edit" changes it for everyone; "Only for me …" keeps overrides of your own in connections.toml)
+# Same, but the file is write-protected for the user although "Allow changes" is on.
+tip-chip-protected = From the linked connection file "{name}" (write-protected for you: only read; overrides of your own are kept in connections.toml)
+
+# Further reasons a change was not written.
+ambiguous = The connection file has several connections named "{name}"; it is not clear which one is meant. Please correct the file itself.
+rights = The file was not changed: its access rights could not be kept ({error}).
+
+# The main button of the form that copies into a connection file.
+btn-copy-go = Copy
+
+# Saving several connections into their connection files.
+applies-files = everyone in {names}
+# A connection file name in quotes (lists of names in the hints).
+quoted-name = "{name}"
+hint-multi-file[one] = A field changes only when its box in the column "{head}" is checked; typing into a field checks it. Saved in the connection file {files}: the change applies to everyone who uses it.
+hint-multi-file[other] = A field changes only when its box in the column "{head}" is checked; typing into a field checks it. Saved in the connection files {files}: the change applies to everyone who uses them.
+hint-multi-mixed = Only some of the selected connections come from connection files that may be changed: all of them are changed only for you (as your own overrides). To change them for everyone, select only connections from such files.
+info-saved-many[one] = {n} connection changed in the connection file "{file}" (applies to everyone).
+info-saved-many[other] = {n} connections changed in the connection file "{file}" (applies to everyone).
+hint-rename = A new name applies to everyone. Your own overrides, the password binding and your remembered password move to the new name; overrides of colleagues stay under the old one.
+# After a rename in the file: moving the user's own data to the new name failed.
+not-moved = Your own overrides, password binding or remembered password could not be moved to the new name: {error}

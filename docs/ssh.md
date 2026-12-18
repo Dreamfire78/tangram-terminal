@@ -10,6 +10,12 @@ Sessions saved in PuTTY and SuperPuTTY are listed as well (read only, chip *PuTT
 takes over sessions of MobaXterm, PuTTY or SuperPuTTY as own connections; passwords are never taken over. PuTTY keys
 (`.ppk`, versions 2 and 3) work as key files.
 
+A team can share connections in connection files: files in the format of `connections.toml` on a network drive or in a
+synchronized folder, linked in the settings under *Connection files*. Each file has a block of its own in the list. Your
+user name, key and other overrides stay in your own `connections.toml`, passwords are never taken from such a file, and
+with *Allow changes* on you can edit its connections for everyone. Details are in the
+[manual](../manual/connections.md#connection-files-for-a-team).
+
 Tangram Terminal reads `~/.ssh/config` (it never changes that file): `HostName`, `User`, `Port`, `IdentityFile`,
 `ProxyJump` and `ServerAliveInterval` / `ServerAliveCountMax` are honored. Entries in `connections.toml` with the
 same name only override the values they set. An own entry looks like this:

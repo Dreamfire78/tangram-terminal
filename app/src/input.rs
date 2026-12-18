@@ -363,6 +363,7 @@ impl TangramApp {
                         self.picker_choose(target, &choice, area, m, ppp);
                     }
                     PickerOutcome::Close => self.win.picker = None,
+                    PickerOutcome::Fold { id, folded } => self.fold_linked_file(&id, folded),
                     PickerOutcome::None => {}
                 }
             }
@@ -386,6 +387,7 @@ impl TangramApp {
                     self.win.picker = None;
                     self.win.suppress_text = true;
                 }
+                PickerOutcome::Fold { id, folded } => self.fold_linked_file(&id, folded),
                 PickerOutcome::None => {}
             }
             return true;

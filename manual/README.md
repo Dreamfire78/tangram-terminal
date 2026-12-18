@@ -22,8 +22,9 @@ This manual explains every feature from the user's point of view. If you are new
    paste protection, and Multiexec.
 4. [Blocks, tabs, and windows](blocks-tabs-windows.md): splitting, moving, docking, magnifying, and arranging blocks;
    tabs, windows, undocked blocks, session restore, and saved workspaces and tabs.
-5. [Connections](connections.md): the connection picker, the Connections block, sessions of PuTTY and SuperPuTTY,
-   importing connections, tags, secrets, and the menu of an SSH connection.
+5. [Connections](connections.md): the connection picker, the Connections block, editing several connections at once,
+   sessions of PuTTY and SuperPuTTY, importing connections, connection files for a team, tags, secrets, and the menu of
+   an SSH connection.
 6. [SSH](ssh.md): SSH hosts and connections, signing in, PuTTY key files, host keys, jump hosts, and reconnecting.
 7. [WSL](wsl.md): Windows Subsystem for Linux distributions.
 8. [Remote desktop (RDP)](rdp.md): Windows desktops in a block or in full screen.
@@ -38,7 +39,7 @@ This manual explains every feature from the user's point of view. If you are new
 15. [Keyboard shortcuts](keyboard-shortcuts.md): all shortcuts and how to change them.
 16. [Use cases](use-cases.md): typical tasks step by step, such as administering servers, working on several servers
     at once, following logs, editing remote configuration files, RDP, WSL, long jobs, portable use, switching from
-    PuTTY or MobaXterm, and setting up your workplace.
+    PuTTY or MobaXterm, sharing connections in a team, and setting up your workplace.
 17. [Reference](reference.md): folders and files, the `tangram` command line, `tt`, and action names for shortcuts.
 18. [Troubleshooting](troubleshooting.md): questions, error messages, and known limits.
 

@@ -1,0 +1,119 @@
+# Eingebundene Verbindungsdateien zum Teilen im Team (crates/tangram-config/src/linked*.rs, app/src/linked.rs).
+# Begriffe: „Verbindungsdatei“, „einbinden“, „Abweichung“.
+
+# Der Kommentar am Anfang von connection-files.toml.
+file-header = In Tangram Terminal eingebundene Verbindungsdateien (zum Teilen im Team).\nJede [[file]] hat eine feste Kennung (Teil der Kennungen ihrer Verbindungen), den Namen ihres Blocks, den Pfad\n(~, Umgebungsvariablen, UNC-Pfade; relativ zu diesem Ordner) und ob Tangram Terminal sie ändern darf.\n[[password_target]] hält fest, für welches Ziel ein Passwort einer solchen Verbindung gespeichert wurde.
+what-linked-files = Verbindungsdateien
+
+# Probleme in connection-files.toml (die Datei wird ohne den Eintrag verwendet).
+registry-entry-incomplete = Eingebundene Verbindungsdatei Nr. {index} hat keine Kennung, keinen Namen oder keinen Pfad und wird nicht verwendet.
+registry-bad-id = Eingebundene Verbindungsdatei Nr. {index} hat eine ungültige oder doppelte Kennung „{id}“ und wird nicht verwendet.
+registry-unknown-id = Keine eingebundene Verbindungsdatei hat die Kennung „{id}“.
+registry-unusual-form = „file“ oder „password_target“ ist nicht als Liste von Tabellen ([[file]]) geschrieben; die Datei wurde nicht geändert.
+
+# Probleme in einer eingebundenen Datei: Eintrag oder Feld wird übersprungen, der Rest verwendet.
+issue-unknown-section = Abschnitt „{section}“ ist unbekannt und wurde übergangen.
+issue-unusual-form = „{kind}“ ist nicht als Liste von Tabellen ([[{kind}]]) geschrieben; solche Einträge wurden übergangen.
+issue-unknown-field = [[{kind}]] „{entry}“: unbekanntes Feld „{field}“ übergangen.
+issue-no-name = [[{kind}]] Nr. {index} hat keinen Namen und wurde übersprungen.
+issue-bad-entry = [[{kind}]] „{entry}“ wurde übersprungen: {detail}
+issue-duplicate = [[{kind}]] „{name}“ kommt mehrfach vor; nur der erste Eintrag gilt.
+issue-secret-ignored = [[{kind}]] „{entry}“: Gespeicherte Passwörter werden nie aus einer Verbindungsdatei übernommen.
+syntax-at = Syntaxfehler in Zeile {line}, Spalte {column}: {detail}
+syntax = Syntaxfehler: {detail}
+
+# Zustand einer eingebundenen Datei (warum ihre Verbindungen fehlen oder veraltet sind).
+problem-unreachable = Die Datei ist nicht erreichbar: {error}
+problem-hanging = Die Datei antwortet nicht (Netzlaufwerk nicht erreichbar?).
+problem-missing = Die Datei gibt es nicht (mehr).
+problem-not-a-file = Der Pfad nennt keine Datei.
+problem-too-large = Die Datei ist zu groß ({size} MB).
+
+# Ein gespeicherter Block oder Sprung nennt eine Verbindung einer eingebundenen Datei, die es nicht (mehr) gibt oder
+# die noch nicht gelesen ist.
+resolve-unknown = Verbindung „{name}“ einer eingebundenen Verbindungsdatei nicht gefunden
+
+# Quellen-Chip in den Verbindungslisten (solange die Listen keine eigenen Blöcke je Datei zeigen): der Name der Datei; der Tooltip.
+chip = Verbindungsdatei
+tip-chip = Aus der eingebundenen Verbindungsdatei „{name}“ (nur gelesen; eigene Abweichungen stehen in connections.toml)
+
+# Hinweis, wenn eine eingebundene Datei nicht verwendet werden kann (einmal je neuem Problem).
+notice-problem = Verbindungsdatei „{name}“: {problem} Die zuletzt gelesenen Verbindungen bleiben. (Einstellungen → Verbindungen → Verbindungsdateien)
+notice-problem-nothing = Verbindungsdatei „{name}“: {problem} (Einstellungen → Verbindungen → Verbindungsdateien)
+
+# Blöcke der eingebundenen Dateien in den Verbindungslisten („Verwalten“, „Öffnen“, Alt+G, Einstellungen): Kopfzeile.
+head-count[one] = {n} Verbindung
+head-count[other] = {n} Verbindungen
+state-reading = wird gelesen …
+state-unreachable = nicht erreichbar
+state-hanging = antwortet nicht
+state-missing = nicht gefunden
+state-broken = fehlerhaft
+# Der Zustand mit dem Zeitpunkt, zu dem die gezeigten Verbindungen gelesen wurden.
+state-since = {state}, Stand von {time}
+tip-head = Verbindungsdatei „{name}“\n{path}
+tip-head-problem = Verbindungsdatei „{name}“\n{path}\n{problem}
+tip-fold = Klicken (oder Eingabe): Block ein- oder ausklappen
+# Chips in der Kopfzeile eines Blocks: ob die Datei von hier aus geändert werden darf, und ausgelassene Einträge.
+chip-changeable = Änderungen erlaubt
+chip-read-only = nur lesen
+chip-protected = schreibgeschützt
+chip-skipped = {n} übergangen
+tip-access-changeable = Änderungen erlaubt: „Bearbeiten“ ändert die Verbindung in der Datei für alle, die sie nutzen. (Einstellungen → Verbindungen → Verbindungsdateien)
+tip-access-read-only = Nur lesen: Tangram Terminal liest die Datei nur, „Bearbeiten“ legt eigene Abweichungen an. Um die Datei von hier aus zu ändern, „Änderungen erlauben“ einschalten (Einstellungen → Verbindungen → Verbindungsdateien).
+tip-access-protected = „Änderungen erlauben“ ist an, aber die Datei ist für dich schreibgeschützt (Dateiattribut oder Zugriffsrechte) und wird deshalb nur gelesen: „Bearbeiten“ legt eigene Abweichungen an.
+tip-skipped = In der Datei ausgelassen oder ignoriert:
+tip-skipped-more[one] = … und {n} weiterer
+tip-skipped-more[other] = … und {n} weitere
+# Ein leerer Block mit Problem: warum, und wo man nachsieht.
+reason-empty = {problem} Pfad oder Datei prüfen (Einstellungen → Verbindungen → Verbindungsdateien).
+# Ein leerer Block (Datei ohne Verbindungen oder noch nicht gelesen).
+
+# Schaltflächen.
+btn-link = Verbindungsdatei einbinden …
+btn-manage-files = Verbindungsdateien verwalten …
+btn-reset-team = Auf Werte der Verbindungsdatei zurücksetzen
+tip-no-overrides = Für diese Verbindung gibt es keine eigenen Abweichungen.
+tip-no-overrides-protected = Für diese Verbindung gibt es keine eigenen Abweichungen. Die Verbindungsdatei ist für dich schreibgeschützt, daraus lässt sich nichts löschen.
+
+# Formular der eigenen Abweichungen einer Verbindung aus einer Verbindungsdatei.
+title-overrides = Abweichungen für {name} (aus Verbindungsdatei)
+password-target-changed = Das Passwort wurde für {was} gespeichert; die Verbindung zeigt jetzt auf {now}. Deshalb wird es nicht verwendet.
+password-not-bound = Das Passwort ist keinem Ziel zugeordnet und wird deshalb nicht verwendet.
+label-rebind = Passwort zuordnen
+switch-rebind = dem neuen Ziel {now} zuordnen
+switch-rebind-plain = dem aktuellen Ziel zuordnen
+
+# Einstellungen → Verbindungen: die eingebundenen Dateien.
+section-files = Verbindungsdateien
+files-hint = Verbindungsdateien bringen gemeinsame Verbindungen eines Teams mit. Tangram Terminal liest sie und ändert eine Datei nur, solange „Änderungen erlauben“ an ist; eigene Abweichungen stehen in connections.toml.
+files-empty = Keine Verbindungsdatei eingebunden.
+label-name = Name
+label-path = Pfad
+label-allow-changes = Änderungen erlauben
+hint-allow-changes = Erlaubt Tangram Terminal, die Datei zu ändern (für die Person, die sie pflegt): „Bearbeiten“ und „Löschen“ wirken dann für alle, die die Datei nutzen, und eigene Verbindungen lassen sich hineinkopieren.
+btn-browse = Durchsuchen …
+btn-cancel = Abbrechen
+btn-up = Nach oben
+btn-down = Nach unten
+btn-unlink = Verknüpfung lösen …
+btn-unlink-confirm = Verknüpfung lösen
+confirm-unlink = Verknüpfung mit „{name}“ lösen? Die Datei selbst bleibt unverändert. Eigene Abweichungen ihrer Verbindungen und zugeordnete Passwörter bleiben in deinen Einstellungen, gelten aber nicht mehr (auch nicht, wenn du die Datei erneut einbindest); für ihre RDP-Verbindungen gemerkte Passwörter werden gelöscht.
+btn-do-link = Einbinden
+title-link = Verbindungsdatei einbinden
+hint-path = Pfad der Datei (auch ~, Umgebungsvariablen oder UNC-Pfad)
+hint-name = Name des Blocks in den Verbindungslisten
+probe-reading = Datei wird gelesen …
+probe-found = {ssh} SSH- und {rdp} RDP-Verbindungen gefunden.
+linked-done = „{name}“ eingebunden.
+linked-found = „{name}“ eingebunden: {ssh} SSH- und {rdp} RDP-Verbindungen.
+probe-issues[one] = {n} Eintrag wird übergangen (Details nach dem Einbinden in den Hinweisen).
+probe-issues[other] = {n} Einträge werden übergangen (Details nach dem Einbinden in den Hinweisen).
+probe-trust = Befehle aus der Datei (Shell, Startskript) laufen beim Verbinden ohne Rückfrage, wie bei eigenen Verbindungen. Binde nur Dateien ein, denen du vertraust.
+err-path-empty = Bitte einen Pfad angeben.
+err-name-empty = Bitte einen Namen angeben.
+err-save = Konnte nicht gespeichert werden: {error}
+confirm-remove-overrides = Die eigenen Abweichungen für „{name}“ entfernen?\nDanach gelten wieder allein die Werte aus der Verbindungsdatei (sie wird nicht verändert). „{cancel}“ lässt alles unverändert.
+info-overrides-removed = Abweichungen für „{name}“ entfernt.
+head-detail = {count} · {state}
+form-hint = Leere Felder gelten wie in der Verbindungsdatei (graue Werte). Ausgefüllte Felder werden als eigene Abweichung in connections.toml gespeichert; die Verbindungsdatei selbst bleibt unverändert.

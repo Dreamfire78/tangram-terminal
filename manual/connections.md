@@ -2,9 +2,10 @@
 
 A connection is a place where Tangram Terminal can work: a local shell, a WSL distribution, an SSH host, or a remote
 desktop. This chapter shows how to find and open connections (the connection picker and the Connections block),
-how to create and change your own, how to take over sessions of PuTTY, SuperPuTTY, and MobaXterm, how to group
-connections with tags, how to open many at once, and where passwords are kept. How each kind of connection works in
-detail is described in [SSH](ssh.md), [WSL](wsl.md), and [Remote desktop (RDP)](rdp.md).
+how to create and change your own (one or several at once), how to take over sessions of PuTTY, SuperPuTTY, and
+MobaXterm, how to share connections in a team with connection files, how to group connections with tags, how to open
+many at once, and where passwords are kept. How each kind of connection works in detail is described in [SSH](ssh.md),
+[WSL](wsl.md), and [Remote desktop (RDP)](rdp.md).
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
@@ -20,6 +21,11 @@ Press `Alt+G` to open the connection picker. It lists everything you can open, i
 | **WSL** | The installed WSL distributions; see [WSL](wsl.md) |
 | **SSH** | The hosts of your `~/.ssh/config`, your own SSH connections, and the sessions of PuTTY and SuperPuTTY, with their tags and where they come from |
 | **RDP** | Your remote desktop connections |
+| *name of a connection file* | The SSH and RDP connections of a [connection file](#connection-files-for-a-team), one block for each file, with the number of its connections |
+
+An SSH entry shows its target, for example `admin@192.0.2.11`; connections that you made or changed here also name where
+they are stored, for example "connections.toml" or "ssh/config + connections.toml". Click the arrow in front of the
+block of a connection file to fold or unfold it.
 
 Choose with `Up` and `Down` and press `Enter`, or click an entry. The new connection opens as a new block next to the
 focused block. Pressing `Alt+G` always opens a new block; it never changes a block that already exists. The shell that
@@ -110,9 +116,13 @@ connection comes from (hover over it for details):
 | **PuTTY**, **SuperPuTTY** | A saved session of PuTTY or SuperPuTTY, only read; see [Sessions from PuTTY and SuperPuTTY](#sessions-from-putty-and-superputty) |
 | **WSL** | A WSL distribution |
 | **Local** | A local shell |
+| *name of a connection file*, for example **Team Ops** | A connection from a linked connection file; see [Connection files for a team](#connection-files-for-a-team) |
 
 If a row is too narrow, its chips are left out rather than cutting the name. The picker names the source in the same
 words as the chip, for example "connections.toml" or "ssh/config + connections.toml".
+
+Your own connections come first. Below them, each linked connection file has a block of its own with its name as the
+heading; see [The blocks of connection files](#the-blocks-of-connection-files).
 
 The switch **Grouped by tags** / **Flat list** at the right of the search field chooses the view. In **Grouped by
 tags**, a connection with several tags appears under each of its tags; in **Flat list**, every connection appears once
@@ -125,17 +135,25 @@ The search field at the top filters by name, target, source, and `#tag` while yo
 |---|---|
 | **+ SSH** | Creates a new SSH connection; see [The SSH form](#the-ssh-form) |
 | **+ RDP** | Creates a new RDP connection; see [The RDP form](rdp.md#create-an-rdp-connection) |
-| **Edit** | Changes the selected connection (for a host of `~/.ssh/config`: your overrides) |
+| **Edit** | Changes the selected connection. For a host of `~/.ssh/config`, it changes your overrides; for a connection of a connection file, see [Use the connections of a read-only file](#use-the-connections-of-a-read-only-file) and [Change the connections of a file](#change-the-connections-of-a-file). |
 | **Connect** | Opens the selected entry |
 | **Delete** | Deletes one of your own connections after a confirmation; open connections and blocks stay open. For an RDP connection, its remembered password is deleted as well; if that fails, a message says that the password was left behind. |
-| **Remove overrides** | For a host of `~/.ssh/config` with changes of your own: back to the plain values |
+| **Remove overrides** | Deletes your changes to a host of `~/.ssh/config` or to a connection of a connection file, so the original values apply again |
+| **Only for me …** | For a connection of a connection file that you may change: opens the form of your own overrides; see [Change the connections of a file](#change-the-connections-of-a-file) |
+| **Copy to connection file …** | Copies your own connections into a connection file; see [Copy connections into a connection file](#copy-connections-into-a-connection-file) |
 | **Forget** | Deletes the remembered password of the selected connection |
 | **Import …** | Takes over sessions of MobaXterm, PuTTY, or SuperPuTTY; see [Import connections](#import-connections) |
+| **Link connection file …** | Links a connection file; see [Link a connection file](#link-a-connection-file) |
+
+Only the buttons that fit the selected row are shown. When the heading of a connection file is selected, the buttons
+are **Fold** (or **Unfold**) and **Manage connection files …**, which opens the list of connection files in the Settings
+tab.
 
 A right-click on a connection opens a menu with **Connect**, **Connect in new tab**, and, for your own connections,
-**Edit …**, **Duplicate**, and **Delete …**. For an SSH connection, the menu also has **Show durable sessions**, **End
-all durable sessions …**, and **Remove helper …**, as in the **Open** section, even for a connection that is not open.
-After you save a connection, it is selected in the list.
+**Edit …**, **Duplicate**, **Copy to connection file …**, and **Delete …**. For a connection of a connection file, the
+menu has **Edit …** and **Duplicate**, and **Only for me …** and **Delete …** when you may change the file. For an SSH
+connection, the menu also has **Show durable sessions**, **End all durable sessions …**, and **Remove helper …**, as in
+the **Open** section, even for a connection that is not open. After you save a connection, it is selected in the list.
 
 > **Note**
 > The Connections section of the Settings tab offers the same list. See [Settings](settings.md).
@@ -154,7 +172,7 @@ itself when one of its fields has a value or an error.
 | **User** | User name on the SSH host; empty means your local user name |
 | **Port** | SSH port, 22 by default |
 | **Name** | The name in lists and in the picker; empty means the same as the host. No spaces and none of `*`, `?`, `!`, `,`. For a host of `~/.ssh/config` it is that host's name. |
-| **Tags** | Words to group connections, separated by spaces or commas. Tags you already use are offered as chips; click one to add it. |
+| **Tags** | Words to group connections, separated by spaces or commas. Tags you already use are offered as chips below the field, the most used first ("+3" stands for three more); click one to add it. |
 | **Key file** | A private key for this connection, tried before the keys of `~/.ssh/config`. **Choose …** opens a file dialog (mouse only). Keys of PuTTY (`.ppk`) work as well; see [PuTTY key files](ssh.md#putty-key-files-ppk). |
 | **ProxyJump** | Jump hosts, several separated by commas. `none` switches off a jump host from `~/.ssh/config`. See [Jump hosts](ssh.md#jump-hosts). |
 | **Shell** | A command that runs after sign-in instead of the login shell, for example `/bin/zsh` or `bash -l`; empty means the login shell |
@@ -182,6 +200,55 @@ such a host, the form is titled "Overrides for *name* (from ssh/config)". Fields
 `~/.ssh/config` (shown in gray); only fields you fill in are saved as an override in `connections.toml`. The row then
 carries the chip **ssh/config + connections.toml**. **Remove overrides** deletes your changes again. Tags work the same
 way: you can tag a host of `~/.ssh/config` without touching that file.
+
+### Select several connections
+
+In **Manage** you can change or delete several connections in one go. Select them as in Windows Explorer:
+
+| To … | Do this |
+|---|---|
+| Add a connection to the selection or take it out | `Ctrl`+click it, or press `Ctrl+Space` on it |
+| Select a range | `Shift`+click the last one, or `Shift+Up`, `Shift+Down`, `Shift+PgUp`, `Shift+PgDn`, `Shift+Home`, `Shift+End` |
+| Select all connections that are shown | `Ctrl+A` (in the search field as well; combine it with a search such as `#web`) |
+| Select all connections of a tag | `Ctrl`+click the tag heading |
+| Clear the selection | `Esc`, **Clear selection**, or a plain click on a row |
+
+As soon as two or more connections are selected, a checkbox appears in front of each row; click a checkbox to select or
+deselect only that connection. The selection belongs to the connection, not to the row: a connection with two tags is
+marked in both groups. Connections that the search hides are taken out of the selection, so nothing you cannot see is
+changed or deleted.
+
+![The Manage section after searching for the tag web and pressing Ctrl+A: two hosts of ssh/config with overrides and two connections of the file Team Ops are checked, and the key hint reads Ctrl+Space chooses, Del deletes, Esc clears selection](images/connections-multi-select.png)
+
+The buttons and the right-click menu then show the number: **Edit n …**, **Delete n …**, and **Clear selection**. `Del`
+deletes the selection after a confirmation. Local shells and sessions of PuTTY and SuperPuTTY can be selected, but they
+are skipped when you change or delete the selection; the form and the confirmation name them first.
+
+**Edit n …** opens the form **Edit n connections**. It has the fields that all selected kinds of connection have, but
+no **Name** and no **Host**. Every field starts unchanged: it shows the common value or "Different values". A field
+changes only when its box in the column **Overwrite for all** is checked; typing into a field checks it
+(`Ctrl+Space` checks or clears it from the keyboard). A checked field that you leave empty removes the value from all
+selected connections, so the default applies again. For **Tags**, choose in **Change tags** whether the tags you enter
+are added (**Add**), removed (**Remove**), or replace the old tags (**Replace**).
+
+![The form Edit 4 connections with the column Overwrite for all: User is checked and set to deploy, Tags shows Different values, and Change tags is set to Add](images/connections-multi-form.png)
+
+Saving checks every connection as the single form does. If one value is not valid for one connection, nothing is saved,
+and the message names the connection and the field. For hosts of `~/.ssh/config`, the changes are saved as overrides;
+`~/.ssh/config` itself never changes. Afterward, a line below the list says how many connections were changed and how
+many were skipped; the selection stays.
+
+**Delete n …** asks first and says what happens:
+
+- Your own connections are deleted from `connections.toml`.
+- For hosts of `~/.ssh/config` and connections of a read-only connection file, only your overrides are removed.
+- Remembered RDP passwords are deleted as well.
+
+**Cancel** is preselected. Open connections and blocks stay open.
+
+**Example:** All your web servers get a new deploy user. Type `#web` in the search field, press `Ctrl+A`, click
+**Edit 4 …**, type `deploy` into **User**, and click **Save**. The other fields of the four connections stay as they
+were.
 
 ## Sessions from PuTTY and SuperPuTTY
 
@@ -245,6 +312,9 @@ Check or clear sessions with a click or `Space`, or use **Select all** and **Sel
 (`Enter`) takes over the checked ones; **Cancel** (`Esc`) changes nothing. If a name is already taken by a connection
 with another target, the session is imported under a new name, shown in the preview. Passwords are never read, and
 existing connections stay unchanged.
+
+A long list scrolls with the mouse wheel or its scroll bar; the buttons stay visible below it. In a low block, the whole
+form scrolls instead, so that the list never becomes too small to use.
 
 ## Tags
 
@@ -349,7 +419,240 @@ delete? The next login asks again.").
 
 When you delete a connection that has a remembered password, the question mentions it and the password is deleted too.
 
-## Connection files
+## Connection files for a team
+
+A **connection file** is a file in the format of `connections.toml` that a team keeps in a shared place: a network
+drive, a synchronized folder (OneDrive, for example), or a Git folder. You link the file once; its connections then
+appear in all connection lists in a block of their own, named as you like, and they follow every change that a colleague
+saves in the file. Your own connections stay where they are, and changes that you make only for yourself are kept in
+your own `connections.toml`.
+
+You can link several connection files. Unless you switch on **Allow changes** for a file, Tangram Terminal only reads
+it and never writes to it.
+
+### Link a connection file
+
+1. In **Manage**, click **Link connection file …**. The Settings tab opens at *Connections › Connection files* with the
+   form **Link connection file**. (You can also start there; see [Settings](settings.md#connections).)
+2. In **Path**, type or paste the path of the file, or click **Browse …**. The path may contain `~`, environment
+   variables such as `%USERPROFILE%` (on Linux `$HOME`), or a UNC path such as `\\fs01\ops\connections.toml`; a relative
+   path counts from the configuration folder.
+3. **Name** is the name of the block in the connection lists. It is filled in from the file name; change it if you like,
+   for example to `Team Ops`.
+4. Switch on **Allow changes** only if you look after the file and want to change it from Tangram Terminal; see
+   [Change the connections of a file](#change-the-connections-of-a-file).
+5. Click **Link** or press `Enter`.
+
+While you type, the form reads the file and shows what it found, for example "Found 2 SSH and 0 RDP connections.", and
+how many entries would be skipped. After linking, a line says "Linked "Build": 2 SSH and 0 RDP connections."
+
+![The form Link connection file with the path of a file, the name Build, Allow changes switched off, the result Found 2 SSH and 0 RDP connections, and the warning about commands](images/settings-link-file.png)
+
+> **Important**
+> Commands from the file (such as the **Shell** of an SSH connection) run without asking when you connect, as with your
+> own connections. Only link files you trust.
+
+### The blocks of connection files
+
+![The list in Manage with your own connection office-pc and the blocks Team Ops (five connections, changes allowed) and Vendor (one connection, 2 skipped, read-only)](images/connections-team-blocks.png)
+
+In **Manage**, in the picker (`Alt+G`, also when a widget asks for the connection), and in the Connections section of
+the Settings tab, each connection file has a block of its own below your own connections. The heading of the block shows
+its name and the number of its connections. Inside the block, the view that you chose applies (**Grouped by
+tags** or **Flat list**), and each connection carries the name of its file as a chip. Click the heading, or select it
+and press `Enter`, to fold or unfold the block. The program remembers this, and the list and the picker fold together.
+While you search, every match is shown, even in a folded block; the search and `#tag` find connections in all blocks.
+
+Chips in the heading tell more about the file:
+
+| Chip | Meaning |
+|---|---|
+| **changes allowed** | **Allow changes** is on: **Edit** and **Delete** change the file for everyone who uses it |
+| **read-only** | Tangram Terminal only reads the file; **Edit** keeps overrides of your own |
+| **write-protected** | **Allow changes** is on, but you may not write to the file (file attribute or access rights), so it is only read |
+| **n skipped** | Entries of the file that were left out; hover over the chip to see why |
+| **reading …** | The file is being read for the first time |
+| **not reachable**, **not answering** | The file cannot be read at the moment, for example because the network drive is not connected |
+| **not found** | The file does not exist (any more) |
+| **faulty** | The file has a syntax error and cannot be read |
+
+When a file that was read before cannot be read any more, the block keeps the connections that were read last, and the
+chip adds the time of that state, for example "not found, as of 2026-12-17 16:41". A message at the bottom of the window
+says so once, for example "Connection file "Lab": The file does not exist (any more). The connections read last stay."
+It closes by itself after a few seconds. Hover over the heading to see the path of the file and the problem. Tangram
+Terminal keeps no copy of a connection file on disk: a file that cannot be read after a restart has an empty block, and
+its heading says why.
+
+A network drive that does not answer never slows down the program: each file is read in the background. When you start
+the program again, blocks that were open on a connection of a file wait until that file has been read.
+
+### Use the connections of a read-only file
+
+The connections of a file work like your own: connect to them, open them in a new tab, give them tags, and use them in
+**Open all**. What you change applies only to you:
+
+- **Edit** opens the form "Overrides for *name* (from connection file)". The values of the file are shown in gray;
+  fields that you fill in are saved as your own override in `connections.toml`, for example another **User** or your own
+  **Key file**. The connection file stays unchanged, and the name cannot be changed. **Reset to connection file values**
+  empties all fields of the form.
+- **Remove overrides** deletes your overrides, so the values of the file apply again.
+- **Duplicate** copies it into one of your own connections, which you can then change freely.
+
+Your overrides are kept even if the file cannot be read for a while. They no longer apply after you unlink the file.
+
+### Change the connections of a file
+
+Whoever looks after a connection file can change it from Tangram Terminal. Switch on **Allow changes** for the file
+(*Settings › Connections › Connection files*); the heading of its block then shows **changes allowed**.
+
+- **Edit** opens the form "Edit *name* in "*file*" (for everyone)". The field **Applies to** shows **everyone in
+  "*file*"**: when you save, the connection changes in the file for everyone who uses it. If you rename the connection,
+  the new name applies to everyone; your own overrides, the password binding, and your remembered password move to the
+  new name.
+- **Only for me …** opens the form of your own overrides, as for a read-only file.
+- **Delete** deletes the connection from the file for everyone, after a confirmation that names the file.
+- **+ SSH** and **+ RDP** have the field **Applies to** as well: choose **only me** to create one of your own
+  connections, or **everyone in "*file*"** to add the connection to that file.
+
+![The form Edit web-03 in "Team Ops" (for everyone) with the field Applies to set to everyone in "Team Ops"](images/connections-team-edit.png)
+
+Passwords are never written into a connection file. The form for everyone has no fields for **Password from secret** and
+**Passphrase from secret**; set them with **Only for me …**.
+
+You can also change or delete several connections of a file together (see
+[Select several connections](#select-several-connections)). If all selected connections come from files that you may
+change, the form **Edit n connections** has the field **Applies to**, preset to **only me (override)**; choose
+**everyone in "*file*"** to write the change into the files. If only some of them come from such files, all of them are
+changed only for you. **Delete n …** deletes connections of such files from their file and removes only your overrides
+from the others. A message below the list then says, for each file, what was written.
+
+### When colleagues change the file at the same time
+
+Tangram Terminal checks every linked file every few seconds and picks up your colleagues' changes automatically.
+When you save a change, it reads the file once more just before writing and changes only that one connection: comments,
+the order of the entries, and fields that it does not know stay as they are.
+
+If a colleague changed or deleted the same connection after you opened the form, your change is not saved, so your
+colleague's change is not overwritten. The form stays open and says what happened:
+
+![The red message "web-03" was changed in the connection file in the meantime (now deploy@192.0.2.113). Your change was not saved, so nothing of your colleague's is overwritten. Open the connection again to change the new state. Below it the buttons Save and Cancel.](images/connections-team-conflict.png)
+
+Click **Cancel** and open the connection again to change the new state. Other messages of this kind:
+
+| Message | What to do |
+|---|---|
+| "The connection file already has a connection named "…"." | Choose another name |
+| "The connection file has several connections named "…"; it is not clear which one is meant. Please correct the file itself." | Correct the file in an editor |
+| "The file kept changing while it was being written (others are writing to it). Please try again." | Save again a moment later |
+| "The connection file "…" is write-protected for you (file attribute or access rights); the program does not change it." | Ask whoever looks after the file for write access, or use **Only for me …** |
+| "The file has an error and is not changed: …" | Correct the syntax error in the file |
+
+### Copy connections into a connection file
+
+To share your own connections, select one or more of them in **Manage** and click **Copy to connection file …** (also
+in the right-click menu). Only your own SSH and RDP connections can be copied.
+
+![The form Copy 1 connection to a connection file with the file Team Ops, the checkbox copy the user name, Same name skip, and the list Will be copied with office-pc](images/connections-team-copy.png)
+
+| Field | What it is for |
+|---|---|
+| **Connection file** | A linked file that you may change, or **Create new file …** |
+| **Path of the new file**, **Name of the block** | Only for a new file: where it is created (**Browse …** opens a save dialog) and the name of its block; the name is taken from the file name if you leave it empty |
+| **User**, **Key file** | **copy the user name**, **copy the key file**: switch them off if they are personal |
+| **Same name** | What happens if the file already has a connection with that name: **skip**, **replace**, or **rename** |
+| **Will be copied** | One line for each connection, with what is copied along and what happens to its name |
+
+Click **Copy**. Your own connections stay. Two things are never copied:
+
+- Stored passwords.
+- Your decisions about the [remote helper](remote-helper.md#install-the-helper) and
+  [durable sessions](remote-helper.md#turn-durable-sessions-on-or-off) for these connections: whether to use the helper,
+  how to handle a helper update, whether new shells are durable, and when an orphaned durable session ends
+  (`helper`, `helper_update`, `durable`, and `durable_orphan`). They stay personal; each colleague is asked or chooses
+  them for themselves.
+
+With **Create new file …**, the file is created and linked at once with **Allow changes** on, and a line says, for
+example, "Connection file "Lab" created with 1 connection and linked (changes allowed)." An existing file is never
+replaced by a new one.
+
+### Passwords and connection files
+
+- A connection file never brings passwords. Entries such as `password_secret` in the file are ignored.
+- Remembered passwords belong to the target. For SSH, a remembered password is always stored for `user@host:port`; for
+  RDP, the password of a connection of a file is stored for that connection and its target. If someone changes the
+  target in the file, the password is not sent to the new target, and you are asked again.
+- If you choose **Password from secret** in your overrides, the secret is bound to the current target. If the target in
+  the file changes later, the form says "The password was saved for …; the connection now points to …. That is why it is
+  not used." If the new target is right, switch on **bind to the new target …** under **Bind password** and save.
+
+### Manage and unlink connection files
+
+*Settings › Connections › Connection files* lists every linked file as a card with its name, the number of connections,
+and the chips of its state. There you can rename the block (**Name**), change the **Path** (**Browse …**), switch
+**Allow changes** on or off, change the order of the blocks (**Move up**, **Move down**), and **Unlink …** a file.
+
+Unlinking asks first and leaves the file itself unchanged. Your overrides of its connections and bound passwords stay in
+your settings but no longer apply, not even when you link the file again. Passwords remembered for its RDP connections
+are deleted.
+
+### What a connection file looks like
+
+A connection file has the same format as `connections.toml`
+(see [The file `connections.toml`](#the-file-connectionstoml)): `[[ssh]]` and `[[rdp]]` entries. An existing
+`connections.toml` can be linked as it is.
+
+```toml
+# Connections of the operations team.
+
+[[ssh]]
+name = "gateway"
+host = "gw.example.com"
+user = "ops"
+tags = ["prod"]
+
+[[ssh]]
+name = "web-03"
+host = "192.0.2.13"
+proxy_jump = "gateway"
+tags = ["prod", "web"]
+
+[[rdp]]
+name = "admin-desk"
+host = "192.0.2.60"
+domain = "EXAMPLE"
+tags = ["tools"]
+```
+
+The file is read entry by entry, so one mistake does not hide the whole file:
+
+- A field that Tangram Terminal does not know is ignored; the entry is used.
+- An entry without a name or with a wrong value (for example text as the port) is skipped.
+- If two entries of the same kind have the same name (ignoring case), only the first is used.
+- `[[wsl]]` entries are ignored, because WSL distributions belong to each computer.
+- Only a syntax error makes the whole file unreadable (**faulty**).
+
+Skipped entries are counted in the chip **n skipped**. The file can be up to 4 MB.
+
+A `proxy_jump` of a connection in a file looks for the jump host in the same file first. A name that you type in the
+picker never finds a connection of a file: choose those connections from the lists.
+
+The list of linked files is stored in `connection-files.toml` in the configuration folder. You do not need to edit it;
+the Settings tab does it for you:
+
+```toml
+[[file]]
+id = "k3x9q2ab"
+name = "Team Ops"
+path = '\\fs01\ops\connections.toml'
+allow_changes = true
+```
+
+`id` is fixed when you link the file; it is part of the identity of its connections, so that saved layouts and
+overrides survive renaming the block. `folded = true` marks a folded block. Your overrides of a connection of a file are
+stored in your own `connections.toml` as an entry whose name starts with `team:` and the `id` of the file, for example
+`name = "team:k3x9q2ab/web-03"`.
+
+## The file `connections.toml`
 
 Your own connections are stored in `connections.toml` in the configuration folder (open it with
 *☰ menu › Configuration › Open configuration folder*). You can edit it manually: the program notices the change within
@@ -381,6 +684,8 @@ the values it sets):
 | `identity_file` | Private key, tried before the keys of `~/.ssh/config` |
 | `proxy_jump` | Jump hosts, several separated by commas; `"none"` switches off a jump host from `~/.ssh/config` |
 | `ignore_ssh_config` | `true`: ignore `~/.ssh/config` completely for this connection |
+| `shell` | A command that runs after sign-in instead of the login shell (the **Shell** field of the form); not set: the login shell |
+| `init_script` | Commands after signing in, for example `"cd /srv/app"`; reserved for later versions and not used yet |
 | `password_secret`, `passphrase_secret` | Names of named secrets |
 | `font_family`, `font_size`, `theme` | The look of blocks of this connection |
 | `helper` | `true`: use the helper; `false`: never; not set: ask |
@@ -399,4 +704,4 @@ Fields of an `[[rdp]]` entry: `name`, `host`, `port`, `user`, `domain`, `passwor
 - [SSH](ssh.md)
 - [Remote helper](remote-helper.md)
 - [Remote desktop (RDP)](rdp.md)
-- [Blocks, tabs, and windows](blocks-tabs-windows.md)
+- [Use cases: share connections in a team](use-cases.md#share-connections-in-a-team)

@@ -459,7 +459,7 @@ fn paint_bar(
         p.with_clip_rect(name_rect).text_t(
             pos2(name_rect.min.x, bar.center().y),
             Align2::LEFT_CENTER,
-            Text::data(name.to_owned()),
+            Text::data(tangram_config::putty::display_name(name).to_owned()),
             ui::font(13.0),
             ui::STRONG.c(),
         );

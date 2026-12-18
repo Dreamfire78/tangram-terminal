@@ -1,0 +1,66 @@
+# Several connections at once in "Manage" (app/src/connview/multi.rs, app/src/connui/multi_ui.rs).
+
+# Buttons and menu while several connections are selected.
+btn-edit[one] = Edit {n} …
+btn-edit[other] = Edit {n} …
+btn-delete[one] = Delete {n} …
+btn-delete[other] = Delete {n} …
+btn-clear = Clear selection
+tip-nothing-editable = None of the selected connections can be changed here (local shells, PuTTY and SuperPuTTY sessions).
+tip-nothing-deletable = None of the selected connections can be deleted here (only connections and overrides in connections.toml).
+tip-check = Select or deselect this connection (Ctrl+click)
+tag-selected[one] = {n} selected
+tag-selected[other] = {n} selected
+
+# The form of several connections.
+title[one] = Edit {n} connection
+title[other] = Edit {n} connections
+hint = A field changes only when its box in the column “{head}” is checked; typing into a field checks it. Checked and empty removes the value from all (the default applies again). Saved in connections.toml; ~/.ssh/config is never changed.
+hint-kinds = Only the fields that all selected kinds of connection have are shown.
+hint-skipped = Skipped (cannot be changed here): {names}
+head-override = Overwrite for all
+tip-override = Overwrite for all (Ctrl+Space)
+ph-mixed = Different values
+ph-removed = Removed from all – {default}
+ph-tags-now = Now: {tags}
+ph-kind-default = Default of the connection type
+label-tag-mode = Change tags
+tag-mode-add = Add
+tag-mode-remove = Remove
+tag-mode-replace = Replace
+err-nothing-on = No field is checked to overwrite for all: there is nothing to save.
+err-at = “{name}”: {error}
+err-not-saved = Nothing saved: “{field}” is not valid for “{name}”.
+
+# Messages below the list.
+info-changed[one] = {n} connection changed.
+info-changed[other] = {n} connections changed.
+info-nothing-changed = Nothing changed: the connections already had these values.
+info-skipped[one] = {n} skipped.
+info-skipped[other] = {n} skipped.
+info-missing = No longer in connections.toml: {names}
+info-deleted[one] = {n} connection deleted.
+info-deleted[other] = {n} connections deleted.
+info-overrides-removed[one] = Overrides removed from {n} host.
+info-overrides-removed[other] = Overrides removed from {n} hosts.
+info-password-left = The remembered password stayed for {names}: {error}
+
+# The question before deleting several connections.
+confirm-delete[one] = Delete {n} connection from connections.toml: {names}
+confirm-delete[other] = Delete {n} connections from connections.toml: {names}
+confirm-overrides[one] = For {n} host of ~/.ssh/config only the overrides are removed (~/.ssh/config stays unchanged): {names}
+confirm-overrides[other] = For {n} hosts of ~/.ssh/config only the overrides are removed (~/.ssh/config stays unchanged): {names}
+confirm-passwords = The remembered RDP passwords are deleted as well.
+confirm-skipped[one] = Skipped, cannot be deleted here: {names}
+confirm-skipped[other] = Skipped, cannot be deleted here: {names}
+confirm-tail = Open connections and blocks stay open. “{cancel}” leaves everything unchanged.
+and-more[one] = {list} and {n} more
+and-more[other] = {list} and {n} more
+hint-keys-long = {toggle} chooses · {delete} deletes · {escape} clears selection
+hint-keys-short = {delete} deletes · {escape} clears selection
+
+# Connections of linked connection files: only the own overrides go, the file stays.
+confirm-team-overrides[one] = For {n} connection from a connection file only your own overrides are removed (the file stays unchanged): {names}
+confirm-team-overrides[other] = For {n} connections from connection files only your own overrides are removed (the files stay unchanged): {names}
+info-team-overrides-removed[one] = Overrides removed from {n} connection of a connection file.
+info-team-overrides-removed[other] = Overrides removed from {n} connections of connection files.

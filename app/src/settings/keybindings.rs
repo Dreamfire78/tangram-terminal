@@ -237,14 +237,13 @@ fn route_text(r: RdpRoute) -> (Text, Text) {
     }
 }
 
-pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
-    let defs = action_defs();
+/// Once per frame, before the rows are drawn (in the section or in the search hits): keeps a
+/// running recording alive and handles the keys the window collected since the last frame.
+fn begin_frame(ui: &egui::Ui, cx: &mut Cx<'_>, defs: &[ActionDef], state: &mut State) {
     if matches!(state.mode, Mode::Record { .. }) {
         RECORDING_SEEN.store(now_ms(), Ordering::Relaxed);
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
-
-    // Keys collected by the window since the last frame.
     for combo in drain_captured() {
         let Mode::Record { action, steps } = &mut state.mode else {
             break;
@@ -257,10 +256,53 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
             Feed::More => {}
             Feed::Done => {
                 let (action, steps) = (std::mem::take(action), std::mem::take(steps));
-                finish_recording(cx, &defs, state, action, steps);
+                finish_recording(cx, defs, state, action, steps);
             }
         }
     }
+}
+
+impl State {
+    /// Ends a running recording, question or reset prompt (the search text or the section
+    /// changed, so the row it belongs to may no longer be on screen).
+    pub(crate) fn end_edit(&mut self) {
+        if matches!(self.mode, Mode::Record { .. }) {
+            set_recording(false);
+        }
+        self.mode = Mode::Idle;
+    }
+}
+
+/// What the shortcut rows among the search hits share (built once per frame).
+pub(crate) struct HitSet {
+    defs: Vec<ActionDef>,
+    conflicts: Vec<Conflict>,
+}
+
+/// Starts the frame for shortcut hits of the search: see [`begin_frame`].
+pub(crate) fn begin_hits(ui: &egui::Ui, cx: &mut Cx<'_>, state: &mut State) -> HitSet {
+    let defs = action_defs();
+    begin_frame(ui, cx, &defs, state);
+    let conflicts = cx.config.keymap.conflicts();
+    HitSet { defs, conflicts }
+}
+
+/// The row of one action as a search hit: the same row as in the section.
+pub(crate) fn hit_row(
+    ui: &mut egui::Ui,
+    cx: &mut Cx<'_>,
+    state: &mut State,
+    set: &HitSet,
+    action: &str,
+) {
+    if let Some(d) = set.defs.iter().find(|d| d.id == action) {
+        action_row(ui, cx, state, &set.defs, d, &set.conflicts);
+    }
+}
+
+pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
+    let defs = action_defs();
+    begin_frame(ui, cx, &defs, state);
 
     let changed_count = defs.iter().filter(|d| is_changed(cx, d)).count();
     widgets::row_frame(ui, |ui| {
@@ -407,36 +449,56 @@ fn action_row(
                 }
             });
         };
-        let mut buttons = |ui: &mut egui::Ui| {
-            reset = ui
-                .add_enabled(
-                    changed,
-                    widgets::icon_button(ui, "arrow-rotate-left", &t::settings::reset()),
-                )
-                .on_hover_t(t::settings_keys::reset_tip())
-                .clicked();
-            let busy = !matches!(state.mode, Mode::Idle);
-            let label = icons::with_text(
-                "keyboard",
-                &t::settings_keys::add(),
-                13.0,
-                ui.visuals().widgets.inactive.text_color(),
-            );
-            add = ui
-                .add_enabled(!busy, tangram_i18n_egui::button_job(label))
-                .on_hover_t(t::settings_keys::add_tip())
-                .clicked();
-            let (text, tip) = route_text(rdp);
-            let label = icons::with_text(
-                "desktop",
-                &text,
-                13.0,
-                ui.visuals().widgets.inactive.text_color(),
-            );
-            toggle_rdp = ui
-                .add(tangram_i18n_egui::button_job(label).selected(rdp == RdpRoute::Local))
-                .on_hover_t(tip)
-                .clicked();
+        // "Reset" is always the last button: right-to-left in the wide row (so it sits at the far right) and
+        // reversed in the line below the text of the narrow page: the same place in both forms.
+        let mut buttons = |ui: &mut egui::Ui, right_to_left: bool| {
+            let order = if right_to_left { [0, 1, 2] } else { [2, 1, 0] };
+            for step in order {
+                match step {
+                    0 => {
+                        reset = ui
+                            .add_enabled(
+                                changed,
+                                widgets::icon_button(
+                                    ui,
+                                    "arrow-rotate-left",
+                                    &t::settings::reset(),
+                                ),
+                            )
+                            .on_hover_t(t::settings_keys::reset_tip())
+                            .clicked();
+                    }
+                    1 => {
+                        let busy = !matches!(state.mode, Mode::Idle);
+                        let label = icons::with_text(
+                            "keyboard",
+                            &t::settings_keys::add(),
+                            13.0,
+                            ui.visuals().widgets.inactive.text_color(),
+                        );
+                        add = ui
+                            .add_enabled(!busy, tangram_i18n_egui::button_job(label))
+                            .on_hover_t(t::settings_keys::add_tip())
+                            .clicked();
+                    }
+                    _ => {
+                        let (text, tip) = route_text(rdp);
+                        let label = icons::with_text(
+                            "desktop",
+                            &text,
+                            13.0,
+                            ui.visuals().widgets.inactive.text_color(),
+                        );
+                        toggle_rdp = ui
+                            .add(
+                                tangram_i18n_egui::button_job(label)
+                                    .selected(rdp == RdpRoute::Local),
+                            )
+                            .on_hover_t(tip)
+                            .clicked();
+                    }
+                }
+            }
         };
         if total >= KEY_ROW_WIDE_W {
             ui.horizontal_top(|ui| {
@@ -460,7 +522,7 @@ fn action_row(
                 ui.allocate_ui_with_layout(
                     egui::vec2(RIGHT_W, 0.0),
                     egui::Layout::right_to_left(egui::Align::Min),
-                    &mut buttons,
+                    |ui| buttons(ui, true),
                 );
             });
         } else {
@@ -470,7 +532,7 @@ fn action_row(
                 ui.add_space(2.0);
                 mid_part(ui, &mut remove);
                 ui.add_space(2.0);
-                ui.horizontal_wrapped(&mut buttons);
+                ui.horizontal_wrapped(|ui| buttons(ui, false));
             });
         }
         for c in conflicts
@@ -674,8 +736,9 @@ pub(crate) fn search_items(config: &Config) -> Vec<SearchItem> {
                 .chain(chords.iter().map(String::as_str))
                 .collect::<Vec<_>>()
                 .join(" ");
-            SearchItem::link(
+            SearchItem::action(
                 SectionId::Keybindings,
+                &d.id,
                 t::settings_keys::search_label(d.label()),
                 t::settings_keys::search_description(
                     d.category().title(),
@@ -774,6 +837,35 @@ mod tests {
         assert!(hit(Lang::De, &format!("strg+{rest}")));
         assert!(hit(Lang::En, &format!("ctrl+{rest}")));
         assert!(!hit(Lang::En, &format!("strg+{rest}")));
+    }
+
+    #[test]
+    fn search_hits_are_actions_of_the_row() {
+        let config = Config::defaults(&tangram_config::Paths::in_home(std::env::temp_dir()));
+        let items = search_items(&config);
+        assert_eq!(items.len(), action_defs().len());
+        for (item, d) in items.iter().zip(action_defs()) {
+            assert!(matches!(&item.target, super::super::search::Target::Action(a) if *a == d.id));
+        }
+    }
+
+    #[test]
+    fn ending_the_edit_stops_a_recording() {
+        let mut state = State {
+            mode: Mode::Record {
+                action: "x".into(),
+                steps: vec![c("Ctrl+K")],
+            },
+        };
+        set_recording(true);
+        assert!(capture_active());
+        state.end_edit();
+        assert!(!capture_active());
+        assert!(matches!(state.mode, Mode::Idle));
+        // a question is ended too
+        state.mode = Mode::ResetAll;
+        state.end_edit();
+        assert!(matches!(state.mode, Mode::Idle));
     }
 
     #[test]

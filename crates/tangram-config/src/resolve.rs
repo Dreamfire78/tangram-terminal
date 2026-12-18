@@ -15,6 +15,8 @@ use tangram_i18n::t::config_issue as m;
 use tangram_i18n::{Lang, Text};
 
 use crate::error::ConfigIssue;
+use crate::linked::LinkedFiles;
+use crate::linked_set::LinkedSet;
 use crate::mobaxterm::{self, ExistingTarget, ImportEntry, MxKind};
 use crate::own::{OwnConnections, OwnRdp, OwnSsh};
 use crate::paths::{PathMode, Paths};
@@ -46,6 +48,9 @@ pub enum ConnectionSource {
     Putty,
     /// Session of SuperPuTTY (only read).
     SuperPutty,
+    /// Connection of a linked connection file (shared in a team; [`ConnectionEntry::file`] names the file),
+    /// perhaps with overrides in `connections.toml`.
+    Linked,
 }
 
 impl ConnectionSource {
@@ -76,6 +81,17 @@ pub struct ConnectionEntry {
     pub kind: ConnectionKind,
     /// Tags (no spaces, no `#`); empty: none.
     pub tags: Vec<String>,
+    /// The linked connection file of a [`ConnectionSource::Linked`] connection.
+    pub file: Option<LinkedRef>,
+}
+
+/// The linked connection file a connection comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedRef {
+    /// Fixed id of the file (part of the connection's id).
+    pub id: String,
+    /// Name of the file's block.
+    pub name: String,
 }
 
 /// Why an input could not be resolved. The UI shows [`ResolveError::text`]; `Display` is English (logs).
@@ -86,6 +102,8 @@ pub enum ResolveError {
     ProxyChainTooDeep,
     /// A session of PuTTY or SuperPuTTY (`putty:…`) that is not there (any more, or not read yet).
     UnknownSession(String),
+    /// A connection of a linked connection file (`team:…`) that is not there (any more, or not read yet).
+    UnknownLinked(String),
 }
 
 impl ResolveError {
@@ -97,6 +115,9 @@ impl ResolveError {
             Self::ProxyChainTooDeep => m::resolve_proxy_loop(),
             Self::UnknownSession(id) => tangram_i18n::t::putty::resolve_unknown(Text::data(
                 crate::putty::display_name(id).to_owned(),
+            )),
+            Self::UnknownLinked(id) => tangram_i18n::t::linked::resolve_unknown(Text::data(
+                crate::linked::linked_display_name(id).to_owned(),
             )),
         }
     }
@@ -237,6 +258,10 @@ pub struct HostAppSettings {
     pub password_secret: Option<String>,
     /// Name of the stored secret with the key passphrase.
     pub passphrase_secret: Option<String>,
+    /// A connection of a linked file whose override names a stored password, but the file points the connection
+    /// to another target than the one the password was stored for (or the binding is missing): the password is
+    /// not used (`password_secret` is `None`) and asked for instead.
+    pub password_target_changed: bool,
 }
 
 /// All parameters for connecting to one host. The field names match `HostParams` of `tangram-ssh`.
@@ -293,6 +318,9 @@ pub struct Connections {
     pub warnings: Vec<ConfigIssue>,
     /// Sessions of PuTTY and SuperPuTTY (read by the app on a thread of its own, see [`Connections::set_foreign`]).
     pub foreign: ForeignList,
+    /// Linked connection files and what was read of them (read by the app on threads of their own, see
+    /// [`Connections::set_linked_data`]).
+    pub linked: LinkedSet,
 }
 
 /// The sessions of PuTTY and SuperPuTTY of [`Connections`] and which of them are listed.
@@ -315,6 +343,12 @@ impl ForeignList {
 /// a host (written by [`crate::set_ssh_helper`] or [`crate::set_ssh_durable`]). It is not a connection of its own.
 pub fn is_foreign_stub(e: &OwnSsh) -> bool {
     e.host.is_none() && crate::putty::is_foreign_id(&e.name)
+}
+
+/// An own entry that is a connection of its own: not the answers for a session of PuTTY or SuperPuTTY and not the
+/// overrides of a connection of a linked file (`team:<file>/<name>`).
+pub fn is_own_connection(e: &OwnSsh) -> bool {
+    !is_foreign_stub(e) && !crate::linked::is_linked_id(&e.name)
 }
 
 /// The values of a session (`session`) with the answers of its own entry `stub` above them.
@@ -348,12 +382,23 @@ impl Connections {
             warnings.push(e);
             OwnConnections::default()
         });
+        let linked = match LinkedFiles::load(paths) {
+            Ok((files, w)) => {
+                warnings.extend(w);
+                files
+            }
+            Err(e) => {
+                warnings.push(e);
+                LinkedFiles::default()
+            }
+        };
         Self {
             ssh_config,
             own,
             locations: Some(loc.clone()),
             own_known_hosts: Self::own_known_hosts_for(paths),
             warnings,
+            linked: LinkedSet::new(linked, &paths.config_dir, Some(&loc.home)),
             ..Self::default()
         }
     }
@@ -388,7 +433,7 @@ impl Connections {
     /// The import and the list of PuTTY sessions compare with them.
     pub fn existing_targets(&self) -> Vec<ExistingTarget> {
         let mut out = Vec::new();
-        for e in self.own.ssh.iter().filter(|e| !is_foreign_stub(e)) {
+        for e in self.own.ssh.iter().filter(|e| is_own_connection(e)) {
             out.push(ExistingTarget {
                 name: e.name.clone(),
                 rdp: false,
@@ -408,7 +453,7 @@ impl Connections {
                 });
             }
         }
-        for r in &self.own.rdp {
+        for r in self.own_rdp() {
             out.push(ExistingTarget {
                 name: r.name.clone(),
                 rdp: true,
@@ -530,10 +575,11 @@ impl Connections {
                     .find_ssh(a)
                     .map(|o| o.tags.clone())
                     .unwrap_or_default(),
+                file: None,
             });
         }
         for e in &self.own.ssh {
-            if is_foreign_stub(e) || aliases.iter().any(|a| a.eq_ignore_ascii_case(&e.name)) {
+            if !is_own_connection(e) || aliases.iter().any(|a| a.eq_ignore_ascii_case(&e.name)) {
                 continue;
             }
             out.push(ConnectionEntry {
@@ -542,15 +588,17 @@ impl Connections {
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Ssh,
                 tags: e.tags.clone(),
+                file: None,
             });
         }
-        for r in &self.own.rdp {
+        for r in self.own_rdp() {
             out.push(ConnectionEntry {
                 id: r.name.clone(),
                 name: r.name.clone(),
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Rdp,
                 tags: r.tags.clone(),
+                file: None,
             });
         }
         for f in self.foreign_listed() {
@@ -563,8 +611,10 @@ impl Connections {
                 },
                 kind: ConnectionKind::Ssh,
                 tags: f.tags(),
+                file: None,
             });
         }
+        out.extend(self.linked_entries());
         out
     }
 
@@ -580,16 +630,15 @@ impl Connections {
 
     /// `open_in_tab` of SSH connection `name` (case-insensitive; also a deviation of a host of `~/.ssh/config`).
     pub fn ssh_open_in_tab(&self, name: &str) -> Option<crate::own::OpenInTab> {
+        if crate::linked::is_linked_id(name) {
+            return self.linked_ssh(name).and_then(|e| e.open_in_tab);
+        }
         self.own.find_ssh(name).and_then(|e| e.open_in_tab)
     }
 
     /// `open_in_tab` of RDP connection `name` (case-insensitive).
     pub fn rdp_open_in_tab(&self, name: &str) -> Option<crate::own::OpenInTab> {
-        self.own
-            .rdp
-            .iter()
-            .find(|e| e.name.eq_ignore_ascii_case(name))
-            .and_then(|e| e.open_in_tab)
+        self.find_rdp(name).and_then(|e| e.open_in_tab)
     }
 
     /// `open_in_tab` of WSL distribution `name` (case-insensitive).
@@ -601,9 +650,35 @@ impl Connections {
             .and_then(|e| e.open_in_tab)
     }
 
-    /// The RDP entries (stored for M7).
-    pub fn rdp(&self) -> &[OwnRdp] {
-        &self.own.rdp
+    /// The RDP connections: the own entries (without overrides of connections of linked files), then those of the
+    /// linked files with the overrides applied (named by their id, `team:<file>/<name>`).
+    pub fn rdp(&self) -> Vec<OwnRdp> {
+        let mut out: Vec<OwnRdp> = self.own_rdp().cloned().collect();
+        out.extend(self.linked_rdp());
+        out
+    }
+
+    /// Whether there is any RDP connection.
+    pub fn has_rdp(&self) -> bool {
+        self.own_rdp().next().is_some() || self.linked.has_rdp()
+    }
+
+    /// The own RDP entries that are connections (not overrides of a connection of a linked file).
+    pub fn own_rdp(&self) -> impl Iterator<Item = &OwnRdp> {
+        self.own
+            .rdp
+            .iter()
+            .filter(|r| !crate::linked::is_linked_id(&r.name))
+    }
+
+    /// The RDP connection `name` (ignoring case): an own entry, or one of a linked file with its overrides.
+    pub fn find_rdp(&self, name: &str) -> Option<OwnRdp> {
+        if crate::linked::is_linked_id(name) {
+            return self.linked_rdp_entry(name);
+        }
+        self.own_rdp()
+            .find(|e| e.name.eq_ignore_ascii_case(name))
+            .cloned()
     }
 
     /// Resolves an alias (from `~/.ssh/config` or `connections.toml`) or a typed
@@ -612,7 +687,11 @@ impl Connections {
         self.resolve_depth(input, 0)
     }
 
-    fn resolve_depth(&self, input: &str, depth: usize) -> Result<ResolvedHost, ResolveError> {
+    pub(crate) fn resolve_depth(
+        &self,
+        input: &str,
+        depth: usize,
+    ) -> Result<ResolvedHost, ResolveError> {
         if depth > MAX_JUMP_DEPTH {
             return Err(ResolveError::ProxyChainTooDeep);
         }
@@ -626,7 +705,16 @@ impl Connections {
         // An own entry without a host named like a session only holds answers given for that session (helper,
         // durable sessions); the session supplies the target.
         let stub = found.filter(|e| is_foreign_stub(e));
-        let own_entry = found.filter(|e| !is_foreign_stub(e));
+        let own_entry = found.filter(|e| is_own_connection(e));
+        // A connection of a linked file: its entry with the user's overrides above it (only by its id).
+        let linked_file = crate::linked::split_linked_id(input).map(|(file, _)| file);
+        let linked = match linked_file {
+            Some(_) => Some(
+                self.linked_ssh(input)
+                    .ok_or_else(|| ResolveError::UnknownLinked(input.to_owned()))?,
+            ),
+            None => None,
+        };
         // A session of PuTTY or SuperPuTTY: like an own entry with its values (a name of `connections.toml` or
         // `~/.ssh/config` comes first).
         let foreign = if own_entry.is_none() && !in_ssh_config && crate::putty::is_foreign_id(input)
@@ -641,7 +729,9 @@ impl Connections {
         } else {
             None
         };
-        let own = own_entry.or(foreign.as_ref().map(|(o, _)| o));
+        let own = own_entry
+            .or(foreign.as_ref().map(|(o, _)| o))
+            .or(linked.as_ref());
 
         let (typed_user, typed_port, host_key) = if own.is_some() || in_ssh_config {
             // An own entry written like `user@host:port` (remembered) matches on its host.
@@ -738,6 +828,11 @@ impl Connections {
             let spec = tk.expand(&spec);
             if !spec.eq_ignore_ascii_case("none") {
                 for hop in spec.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+                    // In a linked file a jump host of the same file comes first.
+                    let same_file = linked_file
+                        .map(|f| crate::linked::linked_id(f, hop))
+                        .filter(|id| self.linked_ssh(id).is_some());
+                    let hop = same_file.as_deref().unwrap_or(hop);
                     proxy_jump.push(self.resolve_depth(hop, depth + 1)?);
                 }
             }
@@ -807,12 +902,29 @@ impl Connections {
         };
 
         let source = match (own.is_some(), in_ssh_config, &foreign) {
+            _ if linked.is_some() => ConnectionSource::Linked,
             (_, _, Some((_, ForeignSource::Putty))) => ConnectionSource::Putty,
             (_, _, Some((_, ForeignSource::SuperPutty))) => ConnectionSource::SuperPutty,
             (true, true, _) => ConnectionSource::SshConfigWithOverrides,
             (false, true, _) => ConnectionSource::SshConfig,
             _ => ConnectionSource::Own,
         };
+
+        // A password stored for a connection of a linked file goes only to the target it was stored for.
+        let mut password_secret = o.password_secret.clone();
+        let mut password_target_changed = false;
+        if linked.is_some() && password_secret.is_some() {
+            let now = crate::linked::ssh_binding_target(&user, &hostname, port);
+            if self
+                .linked
+                .files
+                .binding(crate::linked_team::TeamKind::Ssh, input)
+                != Some(now.as_str())
+            {
+                password_secret = None;
+                password_target_changed = true;
+            }
+        }
 
         Ok(ResolvedHost {
             alias: input.to_string(),
@@ -851,8 +963,9 @@ impl Connections {
                 durable_orphan: o.durable_orphan,
                 helper: o.helper,
                 helper_update: o.helper_update,
-                password_secret: o.password_secret.clone(),
+                password_secret,
                 passphrase_secret: o.passphrase_secret.clone(),
+                password_target_changed,
             },
         })
     }
@@ -912,6 +1025,7 @@ pub fn all_connections(
             source: ConnectionSource::Local,
             kind: ConnectionKind::Local,
             tags: Vec::new(),
+            file: None,
         })
         .collect();
     out.extend(wsl.iter().map(|d| ConnectionEntry {
@@ -920,6 +1034,7 @@ pub fn all_connections(
         source: ConnectionSource::Wsl,
         kind: ConnectionKind::Wsl,
         tags: connections.wsl_tags(&d.name),
+        file: None,
     }));
     out.extend(connections.entries());
     out

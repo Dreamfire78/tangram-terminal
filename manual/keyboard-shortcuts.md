@@ -103,6 +103,8 @@ Some keys belong to the place where you use them. They are not in the shortcut e
 | `Ctrl+S`, `Ctrl+Z`, `Ctrl+F`, `F3`, and the other editor keys | Editor | Saving, undoing, finding, and more; see [The editor](editor-and-viewers.md#the-editor) |
 | `Del`, `Ctrl+F` | Processes block | End process, find; see [End processes](system.md#end-processes) |
 | `Ctrl`+click | Tab bar | Selects several tabs; see [Blocks, tabs, and windows](blocks-tabs-windows.md#select-several-tabs) |
+| `Ctrl`+click, `Shift`+click, `Ctrl+Space`, `Shift+Up`, `Shift+Down`, `Ctrl+A`, `Del`, `Esc` | **Manage** in the Connections block | Selects several connections, deletes them, or clears the selection; see [Select several connections](connections.md#select-several-connections) |
+| `Ctrl+Space` | Form **Edit n connections** | Checks or clears the **Overwrite for all** box of the field with the focus |
 | `Ctrl` + mouse wheel | Block | Block zoom |
 | `Enter`, `Esc`, `Tab` | Dialogs | `Enter` chooses the default button, `Esc` cancels or keeps, `Tab` moves to the other button; the line under the buttons says which is which |
 | `Up`, `Down`, `Enter`, `Esc` | Lists such as `Alt+G` | Move, choose, close |
@@ -120,7 +122,8 @@ Open **Settings** (`Ctrl+,`) and choose **Keyboard shortcuts**.
 
 The section lists all actions in groups (**Tabs**, **Blocks**, **Window**, **Terminal**, **App**, **Connections**), with
 their current shortcuts as small buttons. Use the search field at the top to find an action by name, description, or
-key.
+key. The search over all sections (`Ctrl+F` in the Settings tab) finds shortcuts as well, and you can change them right
+in its results.
 
 | To … | Do this |
 |---|---|

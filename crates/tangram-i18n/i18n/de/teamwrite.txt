@@ -1,0 +1,102 @@
+# Eingebundene Verbindungsdateien aus Tangram Terminal ändern („Änderungen erlauben“ an) und eigene Verbindungen hineinkopieren
+# (crates/tangram-config/src/linked_write.rs, app/src/connui/team_write.rs, app/src/connview/team_copy.rs).
+# Begriffe: „Verbindungsdatei“, „Abweichung“, „für alle“ / „nur für mich“.
+
+# Der Kommentar am Anfang einer neuen Verbindungsdatei.
+file-header = Im Team geteilte Verbindungen (Format von connections.toml).\nTangram Terminal schreibt nie gespeicherte Passwörter in diese Datei.
+
+# Warum eine Änderung nicht geschrieben wurde.
+changed = „{name}“ wurde inzwischen in der Verbindungsdatei geändert (jetzt {now}). Deine Änderung wurde nicht gespeichert, damit nichts von Kollegen überschrieben wird. Öffne die Verbindung erneut, um den neuen Stand zu ändern.
+gone = „{name}“ wurde inzwischen aus der Verbindungsdatei entfernt. Deine Änderung wurde nicht gespeichert.
+name-taken = Die Verbindungsdatei hat schon eine Verbindung namens „{name}“.
+read-only = Die Datei ist schreibgeschützt.
+exists = Unter diesem Pfad gibt es schon eine Datei; sie wird nicht ersetzt.
+syntax = Die Datei hat einen Fehler und wird nicht geändert: {detail}
+busy = Die Datei hat sich beim Schreiben ständig geändert (andere schreiben gerade hinein). Bitte noch einmal versuchen.
+io = Die Datei konnte nicht geschrieben werden: {error}
+not-allowed = Änderungen an der Verbindungsdatei „{name}“ sind nicht erlaubt (Einstellungen → Verbindungen → Verbindungsdateien).
+protected = Die Verbindungsdatei „{name}“ ist für dich schreibgeschützt (Dateiattribut oder Zugriffsrechte); das Programm ändert sie nicht.
+file-gone = Die Verbindungsdatei ist nicht mehr eingebunden.
+
+not-written = Die Verbindungsdatei „{file}“ wurde nicht geändert: {error}
+
+# Formulare: für wen eine Verbindung gilt.
+label-applies-to = Gilt für
+applies-me-own = nur für mich
+applies-me-override = nur für mich (Abweichung)
+applies-file = für alle in „{name}“
+title-edit-file = {name} in „{file}“ bearbeiten (für alle)
+hint-file = Gilt für alle, die die Verbindungsdatei „{file}“ nutzen. Gespeicherte Passwörter werden dort nie abgelegt; wähle sie über „Nur für mich …“.
+hint-only-me = Nur für dich: Ausgefüllte Felder werden als eigene Abweichung in connections.toml gespeichert; die Verbindungsdatei bleibt unverändert. „Bearbeiten“ ändert die Verbindung für alle.
+err-no-secret = Gespeicherte Passwörter werden nie in eine Verbindungsdatei geschrieben. Lass das Feld leer und wähle das Passwort danach über „Nur für mich …“.
+saving = Wird in der Verbindungsdatei gespeichert …
+
+# Schaltflächen und Kontextmenü.
+btn-only-me = Nur für mich …
+btn-copy = In Verbindungsdatei kopieren …
+
+# Aus einer Verbindungsdatei löschen.
+confirm-delete = „{name}“ aus der Verbindungsdatei „{file}“ löschen? Sie fehlt dann allen, die die Datei nutzen. „{cancel}“ lässt alles unverändert.
+confirm-delete-many[one] = {n} Verbindung wird für alle aus ihrer Verbindungsdatei gelöscht: {names}.
+confirm-delete-many[other] = {n} Verbindungen werden für alle aus ihren Verbindungsdateien gelöscht: {names}.
+
+# Eigene Verbindungen in eine Verbindungsdatei kopieren.
+title-copy[one] = {n} Verbindung in eine Verbindungsdatei kopieren
+title-copy[other] = {n} Verbindungen in eine Verbindungsdatei kopieren
+hint-copy = Die Verbindungen werden in die Verbindungsdatei kopiert und gelten für alle, die sie nutzen; deine eigenen bleiben. Nie mitkopiert: gespeicherte Passwörter und Antworten des Programms (Remote-Helfer, dauerhafte Sitzungen). Benutzername und Schlüsseldatei sind oft persönlich: bei Bedarf abschalten.
+label-copy-file = Verbindungsdatei
+label-preview = Wird kopiert
+btn-browse = Durchsuchen …
+pick-new-title = Neue Verbindungsdatei
+copy-new-file = Neue Datei anlegen …
+label-new-path = Pfad der neuen Datei
+ph-new-path = z. B. \\\\server\\freigabe\\team-verbindungen.toml
+label-new-name = Name des Blocks
+ph-new-name = aus dem Dateinamen
+switch-copy-user = Benutzernamen mitkopieren
+switch-copy-key = Schlüsseldatei mitkopieren
+label-same = Gleicher Name
+same-skip = überspringen
+same-replace = ersetzen
+same-rename = umbenennen
+preview-skip = Name vorhanden: wird übersprungen
+preview-replace = Name vorhanden: wird ersetzt
+preview-rename = Name vorhanden: wird als {name} gespeichert
+err-no-file = Bitte eine Verbindungsdatei wählen.
+err-nothing-to-copy = Nur eigene SSH- und RDP-Verbindungen lassen sich kopieren.
+
+# Meldungen nach dem Schreiben.
+info-saved = In der Verbindungsdatei „{file}“ gespeichert (gilt für alle).
+info-deleted[one] = {n} Verbindung aus der Verbindungsdatei „{file}“ gelöscht.
+info-deleted[other] = {n} Verbindungen aus der Verbindungsdatei „{file}“ gelöscht.
+info-copied[one] = {n} Verbindung nach „{file}“ kopiert.
+info-copied[other] = {n} Verbindungen nach „{file}“ kopiert.
+info-created[one] = Verbindungsdatei „{file}“ mit {n} Verbindung angelegt und eingebunden (Änderungen erlaubt).
+info-created[other] = Verbindungsdatei „{file}“ mit {n} Verbindungen angelegt und eingebunden (Änderungen erlaubt).
+info-copy-skipped[one] = {n} übersprungen (Name vorhanden).
+info-copy-skipped[other] = {n} übersprungen (Namen vorhanden).
+
+# Tooltip des Quellen-Chips einer Verbindung aus einer Datei, die geändert werden darf.
+tip-chip = Aus der eingebundenen Verbindungsdatei „{name}“ (Änderungen erlaubt: „Bearbeiten“ ändert sie für alle; „Nur für mich …“ hält eigene Abweichungen in connections.toml)
+# Dasselbe, aber die Datei ist für den Nutzer schreibgeschützt, obwohl „Änderungen erlauben“ an ist.
+tip-chip-protected = Aus der eingebundenen Verbindungsdatei „{name}“ (für dich schreibgeschützt: nur gelesen; eigene Abweichungen stehen in connections.toml)
+
+# Weitere Gründe, warum eine Änderung nicht geschrieben wurde.
+ambiguous = Die Verbindungsdatei hat mehrere Verbindungen namens „{name}“; welche gemeint ist, ist unklar. Bitte die Datei selbst berichtigen.
+rights = Die Datei wurde nicht geändert: Ihre Zugriffsrechte ließen sich nicht erhalten ({error}).
+
+# Der Hauptknopf des Formulars, das in eine Verbindungsdatei kopiert.
+btn-copy-go = Kopieren
+
+# Mehrere Verbindungen in ihren Verbindungsdateien speichern.
+applies-files = für alle in {names}
+# Der Name einer Verbindungsdatei in Anführungszeichen (Namenslisten in den Hinweisen).
+quoted-name = „{name}“
+hint-multi-file[one] = Ein Feld wird nur geändert, wenn sein Kästchen in der Spalte „{head}“ eingeschaltet ist; eine Eingabe ins Feld schaltet es ein. Gespeichert wird in der Verbindungsdatei {files}: Die Änderung gilt für alle, die sie nutzen.
+hint-multi-file[other] = Ein Feld wird nur geändert, wenn sein Kästchen in der Spalte „{head}“ eingeschaltet ist; eine Eingabe ins Feld schaltet es ein. Gespeichert wird in den Verbindungsdateien {files}: Die Änderung gilt für alle, die sie nutzen.
+hint-multi-mixed = Nur ein Teil der gewählten Verbindungen stammt aus Verbindungsdateien, die geändert werden dürfen: Alle werden nur für dich geändert (als eigene Abweichung). Um sie für alle zu ändern, wähle nur Verbindungen aus solchen Dateien.
+info-saved-many[one] = {n} Verbindung in der Verbindungsdatei „{file}“ geändert (gilt für alle).
+info-saved-many[other] = {n} Verbindungen in der Verbindungsdatei „{file}“ geändert (gilt für alle).
+hint-rename = Ein neuer Name gilt für alle. Deine eigenen Abweichungen, die Passwortbindung und dein gemerktes Passwort ziehen mit um; Abweichungen von Kollegen bleiben unter dem alten Namen.
+# Nach dem Umbenennen in der Datei: Die eigenen Daten zogen nicht mit um.
+not-moved = Deine eigenen Abweichungen, die Passwortbindung oder das gemerkte Passwort konnten nicht zum neuen Namen umziehen: {error}

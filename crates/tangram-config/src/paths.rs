@@ -125,6 +125,13 @@ impl Paths {
         self.config_dir.join("connections.toml")
     }
 
+    /// `connection-files.toml`: the linked connection files (shared in a team) and the targets remembered
+    /// passwords of their connections belong to. A file of its own, so older versions read `settings.toml` and
+    /// `connections.toml` unchanged.
+    pub fn linked_files_file(&self) -> PathBuf {
+        self.config_dir.join("connection-files.toml")
+    }
+
     /// `widgets.toml` (widgets of the sidebar).
     pub fn widgets_file(&self) -> PathBuf {
         self.config_dir.join("widgets.toml")

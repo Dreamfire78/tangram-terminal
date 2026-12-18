@@ -340,12 +340,14 @@ impl Form {
         other_known_types: &[String],
         save_to: Option<&std::path::Path>,
     ) -> Self {
+        // known_hosts holds keys per host and port, not per user: the text names only the host.
+        let bare = Text::data(host.rsplit_once('@').map_or(host, |(_, h)| h).to_owned());
         let host = Text::data(host.to_owned());
         // A host that already has keys of another type: the warning is part of the visible text.
         let text = if other_known_types.is_empty() {
-            t::prompt::hostkey_short(host.clone())
+            t::prompt::hostkey_short(bare)
         } else {
-            t::prompt::hostkey_short_other(host.clone(), Text::data(other_known_types.join(", ")))
+            t::prompt::hostkey_short_other(bare, Text::data(other_known_types.join(", ")))
         };
         let mut details = t::prompt::hostkey_details();
         if let Some(f) = save_to {
@@ -427,22 +429,27 @@ impl Form {
                 name,
                 instructions,
                 prompts,
-            } => Self::new(
-                t::prompt::kbd_title(Text::data(req.host.clone())),
-                kbd_text(&req.host, name, instructions),
-                kbd_fields(prompts),
-                vec![
-                    button(
-                        if prompts.is_empty() {
-                            t::prompt::btn_continue()
-                        } else {
-                            t::prompt::btn_connect()
-                        },
-                        FormAction::Submit,
-                    ),
-                    button(t::prompt::btn_cancel(), FormAction::Cancel),
-                ],
-            ),
+                retry,
+            } => {
+                let mut f = Self::new(
+                    t::prompt::kbd_title(Text::data(req.host.clone())),
+                    kbd_text(&req.host, name, instructions),
+                    kbd_fields(prompts),
+                    vec![
+                        button(
+                            if prompts.is_empty() {
+                                t::prompt::btn_continue()
+                            } else {
+                                t::prompt::btn_connect()
+                            },
+                            FormAction::Submit,
+                        ),
+                        button(t::prompt::btn_cancel(), FormAction::Cancel),
+                    ],
+                );
+                f.error = retry.then(t::prompt::kbd_wrong);
+                f
+            }
         }
     }
 
@@ -578,7 +585,7 @@ impl Form {
     pub fn rdp_certificate(name: &str, p: &tangram_rdp::CertificatePrompt, save_to: &str) -> Self {
         // Names, targets, fingerprints and paths are data.
         let target = Text::data(rdp_target(&p.host, p.port));
-        let name = Text::data(name.to_owned());
+        let name = Text::data(tangram_config::putty::display_name(name).to_owned());
         let save_to = Text::data(save_to.to_owned());
         match &p.previous {
             None => {
@@ -630,7 +637,7 @@ impl Form {
     pub fn rdp_legacy(name: &str, p: &tangram_rdp::LegacyPrompt, save_to: &str) -> Self {
         // Names, targets, numbers, fingerprints and paths are data.
         let target = Text::data(rdp_target(&p.host, p.port));
-        let name = Text::data(name.to_owned());
+        let name = Text::data(tangram_config::putty::display_name(name).to_owned());
         let save_to = Text::data(save_to.to_owned());
         let bits = Text::data(p.strength.bits().to_string());
         let key_bits = Text::data(p.key_bits.to_string());
@@ -701,7 +708,9 @@ impl Form {
             RdpRemember::Not => t::prompt::rdplogin_text_not_stored(target),
         };
         let mut f = Self::new(
-            t::prompt::rdplogin_title(Text::data(name.to_owned())),
+            t::prompt::rdplogin_title(Text::data(
+                tangram_config::putty::display_name(name).to_owned(),
+            )),
             text,
             vec![user_field, Field::new(t::prompt::field_password(), false)],
             vec![
@@ -951,6 +960,19 @@ impl Form {
             .collect()
     }
 
+    /// The main button (filled with the accent): the one that answers the question, so the one Enter
+    /// stands for. Red buttons (dangerous) and dialogs without such an answer have none.
+    fn primary_button(&self) -> Option<usize> {
+        self.buttons.iter().position(|b| {
+            b.enabled
+                && !b.danger
+                && matches!(
+                    b.action,
+                    FormAction::Submit | FormAction::TrustAndSave | FormAction::TrustOnce
+                )
+        })
+    }
+
     /// A click on button `i`.
     pub fn click(&mut self, i: usize) -> Option<FormAction> {
         let b = self.buttons.get(i).filter(|b| b.enabled)?;
@@ -987,12 +1009,20 @@ impl Form {
         let font = FontId::new(13.0, FontFamily::Proportional);
         let small = FontId::new(11.5, FontFamily::Proportional);
         let mono = FontId::new(13.0, FontFamily::Monospace);
+        let primary = self.primary_button();
         let galleys: Vec<_> = self
             .buttons
             .iter()
-            .map(|b| {
-                let color = if b.enabled { TEXT } else { DIM };
-                p.layout_no_wrap_t(&b.label, font.clone(), color.c())
+            .enumerate()
+            .map(|(i, b)| {
+                let color = if primary == Some(i) {
+                    style::text_on(style::accent())
+                } else if b.enabled {
+                    TEXT.c()
+                } else {
+                    DIM.c()
+                };
+                p.layout_no_wrap_t(&b.label, font.clone(), color)
             })
             .collect();
         let button_w: Vec<f32> = galleys.iter().map(|g| g.size().x + 24.0).collect();
@@ -1449,18 +1479,31 @@ impl Form {
                 x += w + BUTTON_GAP;
                 let resp = ui.interact(r, Id::unique(("dlg-button", id, i)), Sense::CLICK);
                 let fill = if danger && enabled {
-                    DANGER_BG
+                    DANGER_BG.c()
+                } else if primary == Some(i) {
+                    let accent = style::accent();
+                    if resp.hovered() {
+                        style::mix(accent, egui::Color32::WHITE, 0.18)
+                    } else {
+                        accent
+                    }
                 } else if resp.hovered() && enabled {
-                    BUTTON_HOVER
+                    BUTTON_HOVER.c()
                 } else {
-                    BUTTON_BG
+                    BUTTON_BG.c()
                 };
                 p.rect_filled(r, style::round(style::RADIUS_SM), fill);
                 if focused_button == Some(i) {
+                    // On the filled main button the accent frame would vanish: use the text colour there.
+                    let frame = if primary == Some(i) {
+                        style::text_on(fill)
+                    } else {
+                        style::accent()
+                    };
                     p.rect_stroke(
                         r,
                         style::round(style::RADIUS_SM),
-                        Stroke::new(1.5, style::accent()),
+                        Stroke::new(1.5, frame),
                         StrokeKind::Outside,
                     );
                 }
@@ -1825,6 +1868,31 @@ mod tests {
                 button(tx("Abbrechen"), FormAction::Cancel),
             ],
         )
+    }
+
+    #[test]
+    fn the_answer_is_the_main_button_and_danger_or_cancel_never() {
+        assert_eq!(password_form().primary_button(), Some(0));
+        let key = Form::host_key_unknown("nobody@h:22", "ssh-ed25519", "SHA256:x", &[], None);
+        // nothing can be saved: "Trust and save" is off, "Only this time" is the answer
+        assert_eq!(key.primary_button(), Some(1));
+        let mut danger = password_form();
+        danger.buttons[0].danger = true;
+        assert_eq!(danger.primary_button(), None);
+    }
+
+    #[test]
+    fn the_host_key_text_names_the_host_not_the_user() {
+        let key = Form::host_key_unknown(
+            "nobody@127.0.0.1:2222",
+            "ssh-ed25519",
+            "SHA256:x",
+            &[],
+            None,
+        );
+        let text = en(&key.text);
+        assert!(text.starts_with("127.0.0.1:2222 "), "{text}");
+        assert!(en(&key.title).contains("nobody@127.0.0.1:2222"));
     }
 
     #[test]

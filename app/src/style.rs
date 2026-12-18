@@ -205,7 +205,61 @@ pub(crate) fn visuals() -> egui::Visuals {
     v.widgets.active.bg_stroke = Stroke::new(1.0, a);
     v.widgets.open.bg_stroke = Stroke::new(1.0, a);
     v.slider_trailing_fill = true;
+    // Hint text (placeholders, weak labels): egui blends the text colour with 60 % opacity, which on white is
+    // about 3:1. Where that is too faint, an opaque colour with the contrast of normal text takes over.
+    // Light designs only: the dark design keeps its look.
+    if !palette::is_dark() {
+        v.weak_text_color = weak_text(
+            c(AppColor::LabelText),
+            &[
+                c(AppColor::InputBg),
+                c(AppColor::PopupInputBg),
+                c(AppColor::PanelBg),
+                c(AppColor::ControlBg),
+            ],
+        );
+    }
     v
+}
+
+/// The colour of hint text (placeholders): `text` weakened to 60 % like egui does, but strong enough for
+/// [`tangram_config::MIN_TEXT_CONTRAST`] on every one of `surfaces`. `None` where the egui default already is.
+fn weak_text(text: Color32, surfaces: &[Color32]) -> Option<Color32> {
+    use tangram_config::Rgba;
+    let rgba = |c: Color32| Rgba {
+        r: c.r(),
+        g: c.g(),
+        b: c.b(),
+        a: 255,
+    };
+    // A little above the limit: the colour is rounded to 8 bits per channel.
+    let need = tangram_config::MIN_TEXT_CONTRAST + 0.1;
+    let worst = |c: Color32| {
+        surfaces
+            .iter()
+            .map(|s| rgba(c).contrast(rgba(*s)))
+            .fold(f32::MAX, f32::min)
+    };
+    // The surface the field is on is the first one; the weakened text is a mix of it with the text.
+    let ground = *surfaces.first()?;
+    let at = |t: f32| mix(ground, text, t);
+    if worst(at(0.6)) >= need {
+        return None;
+    }
+    if worst(text) < need {
+        return Some(text);
+    }
+    // The contrast rises steadily with the share of text colour: bisection finds the smallest one.
+    let (mut lo, mut hi) = (0.6_f32, 1.0_f32);
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.0;
+        if worst(at(mid)) >= need {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(at(hi))
 }
 
 /// A button for a dangerous action (disconnect, close with running programs): `danger_bg`
@@ -222,6 +276,13 @@ pub(crate) fn danger_button(
         if dark { r } else { r.color(text_on(fill)) }
     })
     .fill(fill)
+}
+
+/// The main button of a form or question: filled with the accent, text in the more readable of black and
+/// white. One per form, the one Enter stands for.
+pub(crate) fn primary_button(text: &Text) -> egui::Button<'static> {
+    let fill = accent();
+    tangram_i18n_egui::button_styled(text, |r| r.color(text_on(fill))).fill(fill)
 }
 
 /// Outlines the focused text field in the accent colour (`input_focus`). egui draws the
@@ -539,6 +600,32 @@ mod tests {
         let c = chip_colors_of(Color32::from_rgb(0x4C, 0xC3, 0x5A), Color32::WHITE, 30, 110);
         assert!(c.fill.a() < c.border.a());
         assert_eq!(c.text, Color32::WHITE);
+    }
+
+    #[test]
+    fn hint_text_is_readable_on_light_surfaces() {
+        use tangram_config::{MIN_TEXT_CONTRAST, Rgba};
+        let rgba = |c: Color32| Rgba {
+            r: c.r(),
+            g: c.g(),
+            b: c.b(),
+            a: 255,
+        };
+        // The light design: text #4A4A52 on white inputs and light panels.
+        let white = Color32::WHITE;
+        let panel = Color32::from_rgb(0xF3, 0xF3, 0xF5);
+        let text = Color32::from_rgb(0x4A, 0x4A, 0x52);
+        let weak = weak_text(text, &[white, panel]).expect("the default is too faint");
+        for s in [white, panel] {
+            assert!(
+                rgba(weak).contrast(rgba(s)) >= MIN_TEXT_CONTRAST,
+                "{weak:?} on {s:?}"
+            );
+        }
+        // Still weaker than the text itself.
+        assert!(rgba(weak).contrast(rgba(white)) < rgba(text).contrast(rgba(white)));
+        // Text that is readable at 60 % already stays as egui has it.
+        assert_eq!(weak_text(Color32::BLACK, &[white]), None);
     }
 
     #[test]

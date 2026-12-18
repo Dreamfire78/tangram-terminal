@@ -18,17 +18,25 @@ settings open as a tab of the window. The keys named in this chapter are the def
   value.
 - A value that is not allowed (for example text instead of a number) is explained next to the field and is not saved.
   The setting keeps its old value.
-- At the bottom you see "Saved in …" with the path of the file that the section writes: `connections.toml` for
-  **Connections**, `logview.toml` for **Log view**, and `settings.toml` for the others. **Open folder** opens the
-  configuration folder; **Open file** opens that file in your default editor.
+- The bottom of each section shows "Saved in …" and the file that the section writes: `logview.toml` for **Log view**,
+  `settings.toml` for most others. **Connections** names three files: `connections.toml`, `connection-files.toml`, and
+  `settings.toml`. **Open folder** opens the configuration folder; **Open file** opens the file in your default editor
+  (if the section writes several files, you choose one).
+- The **Reset** button always stays at the right end of a setting, even in a narrow window.
 
 ### Search
 
 The search field at the top (**Search all sections**, `Ctrl+F`) searches all sections at once: names, descriptions,
-keys, shell profiles, color schemes, themes, shortcuts, and more. Click a result to jump to it. **Clear search** shows
-the sections again.
+keys, shell profiles, color schemes, themes, shortcuts, and more. The results stay grouped by section; matches in the
+name of a setting come before matches in its description. Click a result to jump to it. **Clear search** shows the
+sections again.
 
-![The search of the Settings tab with results from several sections](images/settings-search.png)
+A keyboard shortcut that the search finds can be changed right in the results, with the same buttons as in the
+section **Keyboard shortcuts** (**+ Shortcut**, **×**, **Reset**). The shortcut stays in the results while you change
+it, even if it no longer matches the search text. See [Keyboard shortcuts](keyboard-shortcuts.md#change-a-shortcut).
+The picture shows a search for "new tab": the results come from the sections Window and Keyboard shortcuts.
+
+![The search for "new tab" in the Settings tab: two settings from the Window section, then the shortcut New tab with its key Alt+T, the buttons + Shortcut and Reset, and the shortcuts without a key](images/settings-search.png)
 
 ### The settings file
 
@@ -39,10 +47,11 @@ default value as a comment. To change a value manually, remove the leading `# ` 
 Open it with *☰ menu › Configuration › Open settings file*, or open the folder with
 *☰ menu › Configuration › Open configuration folder*.
 
-Tangram Terminal watches its configuration files. When you save `settings.toml` (or `connections.toml`, `widgets.toml`,
-`themes/`, `app-themes/`, or `logview.toml`) in an editor, the changes apply at once, without a restart. If a file has
-an error, the program shows a message that names the problem and keeps using the last valid configuration. If
-`settings.toml` is broken when the program starts, the default settings apply until you correct the file.
+Tangram Terminal watches its configuration files. When you save `settings.toml` (or `connections.toml`,
+`connection-files.toml`, `widgets.toml`, `themes/`, `app-themes/`, or `logview.toml`) in an editor, the changes apply at
+once, without a restart. If a file has an error, the program shows a message that names the problem and keeps using the
+last valid configuration. If `settings.toml` is broken when the program starts, the default settings apply until you
+correct the file.
 
 ## Sections
 
@@ -50,7 +59,7 @@ an error, the program shows a message that names the problem and keeps using the
 |---|---|
 | [Terminal](#terminal) | Font, scrollback, copy and paste, cursor, shell integration, and paste protection |
 | [Shells](#shells) | Shell profiles and the default shell |
-| [Connections](#connections) | SSH and RDP connections, and the sessions of PuTTY and SuperPuTTY |
+| [Connections](#connections) | SSH and RDP connections, the sessions of PuTTY and SuperPuTTY, and the connection files of a team |
 | [Window](#window) | Language, window size, start behavior, closing, new blocks, files, magnified blocks, docking, and transparency |
 | [App theme](#app-theme-and-color-schemes) | Colors of the interface and the accent color |
 | [Color schemes](#app-theme-and-color-schemes) | Colors of the terminals |
@@ -99,6 +108,24 @@ read. It is described in [Connections](connections.md). Above the list are two s
 |---|---|---|---|
 | **Show PuTTY and SuperPuTTY sessions** | `window.putty_sessions` | on | Lists the sessions saved in PuTTY and SuperPuTTY with the chip **PuTTY** or **SuperPuTTY**, so you can connect to them directly. They are only read; passwords are never taken over. Off: they are not read. See [Connections](connections.md#sessions-from-putty-and-superputty). |
 | **SuperPuTTY folder** | `window.superputty_folder` | empty | The folder with SuperPuTTY's `Sessions.XML` (or the file itself). Empty: the folder from SuperPuTTY's own settings, else `Documents\SuperPuTTY`; such a folder is skipped if it is on another computer. A folder you enter here is read even on a network share. |
+
+Below the two settings, **Connection files** lists the linked connection files of a team, one card for each file:
+
+![The list Connection files in the Settings tab with the cards Team Ops (5 connections, Allow changes on) and Vendor (1 connection, 2 skipped), each with Name, Path, Browse …, Allow changes, Move up, Move down, and Unlink …, and below them the button Link connection file …](images/settings-connection-files.png)
+
+| Field or button | What it is for |
+|---|---|
+| **Name** | The name of the block in the connection lists |
+| **Path**, **Browse …** | Where the file is |
+| **Allow changes** | Lets Tangram Terminal change the file: **Edit** and **Delete** then act on the file for everyone who uses it, and your own connections can be copied into it. Off by default. |
+| **Move up**, **Move down** | The order of the blocks in the lists |
+| **Unlink …** | Removes the file from the list after a confirmation; the file itself stays unchanged |
+| **Link connection file …** | Opens the form for linking another file |
+
+The heading of a card shows the number of connections and, where needed, the chips of the connection list: the state of
+the file (for example **not found**), **n skipped** with the reasons in its tooltip, and **write-protected** when
+**Allow changes** is on but you may not write to the file; a line below the switch then gives the reason. The list is
+stored in `connection-files.toml`. See [Connection files for a team](connections.md#connection-files-for-a-team).
 
 ## Window
 
@@ -186,10 +213,12 @@ Which files open as a log, the log levels (built-in and your own), and the highl
 
 Almost everything has a field in the Settings tab: every key of `settings.toml`, including the tables `[keybindings]`
 and `[rdp_shortcuts]` (see the **Keyboard shortcuts** section), shell profiles, connections, sidebar widgets, color
-schemes, and the log view. One option exists only in a file:
+schemes, and the log view. Two things exist only in a file:
 
 - `ignore_ssh_config = true` in an `[[ssh]]` entry of `connections.toml` makes that connection ignore `~/.ssh/config`
-  completely. See [SSH](ssh.md) and [Connection files](connections.md#connection-files).
+  completely. See [SSH](ssh.md) and [The file `connections.toml`](connections.md#the-file-connectionstoml).
+- The tags of a WSL distribution and where its new blocks open (`[[wsl]]` entries of `connections.toml`), because WSL
+  distributions have no form. See [WSL](wsl.md#tags-and-where-blocks-open).
 
 ## See also
 

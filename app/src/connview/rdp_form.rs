@@ -150,7 +150,7 @@ impl EditForm {
         self
     }
 
-    fn rdp_form(
+    pub(super) fn rdp_form(
         title: Text,
         original: Option<String>,
         base: OwnRdp,
@@ -288,6 +288,9 @@ impl EditForm {
             grouped: false,
             advanced_open: false,
             key_pick: None,
+            multi: None,
+            team: None,
+            file: None,
             rdp: Some(RdpMeta {
                 base,
                 remembered,
@@ -306,9 +309,13 @@ impl EditForm {
         }
         self.error = None;
         let mut errors: Vec<(FieldId, Text)> = Vec::new();
-        let (name, derived) = self.effective_name();
+        let (name, derived) = match &self.team {
+            // The overrides of a connection of a linked file are saved under its id.
+            Some(m) => (m.id.clone(), false),
+            None => self.effective_name(),
+        };
         // An empty name with an empty host: the missing host is reported below.
-        if name.is_empty() {
+        if self.team.is_some() || name.is_empty() {
         } else if (!derived && name.chars().any(|c| c.is_whitespace() || c.is_control()))
             || name.contains(NAME_FORBIDDEN)
         {
@@ -343,7 +350,8 @@ impl EditForm {
             }
         }
         let host = self.value(FieldId::Host).to_owned();
-        if host.is_empty() {
+        // An override without a host keeps the host of the file.
+        if host.is_empty() && self.team.is_none() {
             errors.push((FieldId::Host, t::conn::err_host_missing()));
         } else if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
             errors.push((FieldId::Host, t::conn::err_host_spaces()));

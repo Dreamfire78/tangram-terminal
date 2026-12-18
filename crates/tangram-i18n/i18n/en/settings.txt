@@ -39,6 +39,7 @@ open-file = Open file
 open-file-tip = Open {file} in the default editor (for advanced users)
 window-theme-moved = The app theme and the accent color are set in the section “App theme”.
 saved-in = Saved in {path}
+saved-in-many = Saved in {files}
 search-results = Search results
 nothing-found = Nothing found for “{query}”.
 go-to = Go to “{section}”

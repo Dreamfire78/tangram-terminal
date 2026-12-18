@@ -36,9 +36,10 @@ You look after a Linux server: you want a shell, its files, its logs, and an eye
 
 You run the same check or update on a group of servers, for example three web servers.
 
-1. **Tag them once.** Open the Connections block (`Alt+Shift+G`), go to **Manage**, open the form of each server, and
-   type a tag such as `web` into the **Tags** field. Hosts of `~/.ssh/config` can have tags too. See
-   [Tags](connections.md#tags).
+1. **Tag them once.** Open the Connections block (`Alt+Shift+G`) and go to **Manage**. `Ctrl`+click the servers, click
+   **Edit 3 …**, type a tag such as `web` into the **Tags** field (**Change tags**: **Add**), and click **Save**. Hosts
+   of `~/.ssh/config` can have tags too. See [Tags](connections.md#tags) and
+   [Select several connections](connections.md#select-several-connections).
 2. **Open them together.** Press `Alt+G`, type `#web`, and choose **Open all 3 matches**, then **New tab**. One
    terminal per server opens, arranged side by side. See
    [Open many connections at once](connections.md#open-many-connections-at-once).
@@ -179,6 +180,37 @@ You have used PuTTY, SuperPuTTY, or MobaXterm for years, and your sessions and k
 **Example:** Your SuperPuTTY folders "Customer A" and "Customer B" become the tags `Customer-A` and `Customer-B`. Type
 `#Customer-A` in the picker, choose **Open all n matches**, and then **New tab** to open all servers of that customer
 together.
+
+## Share connections in a team
+
+Your team looks after the same servers. Instead of everyone typing them in, one person keeps a connection file on a
+network drive, and everyone links it.
+
+1. **Make the file.** The person who looks after the connections selects them in **Manage** (`Ctrl`+click), clicks
+   **Copy to connection file …**, chooses **Create new file …**, and enters a path on the share, for example
+   `\\fs01\ops\connections.toml`, and the name `Team Ops`. They switch off **copy the user name** and **copy the key
+   file** if these are personal and click **Copy**. The file is created and linked with **Allow changes** on. See
+   [Copy connections into a connection file](connections.md#copy-connections-into-a-connection-file).
+2. **Link it.** Everyone else clicks **Link connection file …** in **Manage**, enters the same path, and clicks
+   **Link**. **Allow changes** stays off, so for them the file is only read. A block **Team Ops** appears below their
+   own connections. See [Link a connection file](connections.md#link-a-connection-file).
+3. **Adjust it for yourself.** If you sign in with your own user name or key, select the connection and click **Edit**
+   (or **Only for me …** if you may change the file). What you fill in is kept in your own `connections.toml`; the
+   file stays as it is. Passwords are never in the file: remember them at the first sign-in. See
+   [Use the connections of a read-only file](connections.md#use-the-connections-of-a-read-only-file).
+4. **Keep it up to date.** When a server is added or changes its address, the person who looks after the file uses
+   **+ SSH** with **Applies to** set to **everyone in "Team Ops"**, or **Edit**. The others see the change within a few
+   seconds. If two people change the same connection at the same time, the second change is not saved and the form
+   says so. See
+   [When colleagues change the file at the same time](connections.md#when-colleagues-change-the-file-at-the-same-time).
+
+**Example:** The VPN drops while you work. The heading of the **Team Ops** block shows **not reachable** with the time
+of the last state, and you can still connect to the servers it listed. Tangram Terminal keeps no copy of the file on
+disk, so after a restart without the network drive the block stays empty until the file can be read again.
+
+> **Tip**
+> A Git folder works as well as a network drive: commit `connections.toml` to your team's repository, link it
+> from your clone, and pull to get the others' changes.
 
 ## Set up your workplace
 

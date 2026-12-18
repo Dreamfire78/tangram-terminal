@@ -19,7 +19,8 @@ create) and the **state folder** (what the program remembers by itself). Where t
 `TANGRAM_HOME` takes precedence over portable mode, and portable mode over the standard folders. The About dialog
 (*☰ menu › About Tangram Terminal*; ☰ is the app menu in the tab bar) shows the folders in use;
 *☰ menu › Configuration › Open configuration folder* opens the first one. See
-[Where your data is kept](getting-started.md#where-your-data-is-kept) and [Portable mode](getting-started.md#portable-mode).
+[Where your data is kept](getting-started.md#where-your-data-is-kept) and
+[Portable mode](getting-started.md#portable-mode).
 
 Outside these folders, Tangram Terminal uses:
 
@@ -38,7 +39,8 @@ once, without a restart. If a file has an error, it keeps the last valid configu
 | File or folder | Content | Edited in the program in |
 |---|---|---|
 | `settings.toml` | All settings, including `[keybindings]` and `[rdp_shortcuts]`; every setting is listed with its default value as a comment | [Settings](settings.md), [Keyboard shortcuts](keyboard-shortcuts.md) |
-| `connections.toml` | Your own SSH, RDP, and WSL connections and the changes you made to hosts of `~/.ssh/config`; never passwords | The Connections block; see [Connection files](connections.md#connection-files) |
+| `connections.toml` | Your own SSH, RDP, and WSL connections and the changes you made to hosts of `~/.ssh/config` and to connections of connection files; never passwords | The Connections block; see [The file `connections.toml`](connections.md#the-file-connectionstoml) |
+| `connection-files.toml` | The linked connection files of a team (`[[file]]`) and the targets that passwords are bound to (`[[password_target]]`) | *Settings › Connections › Connection files*; see [Connection files for a team](connections.md#connection-files-for-a-team) |
 | `widgets.toml` | The buttons of the sidebar | *Settings › Sidebar*; see [Appearance](appearance.md) |
 | `logview.toml` | Which files open as a log (sections `[[open]]`), your own log levels (sections `[[level]]`), and the highlighting rules of the log view (sections `[[rule]]`) | *Settings › Log view*; see [Editor and viewers](editor-and-viewers.md) |
 | `themes/<name>.toml` | Your own color schemes for terminals | *Settings › Color schemes*; see [Appearance](appearance.md) |

@@ -85,7 +85,10 @@ The block names the reason. Common causes:
 | Sign-in to … refused: no matching key | Check the key with `IdentityFile` in `~/.ssh/config` or in the connection form. With `IdentitiesOnly yes`, only the configured key is offered. Is the public key in `~/.ssh/authorized_keys` on the SSH host? |
 | The SSH agent is not used | On Windows, the service **OpenSSH Authentication Agent** must run and hold your key (`ssh-add`). On Linux, the agent is found through `SSH_AUTH_SOCK`. `IdentityAgent none` turns the agent off for a host. |
 | Wrong password. | The password is asked again. You can delete a remembered password that is no longer valid in *Settings › Secrets*. |
+| Sign-in refused: the user name, password or code was wrong. Try again. | The server rejected the answer in the **Sign-in** dialog; enter it again |
 | The key file … cannot be used: … | The key file could not be read; the sign-in goes on with the next key. For a PuTTY key (`.ppk`), the reason names an unsupported version (only 2 and 3), key type, or encryption, or a damaged file. Convert such a key with PuTTYgen, or use another key. |
+| key file …: wrong passphrase | The passphrase of that key was wrong on every try. Connect again and enter the right one; delete a remembered passphrase that is no longer valid in *Settings › Secrets*. |
+| Encrypted PEM keys (…) are not supported. / The encryption scheme of the PKCS#8 key file is not supported (…). | Convert the key to the OpenSSH format with `ssh-keygen -p -f "<file>"`, as the message suggests |
 | Host “…” not found / not reachable | A typo in the name, no DNS, the server is off, or a firewall blocks the port; for jump hosts, the message names the hop |
 
 More messages and what they mean: [SSH](ssh.md#what-the-messages-mean).
@@ -94,8 +97,8 @@ More messages and what they mean: [SSH](ssh.md#what-the-messages-mean).
 
 The connection is refused on purpose. The dialog "WARNING: Host key changed" shows the stored and the new
 fingerprints, and it comes back every time you connect manually. Click **Close** if you are not sure. Remove the old
-entry only if you know that the server was set up again, as described in [Host keys](ssh.md#host-keys). In portable mode,
-the entry is in the program's own `known_hosts` file in the configuration folder, not in `~/.ssh/known_hosts`.
+entry only if you know that the server was set up again, as described in [Host keys](ssh.md#host-keys). In portable
+mode, the entry is in the program's own `known_hosts` file in the configuration folder, not in `~/.ssh/known_hosts`.
 
 A [durable session](remote-helper.md#durable-sessions) does not try again by itself in this case; it waits until you
 press `Enter`. The same applies to a revoked host key.
@@ -113,6 +116,30 @@ Tangram Terminal notices a dead connection after about 90 seconds (three unanswe
 [durable session](remote-helper.md#durable-sessions), the shell keeps running on the SSH host and is attached again
 by itself. You can change the keepalive per host with `ServerAliveInterval` and `ServerAliveCountMax`; see
 [Keepalive and hang detection](ssh.md#keepalive-and-hang-detection).
+
+## Connection files
+
+### The connections of a connection file are missing or old
+
+Look at the heading of its block in **Manage** and hover over it; it names the path and the problem.
+
+| Chip or message | What to do |
+|---|---|
+| **not reachable**, **not answering**, "The file does not answer (network drive not reachable?)." | Connect the network drive or the VPN. The block keeps the connections read last; the file is read again by itself as soon as it can be reached. |
+| **not found**, "The file does not exist (any more)." | Check the path in *Settings › Connections › Connection files*; the file may have been moved or renamed |
+| **faulty**, "Syntax error in line …, column …: …" | Someone saved the file with an error. Correct it in an editor; the block keeps the connections read last until then. |
+| **n skipped** | Some entries were left out (no name, a wrong value, a repeated name). Hover over the chip to see which and why. |
+
+A connection file never brings passwords. The note "stored passwords are never taken from a connection file" only says
+that such an entry in the file was ignored. Choose a secret with **Only for me …** or **Edit** (for a read-only file)
+instead.
+
+### A change to a connection file is not saved
+
+The form names the reason. Most often a colleague changed the same connection in the meantime; open it again and make
+your change on the new state. See
+[When colleagues change the file at the same time](connections.md#when-colleagues-change-the-file-at-the-same-time).
+If the heading of the block shows **read-only** or **write-protected**, Tangram Terminal does not write the file.
 
 ## Helper and `tt`
 

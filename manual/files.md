@@ -186,7 +186,7 @@ Transfers use the connection that is already open, so you can keep working in yo
 
 If an entry of the same name exists at the target, a question appears in the target block:
 
-![The question that README.md already exists at the destination, with the sizes and dates of both files, the option For all further conflicts and the buttons Replace, Skip, Keep both, and Cancel; below it the progress strip of the upload](images/files-conflict.png)
+![The question that README.md already exists at the destination, with the sizes and dates of both files, the option For all further conflicts, and the buttons Replace, Skip, Keep both, and Cancel; below it the progress strip of the upload](images/files-conflict.png)
 
 The question names the entry and shows the size and modification date of the existing and of the new one. Choose:
 

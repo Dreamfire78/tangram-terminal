@@ -179,6 +179,8 @@ pub struct TangramApp {
     pub(crate) durable_asks: crate::durable_ask::Asks,
     /// Sessions of PuTTY and SuperPuTTY, read in the background (`foreign.rs`).
     pub(crate) foreign: crate::foreign::Foreign,
+    /// Linked connection files, read on threads of their own (`linked.rs`).
+    pub(crate) linked: crate::linked::Linked,
     /// Blocks to start again as durable sessions, found outside a window's frame (after the helper was installed);
     /// the window that shows them takes them (`apply_durable_actions`).
     pub(crate) durable_restart: Vec<BlockId>,
@@ -234,6 +236,7 @@ impl TangramApp {
             wake_ctx.request_repaint_of(ViewportId::ROOT);
             crate::uiwait::wake();
         });
+        let linked_waker = Arc::clone(&waker);
         // SIGTERM/SIGHUP (logout, `kill`): saved and ended like closing the last window (`ui`).
         crate::termsig::install(Arc::clone(&waker));
         // Frames that need not be drawn keep the refresh pace with this wait.
@@ -301,6 +304,7 @@ impl TangramApp {
             net_start: std::collections::HashMap::new(),
             durable_asks: crate::durable_ask::Asks::new(),
             foreign: crate::foreign::Foreign::default(),
+            linked: crate::linked::Linked::new(move || linked_waker()),
             durable_restart: Vec::new(),
             transfers: crate::transfers::Transfers::default(),
             file_drag: None,
@@ -311,6 +315,8 @@ impl TangramApp {
         crate::view::zscale::set_global(app.zoom);
         // PuTTY and SuperPuTTY: read in the background, the start does not wait.
         app.refresh_foreign();
+        // Linked connection files: each on a thread of its own (none without such files), nothing waits.
+        app.sync_linked();
         if app.rdp.software {
             // Every frame is rastered on the CPU: a wheel notch in one frame, not smoothed over
             // several (`direct_wheel.rs`). With a GPU egui's smoothing stays.
@@ -389,6 +395,7 @@ impl TangramApp {
             self.hold_restored_connections();
         } else {
             self.hold_for_foreign();
+            self.hold_for_linked();
         }
         for (wid, bounds) in windows {
             let (size, pos, maximized) =
@@ -549,6 +556,7 @@ impl TangramApp {
             }
         }
         self.poll_foreign();
+        self.poll_linked(ctx);
         for ev in events {
             self.notices.retain(|n| n.source != NoticeSource::Config);
             match ev {
@@ -572,6 +580,8 @@ impl TangramApp {
         if self.foreign.outdated(&self.config) {
             self.refresh_foreign();
         }
+        // The list of linked files may have changed; what was read of them stays.
+        self.sync_linked();
         if (self.config.settings.window.zoom - old_zoom).abs() > f32::EPSILON {
             self.set_global_zoom(self.config.settings.window.zoom);
         }
@@ -1167,7 +1177,13 @@ impl TangramApp {
         let resolved = match self.config.connections.resolve_ssh(name) {
             Ok(r) => r,
             Err(e) => {
-                return BlockView::failed(label, t::block::resolve_failed_retry(e.text(), name));
+                return BlockView::failed(
+                    label,
+                    t::block::resolve_failed_retry(
+                        e.text(),
+                        Text::data(tangram_config::putty::display_name(name).to_owned()),
+                    ),
+                );
             }
         };
         let mgr = match self.remote.manager(&self.waker) {
@@ -1457,32 +1473,37 @@ impl TangramApp {
     pub(crate) fn open_new_block_picker(&mut self, cwd: Option<String>) {
         // PuTTY and SuperPuTTY are read again in the background (shown from the next opening on).
         self.refresh_foreign();
-        self.win.picker = Some(ConnPicker::new(
-            PickerTarget::NewBlock { cwd },
-            None,
-            self.picker_items(),
-        ));
+        self.win.picker = Some(
+            ConnPicker::new(PickerTarget::NewBlock { cwd }, None, self.picker_items())
+                .with_files(self.linked.heads(&self.config.connections)),
+        );
     }
 
     /// The list of the widget "RDP": only RDP targets; the choice opens an RDP block that connects
     /// at once.
     pub(crate) fn open_rdp_picker(&mut self) {
-        self.win.picker = Some(ConnPicker::rdp_only(
-            PickerTarget::NewBlock { cwd: None },
-            pick::rdp_items(self.config.connections.rdp()),
-        ));
+        self.win.picker = Some(
+            ConnPicker::rdp_only(
+                PickerTarget::NewBlock { cwd: None },
+                pick::rdp_items(&self.config.connections.rdp()),
+            )
+            .with_files(self.linked.heads(&self.config.connections)),
+        );
     }
 
     fn picker_items(&self) -> Vec<pick::Item> {
         // The WSL list is read now (registry, fast), never at program start.
-        let mut items = pick::with_unused_tips(
-            pick::with_wsl_tags(
-                pick::items(
-                    &self.config.shells,
-                    self.config.default_shell().map(|p| p.id.as_str()),
-                    &tangram_config::list_wsl_distributions(),
-                    &self.config.connections.entries(),
-                    self.config.connections.rdp(),
+        let mut items = pick::with_targets(
+            pick::with_unused_tips(
+                pick::with_wsl_tags(
+                    pick::items(
+                        &self.config.shells,
+                        self.config.default_shell().map(|p| p.id.as_str()),
+                        &tangram_config::list_wsl_distributions(),
+                        &self.config.connections.entries(),
+                        &self.config.connections.rdp(),
+                    ),
+                    &self.config.connections,
                 ),
                 &self.config.connections,
             ),
@@ -1628,7 +1649,13 @@ impl TangramApp {
                 Err(e) => {
                     if let Some(t) = self.blocks.get(&id).and_then(|b| b.term.as_ref()) {
                         // Written into the terminal: stays in the language of this moment.
-                        t.show_message(&t::block::resolve_failed(e.text(), name).resolve());
+                        t.show_message(
+                            &t::block::resolve_failed(
+                                e.text(),
+                                Text::data(tangram_config::putty::display_name(&name).to_owned()),
+                            )
+                            .resolve(),
+                        );
                     }
                     return;
                 }

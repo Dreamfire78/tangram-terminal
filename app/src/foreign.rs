@@ -209,10 +209,16 @@ impl crate::app::TangramApp {
         self.foreign.waiting.extend(held);
     }
 
-    /// After the first read: the blocks that waited for it connect (terminals as if clicked, without prompts;
-    /// views are made again and connect).
+    /// After the first read: the blocks that waited for it connect.
     fn release_foreign_waiting(&mut self) {
-        for id in std::mem::take(&mut self.foreign.waiting) {
+        let ids = std::mem::take(&mut self.foreign.waiting);
+        self.release_held(ids);
+    }
+
+    /// Restored blocks that waited for a read (PuTTY, a linked connection file) connect: terminals as if clicked,
+    /// without prompts; views are made again and connect.
+    pub(crate) fn release_held(&mut self, ids: Vec<BlockId>) {
+        for id in ids {
             // Not started yet (a hidden tab): it starts as usual when it is shown.
             if self.saved.defer.remove(&id) {
                 self.saved.held_restored.remove(&id);

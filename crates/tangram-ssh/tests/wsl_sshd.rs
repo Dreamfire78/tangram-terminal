@@ -456,7 +456,8 @@ fn damaged_ppk_is_reported_and_the_next_key_used() {
 fn pem_and_pkcs8_key_files_decrypt() {
     let dir = temp_dir("wsl-keyfmt");
     // Not covered: encrypted PEM ECDSA keys (`BEGIN EC PRIVATE KEY` + DEK-Info); russh decodes
-    // encrypted legacy PEM only as RSA (0.65 and 0.66).
+    // encrypted legacy PEM only as RSA. tangram reports them instead
+    // (`encrypted_pkcs8_and_pem_key_files_log_in`).
     for (format, kind) in [("PEM", "rsa"), ("PKCS8", "rsa"), ("PKCS8", "ecdsa")] {
         let file = dir.join(format!("{kind}_{format}"));
         assert!(
@@ -649,4 +650,237 @@ fn stored_password_and_passphrase_with_windows_store() {
     assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
     silent(&k);
     assert_eq!(store.list().unwrap().len(), 2, "named secret + passphrase");
+}
+
+/// Converts a copy of the test key `name` inside WSL (the key files need mode 0600 there) with
+/// `cmd` (`$K` is the copy, `$P` the test passphrase) and writes the result to `dst`, with
+/// `<dst>.pub` when `with_pub`.
+fn convert_key(name: &str, cmd: &str, dst: &Path, with_pub: bool) {
+    let script = format!(
+        "set -e; t=$(mktemp -d); K=$t/k; P='{PASSPHRASE}'; cp \"$1\" $K; chmod 600 $K; {cmd}; \
+         cp $K \"$2\"; rm -rf $t"
+    );
+    let ok = Command::new("wsl.exe")
+        .args(["-d", &distro(), "--exec", "bash", "-c", &script, "convert"])
+        .arg(wsl_path(&test_dir().join(name)))
+        .arg(wsl_path(dst))
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert!(ok, "{name}: {cmd}");
+    if with_pub {
+        let mut pub_path = dst.as_os_str().to_owned();
+        pub_path.push(".pub");
+        std::fs::copy(
+            test_dir().join(format!("{name}.pub")),
+            PathBuf::from(pub_path),
+        )
+        .unwrap();
+    }
+}
+
+/// Waits until the connection settles; returns the state and the key file warnings on the way.
+fn settle(m: &SshManager, c: &ConnectionKey) -> (ConnState, Vec<(PathBuf, KeyFileProblem)>) {
+    let start = std::time::Instant::now();
+    let mut warned = Vec::new();
+    loop {
+        for ev in m.drain_events() {
+            if let SshEvent::Warning {
+                warning: SshWarning::KeyFileUnusable { file, problem },
+                ..
+            } = ev
+            {
+                warned.push((file, problem));
+            }
+        }
+        if let Some(s) = m.state(c).filter(is_settled) {
+            return (s, warned);
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "timeout");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn key_file_issues(state: &ConnState) -> Vec<(PathBuf, KeyFileProblem)> {
+    match state {
+        ConnState::Disconnected(DisconnectReason::AuthFailed { issues, .. }) => issues
+            .iter()
+            .filter_map(|i| match i {
+                AuthIssue::KeyFile { file, problem } => Some((file.clone(), problem.clone())),
+                _ => None,
+            })
+            .collect(),
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+/// Encrypted PKCS#8 files (as written by `ssh-keygen -m PKCS8` and `openssl pkcs8`) ask for the
+/// passphrase like OpenSSH keys: with and without `<file>.pub`, a wrong passphrase asks again,
+/// giving up names the file. Files that cannot be decrypted (legacy PEM ECDSA, PKCS#8 with
+/// 3DES) are reported with the reason, also in the error message of the sign-in.
+#[test]
+#[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
+fn encrypted_pkcs8_and_pem_key_files_log_in() {
+    let dir = temp_dir("wsl-keyenc");
+    trust_all(&dir);
+    let keygen = "ssh-keygen -q -p -m PKCS8 -P '' -N \"$P\" -f $K";
+    let cases = [
+        ("id_ecdsa", keygen, true),
+        ("id_rsa", keygen, false),
+        (
+            "id_ecdsa",
+            "ssh-keygen -q -p -m PEM -P '' -N \"$P\" -f $K",
+            false,
+        ),
+        (
+            "id_rsa",
+            "ssh-keygen -q -p -m PEM -P '' -N \"$P\" -f $K",
+            true,
+        ),
+    ];
+    let mut ok = 0;
+    for (i, (name, cmd, with_pub)) in cases.into_iter().enumerate() {
+        let path = dir.join(format!("key{i}"));
+        convert_key(name, cmd, &path, with_pub);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut p = params(&dir, &[AuthMethod::PublicKey]);
+        p.identity_files = vec![path.clone()];
+        let m = manager();
+        let c = m.connect(&p, PromptPolicy::Interactive);
+        if text.contains("BEGIN EC PRIVATE KEY") {
+            let (state, warned) = settle(&m, &c);
+            let problem = KeyFileProblem::PemEncryption {
+                kind: "EC".into(),
+                cipher: "AES-128-CBC".into(),
+            };
+            assert_eq!(warned, vec![(path.clone(), problem.clone())]);
+            assert_eq!(key_file_issues(&state), vec![(path, problem)]);
+            continue;
+        }
+        let mut log = Vec::new();
+        let pr = wait_prompt(&m, &mut log);
+        assert_eq!(
+            pr.kind,
+            PromptKind::Passphrase {
+                key_file: path.clone(),
+                retry: false
+            },
+            "{name} {cmd}"
+        );
+        pr.answer_secret("wrong");
+        let pr = wait_prompt(&m, &mut log);
+        assert!(
+            matches!(pr.kind, PromptKind::Passphrase { retry: true, .. }),
+            "{name} {cmd}"
+        );
+        pr.answer_secret(PASSPHRASE);
+        assert_eq!(
+            wait_state(&m, &c, is_settled),
+            ConnState::Connected,
+            "{name} {cmd}"
+        );
+        ok += 1;
+
+        // Giving up after the allowed number of wrong passphrases names the file.
+        p.number_of_password_prompts = 1;
+        let m = manager();
+        let c = m.connect(&p, PromptPolicy::Interactive);
+        let pr = wait_prompt(&m, &mut log);
+        pr.answer_secret("wrong");
+        let (state, warned) = settle(&m, &c);
+        assert!(warned.is_empty(), "{warned:?}");
+        assert_eq!(
+            key_file_issues(&state),
+            vec![(path, KeyFileProblem::PassphraseWrong)],
+            "{name} {cmd}"
+        );
+    }
+    assert_eq!(ok, 3);
+
+    // openssl: PKCS#8 with AES-256-CBC (supported) and 3DES (not supported), from a plain
+    // PKCS#8 copy of the ECDSA test key.
+    let plain = dir.join("ecdsa-pkcs8-plain");
+    convert_key(
+        "id_ecdsa",
+        "ssh-keygen -q -p -m PKCS8 -P '' -N '' -f $K",
+        &plain,
+        false,
+    );
+    for (cipher, supported) in [("aes-256-cbc", true), ("des3", false)] {
+        let path = dir.join(format!("ecdsa-pkcs8-{cipher}"));
+        let ok = Command::new("wsl.exe")
+            .args([
+                "-d",
+                &distro(),
+                "--",
+                "openssl",
+                "pkcs8",
+                "-topk8",
+                "-v2",
+                cipher,
+            ])
+            .args(["-passout", &format!("pass:{PASSPHRASE}"), "-in"])
+            .arg(wsl_path(&plain))
+            .arg("-out")
+            .arg(wsl_path(&path))
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "openssl {cipher}");
+        std::fs::copy(
+            test_dir().join("id_ecdsa.pub"),
+            dir.join(format!("ecdsa-pkcs8-{cipher}.pub")),
+        )
+        .unwrap();
+        let mut p = params(&dir, &[AuthMethod::PublicKey]);
+        p.identity_files = vec![path.clone()];
+        let m = manager();
+        let c = m.connect(&p, PromptPolicy::Interactive);
+        if supported {
+            let mut log = Vec::new();
+            let pr = wait_prompt(&m, &mut log);
+            assert!(matches!(
+                pr.kind,
+                PromptKind::Passphrase { retry: false, .. }
+            ));
+            pr.answer_secret(PASSPHRASE);
+            assert_eq!(wait_state(&m, &c, is_settled), ConnState::Connected);
+        } else {
+            // Reported without asking; another key still logs in.
+            let (state, warned) = settle(&m, &c);
+            assert_eq!(warned.len(), 1, "{warned:?}");
+            assert!(matches!(&warned[0].1, KeyFileProblem::Pkcs8Encryption(_)));
+            assert_eq!(key_file_issues(&state), warned);
+            p.identity_files.push(test_dir().join("id_ed25519"));
+            let m = manager();
+            let c = m.connect(&p, PromptPolicy::Interactive);
+            assert_eq!(wait_state(&m, &c, is_settled), ConnState::Connected);
+        }
+    }
+
+    // Default keys that merely lie around do not warn when the sign-in succeeds; when it
+    // fails, the error message names them.
+    let defaults = dir.join("defaults");
+    std::fs::create_dir_all(&defaults).unwrap();
+    convert_key(
+        "id_ecdsa",
+        "ssh-keygen -q -p -m PEM -P '' -N \"$P\" -f $K",
+        &defaults.join("id_ecdsa"),
+        false,
+    );
+    let mut p = params(&dir, &[AuthMethod::PublicKey]);
+    p.default_identity_dir = Some(defaults.clone());
+    let m = manager();
+    let c = m.connect(&p, PromptPolicy::Interactive);
+    let (state, warned) = settle(&m, &c);
+    assert!(warned.is_empty(), "{warned:?}");
+    assert_eq!(key_file_issues(&state).len(), 1);
+    std::fs::copy(test_dir().join("id_ed25519"), defaults.join("id_ed25519")).unwrap();
+    let m = manager();
+    let c = m.connect(&p, PromptPolicy::Interactive);
+    let (state, warned) = settle(&m, &c);
+    assert_eq!(state, ConnState::Connected);
+    assert!(warned.is_empty(), "{warned:?}");
 }

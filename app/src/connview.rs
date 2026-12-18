@@ -8,15 +8,20 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use tangram_config::{
-    ConnectionEntry, ConnectionKind, ConnectionSource, Connections, OwnSsh, ShellProfile,
+    ConnectionEntry, ConnectionKind, ConnectionSource, Connections, OwnSsh, ShellProfile, TeamKind,
     WslDistribution,
 };
 use tangram_i18n::{Text, t};
 use tangram_ssh::{ConnState, ConnectionKey};
 
 mod import;
+mod multi;
 mod rdp_form;
 mod tags;
+pub(crate) mod team_file;
+pub(crate) mod team_form;
+
+pub(crate) use multi::{DeleteMany, MultiForm, SelKey, names_quoted, names_text};
 
 pub(crate) use import::{
     ChoiceAct, ImportAct, ImportChoice, ImportPanel, ImportSource, ImportState, LoadOutcome,
@@ -390,7 +395,75 @@ pub(crate) fn chip_text(source: ConnectionSource) -> Text {
         ConnectionSource::Local => t::conn::chip_local(),
         ConnectionSource::Putty => t::putty::chip_putty(),
         ConnectionSource::SuperPutty => t::putty::chip_superputty(),
+        ConnectionSource::Linked => t::linked::chip(),
     }
+}
+
+/// The longest name of a block that fits a source chip; longer ones end with an ellipsis (the tooltip has the whole).
+const CHIP_NAME_MAX: usize = 18;
+
+/// The source chip of a list line ([`chip_text`]); a connection of a linked file carries the name of its block, so
+/// the flat list and the search show which file it comes from.
+pub(crate) fn entry_chip(entry: &ConnectionEntry) -> Text {
+    match (&entry.file, entry.source) {
+        (Some(f), ConnectionSource::Linked) => Text::data(shorten_name(&f.name, CHIP_NAME_MAX)),
+        _ => chip_text(entry.source),
+    }
+}
+
+/// `name` cut to at most `max` characters, ending with an ellipsis when it was cut.
+fn shorten_name(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        return name.to_owned();
+    }
+    let mut out: String = name.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// The head of the block of a linked connection file in the lists: its name, whether it is folded, and what to
+/// say when its connections are not current.
+#[derive(Debug, Clone)]
+pub(crate) struct FileHead {
+    /// Number of connections read from the file.
+    pub count: usize,
+    /// The file's id (lower case).
+    pub id: String,
+    /// The name of the block.
+    pub name: String,
+    pub folded: bool,
+    /// Why the connections shown are not current ("nicht erreichbar, Stand von …"); `None`: they are.
+    pub state: Option<Text>,
+    /// The state is a problem (shown as a warning), not just "being read".
+    pub problem: bool,
+    /// The details for the tooltip of the head (path, problem).
+    pub tip: Option<Text>,
+    /// What else the head tells about the file.
+    pub extra: HeadExtra,
+}
+
+/// Whether the program may change a linked file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum FileAccess {
+    /// "Allow changes" is off: the file is only read.
+    #[default]
+    ReadOnly,
+    /// "Allow changes" is on and the file can be written.
+    Changeable,
+    /// "Allow changes" is on, but the file is write-protected for this user.
+    Protected,
+}
+
+/// What the head of a block shows besides name, count and state.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HeadExtra {
+    pub access: FileAccess,
+    /// Entries of the file that were left out (a warning chip).
+    pub skipped: usize,
+    /// Tooltip lines about what was left out or ignored in the file.
+    pub notes: Vec<Text>,
+    /// An empty block with a problem: why, and where to look (shown in the head).
+    pub reason: Option<Text>,
 }
 
 /// One line of the "Verwalten" section.
@@ -403,6 +476,8 @@ pub(crate) struct ManageItem {
     pub remembered: bool,
     /// A session of PuTTY or SuperPuTTY: what connecting to it leaves out (tooltip of the row).
     pub unused: Vec<Text>,
+    /// A connection of a linked file with own overrides in `connections.toml`.
+    pub overridden: bool,
 }
 
 impl ManageItem {
@@ -417,6 +492,21 @@ impl ManageItem {
         if self.entry.source.is_foreign() {
             // PuTTY and SuperPuTTY are only read: no edit, duplicate or delete, but take over.
             v.push(BtnAct::Adopt);
+            return v;
+        }
+        if self.entry.source == ConnectionSource::Linked {
+            // A connection of a linked file: the form edits the own overrides (the file itself is never changed
+            // here), "Duplizieren" makes an own connection, only the overrides can be deleted.
+            if ssh || rdp {
+                v.push(BtnAct::Edit);
+                v.push(BtnAct::Duplicate);
+            }
+            if self.overridden {
+                v.push(BtnAct::RemoveOverrides);
+            }
+            if (ssh || rdp) && self.remembered {
+                v.push(BtnAct::ForgetPassword);
+            }
             return v;
         }
         if ssh || rdp || self.entry.kind == ConnectionKind::Wsl {
@@ -435,6 +525,34 @@ impl ManageItem {
         v
     }
 
+    /// [`Self::menu_acts`] with what depends on the linked files: an own SSH or RDP connection can be copied into
+    /// a connection file; a connection of a file that may be changed is edited and deleted for everyone, its own
+    /// overrides through "Nur für mich …".
+    pub fn menu_acts_in(&self, connections: &Connections) -> Vec<BtnAct> {
+        let mut v = self.menu_acts();
+        let ssh_or_rdp = matches!(self.entry.kind, ConnectionKind::Ssh | ConnectionKind::Rdp);
+        if ssh_or_rdp && self.entry.source == ConnectionSource::Own {
+            let at = v
+                .iter()
+                .position(|a| *a == BtnAct::Delete)
+                .unwrap_or(v.len());
+            v.insert(at, BtnAct::CopyToFile);
+        }
+        if team_file::writable_team_entry(self, connections).is_some() {
+            let at = v
+                .iter()
+                .position(|a| *a == BtnAct::Edit)
+                .map_or(v.len(), |i| i + 1);
+            v.insert(at, BtnAct::EditOverrides);
+            let at = v
+                .iter()
+                .position(|a| *a == BtnAct::Duplicate)
+                .map_or(v.len(), |i| i + 1);
+            v.insert(at, BtnAct::Delete);
+        }
+        v
+    }
+
     pub fn target(&self) -> Option<Target> {
         match self.entry.kind {
             ConnectionKind::Ssh => Some(Target::Ssh {
@@ -446,6 +564,21 @@ impl ManageItem {
             ConnectionKind::Rdp => Some(Target::Rdp(self.entry.id.clone())),
         }
     }
+}
+
+/// `user@host[:port]` of an SSH connection (no user: just the host; the port only when it is not 22).
+pub(crate) fn ssh_target_label(user: &str, host: &str, port: u16) -> String {
+    let user = if user.is_empty() {
+        String::new()
+    } else {
+        format!("{user}@")
+    };
+    let port = if port == 22 {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    format!("{user}{host}{port}")
 }
 
 /// All connections for the "Verwalten" section: local shells, WSL distributions, SSH hosts
@@ -460,37 +593,31 @@ pub(crate) fn manage_items(
         .map(|entry| {
             let detail = match entry.kind {
                 ConnectionKind::Ssh => match connections.resolve_ssh(&entry.id) {
-                    Ok(h) => {
-                        let user = if h.user.is_empty() {
-                            String::new()
-                        } else {
-                            format!("{}@", h.user)
-                        };
-                        let port = if h.port == 22 {
-                            String::new()
-                        } else {
-                            format!(":{}", h.port)
-                        };
-                        // User, host and port are data.
-                        Text::data(format!("{user}{}{port}", h.hostname))
-                    }
+                    // User, host and port are data.
+                    Ok(h) => Text::data(ssh_target_label(&h.user, &h.hostname, h.port)),
                     Err(_) => t::conn::detail_unresolvable(),
                 },
-                ConnectionKind::Rdp => rdp_detail(
-                    connections
-                        .rdp()
-                        .iter()
-                        .find(|r| r.name.eq_ignore_ascii_case(&entry.id)),
-                ),
+                ConnectionKind::Rdp => rdp_detail(connections.find_rdp(&entry.id).as_ref()),
                 ConnectionKind::Wsl => t::conn::detail_wsl(),
                 ConnectionKind::Local => t::conn::detail_local(),
             };
             let unused = connections.foreign_unused(&entry.id);
+            let overridden = entry.source == ConnectionSource::Linked
+                && match entry.kind {
+                    ConnectionKind::Ssh => connections.own.find_ssh(&entry.id).is_some(),
+                    ConnectionKind::Rdp => connections
+                        .own
+                        .rdp
+                        .iter()
+                        .any(|r| r.name.eq_ignore_ascii_case(&entry.id)),
+                    _ => false,
+                };
             ManageItem {
                 entry,
                 detail,
                 remembered: false,
                 unused,
+                overridden,
             }
         })
         .collect()
@@ -531,13 +658,35 @@ fn rdp_detail(r: Option<&tangram_config::OwnRdp>) -> Text {
     t::conn::detail_rdp(Text::data(format!("{who}{host}{port}")))
 }
 
-/// Marks the RDP entries with a remembered password (`has(name)`), like [`mark_remembered`].
-pub(crate) fn mark_remembered_rdp(items: &mut [ManageItem], mut has: impl FnMut(&str) -> bool) {
+/// Marks the RDP entries with a remembered password (`has(name)`), like [`mark_remembered`]. The password of a
+/// connection of a linked file is stored with its target (`rdp_secret_name`): one remembered for another target
+/// does not count.
+pub(crate) fn mark_remembered_rdp(
+    items: &mut [ManageItem],
+    connections: &Connections,
+    mut has: impl FnMut(&str) -> bool,
+) {
     for it in items.iter_mut() {
-        if it.entry.kind == ConnectionKind::Rdp && has(&it.entry.id) {
+        if it.entry.kind != ConnectionKind::Rdp {
+            continue;
+        }
+        let name = rdp_store_name(connections, &it.entry.id);
+        if has(&name) {
             it.remembered = true;
             it.detail = t::conn::detail_remembered(it.detail.clone());
         }
+    }
+}
+
+/// The name the remembered password of RDP connection `id` is stored under: its name, for a connection of a linked
+/// file its id with its current target (`tangram_config::rdp_secret_name`).
+pub(crate) fn rdp_store_name(connections: &Connections, id: &str) -> String {
+    if tangram_config::is_linked_id(id) {
+        connections
+            .find_rdp(id)
+            .map_or_else(|| id.to_owned(), |e| tangram_config::rdp_secret_name(&e))
+    } else {
+        id.to_owned()
     }
 }
 
@@ -599,7 +748,11 @@ pub(crate) fn mark_remembered(
 /// Indices of the items matching `filter`: a `#word` is a tag prefix (several: any of them); every other word
 /// must occur in the name, the detail, the chip text or a tag (ignoring case).
 pub(crate) fn filter_manage(items: &[ManageItem], filter: &str) -> Vec<usize> {
-    tags::filter(items, filter, |it| chip_text(it.entry.source).resolve())
+    tags::filter(items, filter, |it| match &it.entry.file {
+        // A connection of a linked file is also found by the name of the file.
+        Some(f) => format!("{} {}", entry_chip(&it.entry).resolve(), f.name),
+        None => entry_chip(&it.entry).resolve(),
+    })
 }
 
 // ----- the edit form ----------------------------------------------------------------------------
@@ -652,6 +805,26 @@ pub(crate) enum FieldId {
     SendUserName,
     /// Not a value: the row "Erweitert" that folds the rarely needed fields of the form in and out.
     Advanced,
+    /// Form of several connections: what the field "Tags" does (add, remove, replace).
+    TagMode,
+    /// Form of the overrides of a connection of a linked file: bind the chosen secret to the current target.
+    Rebind,
+    /// Whom the form's connection is for: only me (own connection, override) or everyone using a connection file.
+    AppliesTo,
+    /// Copy form: the connection file to copy into (or "Neue Datei anlegen …").
+    CopyFile,
+    /// Copy form: path of the new file.
+    CopyPath,
+    /// Copy form: name of the new file's block.
+    CopyName,
+    /// Copy form: take the user name along.
+    CopyUser,
+    /// Copy form: take the key file along.
+    CopyKey,
+    /// Copy form: what happens with a name the file has already.
+    CopySame,
+    /// Copy form: what goes along with one connection (only shown).
+    Preview,
 }
 
 /// The groups of the SSH and RDP forms, in the order they are shown.
@@ -670,17 +843,27 @@ impl FieldId {
     fn slot(self) -> (FormGroup, u8) {
         use FormGroup::{Advanced, Connection, SignIn};
         match self {
-            Self::Host => (Connection, 0),
-            Self::User => (Connection, 1),
-            Self::Port => (Connection, 2),
-            Self::Name => (Connection, 3),
-            Self::Tags => (Connection, 4),
+            Self::AppliesTo => (Connection, 0),
+            Self::Host => (Connection, 1),
+            Self::User => (Connection, 2),
+            Self::Port => (Connection, 3),
+            Self::Name => (Connection, 4),
+            Self::Tags => (Connection, 5),
+            Self::TagMode => (Connection, 6),
+            Self::CopyFile => (Connection, 7),
+            Self::CopyPath => (Connection, 8),
+            Self::CopyName => (Connection, 9),
+            Self::CopyUser => (Connection, 10),
+            Self::CopyKey => (Connection, 11),
+            Self::CopySame => (Connection, 12),
+            Self::Preview => (Connection, 13),
             Self::Identity => (SignIn, 0),
             Self::Domain => (SignIn, 1),
             Self::Password => (SignIn, 2),
             Self::Remember => (SignIn, 3),
             Self::PasswordSecret => (SignIn, 4),
-            Self::PassphraseSecret => (SignIn, 5),
+            Self::Rebind => (SignIn, 5),
+            Self::PassphraseSecret => (SignIn, 6),
             Self::Advanced => (Advanced, 0),
             Self::ProxyJump => (Advanced, 1),
             Self::Shell => (Advanced, 2),
@@ -1025,6 +1208,13 @@ pub(crate) struct EditForm {
     pub advanced_open: bool,
     /// The file dialog for the key file is open.
     pub key_pick: Option<KeyPick>,
+    /// Set for the form of several connections ("n Verbindungen bearbeiten"): which fields are written for all.
+    pub multi: Option<Box<MultiForm>>,
+    /// Set for the form of the overrides of a connection of a linked file.
+    pub team: Option<team_form::TeamMeta>,
+    /// Set for a form that writes into a linked connection file (a connection "für alle", "Gilt für" of a new
+    /// connection, a copy into a file).
+    pub file: Option<Box<team_file::FileForm>>,
 }
 
 impl Drop for EditForm {
@@ -1123,8 +1313,16 @@ impl EditForm {
     }
 
     /// The suggestions for the tag typed last.
+    ///
+    /// All of them, the most used first (the form shows as many as fit and counts the rest). The field is taken as
+    /// typed, not trimmed: after "web " the next tag is being typed, so all tags not yet in the field are offered.
     pub fn tag_suggestions(&self) -> Vec<String> {
-        tangram_config::tag_suggestions(&self.known_tags, self.value(FieldId::Tags), 6)
+        let typed = self
+            .fields
+            .iter()
+            .find(|f| f.id == FieldId::Tags)
+            .map_or("", |f| f.value.trim_start());
+        tangram_config::tag_suggestions(&self.known_tags, typed, usize::MAX)
     }
 
     /// The form of a WSL distribution: its name (fixed) and its tags.
@@ -1161,6 +1359,9 @@ impl EditForm {
             grouped: false,
             advanced_open: false,
             key_pick: None,
+            multi: None,
+            team: None,
+            file: None,
         }
     }
 
@@ -1240,6 +1441,7 @@ impl EditForm {
 
     /// Goes to the next (previous) value of selection field `i`.
     pub fn cycle(&mut self, i: usize, forward: bool) {
+        self.touch(i);
         let Some(f) = self.fields.get_mut(i) else {
             return;
         };
@@ -1329,6 +1531,9 @@ impl EditForm {
             grouped: false,
             advanced_open: false,
             key_pick: None,
+            multi: None,
+            team: None,
+            file: None,
         }
         .arrange()
     }
@@ -1457,6 +1662,9 @@ impl EditForm {
             grouped: false,
             advanced_open: false,
             key_pick: None,
+            multi: None,
+            team: None,
+            file: None,
         }
         .with_helper()
         .arrange();
@@ -1501,6 +1709,7 @@ impl EditForm {
             source: ConnectionSource::Own,
             kind: ConnectionKind::Ssh,
             tags: Vec::new(),
+            file: None,
         };
         let mut form = Self::edit(&new_entry, &plain);
         form.title = t::putty::title_adopt(Text::data(entry.name.clone()));
@@ -1534,6 +1743,9 @@ impl EditForm {
         let Some(f) = self.fields.get(i) else {
             return false;
         };
+        if self.hidden_for_copy(i) || self.hidden_for_all(i) {
+            return false;
+        }
         !self.grouped
             || self.advanced_open
             || f.id.group() != FormGroup::Advanced
@@ -1565,25 +1777,42 @@ impl EditForm {
             return;
         };
         self.key_pick = None;
+        // The path of a new connection file (copy form) or the key file.
+        let target = if self
+            .file
+            .as_deref()
+            .is_some_and(|f| matches!(f.what, team_file::FileWhat::Copy { .. }))
+        {
+            FieldId::CopyPath
+        } else {
+            FieldId::Identity
+        };
         if let Ok(paths) = answer
             && let Some(p) = paths.first()
-            && let Some(f) = self.fields.iter_mut().find(|f| f.id == FieldId::Identity)
+            && let Some(f) = self.fields.iter_mut().find(|f| f.id == target)
         {
             f.value = p.display().to_string();
             f.error = None;
         }
     }
 
-    /// The name of an entry from `~/.ssh/config` cannot be changed.
+    /// The name of an entry from `~/.ssh/config` or a linked file cannot be changed.
     pub fn name_locked(&self) -> bool {
-        matches!(
-            self.source,
-            Some(
-                ConnectionSource::SshConfig
-                    | ConnectionSource::SshConfigWithOverrides
-                    | ConnectionSource::Wsl
+        self.team.is_some()
+            || matches!(
+                self.source,
+                Some(
+                    ConnectionSource::SshConfig
+                        | ConnectionSource::SshConfigWithOverrides
+                        | ConnectionSource::Wsl
+                )
             )
-        )
+    }
+
+    /// Index of the button "Auf Team-Wert zurücksetzen" (only in the form of the overrides of a connection of a
+    /// linked file).
+    pub fn reset_position(&self) -> Option<usize> {
+        self.team.as_ref().map(|_| self.fields.len() + 2)
     }
 
     pub fn value(&self, id: FieldId) -> &str {
@@ -1599,13 +1828,13 @@ impl EditForm {
     }
 
     fn positions(&self) -> usize {
-        self.fields.len() + 2
+        self.fields.len() + if self.team.is_some() { 3 } else { 2 }
     }
 
     /// Whether the keyboard can stop at position `i` (a shown field that is not the fixed name, or a button).
     fn can_focus(&self, i: usize) -> bool {
         match self.fields.get(i) {
-            Some(f) => self.is_shown(i) && !(f.id == FieldId::Name && self.name_locked()),
+            Some(f) => self.is_shown(i) && !self.is_readonly(f.id),
             None => true,
         }
     }
@@ -1630,8 +1859,13 @@ impl EditForm {
             && self.fields[i].choices.is_none()
             && self.fields[i].switch.is_none()
             && self.fields[i].id != FieldId::Advanced
-            && !(self.fields[i].id == FieldId::Name && self.name_locked()))
+            && !self.is_readonly(self.fields[i].id))
         .then_some(i)
+    }
+
+    /// A field that only shows its value: the fixed name, a line of the copy preview.
+    pub fn is_readonly(&self, id: FieldId) -> bool {
+        (id == FieldId::Name && self.name_locked()) || id == FieldId::Preview
     }
 
     /// Typed or pasted text into the focused field.
@@ -1640,6 +1874,7 @@ impl EditForm {
             return;
         };
         let digits_only = self.fields[i].id == FieldId::Port;
+        self.touch(i);
         let f = &mut self.fields[i];
         f.value.extend(
             text.chars()
@@ -1653,6 +1888,10 @@ impl EditForm {
         let on_buttons = self.cursor >= self.fields.len();
         match key {
             egui::Key::Escape => return Some(FormOutcome::Cancel),
+            // Form of several connections: Ctrl+Space switches "für alle überschreiben" of the field.
+            egui::Key::Space if mods.ctrl && self.multi.is_some() => {
+                self.toggle_override(self.cursor);
+            }
             // The row "Erweitert": Space and Enter fold it, Right opens, Left closes.
             egui::Key::Space | egui::Key::Enter if self.on_advanced() => {
                 self.set_advanced(!self.advanced_open);
@@ -1664,6 +1903,7 @@ impl EditForm {
             }
             egui::Key::ArrowLeft if self.on_choice().is_some() => self.cycle(self.cursor, false),
             egui::Key::Backspace if self.on_choice().is_some() => {
+                self.touch(self.cursor);
                 let f = &mut self.fields[self.cursor];
                 f.value.clear();
                 f.error = None;
@@ -1672,11 +1912,14 @@ impl EditForm {
             egui::Key::ArrowDown => self.step(true),
             egui::Key::ArrowUp => self.step(false),
             egui::Key::ArrowLeft | egui::Key::ArrowRight if on_buttons => {
-                self.cursor = if self.cursor == self.save_position() {
-                    self.save_position() + 1
+                let n = self.positions() - self.save_position();
+                let at = self.cursor - self.save_position();
+                let next = if key == egui::Key::ArrowRight {
+                    (at + 1) % n
                 } else {
-                    self.save_position()
+                    (at + n - 1) % n
                 };
+                self.cursor = self.save_position() + next;
             }
             egui::Key::Enter => {
                 if self.cursor == self.save_position() {
@@ -1684,6 +1927,10 @@ impl EditForm {
                 }
                 if self.cursor == self.save_position() + 1 {
                     return Some(FormOutcome::Cancel);
+                }
+                if Some(self.cursor) == self.reset_position() {
+                    self.reset_to_team();
+                    return None;
                 }
                 // Enter in a field saves (the fields are checked then; errors stay in the form).
                 return Some(FormOutcome::Save);
@@ -1721,8 +1968,13 @@ impl EditForm {
         }
         self.error = None;
         let mut errors: Vec<(FieldId, Text)> = Vec::new();
-        let (name, derived) = self.effective_name();
-        if name.is_empty() {
+        let (name, derived) = match &self.team {
+            // The overrides of a connection of a linked file are saved under its id.
+            Some(m) => (m.id.clone(), false),
+            None => self.effective_name(),
+        };
+        if self.team.is_some() {
+        } else if name.is_empty() {
             errors.push((FieldId::Host, t::conn::err_host_or_name_missing()));
         } else if (!derived && name.chars().any(|c| c.is_whitespace() || c.is_control()))
             || name.contains(NAME_FORBIDDEN)
@@ -1852,6 +2104,8 @@ pub(crate) enum ConfirmKind {
     Delete(String),
     /// Remove the deviations stored for this host of `~/.ssh/config`.
     RemoveOverrides(String),
+    /// Remove the own overrides of a connection of a linked file.
+    RemoveTeamOverrides { kind: TeamKind, id: String },
     /// Delete the own RDP entry of this name.
     DeleteRdp(String),
     /// End a durable session.
@@ -1876,6 +2130,13 @@ pub(crate) enum ConfirmKind {
     },
     /// Open all connections of a big tag.
     OpenAll { targets: Vec<Target> },
+    /// Delete the selected connections (one write), then the remembered passwords of the RDP ones.
+    DeleteMany(multi::DeleteMany),
+    /// Delete connection entry (as read) from linked file `file`, for everyone.
+    DeleteTeam {
+        file: String,
+        entry: Box<tangram_config::TeamEntry>,
+    },
 }
 
 /// How the helper is removed after the question.
@@ -1929,6 +2190,39 @@ impl Confirm {
             text: t::conn::confirm_remove_overrides(
                 t::conn::btn_cancel(),
                 Text::data(name.to_owned()),
+            ),
+            ok_label: t::conn::btn_remove_overrides(),
+            cursor: 1,
+        }
+    }
+
+    /// The question before deleting connection `entry` from linked file `file` (named `file_name`) for everyone.
+    pub fn delete_team(file: &str, file_name: &str, entry: tangram_config::TeamEntry) -> Self {
+        Self {
+            text: t::teamwrite::confirm_delete(
+                t::conn::btn_cancel(),
+                Text::data(file_name.to_owned()),
+                Text::data(entry.name().to_owned()),
+            ),
+            kind: ConfirmKind::DeleteTeam {
+                file: file.to_owned(),
+                entry: Box::new(entry),
+            },
+            ok_label: t::conn::btn_delete(),
+            cursor: 1,
+        }
+    }
+
+    /// The question before removing the own overrides of connection `id` of a linked file.
+    pub fn remove_team_overrides(kind: TeamKind, id: &str) -> Self {
+        Self {
+            kind: ConfirmKind::RemoveTeamOverrides {
+                kind,
+                id: id.to_owned(),
+            },
+            text: t::linked::confirm_remove_overrides(
+                t::conn::btn_cancel(),
+                Text::data(tangram_config::linked_display_name(id).to_owned()),
             ),
             ok_label: t::conn::btn_remove_overrides(),
             cursor: 1,
@@ -2132,6 +2426,22 @@ pub(crate) enum BtnAct {
     /// "Als eigene Verbindung übernehmen": the form of a new own connection with the values of the selected
     /// session of PuTTY or SuperPuTTY.
     Adopt,
+    /// "n bearbeiten …": the form of all selected connections.
+    EditMany,
+    /// Fold or unfold the block of the selected linked file.
+    ToggleFile,
+    /// "Verbindungsdatei einbinden …": the settings page with the form to link a file.
+    LinkFile,
+    /// "Verbindungsdateien verwalten …": the settings page with the list of linked files.
+    ManageFiles,
+    /// "n löschen …": the question before deleting the selected connections.
+    DeleteMany,
+    /// "Auswahl aufheben": back to the one connection with the keyboard position.
+    ClearSelection,
+    /// "Nur für mich …": the form of the own overrides of a connection of a file that may be changed.
+    EditOverrides,
+    /// "In Verbindungsdatei kopieren …" of own connections.
+    CopyToFile,
 }
 
 impl BtnAct {
@@ -2149,6 +2459,8 @@ impl BtnAct {
             BtnAct::OpenBlock => t::conn::menu_open_block(),
             BtnAct::Reconnect => t::conn::menu_reconnect(),
             BtnAct::Disconnect => t::conn::menu_disconnect(),
+            BtnAct::EditOverrides => t::teamwrite::btn_only_me(),
+            BtnAct::CopyToFile => t::teamwrite::btn_copy(),
             _ => return None,
         })
     }
@@ -2161,6 +2473,8 @@ pub(crate) struct Btn {
     pub act: BtnAct,
     pub enabled: bool,
     pub danger: bool,
+    /// Why a disabled button cannot be used (its tooltip).
+    pub tip: Option<Text>,
 }
 
 /// The data the lists show this frame.
@@ -2183,6 +2497,8 @@ pub(crate) struct ListCtx<'a> {
     pub flat: bool,
     /// The setting `window.superputty_folder` (where "Importieren …" looks for SuperPuTTY).
     pub superputty_folder: &'a str,
+    /// The linked connection files, in the order of their blocks (empty: none linked).
+    pub files: &'a [FileHead],
 }
 
 impl ListCtx<'_> {
@@ -2291,6 +2607,63 @@ pub(crate) enum ConnCmd {
     },
     /// Append the checked sessions of the import preview to `connections.toml`.
     ImportApply(Vec<tangram_config::mobaxterm::ImportEntry>),
+    /// Write the changes of the form of several connections (one write); `skipped`: the selected ones that
+    /// cannot be changed.
+    SaveMany {
+        ops: Vec<tangram_config::BatchOp>,
+        skipped: usize,
+    },
+    /// Delete several connections (after the question).
+    DeleteMany(multi::DeleteMany),
+    /// Remember that the block of linked file `id` is folded (or not), for all lists.
+    FoldFile {
+        id: String,
+        folded: bool,
+    },
+    /// Show the form to link a connection file (settings, "Verbindungen").
+    LinkFile,
+    /// Show the list of linked connection files (settings, "Verbindungen").
+    ManageFiles,
+    /// Write the overrides of a connection of a linked file (with the password binding).
+    SaveTeam(Box<TeamSave>),
+    /// Write changes into linked file `file` (on a thread of its own: the file may be on a network drive);
+    /// `form`: the open form waits for the result.
+    WriteTeam {
+        file: String,
+        changes: Vec<tangram_config::TeamChange>,
+        form: bool,
+    },
+    /// Change several connections of linked files for everyone: one write per file (`(file, changes)`).
+    WriteTeamMany(Vec<(String, Vec<tangram_config::TeamChange>)>),
+    /// Copy own connections into a linked file or a new one.
+    CopyToTeam {
+        dest: team_file::CopyDest,
+        entries: Vec<tangram_config::TeamEntry>,
+        same: team_file::SameName,
+    },
+    /// Remove the own overrides of a connection of a linked file (and the binding of its password).
+    RemoveTeamOverrides {
+        kind: TeamKind,
+        id: String,
+    },
+}
+
+/// What the form of the overrides of a connection of a linked file saves. An override that sets nothing is
+/// removed. `bind`: the password binding follows the secret (bound to the target after saving, removed without a
+/// secret); otherwise it stays as it is.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TeamSave {
+    Ssh {
+        entry: OwnSsh,
+        bind: bool,
+    },
+    Rdp {
+        entry: tangram_config::OwnRdp,
+        password: crate::rdpcred::PasswordChange,
+        one_shot: crate::rdpcred::OneShotChange,
+        forget_pin: Option<(String, u16)>,
+        bind: bool,
+    },
 }
 
 /// State of one connections block.
@@ -2327,8 +2700,17 @@ pub(crate) struct ConnView {
     pub flat_local: Option<bool>,
     /// An entry of "Verwalten" to select as soon as the list shows it (after saving), and how many frames to wait.
     pub select_pending: Option<(String, u8)>,
+    /// Names (lower case) of the connections just imported: they are chosen as soon as the list shows them, and how
+    /// many frames to wait.
+    pub select_imported: Option<(Vec<String>, u8)>,
     /// "Importieren …": the file dialog, then the preview.
     pub import: Option<ImportState>,
+    /// The connections chosen with Ctrl/Shift in "Verwalten" (empty: just the one with the keyboard position).
+    pub picked: BTreeSet<SelKey>,
+    /// Where a Shift range starts (the connection chosen last).
+    pub pick_anchor: Option<SelKey>,
+    /// Blocks of linked files folded or unfolded here (file id -> folded); it counts until the app shows the same.
+    pub file_folds: BTreeMap<String, bool>,
 }
 
 impl Default for ConnView {
@@ -2354,7 +2736,11 @@ impl Default for ConnView {
             sessions: None,
             flat_local: None,
             select_pending: None,
+            select_imported: None,
             import: None,
+            picked: BTreeSet::new(),
+            pick_anchor: None,
+            file_folds: BTreeMap::new(),
         }
     }
 }
@@ -2373,16 +2759,64 @@ impl ConnView {
         }
     }
 
-    /// The rows of "Verwalten": connections without a tag, then one section per tag (see `tags::rows`).
+    /// The rows of "Verwalten": connections without a tag, then one section per tag, then the blocks of the
+    /// linked files (see `tags::rows`).
     pub fn manage_rows(&self, cx: &ListCtx) -> Vec<MRow> {
+        let query = tangram_config::TagQuery::parse(&self.search);
         tags::rows(
             cx.manage,
             cx.visible,
-            &self.folded_tags,
-            &tangram_config::TagQuery::parse(&self.search),
-            !self.search.trim().is_empty(),
-            self.flat(cx),
+            &tags::RowsCx {
+                folded: &self.folded_tags,
+                query: &query,
+                searching: !self.search.trim().is_empty(),
+                flat: self.flat(cx),
+                files: &self.heads(cx),
+            },
         )
+    }
+
+    /// The heads of the blocks of the linked files with the folding done here.
+    pub fn heads(&self, cx: &ListCtx) -> Vec<FileHead> {
+        cx.files
+            .iter()
+            .map(|h| {
+                let mut h = h.clone();
+                if let Some(f) = self.file_folds.get(&h.id) {
+                    h.folded = *f;
+                }
+                h
+            })
+            .collect()
+    }
+
+    /// The linked file of the selected head row of "Verwalten".
+    pub fn selected_file(&self, cx: &ListCtx) -> Option<String> {
+        match self.manage_rows(cx).get(self.manage_sel)? {
+            MRow::File { id, .. } => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// The linked file the selection is in: its head, a tag group of its block, or one of its connections.
+    pub fn file_of_selection(&self, cx: &ListCtx) -> Option<String> {
+        self.selected_file(cx)
+            .or_else(|| self.selected_tag(cx).and_then(|(_, f)| f))
+            .or_else(|| {
+                self.selected_manage(cx)
+                    .and_then(|i| i.entry.file.as_ref())
+                    .map(|f| f.id.clone())
+            })
+    }
+
+    /// Folds or unfolds the block of linked file `id`; the app remembers it for all lists.
+    pub fn toggle_file(&mut self, id: &str, cx: &ListCtx) -> Option<ConnCmd> {
+        let folded = !self.heads(cx).iter().find(|h| h.id == id)?.folded;
+        self.file_folds.insert(id.to_owned(), folded);
+        Some(ConnCmd::FoldFile {
+            id: id.to_owned(),
+            folded,
+        })
     }
 
     /// The list of "Verwalten" is flat: the choice just made, else the setting.
@@ -2396,32 +2830,42 @@ impl ConnView {
         if self.flat(cx) == flat {
             return None;
         }
-        let keep = self.selected_manage(cx).map(|i| i.entry.id.clone());
+        // With the kind: an SSH and an RDP connection of the same name in a linked file have the same id.
+        let keep = self
+            .selected_manage(cx)
+            .map(|i| (i.entry.id.clone(), i.entry.kind));
         self.flat_local = Some(flat);
-        if let Some(id) = keep {
-            self.select_entry(&id, cx);
+        if let Some((id, kind)) = keep {
+            self.select_entry(&id, Some(kind), cx);
         } else {
             self.manage_sel = 0;
         }
         Some(ConnCmd::SetFlat(flat))
     }
 
-    /// Selects the connection `id` in "Verwalten" and scrolls it into view: opens the tag section it is in and
-    /// clears a search that hides it (then `false`: the list shows it with the next frame).
-    pub fn select_entry(&mut self, id: &str, cx: &ListCtx) -> bool {
-        let Some(item) = cx
-            .manage
-            .iter()
-            .position(|i| i.entry.id.eq_ignore_ascii_case(id))
-        else {
+    /// Selects the connection `id` (of `kind`, if given) in "Verwalten" and scrolls it into view: opens the tag
+    /// section it is in and clears a search that hides it (then `false`: the list shows it with the next frame).
+    pub fn select_entry(&mut self, id: &str, kind: Option<ConnectionKind>, cx: &ListCtx) -> bool {
+        let Some(item) = cx.manage.iter().position(|i| {
+            i.entry.id.eq_ignore_ascii_case(id) && kind.is_none_or(|k| i.entry.kind == k)
+        }) else {
             return false;
         };
         if !cx.visible.contains(&item) {
             self.search.clear();
             return false;
         }
+        let file = cx.manage[item]
+            .entry
+            .file
+            .as_ref()
+            .map(|f| f.id.to_lowercase());
         for tag in &cx.manage[item].entry.tags {
-            self.folded_tags.remove(&tags::fold_key(tag));
+            self.folded_tags
+                .remove(&tags::fold_key(tag, file.as_deref()));
+        }
+        if let Some(f) = file {
+            self.file_folds.insert(f, false);
         }
         let rows = self.manage_rows(cx);
         let Some(row) = rows
@@ -2441,17 +2885,31 @@ impl ConnView {
         self.select_pending = Some((id.to_owned(), 3));
     }
 
-    /// The name of the selected tag row of "Verwalten".
-    pub fn selected_tag(&self, cx: &ListCtx) -> Option<String> {
+    /// After an import: the imported connections `names` are chosen (several: as a multiple choice, so they can be
+    /// tagged or copied into a connection file together) and the first one is scrolled into view.
+    pub fn select_after_import(&mut self, names: &[String]) {
+        self.section = Section::Manage;
+        self.select_imported = Some((names.iter().map(|n| n.to_lowercase()).collect(), 3));
+    }
+
+    /// Like [`Self::select_after_save`] for a connection written into a linked file: it shows up once the
+    /// reading thread has read the file again, which takes a few frames more.
+    pub fn select_after_file_write(&mut self, id: &str) {
+        self.section = Section::Manage;
+        self.select_pending = Some((id.to_owned(), 120));
+    }
+
+    /// The name of the selected tag row of "Verwalten" and the linked file whose block it is in.
+    pub fn selected_tag(&self, cx: &ListCtx) -> Option<(String, Option<String>)> {
         match self.manage_rows(cx).get(self.manage_sel)? {
-            MRow::Tag { name, .. } => Some(name.clone()),
-            MRow::Entry { .. } => None,
+            MRow::Tag { name, file, .. } => Some((name.clone(), file.clone())),
+            MRow::Entry { .. } | MRow::File { .. } => None,
         }
     }
 
-    /// Folds or unfolds the section of `tag`.
-    pub fn toggle_tag(&mut self, tag: &str) {
-        let key = fold_key(tag);
+    /// Folds or unfolds the section of `tag` (in the block of linked file `file`).
+    pub fn toggle_tag(&mut self, tag: &str, file: Option<&str>) {
+        let key = fold_key(tag, file);
         if !self.folded_tags.remove(&key) {
             self.folded_tags.insert(key);
         }
@@ -2495,6 +2953,41 @@ impl ConnView {
         })
     }
 
+    /// Chooses the connections of the last import once the list has them.
+    fn choose_imported(&mut self, cx: &ListCtx) {
+        let Some((names, tries)) = self.select_imported.take() else {
+            return;
+        };
+        let found: Vec<&ManageItem> = cx
+            .manage
+            .iter()
+            .filter(|i| {
+                i.entry.source == ConnectionSource::Own
+                    && matches!(i.entry.kind, ConnectionKind::Ssh | ConnectionKind::Rdp)
+                    && names.contains(&i.entry.name.to_lowercase())
+            })
+            .collect();
+        let Some(first) = found.first() else {
+            if tries > 0 {
+                self.select_imported = Some((names, tries - 1));
+            }
+            return;
+        };
+        let (id, kind) = (first.entry.id.clone(), first.entry.kind);
+        let keys: BTreeSet<SelKey> = found.iter().map(|i| multi::sel_key(&i.entry)).collect();
+        if !self.select_entry(&id, Some(kind), cx) {
+            // A search hid them (now cleared) or the list is one frame behind: look again.
+            if tries > 0 {
+                self.select_imported = Some((names, tries - 1));
+            }
+            return;
+        }
+        if keys.len() >= 2 {
+            self.pick_anchor = keys.iter().next().cloned();
+            self.picked = keys;
+        }
+    }
+
     /// Keeps the selection inside the lists (they change under it). In "Offen" it stays on the same connection
     /// or session when sessions come and go; when that one is gone, on its connection, else at its place.
     pub fn clamp(&mut self, cx: &ListCtx) {
@@ -2502,12 +2995,16 @@ impl ConnView {
             // The setting shows what the switch chose.
             self.flat_local = None;
         }
+        // The app shows the folding of a block that was chosen here.
+        self.file_folds
+            .retain(|id, folded| cx.files.iter().any(|h| h.id == *id && h.folded != *folded));
         if let Some((id, tries)) = self.select_pending.take()
-            && !self.select_entry(&id, cx)
+            && !self.select_entry(&id, None, cx)
             && tries > 0
         {
             self.select_pending = Some((id, tries - 1));
         }
+        self.choose_imported(cx);
         let items = self.items(cx);
         if let Some(a) = &self.anchor {
             let found = items
@@ -2535,6 +3032,7 @@ impl ConnView {
         self.anchor = self.anchor_at(self.open_sel, cx);
         let rows = self.manage_rows(cx).len();
         self.manage_sel = self.manage_sel.min(rows.saturating_sub(1));
+        self.keep_picked(cx);
     }
 
     /// The connection of the selected line (of a session: the one it belongs to).
@@ -2578,10 +3076,15 @@ impl ConnView {
         })
     }
 
+    /// The one chosen connection of "Verwalten": the row with the keyboard position, or the single connection chosen
+    /// with Ctrl while the keyboard position moved on (Ctrl+Arrow).
     pub fn selected_manage<'a>(&self, cx: &ListCtx<'a>) -> Option<&'a ManageItem> {
+        if self.picked.len() == 1 {
+            return self.picked_items(cx).into_iter().next();
+        }
         match self.manage_rows(cx).get(self.manage_sel)? {
             MRow::Entry { idx, .. } => cx.manage.get(*idx),
-            MRow::Tag { .. } => None,
+            MRow::Tag { .. } | MRow::File { .. } => None,
         }
     }
 
@@ -2602,6 +3105,7 @@ impl ConnView {
             act,
             enabled,
             danger: false,
+            tip: None,
         };
         match self.section {
             Section::Secrets => Vec::new(),
@@ -2667,6 +3171,28 @@ impl ConnView {
                 v
             }
             Section::Manage => {
+                if self.is_multi() {
+                    return self.multi_buttons(cx);
+                }
+                if let Some(MRow::File { folded, .. }) =
+                    self.manage_rows(cx).get(self.manage_sel).cloned()
+                {
+                    return vec![
+                        btn(t::conn::btn_new_ssh(), BtnAct::New, true),
+                        btn(t::conn::btn_new_rdp(), BtnAct::NewRdp, true),
+                        btn(
+                            if folded {
+                                t::conn::menu_unfold()
+                            } else {
+                                t::conn::menu_fold()
+                            },
+                            BtnAct::ToggleFile,
+                            true,
+                        ),
+                        btn(t::linked::btn_manage_files(), BtnAct::ManageFiles, true),
+                        btn(t::linked::btn_link(), BtnAct::LinkFile, true),
+                    ];
+                }
                 if let Some(MRow::Tag { folded, count, .. }) =
                     self.manage_rows(cx).get(self.manage_sel).cloned()
                 {
@@ -2696,13 +3222,54 @@ impl ConnView {
                     (ssh || rdp) && source == Some(ConnectionSource::Own),
                 );
                 delete.danger = true;
-                if ssh && source == Some(ConnectionSource::SshConfigWithOverrides) {
+                let linked = source == Some(ConnectionSource::Linked);
+                if (ssh && source == Some(ConnectionSource::SshConfigWithOverrides)) || linked {
+                    // Of a connection of a linked file only the own overrides can be deleted.
+                    let overridden = !linked || item.is_some_and(|i| i.overridden);
+                    // The file is write-protected although changes are allowed: say why nothing can be deleted.
+                    let protected = item
+                        .and_then(|i| i.entry.file.as_ref())
+                        .is_some_and(|f| team_file::file_write_protected(cx.connections, &f.id));
                     delete = Btn {
                         label: t::conn::btn_remove_overrides(),
                         act: BtnAct::RemoveOverrides,
-                        enabled: true,
+                        enabled: overridden,
                         danger: true,
+                        tip: (!overridden).then(if protected {
+                            t::linked::tip_no_overrides_protected
+                        } else {
+                            t::linked::tip_no_overrides
+                        }),
                     };
+                }
+                // A connection of a file that may be changed: edited and deleted for everyone; the own overrides
+                // through "Nur für mich …".
+                let team_writable =
+                    item.and_then(|i| team_file::writable_team_entry(i, cx.connections));
+                let mut extra = Vec::new();
+                if team_writable.is_some() {
+                    extra.push(btn(
+                        t::teamwrite::btn_only_me(),
+                        BtnAct::EditOverrides,
+                        true,
+                    ));
+                    if item.is_some_and(|i| i.overridden) {
+                        extra.push(Btn {
+                            danger: true,
+                            ..btn(
+                                t::conn::btn_remove_overrides(),
+                                BtnAct::RemoveOverrides,
+                                true,
+                            )
+                        });
+                    }
+                    delete = Btn {
+                        danger: true,
+                        ..btn(t::conn::btn_delete(), BtnAct::Delete, true)
+                    };
+                }
+                if (ssh || rdp) && source == Some(ConnectionSource::Own) {
+                    extra.push(btn(t::teamwrite::btn_copy(), BtnAct::CopyToFile, true));
                 }
                 let foreign = source.is_some_and(ConnectionSource::is_foreign);
                 let edit = if foreign {
@@ -2724,8 +3291,10 @@ impl ConnView {
                         item.is_some_and(|i| i.target().is_some()),
                     ),
                     delete,
-                    btn(t::import::btn_import(), BtnAct::Import, true),
                 ];
+                v.extend(extra);
+                v.push(btn(t::import::btn_import(), BtnAct::Import, true));
+                v.push(btn(t::linked::btn_link(), BtnAct::LinkFile, true));
                 if (ssh || rdp) && item.is_some_and(|i| i.remembered) {
                     v.push(btn(t::conn::btn_forget(), BtnAct::ForgetPassword, true));
                 }
@@ -2738,6 +3307,18 @@ impl ConnView {
     pub fn activate(&mut self, act: BtnAct, cx: &ListCtx) -> Option<ConnCmd> {
         self.info = None;
         match act {
+            BtnAct::EditMany => {
+                self.edit_many(cx);
+                None
+            }
+            BtnAct::DeleteMany => {
+                self.ask_delete_many(cx);
+                None
+            }
+            BtnAct::ClearSelection => {
+                self.clear_picked();
+                None
+            }
             BtnAct::OpenBlock => self
                 .selected_open(cx)
                 .map(|r| ConnCmd::OpenBlock(r.target.clone())),
@@ -2754,9 +3335,18 @@ impl ConnView {
                 .selected_manage(cx)
                 .and_then(ManageItem::target)
                 .map(ConnCmd::OpenNewTab),
+            BtnAct::ToggleFile => {
+                let id = self.selected_file(cx)?;
+                self.toggle_file(&id, cx)
+            }
+            BtnAct::LinkFile => Some(ConnCmd::LinkFile),
+            BtnAct::ManageFiles => Some(ConnCmd::ManageFiles),
             BtnAct::Duplicate => {
                 let item = self.selected_manage(cx)?;
-                if item.entry.source != ConnectionSource::Own {
+                if !matches!(
+                    item.entry.source,
+                    ConnectionSource::Own | ConnectionSource::Linked
+                ) {
                     return None;
                 }
                 let taken: Vec<String> = cx
@@ -2766,6 +3356,10 @@ impl ConnView {
                     .chain(&cx.validate.rdp_names)
                     .cloned()
                     .collect();
+                if item.entry.source == ConnectionSource::Linked {
+                    self.form = team_form::duplicate(item, cx, &taken);
+                    return None;
+                }
                 match item.entry.kind {
                     ConnectionKind::Ssh => {
                         self.form = Some(
@@ -2808,12 +3402,28 @@ impl ConnView {
                 None
             }
             BtnAct::New => {
+                let file = self.file_of_selection(cx);
                 self.form = Some(
                     EditForm::new_entry()
                         .with_tags(cx.tags())
                         .with_secrets(cx.secret_names)
-                        .with_themes(&cx.validate.themes),
+                        .with_themes(&cx.validate.themes)
+                        .with_applies_to(cx.connections, file.as_deref()),
                 );
+                None
+            }
+            BtnAct::EditOverrides => {
+                let item = self.selected_manage(cx)?;
+                self.form = self.team_form(item, cx).map(EditForm::with_applies_to_me);
+                None
+            }
+            BtnAct::CopyToFile => {
+                let items: Vec<&ManageItem> = if self.is_multi() {
+                    self.picked_items(cx)
+                } else {
+                    self.selected_manage(cx).into_iter().collect()
+                };
+                self.copy_form(&items, cx);
                 None
             }
             BtnAct::Import => {
@@ -2821,10 +3431,12 @@ impl ConnView {
                 None
             }
             BtnAct::NewRdp => {
+                let file = self.file_of_selection(cx);
                 self.form = Some(
                     EditForm::new_rdp()
                         .with_tags(cx.tags())
-                        .with_secrets(cx.secret_names),
+                        .with_secrets(cx.secret_names)
+                        .with_applies_to(cx.connections, file.as_deref()),
                 );
                 None
             }
@@ -2851,13 +3463,27 @@ impl ConnView {
                 if item.entry.source.is_foreign() {
                     return None;
                 }
+                if let Some((file, base)) = team_file::writable_team_entry(item, cx.connections) {
+                    // The file may be changed: "Bearbeiten" changes it for everyone.
+                    self.form = Some(
+                        EditForm::edit_team_file(&file, &base, cx.connections)
+                            .with_tags(cx.tags())
+                            .with_themes(&cx.validate.themes),
+                    );
+                    return None;
+                }
+                if item.entry.source == ConnectionSource::Linked {
+                    self.form = self.team_form(item, cx);
+                    return None;
+                }
                 match item.entry.kind {
                     ConnectionKind::Ssh => {
                         self.form = Some(
                             EditForm::edit(&item.entry, cx.connections)
                                 .with_tags(cx.tags())
                                 .with_secrets(cx.secret_names)
-                                .with_themes(&cx.validate.themes),
+                                .with_themes(&cx.validate.themes)
+                                .with_password_binding(cx.connections),
                         );
                     }
                     ConnectionKind::Rdp => {
@@ -2883,7 +3509,8 @@ impl ConnView {
                             EditForm::edit_rdp(&item.entry, cx.connections, item.remembered, pin)
                                 .with_tags(cx.tags())
                                 .with_one_shot_password(one_shot)
-                                .with_secrets(cx.secret_names),
+                                .with_secrets(cx.secret_names)
+                                .with_password_binding(cx.connections),
                         );
                     }
                     ConnectionKind::Wsl => {
@@ -2896,8 +3523,8 @@ impl ConnView {
                 None
             }
             BtnAct::OpenAll => {
-                let tag = self.selected_tag(cx)?;
-                let targets = tags::member_targets(cx.manage, &tag);
+                let (tag, file) = self.selected_tag(cx)?;
+                let targets = tags::member_targets(cx.manage, &tag, file.as_deref());
                 if targets.is_empty() {
                     self.info = Some((t::conn::info_tag_empty(), true));
                     return None;
@@ -2909,8 +3536,8 @@ impl ConnView {
                 Some(ConnCmd::OpenAll { targets })
             }
             BtnAct::ToggleTag => {
-                if let Some(g) = self.selected_tag(cx) {
-                    self.toggle_tag(&g);
+                if let Some((g, file)) = self.selected_tag(cx) {
+                    self.toggle_tag(&g, file.as_deref());
                 }
                 None
             }
@@ -2920,6 +3547,11 @@ impl ConnView {
                 .map(ConnCmd::OpenBlock),
             BtnAct::Delete => {
                 let item = self.selected_manage(cx)?;
+                if let Some((file, base)) = team_file::writable_team_entry(item, cx.connections) {
+                    let name = team_file::file_name(cx.connections, &file);
+                    self.confirm = Some(Confirm::delete_team(&file, &name, base));
+                    return None;
+                }
                 self.confirm = Some(if item.entry.kind == ConnectionKind::Rdp {
                     Confirm::delete_rdp(&item.entry.id, item.remembered)
                 } else {
@@ -2929,14 +3561,24 @@ impl ConnView {
             }
             BtnAct::RemoveOverrides => {
                 let item = self.selected_manage(cx)?;
-                self.confirm = Some(Confirm::remove_overrides(&item.entry.id));
+                self.confirm = Some(match (item.entry.source, item.entry.kind) {
+                    (ConnectionSource::Linked, ConnectionKind::Rdp) => {
+                        Confirm::remove_team_overrides(TeamKind::Rdp, &item.entry.id)
+                    }
+                    (ConnectionSource::Linked, _) => {
+                        Confirm::remove_team_overrides(TeamKind::Ssh, &item.entry.id)
+                    }
+                    _ => Confirm::remove_overrides(&item.entry.id),
+                });
                 None
             }
             BtnAct::ForgetPassword => {
                 self.selected_manage(cx)
                     .filter(|i| i.remembered)
                     .map(|i| match i.entry.kind {
-                        ConnectionKind::Rdp => ConnCmd::ForgetRdpPassword(i.entry.id.clone()),
+                        ConnectionKind::Rdp => {
+                            ConnCmd::ForgetRdpPassword(rdp_store_name(cx.connections, &i.entry.id))
+                        }
                         _ => ConnCmd::ForgetPassword(i.entry.id.clone()),
                     })
             }
@@ -2959,6 +3601,13 @@ impl ConnView {
     /// Validates the form; the command that writes the entry if it is fine.
     pub fn save_form(&mut self, cx: &ListCtx) -> Option<ConnCmd> {
         let form = self.form.as_mut()?;
+        // A form that writes into a linked file (a new connection only when "Gilt für" names a file).
+        if let Some(cmd) = form.save_file(cx) {
+            return cmd;
+        }
+        if form.multi.is_some() {
+            return form.save_multi(cx);
+        }
         if let Some(name) = form.wsl.clone() {
             let tags = tangram_config::normalize_tags(form.value(FieldId::Tags));
             let open_in_tab = open_in_tab_of(form.value(FieldId::OpenInTab));
@@ -2967,6 +3616,24 @@ impl ConnView {
                 tags,
                 open_in_tab,
             });
+        }
+        if let Some(meta) = form.team.clone() {
+            let rebind = form.rebind_on();
+            if form.rdp.is_some() {
+                let save = form.validate_rdp(cx.validate)?;
+                let bind =
+                    team_form::may_bind(&meta, save.entry.password_secret.as_deref(), rebind);
+                return Some(ConnCmd::SaveTeam(Box::new(TeamSave::Rdp {
+                    entry: save.entry,
+                    password: save.password,
+                    one_shot: save.one_shot,
+                    forget_pin: save.forget_pin,
+                    bind,
+                })));
+            }
+            let entry = form.validate(cx.validate)?;
+            let bind = team_form::may_bind(&meta, entry.password_secret.as_deref(), rebind);
+            return Some(ConnCmd::SaveTeam(Box::new(TeamSave::Ssh { entry, bind })));
         }
         if form.rdp.is_some() {
             let save = form.validate_rdp(cx.validate)?;
@@ -3150,6 +3817,9 @@ impl ConnView {
         Some(match c.kind {
             ConfirmKind::Delete(n) => ConnCmd::Delete(n),
             ConfirmKind::RemoveOverrides(n) => ConnCmd::RemoveOverrides(n),
+            ConfirmKind::RemoveTeamOverrides { kind, id } => {
+                ConnCmd::RemoveTeamOverrides { kind, id }
+            }
             ConfirmKind::DeleteRdp(n) => ConnCmd::DeleteRdp(n),
             ConfirmKind::EndSession { name, key, id } => ConnCmd::SessionEnd { name, key, id },
             ConfirmKind::RemoveHelper { name, key, mode } => {
@@ -3160,6 +3830,12 @@ impl ConnView {
                 ConnCmd::UpdateHelperNow { name, key, purpose }
             }
             ConfirmKind::OpenAll { targets } => ConnCmd::OpenAll { targets },
+            ConfirmKind::DeleteMany(d) => ConnCmd::DeleteMany(d),
+            ConfirmKind::DeleteTeam { file, entry } => ConnCmd::WriteTeam {
+                file,
+                changes: vec![tangram_config::TeamChange::Remove(*entry)],
+                form: false,
+            },
         })
     }
 
@@ -3261,8 +3937,34 @@ impl ConnView {
                     egui::Key::PageUp => cur.saturating_sub(10),
                     _ => cur + 10,
                 };
-                self.set_selected(next.min(n.saturating_sub(1)), cx);
+                let next = next.min(n.saturating_sub(1));
+                if self.section == Section::Manage {
+                    // Shift extends the selection, Ctrl moves only the keyboard position.
+                    self.move_manage(next, mods.shift, mods.ctrl, cx);
+                } else {
+                    self.set_selected(next, cx);
+                }
                 self.info = None;
+            }
+            egui::Key::Space if mods.ctrl && self.section == Section::Manage => {
+                self.focus = Focus::List;
+                self.toggle_cursor(cx);
+            }
+            egui::Key::A if mods.ctrl && self.section == Section::Manage => {
+                self.focus = Focus::List;
+                self.select_all(cx);
+            }
+            egui::Key::Enter if self.multi_shown() && self.focus == Focus::List => {}
+            egui::Key::Delete if self.multi_shown() => {
+                let enabled = buttons
+                    .iter()
+                    .any(|b| b.act == BtnAct::DeleteMany && b.enabled);
+                if enabled {
+                    return self.activate(BtnAct::DeleteMany, cx);
+                }
+            }
+            egui::Key::Escape if self.section == Section::Manage && !self.picked.is_empty() => {
+                self.clear_picked()
             }
             egui::Key::Enter => {
                 let act = match self.focus {
@@ -3275,6 +3977,9 @@ impl ConnView {
                         Section::Open => Some(BtnAct::OpenBlock),
                         Section::Manage if self.selected_tag(cx).is_some() => {
                             Some(BtnAct::ToggleTag)
+                        }
+                        Section::Manage if self.selected_file(cx).is_some() => {
+                            Some(BtnAct::ToggleFile)
                         }
                         Section::Manage => Some(BtnAct::Connect),
                         Section::Secrets => None,
@@ -4326,6 +5031,7 @@ mod tests {
                 spread: false,
                 flat: self.flat,
                 superputty_folder: "",
+                files: &[],
             }
         }
     }
@@ -5012,6 +5718,9 @@ mod tests {
             .unwrap()
             .value = "kundeA pr".into();
         assert_eq!(f.tag_suggestions(), vec!["prod".to_owned()]);
+        // After a finished word the next one is offered: all tags not in the field yet.
+        set(&mut f, FieldId::Tags, "kundeA ");
+        assert_eq!(f.tag_suggestions(), vec!["prod".to_owned()]);
         f.fields
             .iter_mut()
             .find(|x| x.id == FieldId::Tags)
@@ -5104,6 +5813,7 @@ mod tests {
             .map(|r| match r {
                 MRow::Tag { name, .. } => format!("#{name}"),
                 MRow::Entry { idx, .. } => cx.manage[*idx].entry.id.clone(),
+                MRow::File { id, .. } => format!("@{id}"),
             })
             .collect()
     }
@@ -5200,8 +5910,8 @@ mod tests {
         let cx = fx.cx();
         let mut v = ConnView::default();
         // Hidden by a fold and by a search: both give way.
-        v.toggle_tag("kundeA");
-        v.toggle_tag("prod");
+        v.toggle_tag("kundeA", None);
+        v.toggle_tag("prod", None);
         v.search = "pc01".into();
         v.select_after_save("web");
         v.clamp(&cx);
@@ -5427,5 +6137,39 @@ mod tests {
             .unwrap();
         v.activate(Adopt, &cx);
         assert_ne!(v.form.as_ref().unwrap().value(FieldId::Name), "build");
+    }
+
+    /// A selection of several in "Verwalten" stays while "Offen" is shown, but Enter, Delete and Esc act there
+    /// as without it; back in "Verwalten" it is still there.
+    #[test]
+    fn keys_in_open_ignore_the_selection_of_manage() {
+        let fx = Fx::new("");
+        let cx = fx.cx();
+        let run = |picked: bool| {
+            let mut v = ConnView::default();
+            v.set_section(Section::Manage);
+            if picked {
+                let rows = rows_of(&v, &cx);
+                let at = |id: &str| rows.iter().position(|r| r == id).unwrap();
+                v.click_manage(at("build"), false, false, &cx);
+                v.click_manage(at("db"), true, false, &cx);
+                assert!(v.is_multi());
+            }
+            v.set_section(Section::Open);
+            let mut seen = Vec::new();
+            for key in [egui::Key::Enter, egui::Key::Delete, egui::Key::Escape] {
+                v.open_sel = 0;
+                let cmd = v.key(key, NONE, &cx);
+                seen.push((format!("{cmd:?}"), v.confirm.is_some()));
+                v.confirm = None;
+            }
+            (seen, v)
+        };
+        let (plain, _) = run(false);
+        let (with, mut v) = run(true);
+        assert_eq!(with, plain);
+        assert!(plain.iter().any(|(cmd, ask)| cmd != "None" || *ask));
+        v.set_section(Section::Manage);
+        assert!(v.is_multi(), "the selection is kept for Verwalten");
     }
 }

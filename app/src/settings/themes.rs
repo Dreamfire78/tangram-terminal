@@ -819,6 +819,7 @@ mod tests {
             fonts: &fonts,
             effects: &mut effects,
             secrets: &mut secrets,
+            linked: &[],
         };
         let def = theme_def().expect("theme setting");
         assert_eq!(cx.value(def).display(), "Campbell");

@@ -12,7 +12,7 @@ There are three ways to create a connection:
 - **Type an address.** Press `Alt+G` and type `rdp://demo@192.0.2.50` (the form is `rdp://[user@]host[:port]`). The
   picker offers **Connect via RDP**.
 - **Use the form.** In the [Connections block](connections.md#manage), **Manage** section, click **+ RDP**.
-- **Edit `connections.toml` manually.** See [Connection files](#connection-files) below.
+- **Edit `connections.toml` manually.** See [RDP entries in `connections.toml`](#rdp-entries-in-connectionstoml) below.
 
 The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
@@ -198,7 +198,7 @@ The passwords of RDP connections are listed in *Settings › Secrets* and in the
 block under **Remembered RDP passwords**; see [Secrets](connections.md#secrets-and-remembered-passwords). Delete one
 there to be asked again.
 
-## Connection files
+## RDP entries in `connections.toml`
 
 An RDP connection in `connections.toml`:
 

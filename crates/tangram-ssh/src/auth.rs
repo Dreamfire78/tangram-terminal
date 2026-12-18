@@ -15,6 +15,7 @@ use crate::error::{
     AgentProblem, AuthIssue, CredentialKind as What, DisconnectReason, KeyFileProblem, LostCause,
     NeedsInput, SshWarning,
 };
+use crate::keyfile::{self, PemEncryption, Probe};
 use crate::manager::Prompter;
 use crate::params::{AuthMethod, HostParams};
 use crate::ppk::{self, Ppk, PpkFile};
@@ -32,6 +33,8 @@ const MAX_KBD_ROUNDS: u32 = 10;
 #[derive(Default)]
 struct Notes {
     keys_offered: usize,
+    /// Key files that could not be used, with the reason (part of the error message).
+    unusable: Vec<(PathBuf, KeyFileProblem)>,
     agent_problem: Option<AgentProblem>,
     not_allowed: Vec<AuthMethod>,
     password_wrong: bool,
@@ -46,14 +49,23 @@ impl Notes {
             issues.push(AuthIssue::KeyNotAllowed);
         } else if params.pubkey_authentication {
             if self.keys_offered == 0 {
-                issues.push(AuthIssue::NoKey {
-                    agent: self.agent_problem.clone(),
-                });
+                // Unusable key files explain themselves below.
+                if self.unusable.is_empty() || self.agent_problem.is_some() {
+                    issues.push(AuthIssue::NoKey {
+                        agent: self.agent_problem.clone(),
+                    });
+                }
             } else {
                 issues.push(AuthIssue::NoMatchingKey {
                     tried: self.keys_offered,
                 });
             }
+        }
+        for (file, problem) in &self.unusable {
+            issues.push(AuthIssue::KeyFile {
+                file: file.clone(),
+                problem: problem.clone(),
+            });
         }
         if self.password_wrong {
             issues.push(AuthIssue::PasswordWrong);
@@ -254,7 +266,10 @@ fn soft(e: DisconnectReason, notes: &mut Notes) -> Result<(), DisconnectReason> 
 enum Material {
     Plain(PrivateKey),
     EncryptedOpenSsh(PrivateKey),
-    EncryptedOther(String),
+    /// Legacy PEM encryption russh decrypts (RSA, AES-128-CBC).
+    EncryptedPem(String),
+    /// Encrypted PKCS#8: probed on a blocking thread before asking ([`keyfile::probe_pkcs8`]).
+    EncryptedPkcs8(String),
     /// PuTTY key file: decrypted on a blocking thread (Argon2 may take a moment).
     EncryptedPpk(Arc<PpkFile>),
 }
@@ -284,10 +299,32 @@ fn load_key_file(path: &Path) -> Option<Result<KeyFile, KeyFileProblem>> {
             },
         }));
     }
-    load_other_key_file(path, text).map(Ok)
+    load_other_key_file(path, text)
 }
 
-fn load_other_key_file(path: &Path, text: String) -> Option<KeyFile> {
+/// The public key next to an encrypted key file (`<file>.pub`), if there is one.
+fn public_beside(path: &Path) -> Option<PublicKey> {
+    let mut pub_path = path.as_os_str().to_owned();
+    pub_path.push(".pub");
+    russh::keys::load_public_key(PathBuf::from(pub_path)).ok()
+}
+
+fn load_other_key_file(path: &Path, text: String) -> Option<Result<KeyFile, KeyFileProblem>> {
+    let encrypted = |material| {
+        Some(Ok(KeyFile {
+            path: path.to_owned(),
+            public: public_beside(path),
+            material,
+        }))
+    };
+    match keyfile::pem_encryption(&text) {
+        PemEncryption::None => {}
+        PemEncryption::Pkcs8 => return encrypted(Material::EncryptedPkcs8(text)),
+        PemEncryption::Legacy => return encrypted(Material::EncryptedPem(text)),
+        PemEncryption::LegacyUnsupported { kind, cipher } => {
+            return Some(Err(KeyFileProblem::PemEncryption { kind, cipher }));
+        }
+    }
     if text.contains("-----BEGIN OPENSSH PRIVATE KEY-----") {
         let key = PrivateKey::from_openssh(text.trim()).ok()?;
         let public = Some(key.public_key().clone());
@@ -296,27 +333,21 @@ fn load_other_key_file(path: &Path, text: String) -> Option<KeyFile> {
         } else {
             Material::Plain(key)
         };
-        return Some(KeyFile {
+        return Some(Ok(KeyFile {
             path: path.to_owned(),
             public,
             material,
-        });
+        }));
     }
     match russh::keys::decode_secret_key(&text, None) {
-        Ok(key) => Some(KeyFile {
+        Ok(key) => Some(Ok(KeyFile {
             path: path.to_owned(),
             public: Some(key.public_key().clone()),
             material: Material::Plain(key),
-        }),
-        Err(russh::keys::Error::KeyIsEncrypted) => {
-            let mut pub_path = path.as_os_str().to_owned();
-            pub_path.push(".pub");
-            Some(KeyFile {
-                path: path.to_owned(),
-                public: russh::keys::load_public_key(PathBuf::from(pub_path)).ok(),
-                material: Material::EncryptedOther(text),
-            })
-        }
+        })),
+        // Legacy encryption is recognised above; this is a fallback for headers written
+        // differently.
+        Err(russh::keys::Error::KeyIsEncrypted) => encrypted(Material::EncryptedPem(text)),
         Err(_) => None,
     }
 }
@@ -378,21 +409,14 @@ async fn publickey(
     notes: &mut Notes,
 ) -> Result<Outcome, DisconnectReason> {
     let user = ctx.params.user.clone();
-    let files: Vec<KeyFile> = ctx
-        .params
-        .effective_identity_files()
-        .iter()
-        .filter_map(|p| match load_key_file(p)? {
-            Ok(f) => Some(f),
-            Err(problem) => {
-                ctx.prompter.warn(SshWarning::KeyFileUnusable {
-                    file: p.clone(),
-                    problem,
-                });
-                None
-            }
-        })
-        .collect();
+    let mut files: Vec<KeyFile> = Vec::new();
+    for p in ctx.params.effective_identity_files() {
+        match load_key_file(&p) {
+            Some(Ok(f)) => files.push(f),
+            Some(Err(problem)) => unusable(ctx, notes, p, problem),
+            None => {}
+        }
+    }
     let mut tried: Vec<PublicKey> = Vec::new();
     let mut rsa_cache: Option<Option<HashAlg>> = None;
     let mut last = Outcome::Failed {
@@ -461,7 +485,6 @@ async fn publickey(
         if let Some(p) = &file.public {
             tried.push(p.clone());
         }
-        notes.keys_offered += 1;
         let public_for_hash = match (&file.public, &file.material) {
             (Some(p), _) => Some(p.clone()),
             (None, Material::Plain(k)) => Some(k.public_key().clone()),
@@ -474,7 +497,8 @@ async fn publickey(
         let key = match file.material {
             Material::Plain(k) => k,
             Material::EncryptedOpenSsh(_)
-            | Material::EncryptedOther(_)
+            | Material::EncryptedPem(_)
+            | Material::EncryptedPkcs8(_)
             | Material::EncryptedPpk(_) => {
                 if let Some(p) = &file.public {
                     // Ask for the passphrase only if the server would accept the key.
@@ -489,6 +513,7 @@ async fn publickey(
                     {
                         Err(ProbeError::Accepted) => {}
                         Ok(r) => {
+                            notes.keys_offered += 1;
                             last = outcome(r);
                             continue;
                         }
@@ -500,8 +525,11 @@ async fn publickey(
                     }
                 }
                 match decrypt_with_prompt(&file.path, &file.material, ctx).await {
-                    Ok(Some(k)) => k,
-                    Ok(None) => continue,
+                    Ok(Ok(k)) => k,
+                    Ok(Err(problem)) => {
+                        unusable(ctx, notes, file.path, problem);
+                        continue;
+                    }
                     Err(e) => {
                         soft(e, notes)?;
                         continue;
@@ -509,6 +537,7 @@ async fn publickey(
                 }
             }
         };
+        notes.keys_offered += 1;
         let hash = rsa_hash(handle, &mut rsa_cache, key.public_key()).await;
         let r = handle
             .authenticate_publickey(
@@ -525,10 +554,23 @@ async fn publickey(
     Ok(last)
 }
 
+/// Records a key file that cannot be used. A warning (also after a successful sign-in) only for
+/// configured key files: default keys that merely lie around show up in the error message alone.
+fn unusable(ctx: &AuthCtx<'_>, notes: &mut Notes, file: PathBuf, problem: KeyFileProblem) {
+    let configured = !ctx.params.identity_files.is_empty();
+    if configured && problem != KeyFileProblem::PassphraseWrong {
+        ctx.prompter.warn(SshWarning::KeyFileUnusable {
+            file: file.clone(),
+            problem: problem.clone(),
+        });
+    }
+    notes.unusable.push((file, problem));
+}
+
 fn decrypt(material: &Material, passphrase: &str) -> Option<PrivateKey> {
     match material {
         Material::EncryptedOpenSsh(k) => k.decrypt(passphrase).ok(),
-        Material::EncryptedOther(text) => {
+        Material::EncryptedPem(text) | Material::EncryptedPkcs8(text) => {
             russh::keys::decode_secret_key(text, Some(passphrase)).ok()
         }
         Material::EncryptedPpk(f) => f.decode(Some(passphrase)),
@@ -536,28 +578,57 @@ fn decrypt(material: &Material, passphrase: &str) -> Option<PrivateKey> {
     }
 }
 
-/// [`decrypt`], with the key derivation of PuTTY files (Argon2, bounded by `ppk`) on a blocking
-/// thread so the connections on the runtime are not held up.
+/// [`decrypt`], with the key derivation of PuTTY files (Argon2, bounded by `ppk`) and PKCS#8
+/// files (PBKDF2 or scrypt) on a blocking thread so the connections on the runtime are not held
+/// up.
 async fn decrypt_async(material: &Material, passphrase: &str) -> Option<PrivateKey> {
-    let Material::EncryptedPpk(f) = material else {
-        return decrypt(material, passphrase);
-    };
-    let f = Arc::clone(f);
     let passphrase = zeroize::Zeroizing::new(passphrase.to_owned());
-    tokio::task::spawn_blocking(move || f.decode(Some(passphrase.as_str())))
+    match material {
+        Material::EncryptedPpk(f) => {
+            let f = Arc::clone(f);
+            tokio::task::spawn_blocking(move || f.decode(Some(passphrase.as_str())))
+                .await
+                .ok()
+                .flatten()
+        }
+        Material::EncryptedPkcs8(text) => {
+            let text = text.clone();
+            tokio::task::spawn_blocking(move || {
+                russh::keys::decode_secret_key(&text, Some(passphrase.as_str())).ok()
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+        _ => decrypt(material, &passphrase),
+    }
+}
+
+/// [`keyfile::probe_pkcs8`] on a blocking thread (key derivation). Anything else needs the
+/// passphrase.
+async fn probe_async(material: &Material) -> Probe {
+    let Material::EncryptedPkcs8(text) = material else {
+        return Probe::NeedsPassphrase;
+    };
+    let text = text.clone();
+    tokio::task::spawn_blocking(move || keyfile::probe_pkcs8(&text))
         .await
-        .ok()
-        .flatten()
+        .unwrap_or(Probe::NeedsPassphrase)
 }
 
 /// Decrypts a key file: with the stored passphrases first (named secret, remembered entry),
-/// then by asking (up to `number_of_password_prompts` times). `Ok(None)`: gave up after too
-/// many wrong passphrases.
+/// then by asking (up to `number_of_password_prompts` times). `Ok(Err)`: the file cannot be
+/// used (scheme not supported, or gave up after too many wrong passphrases).
 async fn decrypt_with_prompt(
     path: &Path,
     material: &Material,
     ctx: &AuthCtx<'_>,
-) -> Result<Option<PrivateKey>, DisconnectReason> {
+) -> Result<Result<PrivateKey, KeyFileProblem>, DisconnectReason> {
+    match probe_async(material).await {
+        Probe::Key(k) => return Ok(Ok(*k)),
+        Probe::NeedsPassphrase => {}
+        Probe::Unsupported(e) => return Ok(Err(KeyFileProblem::Pkcs8Encryption(e))),
+    }
     let warn = |t: SshWarning| ctx.prompter.warn(t);
     let mut slot = Slot::load(
         ctx.prompter.secrets.clone(),
@@ -573,13 +644,13 @@ async fn decrypt_with_prompt(
     loop {
         if let Some(c) = slot.next() {
             if let Some(k) = decrypt_async(material, c.value.expose()).await {
-                return Ok(Some(k));
+                return Ok(Ok(k));
             }
             slot.refused(c.source);
             continue;
         }
         if asked >= attempts {
-            return Ok(None);
+            return Ok(Err(KeyFileProblem::PassphraseWrong));
         }
         let retry = asked > 0;
         asked += 1;
@@ -600,7 +671,7 @@ async fn decrypt_with_prompt(
         };
         if let Some(k) = decrypt_async(material, secret.expose()).await {
             slot.typed_accepted(&secret, remember, &warn).await;
-            return Ok(Some(k));
+            return Ok(Ok(k));
         }
     }
 }
@@ -695,7 +766,7 @@ async fn keyboard_interactive(
     };
     // The password of the last round; judged by what the server does next.
     let mut pw_given: Option<Given> = None;
-    for _ in 0..attempts {
+    for attempt in 0..attempts {
         let mut resp = handle
             .authenticate_keyboard_interactive_start(ctx.params.user.clone(), None)
             .await
@@ -780,6 +851,7 @@ async fn keyboard_interactive(
                                     name,
                                     instructions,
                                     prompts,
+                                    retry: attempt > 0,
                                 },
                                 NeedsInput::KeyboardInteractive,
                                 password_round.then(|| slot.offer()),
@@ -853,14 +925,153 @@ mod key_file_tests {
         let mut pem = Vec::new();
         russh::keys::encode_pkcs8_pem_encrypted(&key, PASSPHRASE.as_bytes(), 100, &mut pem)
             .unwrap();
-        // Only the decryption is checked here: `load_key_file` does not recognise an encrypted
-        // PKCS#8 file yet (russh reports a format error, not `KeyIsEncrypted`, without a
-        // passphrase; same in 0.65).
-        let material = Material::EncryptedOther(String::from_utf8(pem).unwrap());
-        assert!(decrypt(&material, "wrong").is_none());
+        let f = load_key_file(&write(
+            dir.path(),
+            "pkcs8",
+            &String::from_utf8(pem).unwrap(),
+        ))
+        .unwrap()
+        .unwrap();
+        assert!(matches!(f.material, Material::EncryptedPkcs8(_)));
+        assert!(decrypt(&f.material, "wrong").is_none());
         assert_eq!(
-            decrypt(&material, PASSPHRASE).map(|k| k.public_key().clone()),
+            decrypt(&f.material, PASSPHRASE).map(|k| k.public_key().clone()),
             Some(key.public_key().clone())
+        );
+    }
+
+    fn pkcs8_encrypted(key: &PrivateKey, passphrase: &str) -> String {
+        let mut pem = Vec::new();
+        russh::keys::encode_pkcs8_pem_encrypted(key, passphrase.as_bytes(), 100, &mut pem).unwrap();
+        String::from_utf8(pem).unwrap()
+    }
+
+    /// Encrypted PKCS#8 files are recognised without the passphrase (with the public key from
+    /// `<file>.pub`), probed before asking, and decrypted off the runtime.
+    #[test]
+    fn encrypted_pkcs8_is_recognised_and_probed() {
+        let dir = tangram_testutil::TestDir::new("ssh-keyfile-pkcs8");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        for alg in [
+            Algorithm::Ed25519,
+            Algorithm::Ecdsa {
+                curve: russh::keys::EcdsaCurve::NistP256,
+            },
+        ] {
+            let key = PrivateKey::random(&mut rand::rng(), alg).unwrap();
+            let path = write(dir.path(), "id_pkcs8", &pkcs8_encrypted(&key, PASSPHRASE));
+            let f = load_key_file(&path).unwrap().unwrap();
+            assert!(matches!(f.material, Material::EncryptedPkcs8(_)));
+            assert_eq!(f.public, None, "no .pub yet");
+            write(
+                dir.path(),
+                "id_pkcs8.pub",
+                &key.public_key().to_openssh().unwrap(),
+            );
+            let f = load_key_file(&path).unwrap().unwrap();
+            assert_eq!(f.public.as_ref(), Some(key.public_key()));
+            assert!(matches!(
+                rt.block_on(probe_async(&f.material)),
+                Probe::NeedsPassphrase
+            ));
+            assert!(rt.block_on(decrypt_async(&f.material, "wrong")).is_none());
+            let k = rt.block_on(decrypt_async(&f.material, PASSPHRASE)).unwrap();
+            assert_eq!(k.key_data(), key.key_data());
+            std::fs::remove_file(dir.path().join("id_pkcs8.pub")).unwrap();
+        }
+
+        // An empty passphrase is tried without asking (as OpenSSH does).
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+        let f = load_key_file(&write(dir.path(), "empty", &pkcs8_encrypted(&key, "")))
+            .unwrap()
+            .unwrap();
+        let Probe::Key(k) = rt.block_on(probe_async(&f.material)) else {
+            panic!("empty passphrase not tried");
+        };
+        assert_eq!(k.key_data(), key.key_data());
+
+        // A scheme the library cannot decrypt (PBKDF2 with HMAC-SHA1, as written by older
+        // OpenSSL) is reported, not asked for. Made by changing the PRF of a supported file:
+        // hmacWithSHA256 (1.2.840.113549.2.9) to hmacWithSHA1 (….2.7), same length.
+        let text = pkcs8_encrypted(&key, PASSPHRASE);
+        let body: String = text.lines().filter(|l| !l.starts_with("-----")).collect();
+        let mut der = data_encoding::BASE64.decode(body.as_bytes()).unwrap();
+        let prf = [0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x09];
+        let at = der.windows(prf.len()).position(|w| w == prf).unwrap();
+        der[at + prf.len() - 1] = 0x07;
+        let sha1 = format!(
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\n{}\n-----END ENCRYPTED PRIVATE KEY-----\n",
+            data_encoding::BASE64.encode(&der)
+        );
+        let f = load_key_file(&write(dir.path(), "sha1", &sha1))
+            .unwrap()
+            .unwrap();
+        let Probe::Unsupported(e) = rt.block_on(probe_async(&f.material)) else {
+            panic!("unsupported scheme not recognised");
+        };
+        assert!(e.contains("1.2.840.113549.2.7"), "{e}");
+    }
+
+    /// Legacy PEM encryption russh cannot decrypt (anything but RSA with AES-128-CBC) is
+    /// reported when the file is read; RSA with AES-128-CBC is asked for.
+    #[test]
+    fn legacy_pem_encryption() {
+        let dir = tangram_testutil::TestDir::new("ssh-keyfile-pem");
+        let pem = |label: &str, cipher: &str| {
+            format!(
+                "-----BEGIN {label} PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: {cipher},00112233445566778899AABBCCDDEEFF\n\nAAAA\n-----END {label} PRIVATE KEY-----\n"
+            )
+        };
+        let r = load_key_file(&write(dir.path(), "ec", &pem("EC", "AES-128-CBC"))).unwrap();
+        assert_eq!(
+            r.err(),
+            Some(KeyFileProblem::PemEncryption {
+                kind: "EC".into(),
+                cipher: "AES-128-CBC".into()
+            })
+        );
+        let r = load_key_file(&write(dir.path(), "rsa3", &pem("RSA", "DES-EDE3-CBC"))).unwrap();
+        assert_eq!(
+            r.err(),
+            Some(KeyFileProblem::PemEncryption {
+                kind: "RSA".into(),
+                cipher: "DES-EDE3-CBC".into()
+            })
+        );
+        let f = load_key_file(&write(dir.path(), "rsa", &pem("RSA", "AES-128-CBC")))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(f.material, Material::EncryptedPem(_)));
+    }
+
+    /// Unusable key files are named in the error message; they do not count as "no key".
+    #[test]
+    fn unusable_key_files_in_issues() {
+        let params = HostParams::new("h");
+        let mut notes = Notes::default();
+        notes
+            .unusable
+            .push(("k".into(), KeyFileProblem::PassphraseWrong));
+        assert_eq!(
+            notes.issues(&params),
+            vec![AuthIssue::KeyFile {
+                file: "k".into(),
+                problem: KeyFileProblem::PassphraseWrong
+            }]
+        );
+        notes.keys_offered = 1;
+        assert_eq!(
+            notes.issues(&params)[0],
+            AuthIssue::NoMatchingKey { tried: 1 }
+        );
+        notes.keys_offered = 0;
+        notes.agent_problem = Some(AgentProblem::NotResponding);
+        assert!(matches!(notes.issues(&params)[0], AuthIssue::NoKey { .. }));
+        assert_eq!(
+            Notes::default().issues(&params)[0],
+            AuthIssue::NoKey { agent: None }
         );
     }
 

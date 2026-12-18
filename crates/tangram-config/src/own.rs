@@ -745,7 +745,12 @@ enum Change {
     Append(&'static str, Table),
     /// Several new blocks, appended in this order.
     AppendMany(Vec<(&'static str, Table)>),
+    /// The document was (perhaps) changed, and new blocks are appended to its text in this order.
+    DocAndAppend(Vec<(&'static str, Table)>),
 }
+
+mod batch;
+pub use batch::{BatchOp, BatchOutcome, apply_batch};
 
 /// Applies `f` to the lossless document of `connections.toml` and writes the result atomically.
 /// The existing file must be valid and the result is validated again; on any error nothing is
@@ -776,6 +781,12 @@ fn edit(
         Change::AppendMany(list) => list.into_iter().fold(src.clone(), |text, (key, entry)| {
             append_array_table(&text, &[key], entry)
         }),
+        Change::DocAndAppend(list) => {
+            let base = same_eol(&src, doc.to_string());
+            list.into_iter().fold(base, |text, (key, entry)| {
+                append_array_table(&text, &[key], entry)
+            })
+        }
     };
     OwnConnections::parse(&new, &file)?;
     let out = if bom { format!("\u{feff}{new}") } else { new };
@@ -855,7 +866,7 @@ fn tags_value(tags: &[String]) -> Option<String> {
     })
 }
 
-fn fill_ssh(t: &mut Table, e: &OwnSsh) {
+pub(crate) fn fill_ssh(t: &mut Table, e: &OwnSsh) {
     let text = |s: &Option<String>| s.as_deref().map(Value::from);
     set_field(t, "name", Some(Value::from(e.name.as_str())));
     set_field(t, "host", text(&e.host));
@@ -895,7 +906,7 @@ fn fill_ssh(t: &mut Table, e: &OwnSsh) {
     );
 }
 
-fn fill_rdp(t: &mut Table, e: &OwnRdp) {
+pub(crate) fn fill_rdp(t: &mut Table, e: &OwnRdp) {
     let text = |s: &Option<String>| s.as_deref().map(Value::from);
     set_field(t, "name", Some(Value::from(e.name.as_str())));
     set_field(t, "host", text(&e.host));

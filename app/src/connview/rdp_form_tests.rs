@@ -24,6 +24,7 @@ fn entry() -> ConnectionEntry {
         source: ConnectionSource::Own,
         kind: ConnectionKind::Rdp,
         tags: Vec::new(),
+        file: None,
     }
 }
 

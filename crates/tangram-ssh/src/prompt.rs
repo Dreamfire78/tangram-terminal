@@ -116,6 +116,8 @@ pub enum PromptKind {
         instructions: String,
         /// The questions.
         prompts: Vec<KbdPrompt>,
+        /// `true` if the server refused an earlier answer and asks again.
+        retry: bool,
     },
 }
 

@@ -190,6 +190,8 @@ pub enum Group {
     Rdp,
     /// The entry "Alle n Treffer öffnen" (no header of its own).
     Many,
+    /// The head of the block of a linked connection file (a header itself; its connections follow it).
+    File,
 }
 
 impl Group {
@@ -203,6 +205,7 @@ impl Group {
             Group::Ssh => "server",
             Group::Rdp => "desktop",
             Group::Many => "layer-group",
+            Group::File => "file-lines",
         }
     }
 
@@ -215,6 +218,7 @@ impl Group {
             Group::Ssh => t::picker::group_ssh(),
             Group::Rdp => t::picker::group_rdp(),
             Group::Many => t::picker::group_many(),
+            Group::File => t::linked::section_files(),
         }
     }
 }
@@ -235,6 +239,8 @@ pub struct Item {
     pub tags: Vec<String>,
     /// Tooltip of the row (a session of PuTTY or SuperPuTTY: what connecting to it leaves out).
     pub tip: Option<Text>,
+    /// The head of the block of the linked file of this id (not a connection: Enter or a click folds the block).
+    pub head: Option<String>,
 }
 
 /// All entries: local shells, WSL distributions, SSH hosts and RDP targets.
@@ -261,6 +267,7 @@ pub fn items(
             },
             tags: Vec::new(),
             tip: None,
+            head: None,
         })
         .collect();
     out.extend(wsl.iter().map(|d| Item {
@@ -275,6 +282,7 @@ pub fn items(
         },
         tags: Vec::new(),
         tip: None,
+        head: None,
     }));
     out.extend(
         entries
@@ -293,10 +301,15 @@ pub fn items(
                     ConnectionSource::SshConfigWithOverrides => t::picker::detail_ssh_config_own(),
                     ConnectionSource::Putty => t::putty::chip_putty(),
                     ConnectionSource::SuperPutty => t::putty::chip_superputty(),
+                    // The name of the linked connection file it comes from.
+                    ConnectionSource::Linked => {
+                        Text::data(e.file.as_ref().map(|f| f.name.clone()).unwrap_or_default())
+                    }
                     _ => t::picker::detail_own(),
                 },
                 tags: e.tags.clone(),
                 tip: None,
+                head: None,
             }),
     );
     out.extend(rdp_items(rdp));
@@ -318,6 +331,7 @@ pub fn admin_items(shells: &[ShellProfile]) -> Vec<Item> {
             detail: Text::data(String::new()),
             tags: Vec::new(),
             tip: None,
+            head: None,
         })
         .collect()
 }
@@ -329,15 +343,45 @@ pub fn rdp_items(rdp: &[OwnRdp]) -> Vec<Item> {
             group: Group::Rdp,
             choice: Choice::Rdp(r.name.clone()),
             admin: false,
-            name: Text::data(r.name.clone()),
+            // A connection of a linked file shows its name, never its id.
+            name: Text::data(tangram_config::linked_display_name(&r.name).to_owned()),
             detail: match r.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
                 Some(h) => Text::data(crate::prompt::rdp_target(h, r.port_or_default())),
                 None => t::picker::detail_no_host(),
             },
             tags: r.tags.clone(),
             tip: None,
+            head: None,
         })
         .collect()
+}
+
+/// Shows the target (`user@host`) as the detail of every SSH connection (the RDP rows show theirs): the source
+/// ("ssh/config", "connections.toml", PuTTY) follows it, except for a connection of a linked file, whose block head
+/// already names the file.
+pub fn with_targets(mut items: Vec<Item>, connections: &tangram_config::Connections) -> Vec<Item> {
+    for it in &mut items {
+        let Choice::Ssh { name, typed: false } = &it.choice else {
+            continue;
+        };
+        let Ok(h) = connections.resolve_ssh(name) else {
+            continue;
+        };
+        let target = Text::data(crate::connview::ssh_target_label(
+            &h.user,
+            &h.hostname,
+            h.port,
+        ));
+        it.detail = if item_file(it).is_some() {
+            target
+        } else {
+            t::picker::detail_target_source(
+                std::mem::replace(&mut it.detail, target.clone()),
+                target,
+            )
+        };
+    }
+    items
 }
 
 /// Gives the rows of sessions of PuTTY and SuperPuTTY the lines on what connecting to them leaves out.
@@ -438,7 +482,40 @@ pub fn open_all_item(all: &[Item], found: &[usize], filter: &str) -> Option<Item
         detail: Text::data(String::new()),
         tags: Vec::new(),
         tip: None,
+        head: None,
     })
+}
+
+/// The linked file an entry comes from (its id, lower case): from the id of the connection.
+fn item_file(it: &Item) -> Option<String> {
+    match &it.choice {
+        Choice::Ssh { name, typed: false } | Choice::Rdp(name) => {
+            tangram_config::split_linked_id(name).map(|(f, _)| f.to_ascii_lowercase())
+        }
+        _ => None,
+    }
+}
+
+/// The head row of the block of a linked file: its name, how many connections are shown in it and, if they are
+/// not current, its state.
+fn head_item(h: &crate::connview::FileHead, shown: usize) -> Item {
+    let count = t::linked::head_count(shown);
+    Item {
+        group: Group::File,
+        choice: Choice::Many(Vec::new()),
+        admin: false,
+        name: Text::data(h.name.clone()),
+        detail: match &h.state {
+            Some(s) => t::linked::head_detail(count, s.clone()),
+            None => count,
+        },
+        tags: Vec::new(),
+        tip: Some(match &h.tip {
+            Some(tip) => t::dir::join_lines(tip.clone(), t::linked::tip_fold()),
+            None => t::linked::tip_fold(),
+        }),
+        head: Some(h.id.clone()),
+    }
 }
 
 /// Longest host name (DNS limit) offered as a typed target.
@@ -501,6 +578,7 @@ pub fn typed_item(items: &[Item], filter: &str, no_match: bool) -> Option<Item> 
         detail: t::picker::detail_connect(),
         tags: Vec::new(),
         tip: None,
+        head: None,
     })
 }
 
@@ -536,6 +614,7 @@ pub fn typed_rdp_item(filter: &str) -> Option<Item> {
         detail: Text::data(detail),
         tags: Vec::new(),
         tip: None,
+        head: None,
     })
 }
 
@@ -544,6 +623,8 @@ pub fn typed_rdp_item(filter: &str) -> Option<Item> {
 pub enum PickerOutcome {
     /// Nothing to do (or the input was used).
     None,
+    /// The block of linked file `id` was folded or unfolded: remember it for all lists (the picker stays open).
+    Fold { id: String, folded: bool },
     /// Close without choosing.
     Close,
     /// Open a new terminal block with this connection.
@@ -576,6 +657,8 @@ pub struct ConnPicker {
     wheel: f32,
     /// The list of the widget "RDP": no typed `user@host` entry (that is an SSH target); `rdp://...` is one.
     rdp_only: bool,
+    /// The linked connection files: after the own connections each has a block with a head.
+    files: Vec<crate::connview::FileHead>,
 }
 
 impl ConnPicker {
@@ -595,7 +678,14 @@ impl ConnPicker {
             seen: None,
             wheel: 0.0,
             rdp_only: false,
+            files: Vec::new(),
         }
+    }
+
+    /// The blocks of the linked files (their heads, in the order of the list, with their folding).
+    pub fn with_files(mut self, files: Vec<crate::connview::FileHead>) -> Self {
+        self.files = files;
+        self
     }
 
     /// The list of the widget "RDP": only RDP targets, no typed target.
@@ -611,7 +701,9 @@ impl ConnPicker {
         &self.filter
     }
 
-    /// The entries shown for the current filter.
+    /// The entries shown for the current filter: the own connections as before, then a block per linked file
+    /// (its head, and its connections unless it is folded). While searching, folded blocks open and blocks without
+    /// a hit are left out; the widget "RDP" leaves out blocks without an RDP connection.
     pub fn shown(&self) -> Vec<Item> {
         let found = filter_items(&self.items, &self.filter);
         let mut v: Vec<Item> = typed_item(&self.items, &self.filter, found.is_empty())
@@ -620,8 +712,43 @@ impl ConnPicker {
             .collect();
         v.extend(typed_rdp_item(&self.filter));
         v.splice(0..0, open_all_item(&self.items, &found, &self.filter));
-        v.extend(found.into_iter().filter_map(|i| self.items.get(i).cloned()));
+        let found: Vec<&Item> = found.iter().filter_map(|&i| self.items.get(i)).collect();
+        let file_of = |it: &Item| item_file(it).filter(|f| self.files.iter().any(|h| h.id == *f));
+        v.extend(
+            found
+                .iter()
+                .filter(|it| file_of(it).is_none())
+                .map(|it| (*it).clone()),
+        );
+        let searching = !self.filter.trim().is_empty();
+        for h in &self.files {
+            let members: Vec<&&Item> = found
+                .iter()
+                .filter(|it| file_of(it).as_deref() == Some(h.id.as_str()))
+                .collect();
+            if members.is_empty() && (searching || self.rdp_only) {
+                continue;
+            }
+            v.push(head_item(h, members.len()));
+            if !h.folded || searching {
+                v.extend(members.into_iter().map(|it| (*it).clone()));
+            }
+        }
         v
+    }
+
+    /// Folds or unfolds the block of linked file `id`.
+    fn toggle_file(&mut self, id: &str) -> PickerOutcome {
+        match self.files.iter_mut().find(|h| h.id == id) {
+            Some(h) => {
+                h.folded = !h.folded;
+                PickerOutcome::Fold {
+                    id: id.to_owned(),
+                    folded: h.folded,
+                }
+            }
+            None => PickerOutcome::None,
+        }
     }
 
     /// Typed text (from a text event).
@@ -639,9 +766,11 @@ impl ConnPicker {
         match key {
             egui::Key::Escape => return PickerOutcome::Close,
             egui::Key::Enter => {
-                return shown.get(self.selected).map_or(PickerOutcome::None, |it| {
-                    PickerOutcome::Choose(it.choice.clone())
-                });
+                return match shown.get(self.selected) {
+                    Some(Item { head: Some(id), .. }) => self.toggle_file(&id.clone()),
+                    Some(it) => PickerOutcome::Choose(it.choice.clone()),
+                    None => PickerOutcome::None,
+                };
             }
             egui::Key::ArrowDown | egui::Key::Tab if !mods.shift => {
                 if !shown.is_empty() {
@@ -680,7 +809,12 @@ impl ConnPicker {
         let mut rows: Vec<Option<usize>> = Vec::new();
         let mut last_group = None;
         for (i, it) in shown.iter().enumerate() {
-            if it.group != Group::Many && last_group != Some(it.group) {
+            // The head of a file's block is a header itself; its connections get none.
+            let in_file = it.head.is_some() || last_group == Some(Group::File);
+            if it.head.is_some() {
+                last_group = Some(Group::File);
+            }
+            if !in_file && it.group != Group::Many && last_group != Some(it.group) {
                 rows.push(None);
                 last_group = Some(it.group);
             }
@@ -874,6 +1008,18 @@ impl ConnPicker {
             } else {
                 DIM.c()
             };
+            // The head of a file's block: the fold mark where the check of the current entry stands.
+            if let Some(id) = &item.head {
+                let folded = self.files.iter().any(|h| h.id == *id && h.folded)
+                    && self.filter.trim().is_empty();
+                crate::icons::paint(
+                    p,
+                    if folded { "caret-right" } else { "caret-down" },
+                    r.left_center() + vec2(14.0, 0.0),
+                    12.0,
+                    dim,
+                );
+            }
             crate::icons::paint(
                 p,
                 item.group.icon(),
@@ -931,7 +1077,13 @@ impl ConnPicker {
                 );
             }
             if resp.clicked() {
-                outcome = PickerOutcome::Choose(item.choice.clone());
+                outcome = match &item.head {
+                    Some(id) => {
+                        self.selected = n;
+                        self.toggle_file(&id.clone())
+                    }
+                    None => PickerOutcome::Choose(item.choice.clone()),
+                };
             }
         }
 
@@ -1032,6 +1184,7 @@ mod tests {
                 source: ConnectionSource::SshConfig,
                 kind: ConnectionKind::Ssh,
                 tags: Vec::new(),
+                file: None,
             },
             ConnectionEntry {
                 id: "u@build:2222".into(),
@@ -1039,6 +1192,7 @@ mod tests {
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Ssh,
                 tags: Vec::new(),
+                file: None,
             },
             ConnectionEntry {
                 id: "desk".into(),
@@ -1046,6 +1200,7 @@ mod tests {
                 source: ConnectionSource::Own,
                 kind: ConnectionKind::Rdp,
                 tags: Vec::new(),
+                file: None,
             },
         ];
         items(&profiles(), Some("pwsh"), &wsl, &ssh, &rdp_entries())
@@ -1594,5 +1749,124 @@ mod tests {
         k.text("u@h:22");
         assert_eq!(k.shown()[0].group, Group::Typed);
         assert!(typed_item(&all(), "rdp://u@h:22", true).is_none());
+    }
+
+    fn file_head(id: &str, name: &str, folded: bool) -> crate::connview::FileHead {
+        crate::connview::FileHead {
+            count: 0,
+            id: id.into(),
+            name: name.into(),
+            folded,
+            state: None,
+            problem: false,
+            tip: None,
+            extra: Default::default(),
+        }
+    }
+
+    /// Own entries, then two linked files: "Team" (`abc`) with an SSH and an RDP connection of the same name and
+    /// an empty file "Leer" (`zzz`).
+    fn with_files(folded: bool) -> ConnPicker {
+        let linked = |name: &str, tags: &[&str]| ConnectionEntry {
+            id: tangram_config::linked_id("abc", name),
+            name: name.into(),
+            source: ConnectionSource::Linked,
+            kind: ConnectionKind::Ssh,
+            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            file: Some(tangram_config::LinkedRef {
+                id: "abc".into(),
+                name: "Team".into(),
+            }),
+        };
+        let own = ConnectionEntry {
+            id: "mine".into(),
+            name: "mine".into(),
+            source: ConnectionSource::Own,
+            kind: ConnectionKind::Ssh,
+            tags: vec!["prod".into()],
+            file: None,
+        };
+        let rdp = vec![
+            OwnRdp {
+                name: "pc".into(),
+                ..OwnRdp::default()
+            },
+            OwnRdp {
+                name: tangram_config::linked_id("abc", "db"),
+                host: Some("win.test".into()),
+                ..OwnRdp::default()
+            },
+        ];
+        let items = items(
+            &[],
+            None,
+            &[],
+            &[own, linked("db", &[]), linked("app", &["prod"])],
+            &rdp,
+        );
+        ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, items).with_files(vec![
+            file_head("abc", "Team", folded),
+            file_head("zzz", "Leer", false),
+        ])
+    }
+
+    #[test]
+    fn linked_files_get_a_block_after_the_own_entries() {
+        let p = with_files(false);
+        assert_eq!(names(&p), ["mine", "pc", "Team", "db", "app", "db", "Leer"]);
+        let shown = p.shown();
+        assert_eq!(shown[2].head.as_deref(), Some("abc"));
+        assert_eq!(shown[2].detail.resolve_in(Lang::En), "3 connections");
+        // The empty file keeps its head.
+        assert_eq!(shown[6].head.as_deref(), Some("zzz"));
+        // Folded: only the heads; the filter opens it and leaves out blocks without a hit, `#tag` across blocks.
+        let mut p = with_files(true);
+        assert_eq!(names(&p), ["mine", "pc", "Team", "Leer"]);
+        p.text("#prod");
+        assert_eq!(names(&p), ["Alle 2 Treffer öffnen", "mine", "Team", "app"]);
+    }
+
+    #[test]
+    fn enter_or_a_click_on_a_head_folds_its_block_and_keeps_the_list_open() {
+        let mut p = with_files(false);
+        p.selected = 2;
+        assert_eq!(
+            p.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Fold {
+                id: "abc".into(),
+                folded: true
+            }
+        );
+        assert_eq!(names(&p), ["mine", "pc", "Team", "Leer"]);
+        assert_eq!(
+            p.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Fold {
+                id: "abc".into(),
+                folded: false
+            }
+        );
+        // A connection of the block is chosen as before (by its id).
+        p.selected = 3;
+        assert_eq!(
+            p.key(egui::Key::Enter, egui::Modifiers::NONE),
+            PickerOutcome::Choose(Choice::Ssh {
+                name: "team:abc/db".into(),
+                typed: false
+            })
+        );
+    }
+
+    #[test]
+    fn the_rdp_widget_shows_only_blocks_with_an_rdp_connection() {
+        let rdp = vec![OwnRdp {
+            name: tangram_config::linked_id("abc", "db"),
+            ..OwnRdp::default()
+        }];
+        let p = ConnPicker::rdp_only(PickerTarget::NewBlock { cwd: None }, rdp_items(&rdp))
+            .with_files(vec![
+                file_head("abc", "Team", false),
+                file_head("zzz", "Leer", false),
+            ]);
+        assert_eq!(names(&p), ["Team", "db"]);
     }
 }

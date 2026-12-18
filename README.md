@@ -31,6 +31,9 @@ Windows and Linux, one portable binary, written in Rust.
   to change in `logview.toml`.
 - **Bring your sessions along.** Sessions saved in PuTTY and SuperPuTTY show up right away, and an import takes over
   sessions of MobaXterm, PuTTY and SuperPuTTY; PuTTY keys (`.ppk`) work as they are.
+- **Share connections in a team.** Link connection files from a network drive or a synchronized folder: everyone
+  sees the same hosts, each file in a block of its own, and keeps user name, key and colors to themselves. Passwords
+  are never taken from such a file.
 - **One binary, on purpose.** A single program file, no installer and nothing else to install: easy to drop onto a
   jump server, an admin PC or a USB stick. The remote helper is inside it and is copied to a server only when you
   agree to it.

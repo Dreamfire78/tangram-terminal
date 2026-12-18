@@ -820,6 +820,7 @@ mod tests {
             fonts: &fonts,
             effects: &mut effects,
             secrets: &mut secrets,
+            linked: &[],
         };
         let mut state = State::default();
         let ctx = egui::Context::default();

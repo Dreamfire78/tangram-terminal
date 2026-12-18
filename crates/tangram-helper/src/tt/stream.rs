@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use tangram_proto::pipe::{
@@ -275,6 +276,38 @@ pub fn pump(
     }
 }
 
+/// How `tt` ends, decided once: the stream ended (the command's exit code) or the view was closed first (exit
+/// code 1, with a message). Both the main thread and the watcher of the connection can see an end; without one
+/// decision both would leave the process at the same time and the exit code would depend on which came first.
+#[derive(Debug, Default)]
+pub struct Fate(AtomicU8);
+
+const RUNNING: u8 = 0;
+const FINISHED: u8 = 1;
+const CLOSED: u8 = 2;
+
+impl Fate {
+    fn settle(&self, to: u8) -> bool {
+        match self
+            .0
+            .compare_exchange(RUNNING, to, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => true,
+            Err(now) => now == to,
+        }
+    }
+
+    /// The stream ended; `false`: the view was closed before.
+    pub fn finish(&self) -> bool {
+        self.settle(FINISHED)
+    }
+
+    /// The view was closed; `false`: the stream had ended before.
+    pub fn close(&self) -> bool {
+        self.settle(CLOSED)
+    }
+}
+
 /// The title `tt` sends for `tt view -- args…` (cut to [`MAX_TITLE`]).
 pub fn title_of(command: Option<&[String]>) -> String {
     command.map_or_else(String::new, |c| {
@@ -291,14 +324,14 @@ pub mod unix {
     use std::io::{self, Read, Write};
     use std::os::unix::net::UnixStream;
     use std::process::{ExitCode, Stdio};
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::{Arc, mpsc};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, Once, mpsc};
 
     use tangram_i18n::{Text, t};
     use tangram_proto::pipe::{Frame, FrameReader, StreamEnd, StreamKind};
 
     use super::super::{TtError, decode_reply, read_message, write_message};
-    use super::{ACK_LIMIT, READ_TICK, StreamConn, StreamRequest};
+    use super::{ACK_LIMIT, Fate, READ_TICK, StreamConn, StreamRequest};
 
     impl StreamConn for UnixStream {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -381,7 +414,7 @@ pub mod unix {
             }
         }
         let pid = Arc::new(AtomicU32::new(child.as_ref().map_or(0, |c| c.id())));
-        let finished = Arc::new(AtomicBool::new(false));
+        let fate = Arc::new(Fate::default());
         let (ack_tx, ack_rx) = mpsc::channel::<()>();
         // The watcher: an acknowledgement after the end, or the end of the connection (the block was closed).
         {
@@ -392,7 +425,7 @@ pub mod unix {
                     return 1;
                 }
             };
-            let (pid, finished) = (Arc::clone(&pid), Arc::clone(&finished));
+            let (pid, fate) = (Arc::clone(&pid), Arc::clone(&fate));
             let _ = std::thread::Builder::new()
                 .name("tt-watch".into())
                 .stack_size(64 * 1024)
@@ -409,8 +442,9 @@ pub mod unix {
                             Ok(None) | Err(_) => break,
                         }
                     }
-                    if !finished.load(Ordering::Acquire) {
-                        closed(pid.load(Ordering::Acquire));
+                    if fate.close() {
+                        stop_command(pid.load(Ordering::Acquire));
+                        closed();
                     }
                 });
         }
@@ -422,24 +456,37 @@ pub mod unix {
         };
         let end = match sent {
             Ok(end) => end,
-            Err(_) => closed(pid.load(Ordering::Acquire)),
+            Err(_) => {
+                if fate.close() {
+                    stop_command(pid.load(Ordering::Acquire));
+                }
+                closed()
+            }
         };
-        finished.store(true, Ordering::Release);
+        // The view was closed first: the watcher is leaving with its exit code; leave the same way.
+        if !fate.finish() {
+            closed();
+        }
         if send(&Frame::End(end)).is_ok() {
             let _ = ack_rx.recv_timeout(ACK_LIMIT);
         }
         end.exit_code()
     }
 
-    /// The block was closed: end the command, say so, leave with exit code 1.
-    fn closed(pid: u32) -> ! {
+    /// Ends the command when the block was closed (`pid` 0: there is none).
+    fn stop_command(pid: u32) {
         if let Ok(p) = libc::pid_t::try_from(pid)
             && p > 0
         {
             // SAFETY: plain signal to our own child.
             unsafe { libc::kill(p, libc::SIGTERM) };
         }
-        say(&t::tt_stream::closed());
+    }
+
+    /// The block was closed: say so (once, whichever thread comes first), leave with exit code 1.
+    fn closed() -> ! {
+        static SAID: Once = Once::new();
+        SAID.call_once(|| say(&t::tt_stream::closed()));
         std::process::exit(1)
     }
 
@@ -623,6 +670,27 @@ mod tests {
             pump(&mut c, &|| false, &|| true, &|_, _| true),
             Ok(StreamEnd::Lost)
         );
+    }
+
+    #[test]
+    fn the_end_of_tt_is_decided_once() {
+        let f = Fate::default();
+        assert!(f.finish());
+        assert!(f.finish(), "the same end again");
+        assert!(!f.close(), "closed after the end: the end stands");
+        let f = Fate::default();
+        assert!(f.close());
+        assert!(f.close());
+        assert!(!f.finish(), "ended after the close: the close stands");
+        // Both threads at the same time: exactly one wins.
+        for _ in 0..200 {
+            let f = Arc::new(Fate::default());
+            let g = Arc::clone(&f);
+            let t = std::thread::spawn(move || g.close());
+            let finished = f.finish();
+            let closed = t.join().unwrap();
+            assert_ne!(finished, closed);
+        }
     }
 
     #[test]

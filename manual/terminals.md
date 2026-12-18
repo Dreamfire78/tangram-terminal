@@ -165,7 +165,7 @@ click or drag to select text instead.
 A line break in pasted text can run a command at once. Before text with line breaks or control characters is pasted,
 Tangram Terminal shows it and asks:
 
-![The Confirm paste dialog with the number of lines and characters, the text to paste and three buttons](images/terminals-paste-confirm.png)
+![The Confirm paste dialog with the number of lines and characters, the text to paste, and three buttons](images/terminals-paste-confirm.png)
 
 | Button | What it does |
 |---|---|
@@ -194,7 +194,7 @@ Turn it on in the active tab with the **Multiexec** widget in the sidebar, with 
 app menu in the tab bar), or with **Multiexec on/off** in the context menu of the tab. You can also bind a key to it
 (action **Multiexec on/off**, no default key).
 
-![A tab with two terminals in Multiexec mode: colored frames, Multi chips in the block headers and the Multiexec area in the status bar](images/terminals-multiexec.png)
+![A tab with two terminals in Multiexec mode: colored frames, Multi chips in the block headers, and the Multiexec area in the status bar](images/terminals-multiexec.png)
 
 While Multiexec is on:
 

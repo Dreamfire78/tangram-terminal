@@ -57,10 +57,13 @@ fn link_for(
     ssh_dir: Option<&PathBuf>,
     waker: &Waker,
 ) -> Result<Arc<HubLink>, String> {
-    let resolved = config
-        .connections
-        .resolve_ssh(name)
-        .map_err(|e| t::blocks::unresolved_connection(e.text().resolve(), name).resolve())?;
+    let resolved = config.connections.resolve_ssh(name).map_err(|e| {
+        t::blocks::unresolved_connection(
+            e.text().resolve(),
+            tangram_config::putty::display_name(name),
+        )
+        .resolve()
+    })?;
     let mgr = remote.manager(waker)?;
     let helpers = remote.helpers(waker)?;
     let params = crate::remote::host_params(&resolved, ssh_dir);

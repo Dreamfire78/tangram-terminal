@@ -127,12 +127,44 @@ pub fn tag_suggestions(known: &[String], field: &str, max: usize) -> Vec<String>
         .collect()
 }
 
+/// Every tag in use (first spelling wins, ignoring case), the most used first (ties sorted like
+/// [`known_tags`]): the suggestions while typing tags, so the common ones come first.
+pub fn tags_by_use<'a>(lists: impl IntoIterator<Item = &'a [String]>) -> Vec<String> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for tags in lists {
+        // A tag twice in one list (other spelling) counts once for it.
+        let mut seen: Vec<&String> = Vec::new();
+        for t in tags {
+            if seen.iter().any(|s| s.eq_ignore_ascii_case(t)) {
+                continue;
+            }
+            seen.push(t);
+            match counts.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(t)) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((t.clone(), 1)),
+            }
+        }
+    }
+    counts.sort_by_cached_key(|(t, n)| (std::cmp::Reverse(*n), t.to_lowercase(), t.clone()));
+    counts.into_iter().map(|(t, _)| t).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn tags_by_use_puts_the_common_ones_first() {
+        let a = v(&["db", "prod"]);
+        let b = v(&["web", "Prod"]);
+        let c = v(&["web", "prod", "lab"]);
+        let d: Vec<String> = Vec::new();
+        let k = tags_by_use([a.as_slice(), b.as_slice(), c.as_slice(), d.as_slice()]);
+        assert_eq!(k, v(&["prod", "web", "db", "lab"]));
     }
 
     #[test]

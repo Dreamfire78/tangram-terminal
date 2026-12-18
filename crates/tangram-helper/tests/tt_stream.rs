@@ -67,14 +67,20 @@ fn session(home: &Path, accepts: bool) -> (Connection, mpsc::Receiver<ShellEvent
         ..ClientOptions::default()
     };
     let conn = Connection::connect(c_read, c_write, client).unwrap();
-    // The socket is there once the session runs.
+    wait_for_socket(home);
+    (conn, rx)
+}
+
+/// Waits until the `tt` socket under `home` takes connections. The file alone is not enough: it is there from
+/// `bind` on, and a `tt` that connects before `listen` is refused ("not connected").
+fn wait_for_socket(home: &Path) {
     let sock = home.join(".tangram/run/tt-v1.sock");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !sock.exists() {
+    // The probe closes at once: the helper reads its end and goes on.
+    while std::os::unix::net::UnixStream::connect(&sock).is_err() {
         assert!(Instant::now() < deadline, "no tt socket");
         std::thread::sleep(Duration::from_millis(10));
     }
-    (conn, rx)
 }
 
 fn tt(home: &Path, args: &[&str]) -> Command {
@@ -100,11 +106,25 @@ fn take(conn: &Connection, ev: &ShellEvent) -> (StreamHandle, mpsc::Receiver<Str
     .unwrap()
 }
 
-/// Everything of a stream: bytes per channel and the end.
-fn collect(h: &StreamHandle, rx: &mpsc::Receiver<StreamMsg>) -> (Vec<u8>, Vec<u8>, StreamEnd) {
+/// Everything of a stream: bytes per channel and the end. When it stalls, the message names the section (`what`),
+/// what came so far and where the threads of `tt` wait.
+fn collect(
+    h: &StreamHandle,
+    rx: &mpsc::Receiver<StreamMsg>,
+    tt: &Child,
+    what: &str,
+) -> (Vec<u8>, Vec<u8>, StreamEnd) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     loop {
-        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        let Ok(msg) = rx.recv_timeout(Duration::from_secs(10)) else {
+            panic!(
+                "stream stalled: {what}; {} + {} bytes so far; tt threads: {}",
+                out.len(),
+                err.len(),
+                threads_of(tt.id())
+            );
+        };
+        match msg {
             StreamMsg::Item(Item::Started) => {}
             StreamMsg::Item(Item::ShellData { channel, bytes }) => {
                 match channel {
@@ -120,15 +140,46 @@ fn collect(h: &StreamHandle, rx: &mpsc::Receiver<StreamMsg>) -> (Vec<u8>, Vec<u8
     }
 }
 
-fn wait(child: &mut Child, limit: Duration) -> std::process::ExitStatus {
+/// Waits for `tt` to end; when it does not, the message names the section (`what`) and where the threads of `tt`
+/// wait, and `tt` is killed.
+fn wait(child: &mut Child, limit: Duration, what: &str) -> std::process::ExitStatus {
     let deadline = Instant::now() + limit;
     loop {
         if let Some(s) = child.try_wait().unwrap() {
             return s;
         }
-        assert!(Instant::now() < deadline, "tt did not end");
+        if Instant::now() >= deadline {
+            let threads = threads_of(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("tt did not end: {what}; threads: {threads}");
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Name, state and kernel wait channel of each thread of process `pid` (Linux; empty elsewhere).
+fn threads_of(pid: u32) -> String {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return String::new();
+    };
+    let mut out = Vec::new();
+    for t in tasks.flatten() {
+        let p = t.path();
+        let read = |f: &str| {
+            std::fs::read_to_string(p.join(f))
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        let state = read("status")
+            .lines()
+            .find(|l| l.starts_with("State:"))
+            .unwrap_or_default()
+            .to_owned();
+        out.push(format!("{} [{state}] {}", read("comm"), read("wchan")));
+    }
+    out.join("; ")
 }
 
 fn stderr_of(child: Child) -> String {
@@ -158,14 +209,14 @@ fn output_streams_of_tt_view() {
             writeln!(input, "line {i} ä").unwrap();
         }
     });
-    let (out, err, end) = collect(&h, &rx);
+    let (out, err, end) = collect(&h, &rx, &child, "pipe");
     writer.join().unwrap();
     assert_eq!(end, StreamEnd::Eof);
     assert!(err.is_empty());
     let text = String::from_utf8(out).unwrap();
     assert_eq!(text.lines().count(), 100_000);
     assert!(text.ends_with("line 99999 ä\n"));
-    assert!(wait(&mut child, Duration::from_secs(5)).success());
+    assert!(wait(&mut child, Duration::from_secs(5), "pipe").success());
 
     // ----- `tt view -- befehl`: both channels apart, the exit code of the command.
     let mut child = tt(
@@ -181,10 +232,13 @@ fn output_streams_of_tt_view() {
         "{ev:?}"
     );
     let (h, rx) = take(&conn, &ev);
-    let (out, err, end) = collect(&h, &rx);
+    let (out, err, end) = collect(&h, &rx, &child, "command");
     assert_eq!((out.as_slice(), err.as_slice()), (&b"a\n"[..], &b"b\n"[..]));
     assert_eq!(end, StreamEnd::Exit(3));
-    assert_eq!(wait(&mut child, Duration::from_secs(5)).code(), Some(3));
+    assert_eq!(
+        wait(&mut child, Duration::from_secs(5), "command").code(),
+        Some(3)
+    );
 
     // ----- Closing the view while the command is silent: `tt` and the command end at once.
     let mut child = tt(home.path(), &["view", "--", "sleep", "30"])
@@ -200,14 +254,19 @@ fn output_streams_of_tt_view() {
     std::thread::sleep(Duration::from_millis(300));
     let closed = Instant::now();
     drop(h);
-    let status = wait(&mut child, Duration::from_secs(5));
+    let status = wait(
+        &mut child,
+        Duration::from_secs(5),
+        "closed view, silent command",
+    );
     assert!(
         closed.elapsed() < Duration::from_secs(3),
         "{:?}",
         closed.elapsed()
     );
     assert_eq!(status.code(), Some(1));
-    assert!(stderr_of(child).contains("the view was closed"));
+    let said = stderr_of(child);
+    assert!(said.contains("the view was closed"), "{said}");
 
     // ----- A pipe whose producer is silent: closing ends `tt` too (it does not wait for more input).
     let mut child = tt(home.path(), &["view"])
@@ -219,7 +278,15 @@ fn output_streams_of_tt_view() {
     let (h, _rx) = take(&conn, &ev);
     std::thread::sleep(Duration::from_millis(300));
     drop(h);
-    assert_eq!(wait(&mut child, Duration::from_secs(5)).code(), Some(1));
+    assert_eq!(
+        wait(
+            &mut child,
+            Duration::from_secs(5),
+            "closed view, silent pipe"
+        )
+        .code(),
+        Some(1)
+    );
     drop(keep_open);
 
     // ----- Without a pipe or a command: usage (exit code 2), nothing offered.
@@ -227,7 +294,10 @@ fn output_streams_of_tt_view() {
         .stdin(Stdio::null())
         .spawn()
         .unwrap();
-    assert_eq!(wait(&mut child, Duration::from_secs(5)).code(), Some(2));
+    assert_eq!(
+        wait(&mut child, Duration::from_secs(5), "usage").code(),
+        Some(2)
+    );
     assert!(events.try_recv().is_err());
     drop(conn);
 }
@@ -260,18 +330,17 @@ fn a_program_without_streams_gets_no_offer() {
         },
     )
     .unwrap();
-    let sock = home.path().join(".tangram/run/tt-v1.sock");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !sock.exists() {
-        assert!(Instant::now() < deadline, "no tt socket");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_socket(home.path());
     let mut child = tt(home.path(), &["view", "--", "echo", "x"])
         .stdin(Stdio::null())
         .spawn()
         .unwrap();
-    assert_eq!(wait(&mut child, Duration::from_secs(5)).code(), Some(1));
-    assert!(stderr_of(child).contains("does not take output streams"));
+    assert_eq!(
+        wait(&mut child, Duration::from_secs(5), "no streams").code(),
+        Some(1)
+    );
+    let said = stderr_of(child);
+    assert!(said.contains("does not take output streams"), "{said}");
     assert!(rx.try_recv().is_err(), "nothing announced");
     drop(conn);
     let _ = h.kill();

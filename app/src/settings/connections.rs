@@ -14,7 +14,10 @@ use super::{Cx, Effect, SearchItem, SectionId, widgets};
 const MIN_H: f32 = 240.0;
 
 #[derive(Default)]
-pub(crate) struct State;
+pub(crate) struct State {
+    /// The part "Verbindungsdateien".
+    pub files: super::linked_files::State,
+}
 
 /// The settings of `[window]` shown in this section (PuTTY and SuperPuTTY), not in "Window".
 pub(crate) fn is_connections_setting(def: &SettingDef) -> bool {
@@ -24,12 +27,13 @@ pub(crate) fn is_connections_setting(def: &SettingDef) -> bool {
     )
 }
 
-pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, _state: &mut State) {
+pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
     widgets::description(ui, &t::settings::connections_intro());
     ui.add_space(6.0);
     for def in settings_in_section("window").filter(|d| is_connections_setting(d)) {
         widgets::setting_row(ui, cx, def);
     }
+    super::linked_files::ui(ui, cx, &mut state.files);
     ui.add_space(6.0);
     // In a narrow view the buttons wrap into more rows and need more height.
     let w = ui.available_width();

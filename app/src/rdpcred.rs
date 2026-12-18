@@ -163,9 +163,11 @@ pub(crate) fn rdp_credentials(
         out.source = PasswordSource::OneShot;
         return Ok(out);
     }
+    // For a connection of a linked file the remembered password belongs to its target (a colleague may point it elsewhere): when the file
+    // points the connection elsewhere, nothing is found and the block asks.
     if let Some(store) = store
         && let Some(value) = store
-            .get(&key(&entry.name))
+            .get(&key(&tangram_config::rdp_secret_name(entry)))
             .map_err(|e| crate::conntext::secret_error_text(&e))?
     {
         out.password = Some(value);
@@ -205,6 +207,9 @@ pub(crate) struct LoginAttempt {
     pub remember: bool,
     /// The typed password, only while `remember` is set (never for stored passwords).
     pub password: Option<Zeroizing<String>>,
+    /// The name it is remembered under when it is not the connection's name: a connection of a linked file
+    /// together with the target the password was sent to (`tangram_config::rdp_secret_name`).
+    pub secret_name: Option<String>,
 }
 
 impl LoginAttempt {
@@ -214,6 +219,7 @@ impl LoginAttempt {
             source,
             remember: false,
             password: None,
+            secret_name: None,
         }
     }
 
@@ -223,6 +229,7 @@ impl LoginAttempt {
             source: PasswordSource::Ask,
             remember,
             password: remember.then(|| Zeroizing::new(password.to_owned())),
+            secret_name: None,
         }
     }
 }
@@ -244,10 +251,15 @@ pub(crate) fn login_succeeded(
     if rejected.get(name) == Some(&PasswordSource::OneShot) {
         rejected.remove(name);
     }
-    let Some(password) = attempt.password.filter(|_| attempt.remember) else {
+    let secret_name = attempt.secret_name.as_deref().unwrap_or(name);
+    let Some(password) = attempt.password.as_ref().filter(|_| attempt.remember) else {
         return Ok(());
     };
-    remember_after_login(store, name, &password, true)?;
+    remember_after_login(store, secret_name, password, true)?;
+    // Remembered for the target the linked file names now: the ones of its former targets go.
+    if attempt.secret_name.is_some() {
+        forget_other_targets(store, name, Some(secret_name))?;
+    }
     if rejected.get(name) == Some(&PasswordSource::Remembered) {
         rejected.remove(name);
     }
@@ -286,6 +298,84 @@ pub(crate) fn forget_password(store: Option<&dyn SecretStore>, name: &str) -> Re
     store
         .delete(&key(name))
         .map_err(|e| crate::conntext::secret_error_text(&e))
+}
+
+/// Deletes the passwords remembered for connection `id` of a linked file for other targets than `keep` (the
+/// file pointed it elsewhere since): they could never be offered again. `keep: None` deletes all of them.
+/// Works from the list of the store only, so it never depends on the file being readable.
+pub(crate) fn forget_other_targets(
+    store: Option<&dyn SecretStore>,
+    id: &str,
+    keep: Option<&str>,
+) -> Result<usize, Text> {
+    let prefix = format!("{id}#");
+    forget_where(store, |name| {
+        starts_with_ci(name, &prefix) && keep.is_none_or(|k| !name.eq_ignore_ascii_case(k))
+    })
+}
+
+/// Deletes the passwords remembered for the connections of linked file `file` (the file is unlinked; a new link
+/// gets a new id, so they could never be offered again).
+pub(crate) fn forget_file_passwords(
+    store: Option<&dyn SecretStore>,
+    file: &str,
+) -> Result<usize, Text> {
+    let prefix = tangram_config::linked_id(file, "");
+    forget_where(store, |name| {
+        starts_with_ci(name, &prefix) && name.contains('#')
+    })
+}
+
+/// Moves the passwords remembered for connection `old` of a linked file (one per target) to `new` (the
+/// connection was renamed in the file).
+pub(crate) fn move_targets(
+    store: Option<&dyn SecretStore>,
+    old: &str,
+    new: &str,
+) -> Result<usize, Text> {
+    let store = store.ok_or_else(no_store)?;
+    let prefix = format!("{old}#");
+    let list = store
+        .list()
+        .map_err(|e| crate::conntext::secret_error_text(&e))?;
+    let mut n = 0;
+    for entry in list {
+        if let SecretKey::RdpPassword { name } = &entry.key
+            && starts_with_ci(name, &prefix)
+        {
+            let to = format!("{new}#{}", &name[prefix.len()..]);
+            move_password(Some(store), name, &to)?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+fn starts_with_ci(s: &str, prefix: &str) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+}
+
+fn forget_where(
+    store: Option<&dyn SecretStore>,
+    pick: impl Fn(&str) -> bool,
+) -> Result<usize, Text> {
+    let store = store.ok_or_else(no_store)?;
+    let list = store
+        .list()
+        .map_err(|e| crate::conntext::secret_error_text(&e))?;
+    let mut n = 0;
+    for entry in list {
+        if let SecretKey::RdpPassword { name } = &entry.key
+            && pick(name)
+        {
+            store
+                .delete(&entry.key)
+                .map_err(|e| crate::conntext::secret_error_text(&e))?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Moves the remembered password from connection `from` to `to` (rename). Without one nothing
@@ -368,6 +458,41 @@ mod tests {
             domain: Some("FIRMA".into()),
             ..OwnRdp::default()
         }
+    }
+
+    /// A password remembered for a connection of a linked file is found only while the file points the connection
+    /// to the same target (host, port, user, domain); a changed target asks again.
+    #[test]
+    fn a_remembered_password_of_a_linked_connection_stays_with_its_target() {
+        let store = MemoryStore::new();
+        let mut e = OwnRdp {
+            name: "team:ops1/desk".into(),
+            ..entry()
+        };
+        let mut attempt = LoginAttempt::typed("pw", true);
+        attempt.secret_name = Some(tangram_config::rdp_secret_name(&e));
+        login_succeeded(attempt, &e.name, Some(&store), &mut Rejected::new()).unwrap();
+        let found = rdp_credentials(&e, Some(&store), None).unwrap();
+        assert_eq!(found.source, PasswordSource::Remembered);
+        assert_eq!(found.password.as_deref().map(String::as_str), Some("pw"));
+        for change in [
+            |e: &mut OwnRdp| e.host = Some("elsewhere".into()),
+            |e: &mut OwnRdp| e.port = Some(3390),
+            |e: &mut OwnRdp| e.user = Some("root".into()),
+            |e: &mut OwnRdp| e.domain = Some("OTHER".into()),
+        ] {
+            let mut moved = e.clone();
+            change(&mut moved);
+            let c = rdp_credentials(&moved, Some(&store), None).unwrap();
+            assert_eq!(c.source, PasswordSource::Ask);
+            assert!(c.password.is_none());
+        }
+        // Back at the old target: found again.
+        e.host = Some("h".into());
+        assert_eq!(
+            rdp_credentials(&e, Some(&store), None).unwrap().source,
+            PasswordSource::Remembered
+        );
     }
 
     #[test]
@@ -472,6 +597,60 @@ mod tests {
         assert!(!has_password(&store, "büro"));
         forget_password(Some(&store), "büro").unwrap();
         assert!(forget_password(None, "büro").is_err());
+    }
+
+    #[test]
+    fn passwords_of_former_targets_of_a_linked_connection_are_cleaned_up() {
+        let store = MemoryStore::new();
+        let put = |n: &str| store.set(&key(n), "pw", "test").unwrap();
+        let id = "team:abc/db";
+        put("team:abc/db#me@old.example.test:3389");
+        put("team:ABC/db#me@older.example.test:3389");
+        put("team:abc/db2#me@x.example.test:3389");
+        put("team:xyz/db#me@x.example.test:3389");
+        put("own");
+        // Remembering for the new target after a login drops the old ones of this connection only.
+        let attempt = LoginAttempt {
+            source: PasswordSource::Ask,
+            remember: true,
+            password: Some(Zeroizing::new("new".to_owned())),
+            secret_name: Some("team:abc/db#me@new.example.test:3389".into()),
+        };
+        login_succeeded(attempt, id, Some(&store), &mut Rejected::new()).unwrap();
+        assert!(has_password(&store, "team:abc/db#me@new.example.test:3389"));
+        assert!(!has_password(
+            &store,
+            "team:abc/db#me@old.example.test:3389"
+        ));
+        assert!(!has_password(
+            &store,
+            "team:ABC/db#me@older.example.test:3389"
+        ));
+        assert!(has_password(&store, "team:abc/db2#me@x.example.test:3389"));
+        // Removing the overrides drops all of the connection.
+        assert_eq!(forget_other_targets(Some(&store), id, None).unwrap(), 1);
+        // Unlinking the file drops those of its connections, never others.
+        assert_eq!(forget_file_passwords(Some(&store), "abc").unwrap(), 1);
+        assert!(has_password(&store, "team:xyz/db#me@x.example.test:3389"));
+        assert!(has_password(&store, "own"));
+        assert!(forget_file_passwords(None, "abc").is_err());
+    }
+
+    #[test]
+    fn a_renamed_linked_connection_takes_its_remembered_passwords_along() {
+        let store = MemoryStore::new();
+        let put = |n: &str| store.set(&key(n), "pw", "test").unwrap();
+        put("team:abc/db#me@a.example.test:3389");
+        put("team:abc/db2#me@b.example.test:3389");
+        assert_eq!(
+            move_targets(Some(&store), "team:abc/db", "team:abc/sql").unwrap(),
+            1
+        );
+        assert!(has_password(&store, "team:abc/sql#me@a.example.test:3389"));
+        assert!(!has_password(&store, "team:abc/db#me@a.example.test:3389"));
+        // Another connection whose name starts the same stays.
+        assert!(has_password(&store, "team:abc/db2#me@b.example.test:3389"));
+        assert!(move_targets(None, "team:abc/db", "team:abc/x").is_err());
     }
 
     #[test]

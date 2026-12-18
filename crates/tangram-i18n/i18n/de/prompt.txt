@@ -46,6 +46,7 @@ field-passphrase = Passphrase
 field-answer = Antwort
 field-user = Benutzername
 field-user-rdp = Benutzername (auch DOMÄNE\\name oder name@domäne)
+kbd-wrong = Anmeldung abgelehnt: Benutzername, Passwort oder Code war falsch. Versuche es erneut.
 kbd-title = Anmeldung – {host}
 kbd-text = Der Server {host} fragt nach Anmeldedaten.
 kbd-line = \n{line}

@@ -416,6 +416,9 @@ pub(crate) struct ImportPanel {
     pub cursor: usize,
     /// The first visible line.
     pub first: usize,
+    /// The selected line must be brought into view with the next frame (set by keys and when the
+    /// preview opens, cleared by the mouse wheel): scrolling with the wheel is not undone.
+    pub reveal: bool,
     /// Writing failed (the preview stays open).
     pub error: Option<Text>,
     /// The keyboard is on this button (`None`: on the list).
@@ -432,9 +435,31 @@ impl ImportPanel {
             checked,
             cursor: 0,
             first: 0,
+            reveal: true,
             error: None,
             focus: None,
         }
+    }
+
+    /// Updates `first` for a list of `visible` lines: the wheel (`wheel_rows`, positive scrolls up)
+    /// moves the window and stops following the selection; otherwise the selection is brought into
+    /// view once, if a key moved it (`reveal`). Without either, the window stays where it is.
+    pub fn follow(&mut self, wheel_rows: Option<isize>, visible: usize) {
+        let n = self.items.len();
+        let visible = visible.max(1);
+        if let Some(rows) = wheel_rows {
+            self.first = (self.first as isize - rows).clamp(0, n as isize) as usize;
+            self.reveal = false;
+        }
+        if self.reveal {
+            self.reveal = false;
+            if self.cursor < self.first {
+                self.first = self.cursor;
+            } else if self.cursor >= self.first + visible {
+                self.first = self.cursor + 1 - visible;
+            }
+        }
+        self.first = self.first.min(n.saturating_sub(visible));
     }
 
     /// The preview of another source than a MobaXterm file.
@@ -565,30 +590,39 @@ impl ImportPanel {
                 };
                 return act.filter(|a| self.enabled(*a));
             }
-            K::Space if self.focus.is_none() => self.toggle(self.cursor),
+            K::Space if self.focus.is_none() => {
+                self.toggle(self.cursor);
+                self.reveal = true;
+            }
             K::Tab => self.step_focus(!mods.shift),
             K::ArrowUp => {
                 self.focus = None;
+                self.reveal = true;
                 self.cursor = self.cursor.saturating_sub(1);
             }
             K::ArrowDown => {
                 self.focus = None;
+                self.reveal = true;
                 self.cursor = (self.cursor + 1).min(last);
             }
             K::PageUp => {
                 self.focus = None;
+                self.reveal = true;
                 self.cursor = self.cursor.saturating_sub(10);
             }
             K::PageDown => {
                 self.focus = None;
+                self.reveal = true;
                 self.cursor = (self.cursor + 10).min(last);
             }
             K::Home => {
                 self.focus = None;
+                self.reveal = true;
                 self.cursor = 0;
             }
             K::End => {
                 self.focus = None;
+                self.reveal = true;
                 self.cursor = last;
             }
             K::ArrowLeft | K::ArrowRight if self.focus.is_some() => {
@@ -679,6 +713,66 @@ mod tests {
         assert_eq!(p.checked, [true, true, false, true]);
         let s = p.summary().resolve_in(tangram_i18n::Lang::De);
         assert!(s.starts_with("4 Sitzungen"), "{s}");
+    }
+
+    fn long_panel(n: usize) -> ImportPanel {
+        let mut text = String::from("[Bookmarks]\n");
+        for i in 0..n {
+            text.push_str(&format!("s{i}=#1#0%h{i}.example.test\n"));
+        }
+        panel(&text)
+    }
+
+    #[test]
+    fn wheel_scrolls_and_stays() {
+        let mut p = long_panel(40);
+        let none = egui::Modifiers::NONE;
+        p.follow(None, 8);
+        assert_eq!(p.first, 0, "opening shows the cursor");
+        // The wheel moves the window although the cursor is still on line 0 ...
+        p.follow(Some(-3), 8);
+        assert_eq!((p.first, p.cursor), (3, 0));
+        // ... and later frames without wheel leave it alone.
+        p.follow(None, 8);
+        p.follow(None, 8);
+        assert_eq!(p.first, 3);
+        // Down to the end: the last line is reachable and the list stays there.
+        for _ in 0..30 {
+            p.follow(Some(-5), 8);
+        }
+        assert_eq!(p.first, 32);
+        p.follow(None, 8);
+        assert_eq!(p.first, 32);
+        // Back up to the top.
+        p.follow(Some(100), 8);
+        assert_eq!(p.first, 0);
+        // A key shows the cursor again, also after scrolling with the wheel.
+        p.follow(Some(-10), 8);
+        p.key(egui::Key::ArrowDown, none);
+        p.follow(None, 8);
+        assert_eq!((p.cursor, p.first), (1, 1));
+        p.follow(Some(-10), 8);
+        p.key(egui::Key::End, none);
+        p.follow(None, 8);
+        assert_eq!((p.cursor, p.first), (39, 32));
+        p.follow(Some(30), 8);
+        p.key(egui::Key::PageUp, none);
+        p.follow(None, 8);
+        assert!(p.cursor >= p.first && p.cursor < p.first + 8);
+        p.key(egui::Key::Home, none);
+        p.follow(None, 8);
+        assert_eq!(p.first, 0);
+    }
+
+    #[test]
+    fn click_keeps_the_window() {
+        let mut p = long_panel(40);
+        p.follow(Some(-10), 8);
+        // A click selects a visible line the way the painter does: cursor and toggle, no reveal.
+        p.cursor = 12;
+        p.toggle(12);
+        p.follow(None, 8);
+        assert_eq!(p.first, 10);
     }
 
     #[test]

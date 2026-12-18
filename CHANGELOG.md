@@ -8,6 +8,48 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-18
+
+### Added
+
+- Connection files for teams: several external files in the format of `connections.toml` (network drive, synchronized or
+  Git folder) can be linked, each with a name of its own. Their connections appear in blocks of their own that can be
+  folded, changes to a file are taken over by themselves, and a drive that does not answer never blocks the program. Own
+  overrides (user, key, color scheme ...) stay in your `connections.toml`. Passwords are never taken from such a file,
+  and a remembered password is only used for the target it was saved for.
+- With "Allow changes" on, connections of a linked file can be added, edited and deleted for everyone, also several at
+  once; a change a colleague made meanwhile is never overwritten. Own connections can be copied into a connection file, also
+  into a new one.
+- Connections block: several connections can be selected in "Manage" (Ctrl+click, Shift+click, `Ctrl+A`, Ctrl+click on a
+  tag) and edited or deleted together. In the shared form every field stays unchanged until it is switched to "overwrite
+  for all"; tags can be added, removed or replaced.
+
+### Changed
+
+- Settings: a keyboard shortcut found by the search can be changed right in the search results; before, there was only a
+  link to the section.
+- Connection forms: shorter hints; editing several connections for everyone no longer offers stored passwords; tag
+  suggestions are ordered by use; copying into a connection file lists what is copied and has "Browse ..." for a new
+  file; placeholders in the light theme are easier to read.
+- Settings: the card of a connection file shows write protection and skipped entries, like the connection list.
+- Connection list: the header of a connection file shows whether it may be changed, is read-only or write-protected,
+  and how many entries were skipped; actions that would fail on a write-protected file are not offered. Imported
+  connections are selected after the import; Alt+G shows the target of SSH connections.
+
+### Fixed
+
+- After a wrong password the sign-in prompt says that the attempt was refused.
+- Settings: the search ranks matches in titles first, "Reset" keeps its place in narrow windows, the footer names the
+  files of the section, and prompts mark the button that Enter triggers.
+- `tt view -- command`: closing the view at the moment the command ended could return the command's exit code instead
+  of 1 (Linux).
+- SSH sign-in: encrypted key files in the PKCS#8 format (`BEGIN ENCRYPTED PRIVATE KEY`) ask for the passphrase; before,
+  they were skipped silently. Key files that cannot be used are named with the reason when the sign-in fails.
+- Import preview: the list can be scrolled with the mouse wheel and stays there; before, it jumped back to the selected
+  line, so only the first entries could be seen. A scroll bar shows that there are more entries.
+- Import preview and choice of the import source: in a low block the whole content scrolls, so that every entry and every
+  button can be reached; before, the list was missing there.
+
 ## [0.4.3] - 2026-12-17
 
 ### Added

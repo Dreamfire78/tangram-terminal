@@ -82,7 +82,9 @@ impl TangramApp {
                 StrokeKind::Inside,
             );
             painter.galley(r.min + vec2(10.0, 6.0), galley, STRONG_TEXT.c());
-            let b = Rect::from_min_size(pos2(r.max.x - 26.0, r.min.y + 4.0), vec2(20.0, 20.0));
+            // The close button sits on the last line: when the notice below is closed and this one slides down, its button
+            // is where the other one was, so a second click closes the next one instead of hitting what lies behind.
+            let b = Rect::from_min_size(pos2(r.max.x - 26.0, r.max.y - 24.0), vec2(20.0, 20.0));
             let resp = ui
                 .interact(b, Id::unique(("notice", n.id)), Sense::CLICK)
                 .on_hover_t(t::overlay::close_notice());
@@ -163,6 +165,7 @@ impl TangramApp {
                 ui.ctx().request_repaint_of(ViewportId::ROOT);
             }
             PickerOutcome::Close => self.win.picker = None,
+            PickerOutcome::Fold { id, folded } => self.fold_linked_file(&id, folded),
             PickerOutcome::None => {}
         }
     }

@@ -45,6 +45,7 @@ mod ipc;
 mod kbdlayout;
 mod keys;
 mod lang;
+mod linked;
 #[cfg(all(test, target_os = "linux"))]
 mod linux_dbus_tests;
 #[cfg(target_os = "linux")]

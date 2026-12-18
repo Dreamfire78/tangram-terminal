@@ -46,6 +46,7 @@ field-passphrase = Passphrase
 field-answer = Answer
 field-user = User name
 field-user-rdp = User name (also DOMAIN\\name or name@domain)
+kbd-wrong = Sign-in refused: the user name, password or code was wrong. Try again.
 kbd-title = Sign-in – {host}
 kbd-text = The server {host} asks for sign-in data.
 kbd-line = \n{line}

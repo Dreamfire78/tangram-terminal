@@ -122,29 +122,39 @@ pub(crate) fn row_header(
         }
     };
     let wide = ui.available_width() >= ROW_HEADER_WIDE_W;
-    let controls = |ui: &mut egui::Ui| {
-        // Narrow row: icon only (a button label would wrap inside the button).
-        let button = if wide {
-            icon_button(ui, "arrow-rotate-left", &t::settings::reset())
-        } else {
-            icon_only_button(ui, "arrow-rotate-left")
-        };
+    // "Reset" is always the last control, at the far right in the wide row and at the end of the line below the
+    // label in the narrow row: whoever looks for it finds it in the same place in both forms.
+    let mut control = Some(control);
+    let mut reset_button = |ui: &mut egui::Ui| {
         reset = ui
-            .add_enabled(changed, button)
+            .add_enabled(
+                changed,
+                icon_button(ui, "arrow-rotate-left", &t::settings::reset()),
+            )
             .on_hover_t(t::settings::reset_to_default())
             .clicked();
-        control(ui);
     };
     if wide {
         ui.horizontal(|ui| {
             title(ui);
-            ui.with_layout(Layout::right_to_left(Align::Center), controls);
+            // Right to left: the control is left of the button.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                reset_button(ui);
+                if let Some(c) = control.take() {
+                    c(ui);
+                }
+            });
         });
     } else {
         // Narrow row: the control moves below the label (and wraps itself), nothing overlaps.
         ui.vertical(|ui| {
             ui.horizontal_wrapped(title);
-            ui.horizontal_wrapped(controls);
+            ui.horizontal_wrapped(|ui| {
+                if let Some(c) = control.take() {
+                    c(ui);
+                }
+                reset_button(ui);
+            });
         });
     }
     reset

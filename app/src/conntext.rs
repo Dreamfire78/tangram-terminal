@@ -43,6 +43,10 @@ fn auth_issue_text(issue: &AuthIssue) -> Text {
         AuthIssue::KeyboardInteractiveFailed => t::ssh::auth_kbd_failed(),
         AuthIssue::PasswordNotAllowed => t::ssh::auth_password_not_allowed(),
         AuthIssue::NoMethodAllowed => t::ssh::auth_no_method(),
+        AuthIssue::KeyFile { file, problem } => t::ssh::auth_key_file(
+            Text::data(file.display().to_string()),
+            key_file_problem_text(file, problem),
+        ),
     }
 }
 
@@ -232,19 +236,30 @@ pub(crate) fn warning_text(warning: &SshWarning) -> Text {
         }
         SshWarning::KeyFileUnusable { file, problem } => t::ssh::warn_key_file_unusable(
             Text::data(file.display().to_string()),
-            key_file_problem_text(problem),
+            key_file_problem_text(file, problem),
         ),
     }
 }
 
-/// Why a recognised key file cannot be used.
-fn key_file_problem_text(problem: &KeyFileProblem) -> Text {
-    match problem {
+/// Why a recognised key file cannot be used, with the way out where converting the file helps.
+fn key_file_problem_text(file: &std::path::Path, problem: &KeyFileProblem) -> Text {
+    let why = match problem {
         KeyFileProblem::PpkVersion(v) => t::ssh::ppk_version(Text::data(v.clone())),
         KeyFileProblem::PpkKeyType(k) => t::ssh::ppk_key_type(Text::data(k.clone())),
         KeyFileProblem::PpkEncryption(e) => t::ssh::ppk_encryption(Text::data(e.clone())),
         KeyFileProblem::PpkDamaged => t::ssh::ppk_damaged(),
         KeyFileProblem::PpkTooExpensive => t::ssh::ppk_too_expensive(),
+        KeyFileProblem::PemEncryption { kind, cipher } => {
+            t::ssh::key_pem_encryption(Text::data(cipher.clone()), Text::data(kind.clone()))
+        }
+        KeyFileProblem::Pkcs8Encryption(e) => t::ssh::key_pkcs8_encryption(Text::data(e.clone())),
+        KeyFileProblem::PassphraseWrong => t::ssh::key_passphrase_wrong(),
+    };
+    if problem.convert_helps() {
+        // A path: shown as it is.
+        t::ssh::key_convert_hint(Text::data(file.display().to_string()), why)
+    } else {
+        why
     }
 }
 
@@ -306,6 +321,52 @@ mod tests {
             en(&t).ends_with("agent does not answer, wrong password"),
             "{}",
             en(&t)
+        );
+    }
+
+    #[test]
+    fn unusable_key_files_name_reason_and_way_out() {
+        let r = DisconnectReason::AuthFailed {
+            host: "h".into(),
+            issues: vec![
+                AuthIssue::KeyFile {
+                    file: "k1".into(),
+                    problem: KeyFileProblem::PemEncryption {
+                        kind: "EC".into(),
+                        cipher: "AES-128-CBC".into(),
+                    },
+                },
+                AuthIssue::KeyFile {
+                    file: "k2".into(),
+                    problem: KeyFileProblem::PassphraseWrong,
+                },
+            ],
+        };
+        let t = reason_text(&r);
+        assert_eq!(
+            de(&t),
+            "Anmeldung an h abgelehnt: Schlüsseldatei k1: Verschlüsselte PEM-Schlüssel (EC, AES-128-CBC) \
+             werden nicht unterstützt. Abhilfe: ssh-keygen -p -f \"k1\" wandelt die Datei in das \
+             OpenSSH-Format um., Schlüsseldatei k2: Passphrase falsch"
+        );
+        assert!(
+            en(&t).ends_with(
+                "key file k1: Encrypted PEM keys (EC, AES-128-CBC) are not supported. To fix: \
+                 ssh-keygen -p -f \"k1\" converts the file to the OpenSSH format., key file k2: \
+                 wrong passphrase"
+            ),
+            "{}",
+            en(&t)
+        );
+        let t = warning_text(&SshWarning::KeyFileUnusable {
+            file: "k".into(),
+            problem: KeyFileProblem::Pkcs8Encryption("x".into()),
+        });
+        assert_eq!(
+            de(&t),
+            "Die Schlüsseldatei k ist nicht verwendbar: Das Verschlüsselungsverfahren der \
+             PKCS#8-Schlüsseldatei wird nicht unterstützt (x). Abhilfe: ssh-keygen -p -f \"k\" \
+             wandelt die Datei in das OpenSSH-Format um."
         );
     }
 

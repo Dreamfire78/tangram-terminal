@@ -318,16 +318,14 @@ impl TangramApp {
     fn rdp_entry(&self, name: &str) -> Option<tangram_config::OwnRdp> {
         self.config
             .connections
-            .rdp()
-            .iter()
-            .find(|e| e.name == name)
-            .or_else(|| self.rdp.typed.get(name))
-            .cloned()
+            .find_rdp(name)
+            .filter(|e| e.name == name)
+            .or_else(|| self.rdp.typed.get(name).cloned())
     }
 
     /// The entry for a typed `rdp://[user@]host[:port]`, see [`RdpBlocks::typed_entry`].
     pub(crate) fn rdp_typed_entry(&mut self, input: &str) -> Option<String> {
-        self.rdp.typed_entry(self.config.connections.rdp(), input)
+        self.rdp.typed_entry(&self.config.connections.rdp(), input)
     }
 
     /// A session of `name` is up: a typed target is saved to `connections.toml` now (never before).
@@ -336,7 +334,10 @@ impl TangramApp {
             return;
         };
         if let Err(e) = tangram_config::remember_rdp(&self.config.paths, &entry) {
-            let text = t::rdp::not_remembered(e.text(), Text::data(name.to_owned()));
+            let text = t::rdp::not_remembered(
+                e.text(),
+                Text::data(tangram_config::putty::display_name(name).to_owned()),
+            );
             self.notify(NoticeSource::Connection, true, text);
         }
     }
@@ -344,11 +345,15 @@ impl TangramApp {
     /// The host of entry `name` or why it cannot be used.
     fn rdp_host(&self, name: &str) -> Result<(tangram_config::OwnRdp, String), Text> {
         let Some(entry) = self.rdp_entry(name) else {
-            return Err(t::rdp::no_entry(Text::data(name.to_owned())));
+            return Err(t::rdp::no_entry(Text::data(
+                tangram_config::putty::display_name(name).to_owned(),
+            )));
         };
         let host = entry.host.as_deref().map(str::trim).unwrap_or_default();
         if host.is_empty() {
-            return Err(t::rdp::no_host(Text::data(name.to_owned())));
+            return Err(t::rdp::no_host(Text::data(
+                tangram_config::putty::display_name(name).to_owned(),
+            )));
         }
         let host = host.to_owned();
         Ok((entry, host))
@@ -616,7 +621,7 @@ impl TangramApp {
         id: BlockId,
         typed_user: &str,
         password: Password,
-        attempt: LoginAttempt,
+        mut attempt: LoginAttempt,
     ) {
         let Some(name) = self.rdp.blocks.get(&id).map(|b| b.connection.clone()) else {
             return;
@@ -645,6 +650,14 @@ impl TangramApp {
         let Some(client) = &self.rdp.client else {
             return;
         };
+        if tangram_config::is_linked_id(&entry.name) {
+            // Remembered for the target the password goes to now (with the user typed into the dialog).
+            let mut sent = entry.clone();
+            if !typed_user.trim().is_empty() {
+                sent.user = Some(typed_user.trim().to_owned());
+            }
+            attempt.secret_name = Some(tangram_config::rdp_secret_name(&sent));
+        }
         let paths = &self.config.paths;
         let known = KnownHosts::new(paths.rdp_known_hosts_file());
         let mut o = connect_options(&entry, &host, typed_user, password, known);
@@ -802,7 +815,7 @@ impl TangramApp {
     /// Each frame: the events of all RDP sessions (also of blocks that are not shown).
     pub(crate) fn poll_rdp(&mut self) {
         if !self.rdp.typed.is_empty() {
-            self.rdp.drop_saved_typed(self.config.connections.rdp());
+            self.rdp.drop_saved_typed(&self.config.connections.rdp());
         }
         self.rdp_clip_poll();
         let ids: Vec<BlockId> = self
@@ -936,7 +949,10 @@ impl TangramApp {
                         store.as_deref(),
                         &mut self.rdp.rejected,
                     ) {
-                        let text = t::rdp::password_not_saved(e, Text::data(name.clone()));
+                        let text = t::rdp::password_not_saved(
+                            e,
+                            Text::data(tangram_config::putty::display_name(&name).to_owned()),
+                        );
                         self.notify(NoticeSource::Connection, true, text);
                     }
                 }
@@ -1003,7 +1019,10 @@ impl TangramApp {
             RdpEvent::State(s) => l.state = s,
             RdpEvent::ResizeSupport(r) => l.resize = r,
             RdpEvent::Warning(warning) => {
-                let text = t::rdp::notice(Text::data(name.clone()), text::warning_text(&warning));
+                let text = t::rdp::notice(
+                    Text::data(tangram_config::putty::display_name(&name).to_owned()),
+                    text::warning_text(&warning),
+                );
                 self.notify(NoticeSource::Connection, false, text);
             }
             // The frame sink has the new size already.
@@ -1014,8 +1033,10 @@ impl TangramApp {
             }
             // Never says what was on the clipboard.
             RdpEvent::ClipboardTooLarge { .. } => {
-                let text =
-                    t::rdp::notice(Text::data(name.clone()), t::rdp::warn_clipboard_too_large());
+                let text = t::rdp::notice(
+                    Text::data(tangram_config::putty::display_name(&name).to_owned()),
+                    t::rdp::warn_clipboard_too_large(),
+                );
                 self.notify(NoticeSource::Connection, false, text);
             }
             _ => {}

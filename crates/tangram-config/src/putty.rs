@@ -150,7 +150,8 @@ pub fn display_name(id: &str) -> &str {
     } else if let Some(rest) = id.strip_prefix(SUPERPUTTY_PREFIX) {
         rest.rsplit('/').next().unwrap_or(rest)
     } else {
-        id
+        // A connection of a linked connection file shows its own name as well.
+        crate::linked::linked_display_name(id)
     }
 }
 

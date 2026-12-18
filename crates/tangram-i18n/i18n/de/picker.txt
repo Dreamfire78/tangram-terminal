@@ -13,6 +13,8 @@ detail-ssh-config-own = ssh/config + connections.toml
 detail-own = connections.toml
 detail-no-host = kein Host
 detail-connect = verbinden
+# Eine SSH-Verbindung in der Liste: Ziel, und wo sie gespeichert ist (nur bei eigenen Verbindungen und Importen).
+detail-target-source = {target} · {source}
 connect-rdp = RDP verbinden
 hint = Filtern, #Tag oder Host zum Verbinden
 hint-short = Filtern oder Host

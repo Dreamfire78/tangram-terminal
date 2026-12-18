@@ -42,6 +42,7 @@ auth-password-wrong = wrong password
 auth-kbd-failed = sign-in with a question failed
 auth-password-not-allowed = password sign-in not allowed by the server
 auth-no-method = no allowed sign-in method
+auth-key-file = key file {file}: {why}
 agent-unreachable = agent not reachable ({detail})
 agent-failed = agent error: {detail}
 agent-not-responding = agent does not answer
@@ -71,6 +72,10 @@ ppk-key-type = PuTTY keys of type “{kind}” are not supported.
 ppk-encryption = The encryption “{name}” of the PuTTY key file is not supported.
 ppk-damaged = The PuTTY key file is incomplete or damaged (checksum does not match).
 ppk-too-expensive = The PuTTY key file asks for too much memory or time to decrypt.
+key-pem-encryption = Encrypted PEM keys ({kind}, {cipher}) are not supported.
+key-pkcs8-encryption = The encryption scheme of the PKCS#8 key file is not supported ({detail}).
+key-passphrase-wrong = wrong passphrase
+key-convert-hint = {why} To fix: ssh-keygen -p -f "{file}" converts the file to the OpenSSH format.
 
 # Errors of the secret store.
 secret-invalid-name = Invalid name for the secret: {why}.

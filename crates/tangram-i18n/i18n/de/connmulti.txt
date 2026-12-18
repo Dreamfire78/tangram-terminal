@@ -1,0 +1,66 @@
+# Mehrere Verbindungen zugleich in „Verwalten“ (app/src/connview/multi.rs, app/src/connui/multi_ui.rs).
+
+# Knöpfe und Menü, solange mehrere Verbindungen gewählt sind.
+btn-edit[one] = {n} bearbeiten …
+btn-edit[other] = {n} bearbeiten …
+btn-delete[one] = {n} löschen …
+btn-delete[other] = {n} löschen …
+btn-clear = Auswahl aufheben
+tip-nothing-editable = Keine der gewählten Verbindungen lässt sich hier ändern (lokale Shells, PuTTY- und SuperPuTTY-Sitzungen).
+tip-nothing-deletable = Keine der gewählten Verbindungen lässt sich hier löschen (nur Verbindungen und Abweichungen in connections.toml).
+tip-check = Verbindung wählen oder abwählen (Strg+Klick)
+tag-selected[one] = {n} gewählt
+tag-selected[other] = {n} gewählt
+
+# Das Formular für mehrere Verbindungen.
+title[one] = {n} Verbindung bearbeiten
+title[other] = {n} Verbindungen bearbeiten
+hint = Ein Feld wird nur geändert, wenn sein Kästchen in der Spalte „{head}“ eingeschaltet ist; eine Eingabe ins Feld schaltet es ein. Eingeschaltet und leer entfernt den Wert bei allen (dann gilt wieder der Standard). Gespeichert wird in connections.toml; ~/.ssh/config bleibt unverändert.
+hint-kinds = Gezeigt werden nur die Felder, die es bei allen gewählten Verbindungsarten gibt.
+hint-skipped = Übersprungen (hier nicht änderbar): {names}
+head-override = Für alle überschreiben
+tip-override = Für alle überschreiben (Strg+Leertaste)
+ph-mixed = Verschiedene Werte
+ph-removed = Wird bei allen entfernt – {default}
+ph-tags-now = Jetzt: {tags}
+ph-kind-default = Standard der Verbindungsart
+label-tag-mode = Tags ändern
+tag-mode-add = Hinzufügen
+tag-mode-remove = Entfernen
+tag-mode-replace = Ersetzen
+err-nothing-on = Kein Feld ist für alle eingeschaltet: Es gibt nichts zu speichern.
+err-at = „{name}“: {error}
+err-not-saved = Nichts gespeichert: „{field}“ ist bei „{name}“ nicht gültig.
+
+# Meldungen unter der Liste.
+info-changed[one] = {n} Verbindung geändert.
+info-changed[other] = {n} Verbindungen geändert.
+info-nothing-changed = Nichts geändert: Die Verbindungen hatten diese Werte schon.
+info-skipped[one] = {n} übersprungen.
+info-skipped[other] = {n} übersprungen.
+info-missing = Nicht mehr in connections.toml: {names}
+info-deleted[one] = {n} Verbindung gelöscht.
+info-deleted[other] = {n} Verbindungen gelöscht.
+info-overrides-removed[one] = Bei {n} Host die Abweichungen entfernt.
+info-overrides-removed[other] = Bei {n} Hosts die Abweichungen entfernt.
+info-password-left = Das gemerkte Passwort blieb stehen bei {names}: {error}
+
+# Die Rückfrage vor dem Löschen mehrerer Verbindungen.
+confirm-delete[one] = {n} Verbindung aus connections.toml löschen: {names}
+confirm-delete[other] = {n} Verbindungen aus connections.toml löschen: {names}
+confirm-overrides[one] = Bei {n} Host aus ~/.ssh/config werden nur die Abweichungen entfernt (~/.ssh/config bleibt unverändert): {names}
+confirm-overrides[other] = Bei {n} Hosts aus ~/.ssh/config werden nur die Abweichungen entfernt (~/.ssh/config bleibt unverändert): {names}
+confirm-passwords = Die gemerkten RDP-Passwörter werden mitgelöscht.
+confirm-skipped[one] = Übersprungen, hier nicht löschbar: {names}
+confirm-skipped[other] = Übersprungen, hier nicht löschbar: {names}
+confirm-tail = Offene Verbindungen und Blöcke bleiben bestehen. „{cancel}“ lässt alles unverändert.
+and-more[one] = {list} und {n} weitere
+and-more[other] = {list} und {n} weitere
+hint-keys-long = {toggle} wählt · {delete} löscht · {escape} hebt Auswahl auf
+hint-keys-short = {delete} löscht · {escape} hebt Auswahl auf
+
+# Verbindungen aus eingebundenen Verbindungsdateien: nur die eigenen Abweichungen gehen, die Datei bleibt.
+confirm-team-overrides[one] = Bei {n} Verbindung aus einer Verbindungsdatei werden nur die eigenen Abweichungen entfernt (die Datei bleibt unverändert): {names}
+confirm-team-overrides[other] = Bei {n} Verbindungen aus Verbindungsdateien werden nur die eigenen Abweichungen entfernt (die Dateien bleiben unverändert): {names}
+info-team-overrides-removed[one] = Abweichungen von {n} Verbindung aus einer Verbindungsdatei entfernt.
+info-team-overrides-removed[other] = Abweichungen von {n} Verbindungen aus Verbindungsdateien entfernt.
