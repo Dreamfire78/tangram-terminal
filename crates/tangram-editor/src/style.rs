@@ -10,22 +10,30 @@ pub struct EditorStyle {
     pub font: FontId,
     /// Dark highlighting theme (`true`) or light one.
     pub dark: bool,
+    /// Editor background.
     pub background: Color32,
+    /// Default text colour (syntax colours replace it where they apply).
     pub text: Color32,
+    /// Colour of the caret.
     pub cursor: Color32,
+    /// Background of selected text.
     pub selection: Color32,
     /// Fixed text colour on selected text (instead of the syntax colours; at least 4.5:1 on the
     /// selection over the background).
     pub selection_text: Color32,
     /// Background of the line with the cursor (transparent = off).
     pub current_line: Color32,
+    /// Background of the line number column.
     pub gutter_background: Color32,
+    /// Colour of the line numbers.
     pub line_number: Color32,
+    /// Colour of the line number of the cursor's line.
     pub line_number_current: Color32,
     /// Background of search matches (opaque, so the syntax colour never mixes with it).
     pub search_match: Color32,
     /// Background and frame of the current search match (as in the terminal search: orange).
     pub search_current: Color32,
+    /// Frame colour of the current search match.
     pub search_current_border: Color32,
     /// Text colour on a search match, independent of the syntax colour.
     pub search_match_text: Color32,

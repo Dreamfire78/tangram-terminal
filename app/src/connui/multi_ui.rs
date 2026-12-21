@@ -2,18 +2,20 @@
 //! boxes of the rows, the frame of the keyboard position, the menu of a chosen row, the box "für alle
 //! überschreiben" of the form, and writing or deleting all of them at once.
 
+use crate::blockstate::ConnHost;
 use eframe::egui::{self, Id, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use tangram_config::{BatchOutcome, ConfigIssue, Paths};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::ResponseText;
-use tangram_layout::BlockId;
 use tangram_secrets::SecretStore;
 
 use super::import_ui::paint_box;
-use super::{HOVER_BG, manage_row_left};
-use crate::app::{ACCENT, TangramApp};
+use super::manage_row_left;
+use crate::app::TangramApp;
 use crate::connview::{Btn, BtnAct, MRow, MultiForm, names_text};
 use crate::style;
+use crate::view::ui::ACCENT;
+use crate::view::ui::HOVER;
 use crate::view::zscale::sc;
 
 /// Width of the column of the boxes "für alle überschreiben" in the form (points before scaling).
@@ -45,7 +47,7 @@ pub(super) fn check_hit(
     rows: &[MRow],
     idx: usize,
     r: Rect,
-    id: BlockId,
+    id: ConnHost,
 ) -> Option<egui::Response> {
     let MRow::Entry { depth, .. } = rows.get(idx)? else {
         return None;
@@ -68,7 +70,7 @@ pub(super) fn paint_row_check(p: &egui::Painter, r: Rect, depth: usize, on: bool
 /// The box "für alle überschreiben" left of a field of the form of several connections.
 pub(super) fn paint_override(p: &egui::Painter, b: Rect, on: bool, hovered: bool) {
     if hovered {
-        p.rect_filled(b, style::round(style::RADIUS_SM), HOVER_BG.c());
+        p.rect_filled(b, style::round(style::RADIUS_SM), HOVER.c());
     }
     paint_box(p, pos2(b.min.x + sc(10.0), b.center().y), on, true);
 }
@@ -76,7 +78,7 @@ pub(super) fn paint_override(p: &egui::Painter, b: Rect, on: bool, hovered: bool
 /// The context menu of a chosen row while several are chosen: what the buttons offer for the selection.
 pub(super) fn multi_menu(resp: &egui::Response, buttons: &[Btn]) -> Option<BtnAct> {
     let mut chosen = None;
-    resp.context_menu(|ui| {
+    crate::menu::context_menu(resp, |ui| {
         for b in buttons.iter().filter(|b| {
             matches!(
                 b.act,
@@ -166,7 +168,7 @@ impl TangramApp {
     /// Writes the changes of the form of several connections in one go; the form closes, the selection stays.
     pub(super) fn save_many(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         ops: &[tangram_config::BatchOp],
         skipped: usize,
         ctx: &egui::Context,
@@ -174,7 +176,7 @@ impl TangramApp {
         let paths = self.config.paths.clone();
         match tangram_config::apply_batch(&paths, ops) {
             Ok(outcome) => {
-                if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+                if let Some(v) = block.and_then(|b| self.blocks.conn_mut(b)) {
                     // The changed list may show the rows elsewhere: the keyboard position follows its connection.
                     if let Some(id) = v
                         .form
@@ -204,7 +206,7 @@ impl TangramApp {
             }
             Err(e) => {
                 if let Some(f) = block
-                    .and_then(|b| self.conn_views.get_mut(&b))
+                    .and_then(|b| self.blocks.conn_mut(b))
                     .and_then(|v| v.form.as_mut())
                 {
                     f.error = Some(t::conn::err_not_saved(e.text()));
@@ -216,7 +218,7 @@ impl TangramApp {
     /// Deletes the chosen connections (after the question): one write, then the remembered RDP passwords.
     pub(super) fn delete_many(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         plan: &crate::connview::DeleteMany,
         ctx: &egui::Context,
     ) {

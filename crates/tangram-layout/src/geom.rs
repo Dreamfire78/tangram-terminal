@@ -3,11 +3,14 @@
 /// A point in layout space (pixels or any other unit, `f32`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Point {
+    /// Horizontal position, growing to the right.
     pub x: f32,
+    /// Vertical position, growing downwards.
     pub y: f32,
 }
 
 impl Point {
+    /// A point at `x`/`y`.
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
@@ -16,11 +19,14 @@ impl Point {
 /// A width/height pair, used for minimum block sizes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Size {
+    /// Width, 0 or more.
     pub w: f32,
+    /// Height, 0 or more.
     pub h: f32,
 }
 
 impl Size {
+    /// A size of `w` by `h`.
     pub const fn new(w: f32, h: f32) -> Self {
         Self { w, h }
     }
@@ -29,29 +35,38 @@ impl Size {
 /// An axis-aligned rectangle: top-left corner `x`/`y`, size `w`/`h` (y grows downwards).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
+    /// Left edge.
     pub x: f32,
+    /// Top edge.
     pub y: f32,
+    /// Width, 0 or more.
     pub w: f32,
+    /// Height, 0 or more.
     pub h: f32,
 }
 
 impl Rect {
+    /// A rectangle with top-left corner `x`/`y` and size `w` by `h`.
     pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
 
+    /// X of the right edge (`x + w`).
     pub fn right(&self) -> f32 {
         self.x + self.w
     }
 
+    /// Y of the bottom edge (`y + h`).
     pub fn bottom(&self) -> f32 {
         self.y + self.h
     }
 
+    /// Area; a negative width or height counts as 0.
     pub fn area(&self) -> f32 {
         self.w.max(0.0) * self.h.max(0.0)
     }
 
+    /// The middle point.
     pub fn center(&self) -> Point {
         Point::new(self.x + self.w / 2.0, self.y + self.h / 2.0)
     }

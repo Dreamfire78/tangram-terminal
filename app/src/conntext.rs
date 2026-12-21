@@ -82,6 +82,9 @@ pub(crate) fn needs_text(needs: &NeedsInput) -> Text {
             t::ssh::needs_passphrase(Text::data(p.display().to_string()))
         }
         NeedsInput::KeyboardInteractive => t::ssh::needs_kbd(),
+        NeedsInput::ForeignKeyFile(p) => {
+            t::ssh::needs_key_file(Text::data(p.display().to_string()))
+        }
     }
 }
 

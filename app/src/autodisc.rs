@@ -19,7 +19,7 @@
 //!   the connection (`helper_connection_state`); durable sessions keep running on the target.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tangram_layout::{BlockSpec, Connection};
@@ -28,17 +28,14 @@ use tangram_ssh::{ConnState, ConnectionKey};
 use crate::app::TangramApp;
 use crate::block::BlockView;
 use crate::connview::{Background, ConfirmKind, Target};
+use crate::sync::lock;
 use crate::tabchoice::OpenWhat;
 
 /// A durable session being ended ("Beenden") keeps its connection at most this long (its worker needs at most
 /// about 10 s: 5 s for the link and 5 s for the answer).
 pub(crate) const ENDING_MAX: Duration = Duration::from_secs(15);
 
-type Waker = Arc<dyn Fn() + Send + Sync>;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use tangram_base::Waker;
 
 /// Connections that work in the background holds (shared with the worker threads).
 #[derive(Clone, Default)]
@@ -257,7 +254,7 @@ impl TangramApp {
             .iter()
             .filter_map(|(id, spec)| {
                 block_use(
-                    self.blocks.get(id).and_then(BlockView::connection),
+                    self.blocks.term(id).and_then(BlockView::connection),
                     || self.view_connection(*id),
                     matches!(spec, BlockSpec::Terminal { .. }),
                     || spec_connection(spec).and_then(|n| names.key(n)),
@@ -291,7 +288,7 @@ impl TangramApp {
             .map(|(k, _)| k)
             .collect();
         // Blocks queued for a window's frame (opened from another window, a chosen tab).
-        for ws in std::iter::once(&self.win).chain(self.windows.values()) {
+        for ws in self.wins() {
             let queued = ws.pending_open.iter().map(|j| &j.spec);
             for spec in queued.chain(&ws.pending_place) {
                 used.extend(spec_connection(spec).and_then(|n| names.key(n)));
@@ -302,7 +299,7 @@ impl TangramApp {
             used.extend(spec_connection(spec).and_then(|n| names.key(n)));
         }
         // Questions and the choice of a tab in the connections blocks and the popup.
-        for v in self.conn_views.values() {
+        for v in self.blocks.conn_views() {
             if let Some(c) = &v.confirm
                 && let ConfirmKind::EndSession { key, .. }
                 | ConfirmKind::RemoveHelper { key, .. }

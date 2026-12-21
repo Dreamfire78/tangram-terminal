@@ -24,7 +24,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use tangram_i18n::{Text, t};
@@ -32,16 +32,14 @@ use tangram_proto::session::{
     AttachSession, CreateSession, DEFAULT_RING, DEFAULT_WINDOW, EndReason, MAX_INPUT,
     SessionErrorKind,
 };
-use tangram_proto::{Connection, Item, RemoteError, Reply, Request, StreamMsg, caps};
+use tangram_proto::{Connection, Item, RemoteError, Reply, Request, SessionInfo, StreamMsg, caps};
 use tangram_remote::{HelperState, SessionLinkError};
 use tangram_ssh::{ConnState, DisconnectReason, NeedsInput};
 
+use crate::durable_pick::{Offer, Pick};
 use crate::remote_text;
+use crate::sync::lock;
 use tangram_term::{Backend, ExitStatus, TermError, TermSize, Waker};
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Why a durable block is in the state it shows. The words are made when drawn (so they follow the language);
 /// [`Why::text`] words it. Compared in tests, never parsed.
@@ -201,6 +199,9 @@ pub(crate) enum Phase {
     /// Durable was chosen explicitly and waits for the helper (checking, starting, installing, or not installed
     /// yet; always [`Why::WaitsFor`]). Never a normal shell instead.
     Waiting(Why),
+    /// Free durable sessions run on the target: the list over the block asks which one to take up
+    /// (`durable_pick.rs`); nothing runs before the answer.
+    Choosing,
 }
 
 /// How a new block's shell starts.
@@ -268,6 +269,11 @@ pub(crate) struct DurableConfig {
     /// Lines shown dim when a new session starts (a session of PuTTY or SuperPuTTY: what connecting to it leaves
     /// out).
     pub notes: Vec<Text>,
+    /// Before a new session is made, look for free sessions on the target to take up (`durable_pick.rs`).
+    /// Off for the stages of a terminal as another user (they always make their own sessions).
+    pub lookup: bool,
+    /// The session the block showed when its tab or workspace was saved (taken up first if free).
+    pub hint: Option<String>,
 }
 
 /// Where a durable block's worker gets its connection from (SSH and helper in the program; fakes in tests).
@@ -289,6 +295,13 @@ pub(crate) trait DurableEnv: Send + Sync {
     /// Whether the helper is not installed and nobody is asked to install it: "Nicht jetzt" or
     /// "Hilfsprogramm entfernen" (no question until the next connect), or "Nie". Nothing would install it.
     fn install_declined(&self) -> bool;
+    /// The durable sessions on the target, asked now (blocks up to `wait`); `None` when they cannot be asked.
+    /// Starts no daemon.
+    fn list_sessions(&self, _wait: Duration) -> Option<Vec<SessionInfo>> {
+        None
+    }
+    /// Ends session `id` on the target (blocks; failures are ignored: the list is asked again).
+    fn end_session(&self, _id: &str) {}
 }
 
 /// The program's [`DurableEnv`]: the block's SSH connection, its session link and a normal shell (the answer
@@ -351,6 +364,21 @@ impl DurableEnv for SshEnv {
             Err(SessionLinkError::NoSessions)
         }
     }
+
+    fn list_sessions(&self, wait: Duration) -> Option<Vec<SessionInfo>> {
+        self.links
+            .helpers()
+            .list_sessions(&self.slot.key(), wait)
+            .ok()
+    }
+
+    fn end_session(&self, id: &str) {
+        let _ = self.links.helpers().close_sessions(
+            &self.slot.key(),
+            &[id.to_owned()],
+            Duration::from_secs(5),
+        );
+    }
 }
 
 /// `CREATE` entries of the program (the helper adds the environment of the SSH login).
@@ -387,6 +415,11 @@ struct St {
     reset_backoff: bool,
     /// The answer to the question: `true` = durable. Kept, so that the block starts the same way again.
     answer: Option<bool>,
+    /// The session to take up first; set until the worker decided (blocks without one wait for it).
+    hint: Option<String>,
+    /// Free sessions the worker found, waiting for the program's [`Pick`].
+    offer: Option<Offer>,
+    pick: Option<Pick>,
 }
 
 /// What became of a password handed to the session daemon ([`Durable::send_secret`]).
@@ -410,11 +443,12 @@ pub(crate) struct Durable {
 }
 
 impl Durable {
-    fn new(id: Option<String>, size: TermSize, waker: Waker) -> Arc<Self> {
+    fn new(id: Option<String>, hint: Option<String>, size: TermSize, waker: Waker) -> Arc<Self> {
         Arc::new(Self {
             st: Mutex::new(St {
                 phase: Some(Phase::Starting),
                 id,
+                hint,
                 size,
                 ..St::default()
             }),
@@ -493,6 +527,69 @@ impl Durable {
     /// Whether the block shows the question now.
     pub fn is_asking(&self) -> bool {
         matches!(lock(&self.st).phase, Some(Phase::Asking))
+    }
+
+    /// The free sessions the worker found and waits to hear about (`durable_pick.rs`).
+    pub fn offer(&self) -> Option<Offer> {
+        let st = lock(&self.st);
+        if st.stop || st.pick.is_some() {
+            return None;
+        }
+        st.offer.clone()
+    }
+
+    /// The block remembers a session and has not decided yet: blocks of its connection without one wait.
+    pub fn awaits_hint(&self) -> bool {
+        let st = lock(&self.st);
+        // A block that went another way (normal shell, failed, ended) never decides.
+        !st.stop
+            && st.hint.is_some()
+            && st.exit.is_none()
+            && matches!(
+                st.phase,
+                Some(Phase::Starting | Phase::Waiting(_) | Phase::Disconnected { .. })
+            )
+    }
+
+    /// The program's answer to the offer; ignored without one.
+    pub fn pick(&self, p: Pick) {
+        self.update(|s| {
+            if s.offer.is_some() && s.pick.is_none() {
+                // The block's spec keeps naming the session until the block starts again with it.
+                if let Pick::Handover(id) = &p {
+                    s.id = Some(id.clone());
+                }
+                s.pick = Some(p);
+            }
+        });
+    }
+
+    /// The list is shown over the block.
+    pub fn show_choice(&self) {
+        self.update(|s| {
+            if s.offer.is_some() && !s.stop {
+                s.phase = Some(Phase::Choosing);
+            }
+        });
+    }
+
+    /// Waits for the program's answer to the offer; `None` when the block let go first.
+    fn wait_pick(&self) -> Option<Pick> {
+        let mut st = lock(&self.st);
+        loop {
+            if st.stop {
+                return None;
+            }
+            if let Some(p) = st.pick.take() {
+                st.offer = None;
+                return Some(p);
+            }
+            st = self
+                .cv
+                .wait_timeout(st, Duration::from_secs(3600))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
     }
 
     /// Waits for the answer; `None` when the block let go first.
@@ -705,8 +802,10 @@ impl tangram_term::Starter for DurableStarter {
         }
         let cfg = self.cfg.clone();
         self.cfg.id = None;
+        self.cfg.hint = None;
         self.cfg.interactive = true;
-        let d = Durable::new(cfg.id.clone(), size, Arc::clone(&self.waker));
+        let hint = cfg.hint.clone().filter(|_| cfg.lookup && cfg.id.is_none());
+        let d = Durable::new(cfg.id.clone(), hint, size, Arc::clone(&self.waker));
         *lock(&self.current) = Some(Arc::clone(&d));
         let (tx, rx) = mpsc::sync_channel(OUT_QUEUE);
         let w = Arc::clone(&d);
@@ -994,6 +1093,8 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
     }
     // Ask before the first session; once answered "Dauerhaft", this is an explicit choice.
     let mut ask = !created && cfg.mode == StartMode::Ask;
+    // Free sessions on the target are looked for once, before a new one would be made.
+    let mut looked = !cfg.lookup;
     loop {
         if d.stopping() {
             return stop(d, env, &mut offset);
@@ -1072,6 +1173,22 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
         if ask {
             match env.sessions_ready(Duration::from_secs(1)) {
                 Ok(()) => {
+                    // A session that runs on is taken up without the question (it is durable already).
+                    if !looked {
+                        looked = true;
+                        match look_for_free(d, env) {
+                            Found::Take(id) => {
+                                d.update(|s| s.id = Some(id));
+                                created = true;
+                                ask = false;
+                                continue;
+                            }
+                            Found::New => {}
+                            Found::Cancel => return not_connected(d),
+                            Found::Handover => return handed_over(d, env, &mut offset),
+                            Found::Stop => return stop(d, env, &mut offset),
+                        }
+                    }
                     d.set_phase(Phase::Asking);
                     match d.wait_answer() {
                         None => return stop(d, env, &mut offset),
@@ -1159,6 +1276,20 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
                 continue;
             }
         };
+        // 3a. A session that runs on and nobody shows is taken up instead of a new one.
+        if !created && !looked {
+            looked = true;
+            match look_for_free(d, env) {
+                Found::Take(id) => {
+                    d.update(|s| s.id = Some(id));
+                    created = true;
+                }
+                Found::New => {}
+                Found::Cancel => return not_connected(d),
+                Found::Handover => return handed_over(d, env, &mut offset),
+                Found::Stop => return stop(d, env, &mut offset),
+            }
+        }
         // 3. Create the session (a new block).
         if !created {
             let id = new_session_id();
@@ -1287,6 +1418,96 @@ fn stop(d: &Durable, env: &dyn DurableEnv, _offset: &mut Option<u64>) -> ExitSta
     ExitStatus::disconnected("")
 }
 
+/// How long asking the target for its sessions may take before a new block makes a new session anyway.
+const LIST_WAIT: Duration = Duration::from_secs(3);
+
+/// What looking for a free session gave.
+enum Found {
+    /// Take up this session (now in the block's state).
+    Take(String),
+    /// Make a new one, as before.
+    New,
+    /// Esc in the list: not connected.
+    Cancel,
+    /// The block starts again from its spec with the session (the program restarts it); the worker waits for that.
+    Handover,
+    /// The block let go.
+    Stop,
+}
+
+/// Asks the target for the sessions that run and nobody is attached to, and lets the program decide
+/// (`durable_pick.rs`): take one up, make a new one, or show the list and wait for the user. Without sessions (or when
+/// they cannot be asked) a new one is made without delay.
+fn look_for_free(d: &Durable, env: &dyn DurableEnv) -> Found {
+    let hint = lock(&d.st).hint.clone();
+    // After "End session" the list stays open, whatever it holds then.
+    let mut keep = false;
+    let found = loop {
+        if d.stopping() {
+            break Found::Stop;
+        }
+        let Some(list) = env.list_sessions(LIST_WAIT) else {
+            break Found::New;
+        };
+        let list: Vec<SessionInfo> = list
+            .into_iter()
+            .filter(|s| {
+                matches!(s.state, tangram_proto::session::SessionState::Running) && !s.attached
+            })
+            .collect();
+        if list.is_empty() && !keep {
+            break Found::New;
+        }
+        d.update(|s| {
+            s.offer = Some(Offer {
+                list,
+                hint: hint.clone(),
+                since: Instant::now(),
+                keep,
+            });
+            s.pick = None;
+        });
+        match d.wait_pick() {
+            None => break Found::Stop,
+            Some(Pick::Take(id)) => break Found::Take(id),
+            Some(Pick::Handover(id)) => {
+                d.update(|s| s.id = Some(id));
+                break Found::Handover;
+            }
+            Some(Pick::New) => break Found::New,
+            Some(Pick::Cancel) => break Found::Cancel,
+            Some(Pick::Relist) => {}
+            Some(Pick::Close(id)) => {
+                env.end_session(&id);
+                keep = true;
+            }
+        }
+    };
+    d.update(|s| {
+        s.hint = None;
+        s.offer = None;
+        s.pick = None;
+        if matches!(s.phase, Some(Phase::Choosing)) {
+            s.phase = Some(Phase::Starting);
+        }
+    });
+    found
+}
+
+/// Esc in the list of sessions: nothing was started; Enter in the block looks again.
+fn not_connected(d: &Durable) -> ExitStatus {
+    d.set_phase(Phase::Ended);
+    ExitStatus::exited(None).with_notice(t::durable::pick_not_connected().resolve())
+}
+
+/// The block starts again with the chosen session (as its user): wait until the program lets go of this one.
+fn handed_over(d: &Durable, env: &dyn DurableEnv, offset: &mut Option<u64>) -> ExitStatus {
+    while !d.stopping() {
+        let _ = d.wait(None);
+    }
+    stop(d, env, offset)
+}
+
 /// Whether an explicitly durable block waits for the helper in state `s` (it may still become usable: being
 /// checked, started or installed, not seen yet, or waiting for the install question).
 fn helper_may_come(s: &HelperState) -> bool {
@@ -1315,7 +1536,8 @@ pub(crate) fn durable_on(phase: Option<&Phase>) -> bool {
             | Phase::Waiting(_)
             | Phase::Failed(_)
             | Phase::Ended
-            | Phase::Lost,
+            | Phase::Lost
+            | Phase::Choosing,
         ) => true,
     }
 }
@@ -1505,6 +1727,18 @@ pub(crate) fn seconds_until(t: Instant, now: Instant) -> u64 {
     d.as_secs() + u64::from(d.subsec_nanos() > 0)
 }
 
+/// "Disconnected – <reason>. Enter: connect". A reason that already says "disconnected" (the user ended the
+/// connection) stands alone: "Disconnected – Disconnected by you" would say it twice.
+fn bar_disconnected(reason: &Why) -> Text {
+    let text = reason.text().without_final_stop();
+    match reason {
+        Why::Disconnected | Why::DetachedByUser | Why::SshLost(DisconnectReason::ByUser) => {
+            t::durable::bar_disconnected_alone(text)
+        }
+        _ => t::durable::bar_disconnected(text),
+    }
+}
+
 /// The line shown over a durable block that is not attached (`None`: nothing to show).
 pub(crate) fn bar_text(phase: &Phase, now: Instant) -> Option<Text> {
     match phase {
@@ -1526,9 +1760,7 @@ pub(crate) fn bar_text(phase: &Phase, now: Instant) -> Option<Text> {
             reason,
             retry_at: None,
             ..
-        } => Some(t::durable::bar_disconnected(
-            reason.text().without_final_stop(),
-        )),
+        } => Some(bar_disconnected(reason)),
         Phase::Lost => Some(t::durable::bar_lost()),
         Phase::Waiting(why) => Some(why.text()),
         _ => None,

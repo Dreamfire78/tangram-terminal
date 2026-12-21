@@ -107,6 +107,18 @@ pub enum PromptKind {
         /// `true` if a previous passphrase was wrong.
         retry: bool,
     },
+    /// A key file the user did not enter himself (team file, import) is on another computer, or where it is
+    /// cannot be told: open it? Opening a network path signs in to that computer with the account of the user.
+    /// Answer with [`PromptRequest::answer_key_file`]; "yes" is remembered for exactly this path
+    /// ([`crate::KeyApprovals`]), "no" leaves the key file out of this attempt.
+    ForeignKeyFile {
+        /// The key file as configured.
+        key_file: PathBuf,
+        /// Who wrote it.
+        origin: crate::params::KeyOrigin,
+        /// The server of a UNC path (`\\srv\share\k` -> `srv`); `None` for a network drive and other paths.
+        server: Option<String>,
+    },
     /// Questions of the server (keyboard-interactive). Answer with
     /// [`PromptRequest::answer_responses`], one answer per prompt.
     KeyboardInteractive {
@@ -149,6 +161,7 @@ pub struct Remember {
 #[derive(Debug)]
 pub(crate) enum PromptAnswer {
     HostKey(HostKeyDecision),
+    KeyFile(bool),
     Secret(Secret, bool),
     Responses(Vec<Secret>, bool),
     Cancel,
@@ -181,6 +194,12 @@ impl PromptRequest {
     /// Answer to [`PromptKind::HostKeyUnknown`].
     pub fn answer_host_key(self, decision: HostKeyDecision) {
         self.send(PromptAnswer::HostKey(decision));
+    }
+
+    /// Answer to [`PromptKind::ForeignKeyFile`]: `true` opens the key file (and remembers the path), `false`
+    /// leaves it out of this attempt.
+    pub fn answer_key_file(self, open: bool) {
+        self.send(PromptAnswer::KeyFile(open));
     }
 
     /// Answer to [`PromptKind::Password`] and [`PromptKind::Passphrase`].

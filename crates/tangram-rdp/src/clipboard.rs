@@ -8,13 +8,21 @@
 //! * Server to client: when the server announces text, the text is requested at once (`CF_UNICODETEXT`;
 //!   `CF_TEXT` only if the server offers no Unicode text) and reported as [`RdpEvent::ClipboardText`]. Other
 //!   formats (files, images, HTML) are never requested. Text above [`MAX_TEXT_BYTES`] is dropped
-//!   ([`RdpEvent::ClipboardTooLarge`]).
+//!   ([`RdpEvent::ClipboardTooLarge`]). All of this only while the session has the clipboard focus
+//!   ([`RdpSession::set_clipboard_focus`](crate::RdpSession::set_clipboard_focus)): without it an announcement is
+//!   ignored (nothing is requested, and it is not fetched later when the focus comes back), a request not yet
+//!   sent is dropped and data that still arrives is discarded.
 //! * Client to server: [`RdpSession::offer_clipboard_text`](crate::RdpSession::offer_clipboard_text) keeps the
 //!   text, announces `CF_UNICODETEXT` and answers the server's data requests from it.
+//!   [`RdpSession::withdraw_clipboard_offer`](crate::RdpSession::withdraw_clipboard_offer) takes the offer back
+//!   (an empty format list) while the server still holds it; data requests are refused from then on. Once the
+//!   server announces a clipboard of its own, our offer is void: it is dropped (never answered again) and a
+//!   later withdrawal sends nothing, so it cannot clear what the user copied in the session.
 //!
 //! Clipboard contents never appear in logs, `Debug` output or error texts (only lengths).
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ironrdp_cliprdr::backend::CliprdrBackend;
@@ -35,18 +43,22 @@ pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 pub struct ClipboardText(String);
 
 impl ClipboardText {
+    /// The text `text`.
     pub fn new(text: impl Into<String>) -> Self {
         Self(text.into())
     }
 
+    /// The text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
+    /// The text, consumed.
     pub fn into_string(self) -> String {
         self.0
     }
 
+    /// Whether the text is empty.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -85,6 +97,8 @@ struct Inner {
 /// Shared between the channel's backend (inside IronRDP) and the session task.
 pub(crate) struct ClipboardState {
     inner: Mutex<Inner>,
+    /// Set by the handle: only with it is the server's clipboard taken over (see the module documentation).
+    focus: Arc<AtomicBool>,
 }
 
 /// What [`ClipboardState::pump`] produced.
@@ -95,12 +109,13 @@ pub(crate) struct Pumped {
 }
 
 impl ClipboardState {
-    pub(crate) fn new() -> Self {
-        Self::with_limit(MAX_TEXT_BYTES)
+    pub(crate) fn new(focus: Arc<AtomicBool>) -> Self {
+        Self::with_limit(MAX_TEXT_BYTES, focus)
     }
 
-    fn with_limit(max_bytes: usize) -> Self {
+    fn with_limit(max_bytes: usize, focus: Arc<AtomicBool>) -> Self {
         Self {
+            focus,
             inner: Mutex::new(Inner {
                 max_bytes,
                 offered: None,
@@ -114,7 +129,12 @@ impl ClipboardState {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.inner)
+    }
+
+    /// Whether the server's clipboard may be taken over now.
+    fn focused(&self) -> bool {
+        self.focus.load(Ordering::SeqCst)
     }
 
     /// Sets (or, with `None`/empty, clears) the text offered to the server. Returns `false` if it is too
@@ -126,6 +146,16 @@ impl ClipboardState {
         g.offered = if too_large { None } else { text.map(Arc::from) };
         g.offer_dirty = true;
         !too_large
+    }
+
+    /// Takes the offer back: clears it and announces an empty format list, but only if the server still holds
+    /// our offer (nothing was offered, or the server copied something itself since: nothing is sent).
+    pub(crate) fn withdraw(&self) {
+        let mut g = self.lock();
+        if g.offered.is_some() {
+            g.offered = None;
+            g.offer_dirty = true;
+        }
     }
 
     /// Performs the channel calls the backend asked for and returns frames for the server and events.
@@ -145,6 +175,10 @@ impl ClipboardState {
             let dirty = g.offer_dirty && (ready || initial);
             if dirty {
                 g.offer_dirty = false;
+            }
+            if !self.focused() {
+                // Announced while focused, but the focus moved before the request went out: never fetched.
+                g.want_paste = None;
             }
             let want = if ready { g.want_paste.take() } else { None };
             (actions, dirty, want, g.offered.clone())
@@ -277,8 +311,19 @@ impl CliprdrBackend for Backend {
     fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
-        // Each format list replaces the previous one; only the newest is fetched.
-        self.state.lock().want_paste = choose_format(available_formats);
+        // Each format list replaces the previous one; only the newest is fetched. The server owns its clipboard
+        // now: our offer is void (no data request is answered from it, a withdrawal sends nothing), and an
+        // offer not yet announced would only clear what the user just copied there. Without the focus the
+        // announcement is ignored for good (no request now, none when the focus comes back).
+        let focused = self.state.focused();
+        let mut g = self.state.lock();
+        g.want_paste = if focused {
+            choose_format(available_formats)
+        } else {
+            None
+        };
+        g.offered = None;
+        g.offer_dirty = false;
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
@@ -293,7 +338,8 @@ impl CliprdrBackend for Backend {
         let Some(format) = g.requested.pop_front() else {
             return;
         };
-        if response.is_error() {
+        // The focus moved while the request was under way: the data is discarded.
+        if response.is_error() || !self.state.focused() {
             return;
         }
         let data = response.data();
@@ -343,9 +389,45 @@ mod tests {
         ClipboardFormat::new(id)
     }
 
+    /// A backend whose session has the clipboard focus.
     fn backend(limit: usize) -> (Backend, Arc<ClipboardState>) {
-        let state = Arc::new(ClipboardState::with_limit(limit));
+        let state = Arc::new(ClipboardState::with_limit(
+            limit,
+            Arc::new(AtomicBool::new(true)),
+        ));
         (Backend::new(state.clone()), state)
+    }
+
+    #[test]
+    fn without_the_focus_the_server_clipboard_is_neither_fetched_nor_caught_up_on() {
+        let (mut b, state) = backend(1024);
+        state.focus.store(false, Ordering::SeqCst);
+        b.on_remote_copy(&[fmt(ClipboardFormatId::CF_UNICODETEXT)]);
+        assert_eq!(state.lock().want_paste, None, "nothing is requested");
+        // The focus comes back: the earlier announcement is not fetched.
+        state.focus.store(true, Ordering::SeqCst);
+        assert_eq!(state.lock().want_paste, None);
+        // Only what the server announces from now on.
+        b.on_remote_copy(&[fmt(ClipboardFormatId::CF_UNICODETEXT)]);
+        assert_eq!(
+            state.lock().want_paste,
+            Some(ClipboardFormatId::CF_UNICODETEXT)
+        );
+    }
+
+    #[test]
+    fn data_arriving_after_the_focus_moved_is_discarded() {
+        let (mut b, state) = backend(1024);
+        state.focus.store(false, Ordering::SeqCst);
+        respond(
+            &mut b,
+            &state,
+            ClipboardFormatId::CF_UNICODETEXT,
+            utf16z("secret"),
+        );
+        let g = state.lock();
+        assert!(g.events.is_empty(), "no event, no text");
+        assert!(g.requested.is_empty(), "the request is settled");
     }
 
     #[test]
@@ -479,6 +561,27 @@ mod tests {
         assert!(state.set_offer(Some(String::new())));
         assert_eq!(state.lock().offered, None);
         assert!(state.set_offer(None));
+    }
+
+    #[test]
+    fn withdraw_only_while_the_server_holds_our_offer() {
+        let (mut b, state) = backend(16);
+        // Nothing offered: nothing to withdraw, nothing is sent.
+        state.withdraw();
+        assert!(!state.lock().offer_dirty);
+        // Offered: the withdrawal clears it and announces an empty list.
+        state.set_offer(Some("secret".into()));
+        state.lock().offer_dirty = false;
+        state.withdraw();
+        assert_eq!(state.lock().offered, None);
+        assert!(state.lock().offer_dirty);
+        // The server copied something itself: our offer is void, a withdrawal leaves its clipboard alone.
+        state.set_offer(Some("secret".into()));
+        b.on_remote_copy(&[fmt(ClipboardFormatId::CF_DIB)]);
+        assert_eq!(state.lock().offered, None);
+        assert!(!state.lock().offer_dirty, "a pending offer is dropped");
+        state.withdraw();
+        assert!(!state.lock().offer_dirty);
     }
 
     #[test]

@@ -34,6 +34,17 @@ hostkey-fingerprint = Fingerabdruck ({key_type})
 hostkey-details = „Vertrauen und speichern“ merkt den Schlüssel dauerhaft, „Nur diesmal“ verbindet ohne Speichern, „Abbrechen“ bricht den Verbindungsaufbau ab.
 hostkey-saved-in = \nGespeichert wird in {file}.
 
+# Schlüsseldatei einer eingebundenen Verbindungsdatei oder eines Imports auf einem anderen Computer.
+# Der Pfad steht in einer eigenen Zeile unter dem Text; {target} ist ein Text aus blocks.txt oder keyfile-target-unknown.
+keyfile-title = Schlüsseldatei auf einem anderen Computer – {host}
+keyfile-text = Die Schlüsseldatei dieser Verbindung liegt nicht auf diesem Computer. Beim Öffnen verbindet sich Windows mit {target} und meldet sich dort mit deinem Windows-Konto an. Der Pfad stammt aus {origin}, nicht von dir.\n„Öffnen“ merkt sich die Antwort für diesen Pfad. „Nicht öffnen“ verbindet ohne diese Schlüsseldatei.
+keyfile-path = Schlüsseldatei
+keyfile-origin-team = einer eingebundenen Verbindungsdatei
+keyfile-origin-import = einem Import
+keyfile-target-unknown = dem Computer, zu dem der Pfad führt
+btn-open-key = Öffnen
+btn-skip-key = Nicht öffnen
+
 # Passwort, Passphrase, Rückfragen des Servers.
 password-title = Passwort – {host}
 password-text = Passwort für {host}:\n(Abbrechen beendet den Verbindungsaufbau.)

@@ -214,7 +214,7 @@ pub fn action_defs() -> Vec<ActionDef> {
     // Overview and management of the connections as a block of its own. Alt+Shift+G:
     // next to Alt+G (choose the connection of this block); Alt+Shift is free for G.
     v.push(def("block:connections", &["Alt+Shift+G"]));
-    // Blocks of M4: no default shortcut, bindable in the settings.
+    // Directory, system and further blocks: no default shortcut, bindable in the settings.
     v.push(def("block:directory", &[]));
     v.push(def("block:system", &[]));
     v.push(def("block:processes", &[]));
@@ -375,10 +375,15 @@ pub enum Lookup<'a> {
 /// Two bindings that cannot both work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
+    /// Why the two bindings clash.
     pub kind: ConflictKind,
+    /// Action of the first binding.
     pub action_a: String,
+    /// Key sequence of the first binding.
     pub chord_a: Chord,
+    /// Action of the second binding.
     pub action_b: String,
+    /// Key sequence of the second binding.
     pub chord_b: Chord,
 }
 
@@ -416,7 +421,9 @@ impl Conflict {
 /// Error in a user binding.
 #[derive(Debug, Clone)]
 pub struct KeymapError {
+    /// Action the faulty binding was meant for, as written in the settings.
     pub action: String,
+    /// What is wrong; a text that follows the language.
     pub message: Text,
 }
 

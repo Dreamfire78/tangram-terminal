@@ -6,6 +6,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use ironrdp_connector::connection_activation::ConnectionActivationFactory;
@@ -36,7 +37,7 @@ use crate::error::DisconnectReason;
 use crate::known_hosts::PinStatus;
 use crate::legacy::frames::{Incoming, Outgoing};
 use crate::net::NoNetwork;
-use crate::options::{ConnectOptions, SecurityMode};
+use crate::options::{ConnectOptions, SecurityMode, check_server_desktop_size};
 use crate::session::Shared;
 use crate::{CertificatePrompt, ConnectedInfo, RdpWarning, SessionState, TrustDecision};
 
@@ -154,6 +155,7 @@ pub(crate) fn new_connector(
     opts: &ConnectOptions,
     client_addr: SocketAddr,
     legacy: bool,
+    clipboard_focus: Arc<AtomicBool>,
 ) -> Result<(ClientConnector, Option<Arc<ClipboardState>>), DisconnectReason> {
     // Dynamic virtual channels with Display Control (MS-RDPEDISP): resize without reconnecting.
     let drdynvc = ironrdp_dvc::DrdynvcClient::new().with_dynamic_channel(
@@ -162,7 +164,9 @@ pub(crate) fn new_connector(
     let mut connector = ClientConnector::new(connector_config(opts, legacy)?, client_addr)
         .with_static_channel(drdynvc);
     // Text clipboard (MS-RDPECLIP): a static channel next to drdynvc, only on request.
-    let clipboard = opts.clipboard.then(|| Arc::new(ClipboardState::new()));
+    let clipboard = opts
+        .clipboard
+        .then(|| Arc::new(ClipboardState::new(clipboard_focus)));
     if let Some(state) = &clipboard {
         connector = connector.with_static_channel(ironrdp_cliprdr::CliprdrClient::new(Box::new(
             clipboard::Backend::new(state.clone()),
@@ -200,7 +204,8 @@ async fn establish_tls(
 ) -> Result<Established, DisconnectReason> {
     let (tcp, client_addr) = tcp_connect(opts).await?;
     let mut framed = TokioFramed::new(tcp);
-    let (mut connector, clipboard) = new_connector(opts, client_addr, false)?;
+    let (mut connector, clipboard) =
+        new_connector(opts, client_addr, false, shared.clipboard_focus())?;
     let should_upgrade = timed(
         opts.setup_timeout,
         ironrdp_tokio::connect_begin(&mut framed, &mut connector),
@@ -364,11 +369,11 @@ pub(crate) fn finish(
     };
 
     let desktop = (result.desktop_size.width, result.desktop_size.height);
-    let image = DecodedImage::new(
+    let image = desktop_image(
         ironrdp_graphics::image_processing::PixelFormat::RgbA32,
         desktop.0,
         desktop.1,
-    );
+    )?;
     let stage: ActiveStage = ActiveStageBuilder {
         static_channels: result.static_channels,
         user_channel_id: result.user_channel_id,
@@ -389,6 +394,24 @@ pub(crate) fn finish(
         info: info(desktop),
         legacy,
     })
+}
+
+/// The image for a desktop size the server set ([`check_server_desktop_size`]). IronRDP allocates it with
+/// `vec!`, which aborts the program when the memory is not there; the same amount is reserved fallibly first,
+/// so a lack of memory ends only this connection (released at once, then IronRDP takes it).
+pub(crate) fn desktop_image(
+    format: ironrdp_graphics::image_processing::PixelFormat,
+    width: u16,
+    height: u16,
+) -> Result<DecodedImage, DisconnectReason> {
+    check_server_desktop_size(width, height)?;
+    let len = usize::from(width) * usize::from(height) * usize::from(format.bytes_per_pixel());
+    let mut probe: Vec<u8> = Vec::new();
+    probe
+        .try_reserve_exact(len)
+        .map_err(|_| DisconnectReason::DesktopOutOfMemory { width, height })?;
+    drop(probe);
+    Ok(DecodedImage::new(format, width, height))
 }
 
 /// Compares the certificate with the pin file and, if needed, waits for the user's decision.
@@ -510,9 +533,9 @@ pub(crate) fn connector_config(
         None => (None, None),
     };
     Ok(ironrdp_connector::Config {
-        desktop_size: RdpDesktopSize {
-            width: opts.size.width,
-            height: opts.size.height,
+        desktop_size: {
+            let (width, height) = opts.size.for_connection();
+            RdpDesktopSize { width, height }
         },
         monitor_layout: None,
         desktop_scale_factor: opts.size.scale(),

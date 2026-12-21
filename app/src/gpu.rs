@@ -2,7 +2,8 @@
 //!
 //! - Windows: only DX12 (including the WARP software adapter). The DirectComposition swap chain
 //!   (the only one with alpha) is used only when transparency is on at start (`window.transparent`,
-//!   glass.rs); otherwise wgpu's plain swap chain on the window.
+//!   glass.rs); otherwise wgpu's plain swap chain on the window. Shaders are compiled with the
+//!   built-in FXC; wgpu never looks for `dxcompiler.dll` (SC-02).
 //! - `WGPU_FORCE_FALLBACK_ADAPTER=1` picks the software adapter (WARP on Windows), as a remote
 //!   desktop session without a GPU does: for measurements and diagnosis.
 //! - At every start `<state>\gpu.txt` is rewritten with the adapter, the swap chain and whether
@@ -55,6 +56,14 @@ pub fn options(transparent: bool) -> egui_wgpu::WgpuConfiguration {
                 .backend_options
                 .dx12
                 .presentation_system = dx12_swapchain(transparent);
+            // The built-in FXC (d3dcompiler_47.dll from System32) – fixed, also against
+            // `WGPU_DX12_COMPILER`: the default `Auto` first looks for `dxcompiler.dll` by bare name
+            // (current folder, `PATH`), and FXC is what runs anyway, as that DLL is not shipped (SC-02).
+            setup
+                .instance_descriptor
+                .backend_options
+                .dx12
+                .shader_compiler = wgpu::Dx12Compiler::Fxc;
         }
         #[cfg(not(windows))]
         let _ = transparent;
@@ -171,10 +180,12 @@ pub fn write_info(cc: &eframe::CreationContext<'_>, path: &Path, transparent: bo
     let adapter = format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend);
     let driver = format!("{} {}", info.driver, info.driver_info);
     let text = info_text(&adapter, driver.trim(), transparent, remote_session());
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(path, text);
+    // A file of the program's own (best effort): private on Unix, missing folders created.
+    let _ = tangram_base::replace_file(
+        path,
+        text.as_bytes(),
+        tangram_base::ReplaceOptions::private(),
+    );
 }
 
 #[cfg(test)]
@@ -210,6 +221,21 @@ mod tests {
                 .presentation_system,
             wgpu::Dx12SwapchainKind::DxgiFromHwnd
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_shader_compiler_is_the_built_in_fxc() {
+        // Never `Auto`/DXC: those look for `dxcompiler.dll` by bare name (SC-02).
+        for transparent in [false, true] {
+            let WgpuSetup::CreateNew(s) = options(transparent).wgpu_setup else {
+                panic!("a new wgpu setup");
+            };
+            assert!(matches!(
+                s.instance_descriptor.backend_options.dx12.shader_compiler,
+                wgpu::Dx12Compiler::Fxc
+            ));
+        }
     }
 
     #[test]

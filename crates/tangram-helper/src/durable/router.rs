@@ -23,7 +23,9 @@ use tangram_proto::{RemoteError, Reply, Request};
 
 /// A byte stream to the daemon.
 pub struct DaemonIo {
+    /// Stream of messages from the daemon.
     pub reader: Box<dyn Read + Send>,
+    /// Stream of messages to the daemon.
     pub writer: Box<dyn Write + Send>,
     /// Called after the handshake (clears the handshake's read timeout).
     pub handshake_done: Box<dyn FnOnce() + Send>,
@@ -97,6 +99,7 @@ pub fn handshake(io: DaemonIo, helper_version: &str) -> Result<Link, SessionErro
 pub struct Link {
     writer: Box<dyn Write + Send>,
     messages: MessageReader<BufReader<Box<dyn Read + Send>>>,
+    /// What the daemon announced in its welcome.
     pub welcome: DaemonWelcome,
     close: Box<dyn Fn() + Send>,
 }
@@ -164,6 +167,7 @@ impl SessionRouter {
         lock(&self.owned).contains(&id)
     }
 
+    /// Asks the daemon to cancel request `id`; ignored if it is not pending.
     pub fn cancel(&self, id: u64) {
         let _ = self.tx.send(Cmd::Cancel(id));
     }

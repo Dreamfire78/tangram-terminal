@@ -22,6 +22,8 @@
 //! assert_eq!(closed.blocks, vec![right]); // the app stops that terminal now
 //! ```
 
+#![warn(missing_docs)]
+
 mod arrange;
 mod detach;
 mod fragment;

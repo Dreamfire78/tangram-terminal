@@ -6,8 +6,9 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText};
 use tangram_layout::TabId;
 
-use crate::app::{DIM_TEXT, TangramApp};
+use crate::app::TangramApp;
 use crate::tabbar::TabCmd;
+use crate::view::ui::DIM;
 
 /// A preset colour: its name and rgb.
 pub(crate) type Preset = (fn() -> Text, [u8; 3]);
@@ -358,7 +359,7 @@ impl TangramApp {
                     close = true;
                 }
                 ui.add(tangram_i18n_egui::label_styled(t::tabs::icon_keys(), |r| {
-                    r.size(12.0).color(DIM_TEXT)
+                    r.size(12.0).color(DIM)
                 }));
             });
         });

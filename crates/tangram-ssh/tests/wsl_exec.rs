@@ -10,52 +10,13 @@
 mod common;
 
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use common::{is_settled, manager, temp_dir, wait_state};
-use russh::keys::PublicKey;
+use common::{connect, manager, port, temp_dir, test_dir, trust_all};
 use tangram_proto::{ClientOptions, ConnectError, Connection, TransportControl, TransportExit};
-use tangram_ssh::known_hosts;
 use tangram_ssh::*;
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
-
-fn port() -> u16 {
-    let p = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("test sshd not set up: run scripts\\test-sshd-wsl.ps1 -Action Start");
-    p.trim().parse().unwrap()
-}
-
-fn trust_all(dir: &Path) {
-    let lookup = known_hosts::lookup_name("127.0.0.1", port());
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let text = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let key = PublicKey::from_openssh(text.trim()).unwrap();
-        known_hosts::append(&dir.join("known_hosts"), &lookup, &key, false).unwrap();
-    }
-}
-
-/// A connected manager (key login, private known_hosts, no agent, no default keys).
-fn connect(tag: &str) -> (SshManager, ConnectionKey) {
-    let dir = temp_dir(tag);
-    trust_all(&dir);
-    let mut p = common::params(port(), &dir);
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    let m = manager();
-    let key = m.connect(&p, PromptPolicy::Interactive);
-    assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
-    (m, key)
-}
 
 /// Joins `t`, failing if it takes longer than `limit` (a hanging thread).
 fn join_within<T: Send + 'static>(t: JoinHandle<T>, limit: Duration) -> T {

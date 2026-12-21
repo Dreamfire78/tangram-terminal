@@ -19,6 +19,7 @@ use super::source::SourceHandle;
 use super::{BlockContent, Host, KeyPress, Painted, ViewAction, ui};
 use crate::style;
 use crate::tiles::BlockGeom;
+use crate::view::ui::ButtonLook;
 
 /// How often the text is drawn again while something is under way (the link wakes the window
 /// itself; this is only a fallback).
@@ -197,9 +198,11 @@ impl BlockContent for RemoteWait {
                 r,
                 Id::unique(("remote-wait", host.block, i)),
                 &o.label(),
-                false,
-                active && o.is_default() && offers.iter().position(|d| d.is_default()) == Some(i),
-                true,
+                ButtonLook::PLAIN.focus(
+                    active
+                        && o.is_default()
+                        && offers.iter().position(|d| d.is_default()) == Some(i),
+                ),
             ) {
                 clicked = Some(*o);
             }
@@ -298,9 +301,7 @@ pub(crate) fn paint_strip(
             r,
             Id::unique(("remote-strip", block, i)),
             &o.label(),
-            false,
-            false,
-            true,
+            ButtonLook::PLAIN,
         ) {
             out.act = act(src, *o);
         }

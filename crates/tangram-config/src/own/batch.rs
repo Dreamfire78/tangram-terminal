@@ -19,20 +19,36 @@ pub enum BatchOp {
     /// `~/.ssh/config`; its entry holds the deviations and is added when the file has none yet, and removed when
     /// `new` only repeats `~/.ssh/config`. An own entry that is no longer in the file is left out (`missing`).
     Ssh {
+        /// The entry as it was read.
         old: Box<OwnSsh>,
+        /// The entry as it is to be written.
         new: Box<OwnSsh>,
+        /// Whether the connection is a host of `~/.ssh/config`.
         from_ssh_config: bool,
     },
     /// The RDP entry `old.name` changes from `old` to `new` (left out when it is no longer in the file).
-    Rdp { old: Box<OwnRdp>, new: Box<OwnRdp> },
+    Rdp {
+        /// The entry as it was read.
+        old: Box<OwnRdp>,
+        /// The entry as it is to be written.
+        new: Box<OwnRdp>,
+    },
     /// The overrides of RDP connection `old.name` of a linked file change from `old` to `new`: added when the file
     /// has none yet, removed when `new` sets nothing.
-    RdpOverride { old: Box<OwnRdp>, new: Box<OwnRdp> },
+    RdpOverride {
+        /// The overrides as they were read.
+        old: Box<OwnRdp>,
+        /// The overrides as they are to be written.
+        new: Box<OwnRdp>,
+    },
     /// The tags and `open_in_tab` of WSL distribution `name` change from `old` to `new`. The entry is added when
     /// needed and removed when it holds nothing any more (like [`super::set_wsl_options`]).
     Wsl {
+        /// Name of the distribution.
         name: String,
+        /// Tags and `open_in_tab` as they were read.
         old: (Vec<String>, Option<OpenInTab>),
+        /// Tags and `open_in_tab` as they are to be written.
         new: (Vec<String>, Option<OpenInTab>),
     },
     /// Remove the SSH entry of this name (an own connection, or the deviations of a host of `~/.ssh/config`).

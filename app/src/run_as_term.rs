@@ -23,7 +23,7 @@
 
 use std::io::{self, Read};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use tangram_i18n::{Text, t};
@@ -38,10 +38,7 @@ use tangram_term::{Backend, ExitStatus, TermError, TermSize, Waker};
 use crate::durable::{Durable, DurableStarter, SecretSent};
 use crate::remote::{SshSlot, SshStarter};
 use crate::remote_text;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use crate::sync::lock;
 
 /// How long the daemon waits for su's prompt with the password.
 const SU_SECRET_WAIT: Duration = Duration::from_secs(20);
@@ -308,7 +305,7 @@ pub(crate) enum Runner {
         slot: Arc<SshSlot>,
         name: String,
     },
-    Durable(DurableStarter),
+    Durable(Box<DurableStarter>),
     /// Tests: a scripted target.
     #[cfg(test)]
     Fake(Box<FakeStart>),
@@ -337,7 +334,7 @@ impl Runner {
                     s.cfg.plain_command = t.channel_command();
                     s.cfg.id = None;
                 }
-                let b = tangram_term::Starter::start(s, size)?;
+                let b = tangram_term::Starter::start(&mut **s, size)?;
                 let d = lock(&s.current).clone();
                 Ok((b, d))
             }

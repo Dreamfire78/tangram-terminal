@@ -19,13 +19,17 @@ zeroize = { workspace = true }
 tangram-secrets = { workspace = true }
 # The description of a remembered secret is worded in the language of that moment.
 tangram-i18n = { workspace = true }
+# Whether a key file is on another computer, decided without touching it (netpath); atomic file replacement
+# (known_hosts), poison-tolerant locks, the waker type.
+tangram-base = { workspace = true }
 
 [dev-dependencies]
 tangram-testutil = { workspace = true }
+# Linux helper end to end (tests/wsl_helper.rs): file system types of the remote side.
+tangram-fs = { workspace = true }
 # End-to-end test of the helper handshake over exec channels (tests/wsl_exec.rs).
 tangram-proto = { workspace = true }
-# Linux helper end to end (tests/wsl_helper.rs): the FileSystem/SystemSource traits used through tangram-proto.
-tangram-fs = { workspace = true }
+# Linux helper end to end (tests/wsl_helper.rs): the SystemSource trait used through tangram-proto.
 tangram-sys = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 rand = "0.10"

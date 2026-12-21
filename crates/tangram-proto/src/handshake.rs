@@ -14,7 +14,7 @@ use crate::msg::{Hello, HelloKeepalive, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, 
 use crate::wire::Wire;
 use std::io::{BufReader, Read, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Default time the helper has to answer the handshake.
@@ -83,9 +83,7 @@ impl Preamble {
     }
 }
 
-fn lock(m: &Mutex<Preamble>) -> MutexGuard<'_, Preamble> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use tangram_base::lock;
 
 /// Result of the handshake thread: the reader positioned after `WELCOME` and the helper's data.
 type Handshaken<R> = (MessageReader<BufReader<R>>, Welcome);
@@ -411,10 +409,7 @@ mod tests {
     impl TransportControl for FakeCtl {
         fn shutdown(&self) {
             self.shut.store(true, Ordering::SeqCst);
-            self.to_client
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
+            tangram_base::lock(&self.to_client).take();
         }
         fn exit(&self, _wait: Duration) -> Option<TransportExit> {
             self.exit.clone()

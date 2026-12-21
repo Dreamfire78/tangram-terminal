@@ -51,6 +51,11 @@ pub struct HostParams {
     /// **Empty** (default, nothing configured): the OpenSSH default keys
     /// [`DEFAULT_IDENTITY_NAMES`] in `default_identity_dir` are tried, like OpenSSH does.
     pub identity_files: Vec<PathBuf>,
+    /// The entries of `identity_files` the user did not enter himself (team file, import). One that is not
+    /// certainly on this computer (`tangram_base::netpath::is_plain_local`) is only opened after the user agreed
+    /// ([`crate::PromptKind::ForeignKeyFile`], remembered by [`crate::KeyApprovals`]); before that nothing touches
+    /// it, not even `<file>.pub`. Default: empty.
+    pub foreign_identity_files: Vec<ForeignKeyFile>,
     /// Directory with the default keys used when `identity_files` is empty.
     /// `None`: `~/.ssh` of the current user.
     pub default_identity_dir: Option<PathBuf>,
@@ -131,6 +136,24 @@ pub fn alive_check_for(interval: Option<Duration>, count_max: u32) -> Option<Dur
     }
 }
 
+/// Where a key file comes from when the user did not enter it himself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOrigin {
+    /// A linked connection file (team file).
+    TeamFile,
+    /// An imported connection (MobaXterm, PuTTY, SuperPuTTY).
+    Import,
+}
+
+/// A key file of [`HostParams::identity_files`] the user did not enter himself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignKeyFile {
+    /// The file, as in `identity_files`.
+    pub path: PathBuf,
+    /// Who wrote it.
+    pub origin: KeyOrigin,
+}
+
 /// Source of agent keys (`IdentityAgent`).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum IdentityAgent {
@@ -204,6 +227,7 @@ impl HostParams {
             port: 22,
             user: local_user_name(),
             identity_files: Vec::new(),
+            foreign_identity_files: Vec::new(),
             default_identity_dir: None,
             identities_only: false,
             identity_agent: IdentityAgent::Default,
@@ -274,6 +298,14 @@ impl HostParams {
             Some(d) => DEFAULT_IDENTITY_NAMES.iter().map(|n| d.join(n)).collect(),
             None => Vec::new(),
         }
+    }
+
+    /// Who wrote the key file `path` when the user did not enter it himself (`None`: the user, or a default key).
+    pub fn foreign_origin(&self, path: &std::path::Path) -> Option<KeyOrigin> {
+        self.foreign_identity_files
+            .iter()
+            .find(|f| f.path == path)
+            .map(|f| f.origin)
     }
 
     /// Whether an authentication method is switched on (`PubkeyAuthentication`, …).

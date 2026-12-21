@@ -618,3 +618,54 @@ fn first_rdp_route_goes_below_the_intro_comment_even_before_another_table() {
         Some(&RdpRoute::Local)
     );
 }
+
+/// Saving goes through a temporary file with an unpredictable name: a file planted at the old fixed name
+/// (`settings.toml.tmp`) is neither used nor removed, and nothing else is left behind.
+#[test]
+fn saving_ignores_a_planted_temporary_file_and_leaves_none() {
+    let (_d, paths) = setup("save-tmp", Some("[terminal]\nfont_size = 12\n"));
+    let planted = paths.config_dir.join("settings.toml.tmp");
+    std::fs::write(&planted, "planted").unwrap();
+    set_setting(&paths, "terminal", "font_size", 18.0).unwrap();
+    assert_eq!(load(&paths).terminal.font_size, 18.0);
+    assert_eq!(std::fs::read_to_string(&planted).unwrap(), "planted");
+    assert_eq!(
+        tangram_testutil::entries(&paths.config_dir),
+        ["settings.toml", "settings.toml.tmp"]
+    );
+}
+
+/// Linux: the settings file is only for the user (0600), also when it was wider before, and the folder created
+/// for it is 0700.
+#[cfg(unix)]
+#[test]
+fn settings_are_only_for_the_user() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let (_d, paths) = setup("save-private", None);
+    set_setting(&paths, "terminal", "font_size", 18.0).unwrap();
+    assert_eq!(mode(&paths.settings_file()), 0o600);
+    assert_eq!(mode(&paths.config_dir), 0o700);
+    std::fs::set_permissions(
+        paths.settings_file(),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    set_setting(&paths, "terminal", "font_size", 19.0).unwrap();
+    assert_eq!(mode(&paths.settings_file()), 0o600);
+}
+
+/// Windows: an access list of the settings file's own (here an extra entry for LOCAL SERVICE) survives saving.
+#[cfg(windows)]
+#[test]
+fn the_access_rights_of_the_settings_file_survive_saving() {
+    let (_d, paths) = setup("save-acl", Some("[terminal]\nfont_size = 12\n"));
+    tangram_testutil::acl::give_own_acl(&paths.settings_file());
+    set_setting(&paths, "terminal", "font_size", 18.0).unwrap();
+    assert_eq!(load(&paths).terminal.font_size, 18.0);
+    assert!(
+        tangram_testutil::acl::has_own_acl(&paths.settings_file()),
+        "{}",
+        tangram_testutil::acl::sddl(&paths.settings_file())
+    );
+}

@@ -10,8 +10,9 @@ use super::{Ask, ProcView};
 use crate::style;
 use crate::tiles::BlockGeom;
 use crate::view::lineedit::text_width;
+use crate::view::scrollbar::{self, BarDrag, ScrollBar};
 use crate::view::sys::format;
-use crate::view::ui::{self, font};
+use crate::view::ui::{self, FieldState, font};
 use crate::view::zscale::sc;
 use crate::view::{Host, ViewAction};
 
@@ -513,20 +514,7 @@ fn filter_bar(
         return;
     }
     let focused = v.filter_focus && !modal;
-    p.rect_filled(field, style::round(style::RADIUS_SM), ui::FIELD.c());
-    p.rect_stroke(
-        field,
-        style::round(style::RADIUS_SM),
-        Stroke::new(
-            1.0,
-            if focused {
-                ui::FIELD_FOCUS
-            } else {
-                ui::FIELD_BORDER
-            },
-        ),
-        StrokeKind::Inside,
-    );
+    ui::field_frame(p, field, FieldState::focused(focused));
     let inner = field.shrink2(vec2(sc(6.0), 0.0));
     let resp = ui.interact(
         field,
@@ -901,41 +889,23 @@ fn list_rows(
 
     // Scroll bar (drag the thumb or click into the track).
     if total_h > list.height() {
-        let track = Rect::from_min_max(
-            pos2(list.max.x - sc(7.0), list.min.y + sc(2.0)),
-            pos2(list.max.x - sc(2.0), list.max.y - sc(2.0)),
+        let bar = ScrollBar::new(
+            scrollbar::track(list),
+            list.height(),
+            total_h,
+            v.scroll,
+            max_scroll,
         );
-        let th = (track.height() * list.height() / total_h).max(sc(18.0));
-        let ty = track.min.y + (track.height() - th) * v.scroll / max_scroll.max(1.0);
-        let resp = ui.interact(
-            track.expand2(vec2(sc(3.0), 0.0)),
-            Id::unique(("proc-scroll", block)),
-            Sense::click_and_drag(),
-        );
-        if (resp.dragged() || resp.clicked())
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            let t =
-                ((pos.y - track.min.y - th / 2.0) / (track.height() - th).max(1.0)).clamp(0.0, 1.0);
-            v.scroll = t * max_scroll;
+        if let Some(pos) = bar.show(ui, &lp, Id::unique(("proc-scroll", block)), BarDrag::Jump) {
+            v.scroll = pos * max_scroll;
         }
-        lp.rect_filled(
-            Rect::from_min_size(pos2(track.min.x, ty), vec2(track.width(), th)),
-            2.5,
-            ui::SCROLLBAR.c(),
-        );
     }
 }
 
 /// The question before terminating, over the list.
 fn overlay(v: &mut ProcView, ui: &egui::Ui, body: Rect, block: tangram_layout::BlockId, a: &Ask) {
     let p = ui.painter_at(body);
-    let _cover = ui.interact(body, Id::unique(("proc-cover", block)), Sense::CLICK);
-    p.rect_filled(
-        body,
-        style::round_bottom(style::RADIUS),
-        crate::palette::Tok(crate::palette::AppColor::DimOverlay).c(),
-    );
+    ui::modal_cover(ui, &p, body, Id::unique(("proc-cover", block)));
     let w = (body.width() - sc(24.0)).clamp(sc(160.0), sc(440.0));
     let inner_w = w - sc(32.0);
     // On a remote machine the question names it.
@@ -977,24 +947,7 @@ fn overlay(v: &mut ProcView, ui: &egui::Ui, body: Rect, block: tangram_layout::B
     );
     let hint_h = hint.as_ref().map_or(0.0, |h| h.size().y + sc(6.0));
     let h = sc(16.0) + sc(26.0) + text_h + hint_h + sc(46.0);
-    let rect = Rect::from_center_size(body.center(), vec2(w, h.min(body.height() - sc(8.0))));
-    let shape = style::round(style::RADIUS);
-    p.add(
-        egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 18,
-            spread: 2,
-            color: crate::palette::Tok(crate::palette::AppColor::Shadow).c(),
-        }
-        .as_shape(rect, shape),
-    );
-    p.rect_filled(rect, shape, ui::PANEL.c());
-    p.rect_stroke(
-        rect,
-        shape,
-        Stroke::new(1.0, ui::PANEL_BORDER),
-        StrokeKind::Inside,
-    );
+    let rect = ui::modal_panel(&p, body, w, h);
     let pp = p.with_clip_rect(rect);
     let mut y = rect.min.y + sc(16.0);
     pp.text_t(
@@ -1013,30 +966,14 @@ fn overlay(v: &mut ProcView, ui: &egui::Ui, body: Rect, block: tangram_layout::B
     if let Some(h) = hint {
         pp.galley(pos2(rect.min.x + sc(16.0), y), h, ui::DIM.c());
     }
-    let by = rect.max.y - sc(16.0) - sc(28.0);
-    let mut bx = rect.max.x - sc(16.0);
-    let mut clicked: Option<usize> = None;
-    for (i, (label, danger)) in [(t::sys::end_button(), true), (t::sys::end_cancel(), false)]
-        .into_iter()
-        .enumerate()
-        .rev()
-    {
-        let bw = ui::button_width(&pp, &label).max(sc(90.0));
-        let r = Rect::from_min_size(pos2(bx - bw, by), vec2(bw, sc(28.0)));
-        bx -= bw + sc(8.0);
-        if ui::button(
-            ui,
-            &pp,
-            r,
-            Id::unique(("proc-q-btn", block, i)),
-            &label,
-            danger,
-            a.focus == i,
-            true,
-        ) {
-            clicked = Some(i);
-        }
-    }
+    let clicked = ui::modal_buttons(
+        ui,
+        &pp,
+        rect,
+        &[(t::sys::end_button(), true), (t::sys::end_cancel(), false)],
+        Some(a.focus),
+        |i| Id::unique(("proc-q-btn", block, i)),
+    );
     match clicked {
         Some(0) => v.confirm_kill(),
         Some(_) => v.ask = None,

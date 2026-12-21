@@ -15,6 +15,7 @@ pub enum ErrorKind {
     Unsupported,
     /// A remote source lost its connection (helper ended, SSH channel or connection closed).
     Disconnected,
+    /// Any other failure; the message has the detail.
     Other,
 }
 
@@ -35,12 +36,16 @@ impl ErrorKind {
 /// Error with class, optional OS error code (Win32 error / errno) and an English detail text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SysError {
+    /// Class of the failure, for programs to branch on.
     pub kind: ErrorKind,
+    /// Win32 error code or errno behind the failure; `None` if there is none.
     pub os_code: Option<i32>,
+    /// English detail text for the log; not shown to the user as it is.
     pub message: String,
 }
 
 impl SysError {
+    /// An error without OS code.
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -49,6 +54,7 @@ impl SysError {
         }
     }
 
+    /// An error that carries the Win32 error code or errno.
     pub fn with_code(kind: ErrorKind, os_code: i32, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -70,4 +76,5 @@ impl fmt::Display for SysError {
 
 impl std::error::Error for SysError {}
 
+/// Result of the operations of this crate.
 pub type Result<T> = std::result::Result<T, SysError>;

@@ -18,7 +18,12 @@ pub enum DecodeError {
     /// A bool byte other than 0/1, or an invalid value (e.g. nanoseconds >= 1e9).
     Invalid(&'static str),
     /// Unknown tag of an enum (`what` names the type).
-    UnknownTag { what: &'static str, tag: u64 },
+    UnknownTag {
+        /// Name of the enum type.
+        what: &'static str,
+        /// The tag that was read.
+        tag: u64,
+    },
 }
 
 impl fmt::Display for DecodeError {
@@ -36,6 +41,7 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
+/// Result of decoding.
 pub type DecodeResult<T> = std::result::Result<T, DecodeError>;
 
 /// Appends encoded values to a byte buffer.
@@ -45,30 +51,37 @@ pub struct Encoder {
 }
 
 impl Encoder {
+    /// An encoder with an empty buffer.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// The encoded bytes.
     pub fn into_bytes(self) -> Vec<u8> {
         self.buf
     }
 
+    /// Number of bytes written so far.
     pub fn len(&self) -> usize {
         self.buf.len()
     }
 
+    /// Whether nothing was written yet.
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
+    /// Writes one byte.
     pub fn u8(&mut self, v: u8) {
         self.buf.push(v);
     }
 
+    /// Writes one byte: 0 or 1.
     pub fn bool(&mut self, v: bool) {
         self.buf.push(u8::from(v));
     }
 
+    /// Writes a LEB128 varint (1 to 10 bytes).
     pub fn u64(&mut self, mut v: u64) {
         loop {
             let byte = (v & 0x7f) as u8;
@@ -81,39 +94,48 @@ impl Encoder {
         }
     }
 
+    /// Writes a varint, like [`Encoder::u64`].
     pub fn u32(&mut self, v: u32) {
         self.u64(u64::from(v));
     }
 
+    /// Writes a varint, like [`Encoder::u64`].
     pub fn u16(&mut self, v: u16) {
         self.u64(u64::from(v));
     }
 
+    /// Writes a varint, like [`Encoder::u64`].
     pub fn usize(&mut self, v: usize) {
         self.u64(v as u64);
     }
 
+    /// Writes a signed number as a zigzag varint.
     pub fn i64(&mut self, v: i64) {
         self.u64(((v << 1) ^ (v >> 63)) as u64);
     }
 
+    /// Writes a signed number as a zigzag varint.
     pub fn i32(&mut self, v: i32) {
         self.i64(i64::from(v));
     }
 
+    /// Writes 4 bytes, little endian.
     pub fn f32(&mut self, v: f32) {
         self.buf.extend_from_slice(&v.to_le_bytes());
     }
 
+    /// Writes 8 bytes, little endian.
     pub fn f64(&mut self, v: f64) {
         self.buf.extend_from_slice(&v.to_le_bytes());
     }
 
+    /// Writes the length as a varint, then the bytes.
     pub fn bytes(&mut self, v: &[u8]) {
         self.usize(v.len());
         self.buf.extend_from_slice(v);
     }
 
+    /// Writes a string as length-prefixed UTF-8.
     pub fn str(&mut self, v: &str) {
         self.bytes(v.as_bytes());
     }
@@ -127,6 +149,7 @@ impl Encoder {
         self.bytes(&inner.buf);
     }
 
+    /// Writes a flag byte (0: none, 1: some), then the value as `f` writes it.
     pub fn opt<T>(&mut self, v: Option<&T>, f: impl FnOnce(&mut Self, &T)) {
         match v {
             None => self.u8(0),
@@ -137,6 +160,7 @@ impl Encoder {
         }
     }
 
+    /// Writes a flag byte (0: none, 1: some), then the string.
     pub fn opt_str(&mut self, v: Option<&str>) {
         match v {
             None => self.u8(0),
@@ -147,6 +171,7 @@ impl Encoder {
         }
     }
 
+    /// Writes the number of items as a varint, then each item as `f` writes it.
     pub fn list<T>(&mut self, items: &[T], mut f: impl FnMut(&mut Self, &T)) {
         self.usize(items.len());
         for it in items {
@@ -176,6 +201,7 @@ impl Encoder {
         self.u32(nanos);
     }
 
+    /// Writes a flag byte (0: none, 1: some), then the time as [`Encoder::time`] writes it.
     pub fn opt_time(&mut self, t: Option<SystemTime>) {
         match t {
             None => self.u8(0),
@@ -186,6 +212,7 @@ impl Encoder {
         }
     }
 
+    /// Writes the whole seconds as a varint, then the nanoseconds.
     pub fn duration(&mut self, d: Duration) {
         self.u64(d.as_secs());
         self.u32(d.subsec_nanos());
@@ -199,20 +226,24 @@ pub struct Decoder<'a> {
 }
 
 impl<'a> Decoder<'a> {
+    /// A decoder that reads `buf` from its start.
     pub fn new(buf: &'a [u8]) -> Self {
         Self { buf }
     }
 
+    /// Number of bytes not read yet.
     pub fn remaining(&self) -> usize {
         self.buf.len()
     }
 
+    /// Reads one byte.
     pub fn u8(&mut self) -> DecodeResult<u8> {
         let (&b, rest) = self.buf.split_first().ok_or(DecodeError::Truncated)?;
         self.buf = rest;
         Ok(b)
     }
 
+    /// Reads one byte: 0 or 1, anything else is invalid.
     pub fn bool(&mut self) -> DecodeResult<bool> {
         match self.u8()? {
             0 => Ok(false),
@@ -221,6 +252,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    /// Reads a LEB128 varint of at most 10 bytes.
     pub fn u64(&mut self) -> DecodeResult<u64> {
         let mut v: u64 = 0;
         for i in 0..10 {
@@ -237,23 +269,28 @@ impl<'a> Decoder<'a> {
         Err(DecodeError::Overflow)
     }
 
+    /// Reads a varint that fits `u32`.
     pub fn u32(&mut self) -> DecodeResult<u32> {
         u32::try_from(self.u64()?).map_err(|_| DecodeError::Overflow)
     }
 
+    /// Reads a varint that fits `u16`.
     pub fn u16(&mut self) -> DecodeResult<u16> {
         u16::try_from(self.u64()?).map_err(|_| DecodeError::Overflow)
     }
 
+    /// Reads a varint that fits `usize`.
     pub fn usize(&mut self) -> DecodeResult<usize> {
         usize::try_from(self.u64()?).map_err(|_| DecodeError::Overflow)
     }
 
+    /// Reads a zigzag varint.
     pub fn i64(&mut self) -> DecodeResult<i64> {
         let v = self.u64()?;
         Ok(((v >> 1) as i64) ^ -((v & 1) as i64))
     }
 
+    /// Reads a zigzag varint that fits `i32`.
     pub fn i32(&mut self) -> DecodeResult<i32> {
         i32::try_from(self.i64()?).map_err(|_| DecodeError::Overflow)
     }
@@ -277,14 +314,17 @@ impl<'a> Decoder<'a> {
         Ok(out)
     }
 
+    /// Reads 4 bytes, little endian.
     pub fn f32(&mut self) -> DecodeResult<f32> {
         Ok(f32::from_le_bytes(self.array()?))
     }
 
+    /// Reads 8 bytes, little endian.
     pub fn f64(&mut self) -> DecodeResult<f64> {
         Ok(f64::from_le_bytes(self.array()?))
     }
 
+    /// Reads a length as a varint, then that many bytes; the length is checked against the remaining input before anything is allocated.
     pub fn bytes(&mut self) -> DecodeResult<Vec<u8>> {
         let n = self.usize()?;
         Ok(self.take(n)?.to_vec())
@@ -300,6 +340,7 @@ impl<'a> Decoder<'a> {
         f(&mut Decoder::new(part))
     }
 
+    /// Reads length-prefixed UTF-8.
     pub fn str(&mut self) -> DecodeResult<String> {
         let n = self.usize()?;
         let raw = self.take(n)?;
@@ -308,6 +349,7 @@ impl<'a> Decoder<'a> {
             .map_err(|_| DecodeError::Utf8)
     }
 
+    /// Reads a flag byte; if it is 1, the value as `f` reads it.
     pub fn opt<T>(
         &mut self,
         f: impl FnOnce(&mut Self) -> DecodeResult<T>,
@@ -319,6 +361,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    /// Reads a flag byte; if it is 1, a string.
     pub fn opt_str(&mut self) -> DecodeResult<Option<String>> {
         self.opt(Self::str)
     }
@@ -340,6 +383,7 @@ impl<'a> Decoder<'a> {
         Ok(out)
     }
 
+    /// Reads a time written by [`Encoder::time`].
     pub fn time(&mut self) -> DecodeResult<SystemTime> {
         let secs = self.i64()?;
         let nanos = self.u32()?;
@@ -356,10 +400,12 @@ impl<'a> Decoder<'a> {
         t.ok_or(DecodeError::Invalid("time out of range"))
     }
 
+    /// Reads a flag byte; if it is 1, a time.
     pub fn opt_time(&mut self) -> DecodeResult<Option<SystemTime>> {
         self.opt(Self::time)
     }
 
+    /// Reads a duration written by [`Encoder::duration`].
     pub fn duration(&mut self) -> DecodeResult<Duration> {
         let secs = self.u64()?;
         let nanos = self.u32()?;
@@ -372,7 +418,9 @@ impl<'a> Decoder<'a> {
 
 /// A type with a wire form.
 pub trait Wire: Sized {
+    /// Appends the value to `e`.
     fn encode(&self, e: &mut Encoder);
+    /// Reads a value from `d`; fails with a [`DecodeError`] if the input is truncated or malformed.
     fn decode(d: &mut Decoder<'_>) -> DecodeResult<Self>;
 
     /// Encode into a fresh buffer.

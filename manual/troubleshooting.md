@@ -38,8 +38,8 @@ If nothing comes back and no message appeared, check **Restore session** (`windo
 ### The state folder is already in use
 
 Only one Tangram Terminal at a time can save into the same state folder. A second program that starts on the same
-folder says "The state is already used by another instance (process …). This instance does not save its state." and
-works normally, but saves nothing when you quit. This happens when
+folder works normally but saves nothing when you quit. It says "The state is already used by another instance
+(process …). This instance does not save its state." This happens when
 
 - you choose **Second instance (read-only)** for **Start while Tangram Terminal is running** (`window.second_start`),
 - two copies in portable mode run from the same folder, or
@@ -52,6 +52,15 @@ To get one program that saves, quit all of them and start one again.
 That is the default of **Start while Tangram Terminal is running** (`window.second_start`). Choose **New window of
 the running instance** if a second start should open another window. See
 [Starting it a second time](getting-started.md#starting-it-a-second-time).
+
+### A shell does not start
+
+If a terminal shows the chip **start failed** and a message such as "Error: “pwsh” could not be started (…)", the
+program of its profile was not found or could not be started. Enter a full path in the **Program** field of the
+profile, or make sure that the folder of the program is in `PATH`. On Windows, Tangram Terminal looks for a program name
+only in the folders of `PATH` that are full paths and then in the Windows system folder; it never starts a program from
+the current folder, so that a file someone put there cannot pose as your shell. See
+[Shell profiles](terminals.md#shell-profiles).
 
 ## Display and speed
 
@@ -69,8 +78,8 @@ it runs in a remote desktop session.
 
 ### A font is missing
 
-If the font of a terminal is not installed, the program shows "Font “…” not found, “…” is used instead." and uses
-another monospace font. Choose an installed font in *Settings › Terminal*, or install the font. The font that comes
+If the font of a terminal is not installed, the program uses another monospace font and says "Font “…” not found, “…”
+is used instead." Choose an installed font in *Settings › Terminal*, or install the font. The font that comes
 with the program (Hack Nerd Font Mono) is always available. A font set for a connection that cannot be found falls
 back to the terminal font. See [Appearance](appearance.md#fonts).
 
@@ -89,6 +98,7 @@ The block names the reason. Common causes:
 | The key file … cannot be used: … | The key file could not be read; the sign-in goes on with the next key. For a PuTTY key (`.ppk`), the reason names an unsupported version (only 2 and 3), key type, or encryption, or a damaged file. Convert such a key with PuTTYgen, or use another key. |
 | key file …: wrong passphrase | The passphrase of that key was wrong on every try. Connect again and enter the right one; delete a remembered passphrase that is no longer valid in *Settings › Secrets*. |
 | Encrypted PEM keys (…) are not supported. / The encryption scheme of the PKCS#8 key file is not supported (…). | Convert the key to the OpenSSH format with `ssh-keygen -p -f "<file>"`, as the message suggests |
+| Key file on another computer – … | The key file of a connection from a connection file or an import is on a network path. **Open** only if you know that computer; **Do not open** signs in without this key. See [A key file on another computer](ssh.md#a-key-file-on-another-computer). |
 | Host “…” not found / not reachable | A typo in the name, no DNS, the server is off, or a firewall blocks the port; for jump hosts, the message names the hop |
 
 More messages and what they mean: [SSH](ssh.md#what-the-messages-mean).
@@ -131,8 +141,8 @@ Look at the heading of its block in **Manage** and hover over it; it names the p
 | **n skipped** | Some entries were left out (no name, a wrong value, a repeated name). Hover over the chip to see which and why. |
 
 A connection file never brings passwords. The note "stored passwords are never taken from a connection file" only says
-that such an entry in the file was ignored. Choose a secret with **Only for me …** or **Edit** (for a read-only file)
-instead.
+that such an entry in the file was ignored. Choose a secret with **Edit** instead; if you may change the file, leave
+**Applies to** at **only me (override)**.
 
 ### A change to a connection file is not saved
 
@@ -180,6 +190,25 @@ and **Remove helper …**) shows a line below the list when it cannot do its wor
 | A different version of the helper is installed on … Update the helper now? | Click **Update**; running sessions are kept. **Cancel** changes nothing. |
 | The helper on … does not start / does not answer | The helper on the SSH host is damaged or blocked. **Remove helper …** deletes it; the next connection offers to install it again. |
 | A durable session is still running on … The helper can only be removed when none is running. | Click **End all and remove** if you can afford to lose what runs in the sessions; otherwise, click **Cancel** |
+
+## Files
+
+### Some files were not downloaded
+
+The remote host has entries whose names Windows does not allow, for example names with `:` or `\`, or the name
+`CON`. Tangram Terminal copies everything else, and the notice after the download reports an error such as "…: Skipped,
+this name is not allowed at the destination." Rename those entries on the remote host and download them again. See
+[Names that are not allowed at the destination](files.md#names-that-are-not-allowed-at-the-destination).
+
+## Remote desktop (RDP)
+
+### The remote desktop ends with a message
+
+The block names the reason. If it says that the server asks for a desktop size larger than 8192 × 8192, set a
+smaller screen size on the server; Tangram Terminal does not accept a larger remote desktop. "Integrity check failed
+(data changed in transit?)" means that data from the server was changed on the way or, with
+[insecure legacy encryption](rdp.md#insecure-legacy-encryption), that the server sent data without encryption. For
+more messages, see [What goes wrong and why](rdp.md#what-goes-wrong-and-why).
 
 ## Linux
 

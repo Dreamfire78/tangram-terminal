@@ -11,7 +11,9 @@ settings open as a tab of the window. The keys named in this chapter are the def
 
 ![The Settings tab with the sections on the left and the terminal settings on the right, each with description, default value, and Reset button](images/settings-tab.png)
 
-- The list on the left has the sections (see below). Click one to show its settings.
+- The list on the left has the sections (see below). Click one to show its settings. If the Settings tab is narrow,
+  the list shows only the icons of the sections; hover over an icon to see its name. In a window that is not tall
+  enough, the list scrolls.
 - Each setting shows its name, a short description, and its default value together with its key in `settings.toml`, for
   example "Default: 14.0 · terminal.font_size".
 - A setting that differs from the default is marked **changed**, and its **Reset** button sets it back to the default
@@ -76,7 +78,7 @@ correct the file.
 | **Font family** | `terminal.font_family` | Hack Nerd Font Mono | The terminal font, a monospaced font. Choose from the list of installed monospace fonts, or type a name. The default font is included with the program. If a font is not installed, the terminal uses a fallback font and shows a message. |
 | **Font size** | `terminal.font_size` | 14 | Font size in points (6 to 72). |
 | **Line height** | `terminal.line_height` | 1.0 | Line height as a factor of the font size (0.8 to 2.0). |
-| **Scrollback lines** | `terminal.scrollback_lines` | 10000 | How many lines you can scroll back to (0 to 1000000). |
+| **Scrollback lines** | `terminal.scrollback_lines` | 10000 | How many lines you can scroll back to (0 to 1,000,000). |
 | **Copy on select** | `terminal.copy_on_select` | off | Copies selected text to the clipboard right away. |
 | **Ctrl+C copies a selection** | `terminal.ctrl_c_copies` | on | With a selection, `Ctrl+C` copies and clears the selection; without one, it interrupts the program. When off, `Ctrl+C` always goes to the shell. |
 | **Color scheme** | `terminal.theme` | Campbell | The colors of the terminal text; see [Appearance](appearance.md#color-schemes). |
@@ -107,7 +109,7 @@ read. It is described in [Connections](connections.md). Above the list are two s
 | Setting | Key | Default | What it does |
 |---|---|---|---|
 | **Show PuTTY and SuperPuTTY sessions** | `window.putty_sessions` | on | Lists the sessions saved in PuTTY and SuperPuTTY with the chip **PuTTY** or **SuperPuTTY**, so you can connect to them directly. They are only read; passwords are never taken over. Off: they are not read. See [Connections](connections.md#sessions-from-putty-and-superputty). |
-| **SuperPuTTY folder** | `window.superputty_folder` | empty | The folder with SuperPuTTY's `Sessions.XML` (or the file itself). Empty: the folder from SuperPuTTY's own settings, else `Documents\SuperPuTTY`; such a folder is skipped if it is on another computer. A folder you enter here is read even on a network share. |
+| **SuperPuTTY folder** | `window.superputty_folder` | empty | The folder with SuperPuTTY's `Sessions.XML` (or the file itself). Empty: the folder from SuperPuTTY's own settings, otherwise `Documents\SuperPuTTY`; such a folder is skipped if it is on another computer. A folder you enter here is read even on a network share. |
 
 Below the two settings, **Connection files** lists the linked connection files of a team, one card for each file:
 
@@ -131,10 +133,10 @@ stored in `connection-files.toml`. See [Connection files for a team](connections
 
 | Setting | Key | Default | What it does |
 |---|---|---|---|
-| **Language** | `window.language` | Automatic | **Automatic (Windows)** follows the display language of Windows (German becomes German, anything else becomes English). Or choose **Deutsch** or **English**. Takes effect at once in all windows. |
+| **Language** | `window.language` | Automatic | **Automatic (system language)** follows the display language of Windows, or the language of your session on Linux (German becomes German, anything else becomes English). Or choose **Deutsch** or **English**. Takes effect at once in all windows. |
 | **Zoom** | `window.zoom` | 1.0 | Global zoom factor of the content (0.5 to 3.0). See [Zoom](blocks-tabs-windows.md#zoom). |
-| **Window width** | `window.width` | 1100 | Width of the window at start, in pixels at 100% scaling (400 to 10000). At 150% scaling the window becomes 1.5 times as wide. A window never starts larger than the monitor. |
-| **Window height** | `window.height` | 700 | Height of the window at start, in pixels at 100% scaling (300 to 10000). |
+| **Window width** | `window.width` | 1100 | Width of the window at start, in pixels at 100% scaling (400 to 10,000). At 150% scaling the window becomes 1.5 times as wide. A window never starts larger than the monitor. |
+| **Window height** | `window.height` | 700 | Height of the window at start, in pixels at 100% scaling (300 to 10,000). |
 | **Ask before closing a terminal** | `window.confirm_close_terminal` | When a program is running | **Never**, **When a program is running**, or **Always**. See [Terminals](terminals.md#closing-a-terminal). |
 | **Restore session** | `window.restore_session` | on | At start, restores the windows, tabs, blocks, and the text of the terminals. Takes effect at the next start. The state is always saved. See [Blocks, tabs, and windows](blocks-tabs-windows.md#restore-the-session). |
 | **Connect at startup** | `window.connect_on_start` | on | At start, restored SSH and RDP blocks connect by themselves, with exactly one attempt and without asking. A connection that needs input (a password or an unknown certificate) waits for a click or `Enter`. Off: nothing connects before you click or press `Enter`. Takes effect at the next start. |

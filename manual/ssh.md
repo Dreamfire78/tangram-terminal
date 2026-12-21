@@ -22,7 +22,7 @@ Five sources feed the connection picker; all of them look the same once they are
   listed with the chip **PuTTY** or **SuperPuTTY** and only read; see
   [Sessions from PuTTY and SuperPuTTY](connections.md#sessions-from-putty-and-superputty).
 - **Connection files.** The connections of a connection file that you linked, for example one that your team keeps on
-  a network drive, appear in a block of their own; see
+  a network drive, appear in a block of their own in the connection lists; see
   [Connection files for a team](connections.md#connection-files-for-a-team).
 - **Typed targets.** Type `user@host:port` in the picker and press `Enter`. After a successful connection, the target is
   remembered and appears in the list from then on. A plain host name that matches nothing in the list connects as
@@ -93,8 +93,8 @@ Tangram Terminal tries the sign-in methods in this order:
 In the dialogs, `Enter` confirms, `Esc` cancels (at once, even while the cursor is in the field), and `Tab` moves
 between the field, the checkbox, and the buttons. The title names the connection as `user@alias (hostname:port)` when
 you connect through an alias of `~/.ssh/config` whose host name is different; otherwise it shows `user@host`.
-**Cancel** ends the connection attempt. If the password is wrong, the dialog asks again and says "Wrong password."
-directly above the field; in the **Sign-in** dialog, a red line says "Sign-in refused: the user name, password or code
+**Cancel** ends the connection attempt. If the password is wrong, the dialog asks again; directly above the field, it
+says "Wrong password." In the **Sign-in** dialog, a red line says "Sign-in refused: the user name, password or code
 was wrong. Try again." The button that `Enter` triggers is highlighted, and a line at the bottom of the dialog names its
 keys.
 
@@ -122,6 +122,31 @@ that asks for too much memory or time to decrypt.
 **Example:** You used PuTTY with `C:\keys\admin.ppk` for years. Open the connection form, click **Choose …** next to
 **Key file**, and pick `admin.ppk`. The next connection signs in with it; if the key has a passphrase, check
 **Remember in the Windows Credential Manager** once.
+
+### A key file on another computer
+
+A connection from a linked [connection file](connections.md#connection-files-for-a-team) or from an
+[import](connections.md#import-connections) can name a key file that is not on your computer, for example
+`\\fs01.example.com\keys\ops_ed25519` or a file on a network drive. Opening such a file makes Windows connect to that
+computer and sign in there with your Windows account. For this reason, Tangram Terminal does not access the path until
+you answer a question in the block:
+
+![The question Key file on another computer with the path of the key file, a Copy button, and the buttons Open and Do not open](images/ssh-key-file-question.png)
+
+- **Open** uses the key file and remembers the answer for exactly this path. If the path changes, for example in the
+  connection file, the question appears again.
+- **Do not open** connects without this key file: the sign-in goes on with the other methods, often with the password
+  question. The answer is not remembered; the next connection asks again.
+- `Enter` and `Esc` both mean **Do not open**. **Copy** copies the path.
+
+This question exists on Windows only (it is about network paths and network drives, which Windows opens with your
+account). On Linux, Tangram Terminal cannot tell a network mount from a local folder; it opens key files given with an
+absolute path without asking.
+
+The question names the computer the path leads to and where the path comes from. Key files of connections you created
+yourself never cause the question, nor does a key file you entered yourself in the form of a connection from a file.
+The paths that you allowed are stored in `key_paths.toml` in the configuration folder (see
+[Files in the configuration folder](reference.md#files-in-the-configuration-folder)).
 
 ## Host keys
 
@@ -151,7 +176,7 @@ Keys are stored in `~/.ssh/known_hosts`, the same file the OpenSSH tools use. In
 [Getting started](getting-started.md)) Tangram Terminal keeps its own `known_hosts` file instead and reads the shared
 one without changing it.
 
-**When the key has changed**, the connection is refused and a dialog titled "WARNING: Host key changed" appears. It says
+When the key has changed, the connection is refused and a dialog titled "WARNING: Host key changed" appears. It says
 that someone may be listening in (man-in-the-middle) or that the server was reinstalled, and it shows the new and the
 stored fingerprints, each in a line of its own, and the file and line of the stored entry. No sign-in data is sent. The
 block also prints the warning.
@@ -220,11 +245,11 @@ What the program does when a connection ends depends on how it ended. Blocks alw
 - **A lost connection.** The terminal shows why ("Connection lost (…)") and the chip changes to **disconnected**. Press
   `Enter` in the block to reconnect. A [durable session](remote-helper.md#durable-sessions) reconnects by itself and
   shows "Disconnected – reconnecting …" in a bar.
-- **The block menu** (☰ in the block header) of an SSH block has **Disconnect** and **Reconnect**. They act on this
-  block.
-- **The plug button** in the block header offers **End this session** (closes this shell on the remote host; the
-  connection and other blocks stay) and **Disconnect** (closes the whole connection; the sessions in all its blocks end,
-  and the blocks stay). There are also the buttons **Disconnect** and **Disconnect all** in the
+- **The block menu.** In the block menu (☰ in the block header) of an SSH block, **Disconnect** and **Reconnect** act
+  on this block.
+- **The plug button.** The plug button in the block header offers **End this session** (closes this shell on the remote
+  host; the connection and other blocks stay) and **Disconnect** (closes the whole connection; the sessions in all its
+  blocks end, and the blocks stay). There are also the buttons **Disconnect** and **Disconnect all** in the
   [Connections block](connections.md#open).
 - **Closing a block.** When the last block of a connection closes, the connection closes too.
 

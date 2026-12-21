@@ -68,13 +68,13 @@ pub(crate) fn same_source(from: &Source, to: &Source) -> bool {
 impl TangramApp {
     /// The inner tabs of block `b`, if it is a file block of its own whose views are made.
     fn tabs_of(&self, b: BlockId) -> Option<&FileTabs> {
-        self.views.get(&b)?.file_tabs()
+        self.blocks.view(&b)?.file_tabs()
     }
 
     /// The gap in the bar of `block` a tab was dragged over (see `FileTabs::drop_slot`), once.
     pub(crate) fn take_file_tab_drop_slot(&mut self, block: BlockId) -> Option<usize> {
-        self.views
-            .get_mut(&block)?
+        self.blocks
+            .view_mut(&block)?
             .file_tabs_mut()
             .and_then(|ft| ft.take_drop_slot())
     }
@@ -83,8 +83,8 @@ impl TangramApp {
     /// the number of tabs: at the end) and stores the new order. The shown tab stays shown.
     pub(crate) fn reorder_file_tab(&mut self, block: BlockId, uid: u64, slot: usize) -> bool {
         let moved = self
-            .views
-            .get_mut(&block)
+            .blocks
+            .view_mut(&block)
             .and_then(|st| st.file_tabs_mut())
             .is_some_and(|ft| ft.reorder(uid, slot));
         if moved {
@@ -95,7 +95,7 @@ impl TangramApp {
 
     /// Writes the state of the views of `id` into the session.
     fn sync_spec(&mut self, id: BlockId) {
-        if let Some(spec) = self.views.get(&id).and_then(|st| st.spec())
+        if let Some(spec) = self.blocks.view(&id).and_then(|st| st.spec())
             && let Some(s) = self.session.spec_mut(id)
             && *s != spec
         {
@@ -138,8 +138,8 @@ impl TangramApp {
         let Some((wid, _)) = self.session.locate_block(from) else {
             return Vec::new();
         };
-        self.views
-            .keys()
+        self.blocks
+            .view_ids()
             .copied()
             .filter(|b| *b != from)
             .filter(|b| self.session.locate_block(*b).is_some_and(|(w, _)| w == wid))
@@ -278,8 +278,8 @@ impl TangramApp {
             }
         };
         let view = self
-            .views
-            .get_mut(&from)
+            .blocks
+            .view_mut(&from)
             .and_then(|st| st.file_tabs_mut())
             .and_then(|ft| ft.take(uid));
         let Some(view) = view else {
@@ -289,12 +289,12 @@ impl TangramApp {
             return None;
         };
         if created {
-            self.blocks.remove(&target);
-            self.views.insert(target, stack_of(src, vec![view]));
+            self.blocks.take_term(&target);
+            self.blocks.set_view(target, stack_of(src, vec![view]));
             self.reanchor_dialogs();
         } else if let Some(ft) = self
-            .views
-            .get_mut(&target)
+            .blocks
+            .view_mut(&target)
             .and_then(|st| st.file_tabs_mut())
         {
             ft.insert(view);
@@ -330,8 +330,8 @@ impl TangramApp {
         let Some((wid, _)) = self.session.locate_block(from) else {
             return Vec::new();
         };
-        self.views
-            .keys()
+        self.blocks
+            .view_ids()
             .copied()
             .filter(|b| self.session.locate_block(*b).is_some_and(|(w, _)| w == wid))
             .filter(|b| self.can_dock_block(from, *b))
@@ -349,8 +349,8 @@ impl TangramApp {
             return false;
         }
         let Some((views, active)) = self
-            .views
-            .get_mut(&from)
+            .blocks
+            .view_mut(&from)
             .and_then(|st| st.file_tabs_mut())
             .map(|ft| ft.take_all())
         else {

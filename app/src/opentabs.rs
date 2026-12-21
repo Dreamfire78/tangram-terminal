@@ -164,9 +164,6 @@ impl OpenChoice {
     }
 }
 
-/// State key of the question's list (never a real block id).
-const CHOICE_ID: BlockId = BlockId(u64::MAX - 2);
-
 impl TangramApp {
     /// Whether blocks of `place` open in tabs now.
     pub(crate) fn opens_in_tabs(&self, place: &BlockPlace) -> bool {
@@ -298,7 +295,7 @@ impl TangramApp {
     pub(crate) fn apply_follow(&mut self, id: BlockId, follow: &Follow) {
         let key = self
             .blocks
-            .get(&id)
+            .term(&id)
             .and_then(crate::block::BlockView::connection);
         follow.opened(
             id,
@@ -365,7 +362,13 @@ impl TangramApp {
         }
         if answer.is_none() {
             let painter = ui.painter().clone();
-            match crate::connui::paint_choice(ui, &painter, area, CHOICE_ID, &mut q.choice) {
+            match crate::connui::paint_choice(
+                ui,
+                &painter,
+                area,
+                egui::Id::unique("open-tabs-choice"),
+                &mut q.choice,
+            ) {
                 crate::connui::ChoicePainted::Open => {}
                 crate::connui::ChoicePainted::Chosen(d) => answer = Some(Some(d)),
                 crate::connui::ChoicePainted::Cancelled => answer = Some(None),
@@ -425,8 +428,7 @@ impl TangramApp {
 
     /// The connections that waiting questions still need (kept open by the automatic disconnect, `autodisc.rs`).
     pub(crate) fn open_choice_specs(&self) -> impl Iterator<Item = &BlockSpec> {
-        std::iter::once(&self.win)
-            .chain(self.windows.values())
+        self.wins()
             .filter_map(|w| w.open_choice.as_ref().and_then(OpenChoice::spec))
     }
 }

@@ -54,6 +54,7 @@ impl Default for LocalSystem {
 }
 
 impl LocalSystem {
+    /// Creates a source for the machine this program runs on.
     pub fn new() -> Self {
         let cores = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -247,9 +248,7 @@ impl SystemSource for LocalSystem {
         }
         if need_users {
             // A poisoned lock only means another refresh panicked; the guard itself protects no data.
-            let _guard = USERS_REFRESH
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _guard = tangram_base::lock(&USERS_REFRESH);
             st.users.refresh();
         }
         for (info, uid) in out.iter_mut().zip(uids) {
@@ -271,10 +270,17 @@ impl SystemSource for LocalSystem {
     fn terminate_tree(&self, pid: u32, signal: Signal) -> Result<TreeReport> {
         check_pid(pid)?;
         let list = self.processes()?;
+        terminate_tree_in(&list, pid, signal)
+    }
+}
+
+/// `terminate_tree` on a process list taken earlier (it may be out of date: the root can have ended since).
+fn terminate_tree_in(list: &[ProcessInfo], pid: u32, signal: Signal) -> Result<TreeReport> {
+    {
         let Some(root) = list.iter().position(|p| p.pid == pid) else {
             return Err(SysError::new(ErrorKind::NotFound, "no such process"));
         };
-        let tree = build_tree(&list);
+        let tree = build_tree(list);
         let own = std::process::id();
         let mut report = TreeReport::default();
         for i in tree.post_order(root) {
@@ -291,6 +297,15 @@ impl SystemSource for LocalSystem {
             }
             match kill_pid(target, signal) {
                 Ok(()) => report.terminated.push(target),
+                // The root is gone already (it ended between the listing and the signal, or the listing still
+                // had it): the same answer as `terminate` gives, whichever side of that race we were on.
+                Err(e)
+                    if target == pid
+                        && e.kind == ErrorKind::NotFound
+                        && report.terminated.is_empty() =>
+                {
+                    return Err(e);
+                }
                 Err(e) => report.failed.push((target, e)),
             }
         }
@@ -361,5 +376,47 @@ fn threads_of(_p: &sysinfo::Process, pid: u32, _counts: &HashMap<u32, u32>) -> O
     {
         let _ = pid;
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    /// A process that ended, but is still in the list taken before: the answer is the one of `terminate`.
+    #[test]
+    fn ended_root_in_an_old_list_is_not_found() {
+        #[cfg(windows)]
+        let mut c = {
+            let mut c = Command::new("cmd");
+            c.args(["/c", "exit"]);
+            c
+        };
+        #[cfg(unix)]
+        let mut c = Command::new("true");
+        let mut child = c
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn");
+        let pid = child.id();
+        child.wait().expect("wait");
+        let stale = [ProcessInfo {
+            pid,
+            parent_pid: None,
+            name: String::new(),
+            cpu_percent: 0.0,
+            memory_bytes: 0,
+            user: None,
+            command: String::new(),
+            start_time: 0,
+            threads: None,
+        }];
+        for _ in 0..20 {
+            let err = terminate_tree_in(&stale, pid, Signal::Kill).unwrap_err();
+            assert_eq!(err.kind, ErrorKind::NotFound, "{err}");
+        }
     }
 }

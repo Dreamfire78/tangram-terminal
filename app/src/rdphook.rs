@@ -295,12 +295,10 @@ mod imp {
         });
     }
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
+    use tangram_base::wide::wide;
 
     fn queue() -> MutexGuard<'static, VecDeque<Entry>> {
-        QUEUE.lock().unwrap_or_else(|e| e.into_inner())
+        crate::sync::lock(&QUEUE)
     }
 
     /// The message posted to the armed window when keys are queued or the workstation was locked.

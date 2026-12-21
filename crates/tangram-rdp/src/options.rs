@@ -16,10 +16,33 @@ pub enum SecurityMode {
     NlaOnly,
 }
 
+/// Largest desktop width and height, requested or accepted from the server: MS-RDPBCGR 2.2.1.3.2 allows at most
+/// 8192 in the Client Core Data (one monitor), MS-RDPEDISP 2.2.2.2.1 the same for a resize, and 8192 is also
+/// wgpu's default texture limit. One image of 8192 × 8192 takes 256 MiB; the session keeps two, the view
+/// copies more ([`check_server_desktop_size`]).
+pub const MAX_DESKTOP_SIDE: u16 = 8192;
+
+/// A desktop size the server set (Demand Active of the connection or a reactivation) must be within
+/// 1..=[`MAX_DESKTOP_SIDE`] per side: the server is not trusted to keep the memory for its picture reasonable
+/// (65535 × 65535 would be 17 GB per image, and a failed allocation aborts the whole program).
+pub(crate) fn check_server_desktop_size(
+    width: u16,
+    height: u16,
+) -> Result<(), crate::DisconnectReason> {
+    let side = 1..=MAX_DESKTOP_SIDE;
+    if side.contains(&width) && side.contains(&height) {
+        Ok(())
+    } else {
+        Err(crate::DisconnectReason::DesktopTooLarge { width, height })
+    }
+}
+
 /// Desktop size in **physical** pixels of the block plus the monitor's scale factor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DesktopSize {
+    /// Width in pixels.
     pub width: u16,
+    /// Height in pixels.
     pub height: u16,
     /// Monitor scale in percent (100 = no scaling, 150 = 150 %); clamped to 100..=500. Sent as desktop scale
     /// factor; the device scale factor is derived (100/140/180).
@@ -27,6 +50,7 @@ pub struct DesktopSize {
 }
 
 impl DesktopSize {
+    /// A size of `width` by `height` pixels at a monitor scale of `scale_percent` percent.
     pub fn new(width: u16, height: u16, scale_percent: u32) -> Self {
         Self {
             width,
@@ -50,9 +74,19 @@ impl DesktopSize {
 
     /// Size for a Display Control request (MS-RDPEDISP 2.2.2.2.1: width even, both 200..=8192).
     pub(crate) fn for_display_control(&self) -> (u32, u32) {
-        let w = u32::from(self.width).clamp(200, 8192) & !1;
-        let h = u32::from(self.height).clamp(200, 8192);
+        let max = u32::from(MAX_DESKTOP_SIDE);
+        let w = u32::from(self.width).clamp(200, max) & !1;
+        let h = u32::from(self.height).clamp(200, max);
         (w, h)
+    }
+
+    /// Size for the Client Core Data of the connection (MS-RDPBCGR 2.2.1.3.2: at most 8192 per side), so the
+    /// server never answers with more than [`check_server_desktop_size`] accepts because we asked for it.
+    pub(crate) fn for_connection(&self) -> (u16, u16) {
+        (
+            self.width.clamp(1, MAX_DESKTOP_SIDE),
+            self.height.clamp(1, MAX_DESKTOP_SIDE),
+        )
     }
 }
 
@@ -69,6 +103,7 @@ impl PartialEq for Password {
 impl Eq for Password {}
 
 impl Password {
+    /// The password `p`; it is wiped from memory when dropped.
     pub fn new(p: impl Into<String>) -> Self {
         Self(zeroize::Zeroizing::new(p.into()))
     }
@@ -89,14 +124,19 @@ impl std::fmt::Debug for Password {
 pub struct ConnectOptions {
     /// Host name or IP address as the user entered it (also the key in the pin file).
     pub host: String,
+    /// TCP port (3389 is the default of RDP).
     pub port: u16,
+    /// User name.
     pub user: String,
+    /// Password of the user; never shown in `Debug` output.
     pub password: Password,
     /// Windows domain (`None`: local account or `user@domain` in `user`).
     pub domain: Option<String>,
+    /// Size of the desktop to ask for.
     pub size: DesktopSize,
     /// Windows keyboard layout id of the client (e.g. 0x0407 German); 0 lets the server choose.
     pub keyboard_layout: u32,
+    /// Which security protocols may be used.
     pub security: SecurityMode,
     /// Name in the server's session list (at most 15 characters are sent).
     pub client_name: String,
@@ -173,6 +213,40 @@ mod tests {
         assert_eq!(DesktopSize::new(1, 1, 150).device_scale(), 140);
         assert_eq!(DesktopSize::new(1, 1, 200).device_scale(), 180);
         assert_eq!(DesktopSize::new(1, 1, 100).device_scale(), 100);
+    }
+
+    #[test]
+    fn server_desktop_size_limit() {
+        for (w, h) in [(1, 1), (1024, 768), (8192, 8192), (8192, 1), (1, 8192)] {
+            assert_eq!(check_server_desktop_size(w, h), Ok(()), "{w} x {h}");
+        }
+        for (w, h) in [
+            (8193, 100),
+            (100, 65535),
+            (65535, 65535),
+            (0, 0),
+            (0, 768),
+            (1024, 0),
+        ] {
+            assert_eq!(
+                check_server_desktop_size(w, h),
+                Err(crate::DisconnectReason::DesktopTooLarge {
+                    width: w,
+                    height: h
+                }),
+                "{w} x {h}"
+            );
+        }
+        // What we ask for never exceeds what we accept.
+        assert_eq!(
+            DesktopSize::new(9000, 20000, 100).for_connection(),
+            (8192, 8192)
+        );
+        assert_eq!(DesktopSize::new(0, 768, 100).for_connection(), (1, 768));
+        assert_eq!(
+            DesktopSize::new(1920, 1080, 100).for_connection(),
+            (1920, 1080)
+        );
     }
 
     #[test]

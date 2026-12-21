@@ -13,8 +13,9 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{ResponseText, UiText, rich};
 
 use super::{Cx, SearchItem, SectionId, widgets};
-use crate::app::DIM_TEXT;
+
 use crate::style::{self, Tone};
+use crate::view::ui::DIM;
 
 /// Row id of the profile list (errors of deleting).
 const LIST_ROW: &str = "shell.profiles";
@@ -290,7 +291,7 @@ fn profile_buttons(
         if ui
             .add(tangram_i18n_egui::button_styled(
                 t::settings::yes_delete(),
-                |r| r.color(super::ERROR_TEXT),
+                |r| r.color(crate::view::ui::ERROR),
             ))
             .clicked()
         {
@@ -305,7 +306,7 @@ fn profile_buttons(
         } else {
             t::settings::confirm_delete()
         };
-        ui.label_rich(rich(text).color(super::WARN_TEXT));
+        ui.label_rich(rich(text).color(crate::view::ui::WARN));
         return;
     }
     if is_own {
@@ -359,7 +360,7 @@ fn form_ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, own: &[String]
             .show(ui, |ui| {
                 ui.label_t(t::settings_shells::field_id());
                 if form.id_fixed {
-                    ui.label_rich(rich(Text::data(form.id.as_str())).color(DIM_TEXT));
+                    ui.label_rich(rich(Text::data(form.id.as_str())).color(DIM));
                 } else {
                     let r = ui.add(crate::inputs::Field::auto(tangram_i18n_egui::hint_text(
                         egui::TextEdit::singleline(&mut form.id)

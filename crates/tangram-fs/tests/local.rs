@@ -1,7 +1,6 @@
 //! Integration tests for `LocalFs`; everything happens below the system temp directory.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[cfg(windows)]
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +30,17 @@ fn worker_does_not_block_and_wakes() {
     assert_eq!(list.len(), 1);
     std::thread::sleep(Duration::from_millis(100));
     assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+}
+
+/// A panicking job yields no result, but the single worker thread lives on and runs the next job.
+#[test]
+fn worker_survives_a_panicking_job() {
+    let fs: Arc<dyn FileSystem> = Arc::new(LocalFs::new());
+    let worker = FsWorker::new(fs, 1);
+    let failed = worker.run(|_| -> u32 { panic!("job panics on purpose") });
+    assert_eq!(failed.wait(), None);
+    let next = worker.run(|_| 7_u32);
+    assert_eq!(next.wait(), Some(7));
 }
 
 // ---- tail / follow -------------------------------------------------------------------------------------
@@ -105,4 +115,82 @@ fn trash_unix_is_available_or_unsupported() {
         fs.trash(&t.s("missing")).unwrap_err().kind(),
         ErrorKind::NotFound
     );
+}
+
+/// Windows: saving keeps an access list of the file's own (SA-03); before, the new file got the folder's.
+#[cfg(windows)]
+#[test]
+fn saving_keeps_the_access_rights_of_the_file() {
+    let t = TempDir::new("save-acl");
+    let p = t.s("secret.txt");
+    std::fs::write(&p, "old").unwrap();
+    tangram_testutil::acl::give_own_acl(Path::new(&p));
+    LocalFs::new()
+        .write_file(&p, "new", TextFormat::default(), None)
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+    assert!(
+        tangram_testutil::acl::has_own_acl(Path::new(&p)),
+        "{}",
+        tangram_testutil::acl::sddl(Path::new(&p))
+    );
+    assert_eq!(
+        tangram_testutil::entries(Path::new(&t.root())),
+        ["secret.txt"]
+    );
+}
+
+/// Windows: a transfer that replaces a file keeps its access list as well.
+#[cfg(windows)]
+#[test]
+fn a_transfer_keeps_the_access_rights_of_a_replaced_file() {
+    let t = TempDir::new("stream-acl");
+    let p = t.s("secret.bin");
+    std::fs::write(&p, "old").unwrap();
+    tangram_testutil::acl::give_own_acl(Path::new(&p));
+    let fs = LocalFs::new();
+    let w = fs.open_write(&p, &WriteOptions::default()).unwrap();
+    w.write_at(0, b"new content").unwrap();
+    w.commit(&CommitOptions {
+        size: 11,
+        replace: true,
+        modified: None,
+    })
+    .unwrap();
+    assert_eq!(std::fs::read(&p).unwrap(), b"new content");
+    assert!(tangram_testutil::acl::has_own_acl(Path::new(&p)));
+    assert_eq!(
+        tangram_testutil::entries(Path::new(&t.root())),
+        ["secret.bin"]
+    );
+}
+
+/// The temporary file of a transfer has an unpredictable name that lists leave out; a file planted at the
+/// name older versions used is neither used nor removed.
+#[test]
+fn a_transfer_writes_through_an_unpredictable_temporary_name() {
+    let t = TempDir::new("stream-name");
+    let p = t.s("data.bin");
+    let planted = format!(".data.bin.tangram-part-{}-0", std::process::id());
+    std::fs::write(t.s(&planted), "planted").unwrap();
+    let fs = LocalFs::new();
+    let w = fs.open_write(&p, &WriteOptions::default()).unwrap();
+    let mut names = tangram_testutil::entries(Path::new(&t.root()));
+    names.retain(|n| n != &planted);
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(tangram_fs::transfer::is_part_name(&names[0]), "{names:?}");
+    assert!(names[0].ends_with(".tangram-part"), "{names:?}");
+    w.write_at(0, b"x").unwrap();
+    w.commit(&CommitOptions {
+        size: 1,
+        replace: false,
+        modified: None,
+    })
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(t.s(&planted)).unwrap(), "planted");
+    let mut after = tangram_testutil::entries(Path::new(&t.root()));
+    after.sort();
+    let mut want = vec![planted.clone(), "data.bin".to_owned()];
+    want.sort();
+    assert_eq!(after, want);
 }

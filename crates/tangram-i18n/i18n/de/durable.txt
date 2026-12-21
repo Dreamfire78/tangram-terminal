@@ -26,6 +26,7 @@ waiting-helper = Dauerhafte Sitzung wartet auf den Helfer: {state}
 bar-reconnecting = Getrennt – verbinde neu … (nächster Versuch in {seconds} s; {reason})
 bar-connecting = Getrennt – verbinde neu … (Versuch läuft; {reason})
 bar-disconnected = Getrennt – {reason}. Enter: verbinden
+bar-disconnected-alone = {reason}. Enter: verbinden
 bar-lost = Sitzung verloren: Auf dem entfernten Rechner läuft sie nicht mehr (neu gestartet?).
 bar-dropped = Eingabe verworfen: Die Sitzung ist gerade nicht verbunden.
 bar-connect-now = Jetzt verbinden
@@ -53,3 +54,12 @@ ask-normal = Normal
 ask-durable = Dauerhaft
 ask-remember = Nicht mehr fragen
 ask-not-saved = Die Antwort zu dauerhaften Sitzungen für „{name}“ wurde nicht gespeichert: {error}
+
+# Laufende dauerhafte Sitzungen beim Verbinden wieder aufnehmen: die Auswahl über dem Block (durable_pick.rs).
+pick-title = Laufende dauerhafte Sitzungen auf {host}
+pick-hint = Auf diesem entfernten Rechner laufen dauerhafte Sitzungen, die kein Block zeigt. Eine aufnehmen, alle öffnen oder eine neue Sitzung starten. ↑/↓: wählen · Enter: aufnehmen · N: neue Sitzung · A: alle öffnen · Entf: beenden · Esc: nicht verbinden
+pick-none = Keine freie Sitzung mehr.
+pick-take = Aufnehmen
+pick-new = Neue Sitzung
+pick-all = Alle öffnen
+pick-not-connected = Nicht verbunden: keine dauerhafte Sitzung gewählt.

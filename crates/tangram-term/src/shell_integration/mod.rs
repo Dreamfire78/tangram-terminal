@@ -12,7 +12,7 @@
 //! | PowerShell 5.1 / 7 | `-NoExit -EncodedCommand <script>` after the profile args: the script wraps the existing `prompt` function (profiles are still loaded first) |
 //! | cmd | `PROMPT=$E]7;file:///$P$E\` in front of the usual prompt (`$P$G` or the user's) |
 //! | bash (Git Bash) | `PROMPT_COMMAND` with `printf` (in front of an inherited one) |
-//! | bash, zsh (Unix) | start files of the program that load the user's files first, then add the hooks ([`crate::shellrc`]); `PROMPT_COMMAND` as for Git Bash only if they cannot be written or bash runs a command |
+//! | bash, zsh (Unix) | start files of the program that load the user's files first, then add the hooks (`rc.rs`); `PROMPT_COMMAND` as for Git Bash only if they cannot be written or bash runs a command |
 //!
 //! Prompt marks: PowerShell and bash also send OSC 133 (`A` prompt, `B` input, `C` command
 //! starts, `D;<exit>` command done), so the question before closing a terminal knows about commands
@@ -41,13 +41,19 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-use tangram_term::CommandSpec;
+use crate::CommandSpec;
+
+#[cfg(unix)]
+mod rc;
 
 /// Shells the integration knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellKind {
+    /// Windows PowerShell 5.1 or PowerShell 7 (`powershell`, `pwsh`).
     PowerShell,
+    /// `cmd.exe`.
     Cmd,
+    /// bash (also Git Bash).
     Bash,
     /// Only on Unix.
     Zsh,
@@ -72,7 +78,7 @@ pub fn kind_of(program: &OsStr) -> Option<ShellKind> {
 /// variable of the app's own environment (the child inherits it), so an existing `PROMPT` or
 /// `PROMPT_COMMAND` is kept. `files` is the folder with the start files of bash and zsh
 /// ([`init_dir`], Unix only): with it an interactive bash or zsh starts with them
-/// ([`crate::shellrc`]); without it bash gets the `PROMPT_COMMAND` variable and zsh nothing.
+/// (`rc.rs`); without it bash gets the `PROMPT_COMMAND` variable and zsh nothing.
 pub fn apply(
     spec: &mut CommandSpec,
     inherited: &dyn Fn(&str) -> Option<OsString>,
@@ -143,18 +149,14 @@ fn with_start_files(
     );
     if kind == Some(ShellKind::Bash) {
         // bash ignores --rcfile as a login shell: the file does the login part itself.
-        spec.args = vec![
-            "--rcfile".into(),
-            crate::shellrc::bash_rc_file(dir).into(),
-            "-i".into(),
-        ];
+        spec.args = vec!["--rcfile".into(), rc::bash_rc_file(dir).into(), "-i".into()];
         set_env(
             spec,
             "TANGRAM_SHELL_LOGIN",
             if login { "1" } else { "0" }.into(),
         );
     } else {
-        let ours = crate::shellrc::zsh_dir(dir);
+        let ours = rc::zsh_dir(dir);
         let user = existing(spec, "ZDOTDIR", inherited).filter(|d| Path::new(d) != ours);
         set_env(spec, "ZDOTDIR", ours.to_string_lossy().into_owned());
         match user {
@@ -391,13 +393,13 @@ const TT_CMD: &str = "@if not defined TANGRAM_EXE (echo tt: only available in lo
 
 /// `tt` without extension for Git Bash (MSYS runs it through its shebang; bash does not look
 /// for `.cmd`). cmd and PowerShell pick `tt.cmd` in the same folder (`PATHEXT`).
-pub(crate) const TT_SH: &str = "#!/bin/sh\n\
+pub(super) const TT_SH: &str = "#!/bin/sh\n\
 if [ -z \"$TANGRAM_EXE\" ]; then echo 'tt: only available in local terminal blocks of Tangram Terminal' >&2; exit 1; fi\n\
 exec \"$TANGRAM_EXE\" --tt \"$@\"\n";
 
 /// Writes `name` with `content` into `dir` unless it is there with this content already.
 /// `executable`: on Unix the file gets mode 0755 (else 0644); no meaning on Windows.
-pub(crate) fn write_if_changed(
+pub(super) fn write_if_changed(
     dir: &Path,
     name: &str,
     content: &str,
@@ -407,13 +409,18 @@ pub(crate) fn write_if_changed(
     if std::fs::read(&file).is_ok_and(|b| b == content.as_bytes()) && has_mode(&file, executable) {
         return Ok(());
     }
-    std::fs::create_dir_all(dir)?;
-    // Into a temporary file first: another instance may run `tt` at the same moment.
-    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-    write_new(&tmp, content, executable)?;
-    std::fs::rename(&tmp, &file).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    // The folder belongs to the program (Unix: created with 0700).
+    tangram_base::create_private_dirs(dir)?;
+    // Through an unpredictable temporary file: another instance may run `tt` at the same moment. The mode is fixed
+    // (the file must stay executable whatever the umask), a link at the target is replaced.
+    let opts = tangram_base::ReplaceOptions {
+        private: false,
+        rights: tangram_base::Rights::Fresh,
+        create_parents: false,
+        mode: Some(if executable { 0o755 } else { 0o644 }),
+        ..tangram_base::ReplaceOptions::private()
+    };
+    tangram_base::replace_file(&file, content.as_bytes(), opts).map(|_| ())
 }
 
 #[cfg(unix)]
@@ -426,27 +433,6 @@ fn has_mode(file: &Path, executable: bool) -> bool {
 #[cfg(not(unix))]
 fn has_mode(_file: &Path, _executable: bool) -> bool {
     true
-}
-
-#[cfg(unix)]
-fn write_new(file: &Path, content: &str, executable: bool) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mode = if executable { 0o755 } else { 0o644 };
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(mode)
-        .open(file)?;
-    // The mode of `open` is reduced by the umask; the file must be executable regardless.
-    f.set_permissions(std::fs::Permissions::from_mode(mode))?;
-    f.write_all(content.as_bytes())
-}
-
-#[cfg(not(unix))]
-fn write_new(file: &Path, content: &str, _executable: bool) -> std::io::Result<()> {
-    std::fs::write(file, content)
 }
 
 /// Writes `tt.cmd` (cmd, PowerShell) and `tt` (Git Bash) into `dir`; on Unix only `tt`
@@ -476,7 +462,7 @@ fn cli_dir(state_dir: &Path) -> std::path::PathBuf {
 }
 
 /// Unix: the folder with the start files of bash and zsh (`<state>/shell`,
-/// [`crate::shellrc`]), written once per process; `None` if it cannot be written (then bash
+/// `rc.rs`), written once per process; `None` if it cannot be written (then bash
 /// gets the `PROMPT_COMMAND` variable and zsh no integration) and always on Windows.
 pub fn init_dir(state_dir: &Path) -> Option<&'static Path> {
     static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
@@ -484,7 +470,7 @@ pub fn init_dir(state_dir: &Path) -> Option<&'static Path> {
         #[cfg(unix)]
         {
             let dir = state_dir.join("shell");
-            crate::shellrc::write_files(&dir, &cli_dir(state_dir))
+            rc::write_files(&dir, &cli_dir(state_dir))
                 .ok()
                 .map(|()| dir)
         }
@@ -500,7 +486,7 @@ pub fn init_dir(state_dir: &Path) -> Option<&'static Path> {
 /// bash: `PROMPT_COMMAND` text. `$?` is restored at the end (with a function `return`, no
 /// subshell) so the user's prompt still shows the exit status. With `windows_paths`, MSYS
 /// paths (`/c/Users`) become drive paths (`/c:/Users`), which tangram-term turns into `C:\Users`.
-pub fn bash_prompt_command(windows_paths: bool, marks: bool) -> String {
+fn bash_prompt_command(windows_paths: bool, marks: bool) -> String {
     let drive = if windows_paths {
         r#"if [[ $__tangram_p =~ ^/([a-zA-Z])(/.*)?$ ]]; then __tangram_p="/${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"; fi; "#
     } else {
@@ -866,9 +852,9 @@ mod tests {
     #[cfg(windows)]
     mod real {
         use super::*;
+        use crate::{Key, Modifiers, TermEvent, TermOptions, TermSize, Terminal};
         use std::sync::Arc;
         use std::time::{Duration, Instant};
-        use tangram_term::{Key, Modifiers, TermEvent, TermOptions, TermSize, Terminal};
 
         const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -929,7 +915,7 @@ mod tests {
         /// Starts `spec` with integration, waits for the first prompt mark, runs `command`
         /// (a long built-in sleep), sees "running" and, after Ctrl+C, "idle" again.
         fn marks_commands(mut spec: CommandSpec, command: &str, ctrl_c: bool) {
-            use tangram_term::PromptState;
+            use crate::PromptState;
             let dir = tangram_testutil::TestDir::new("shellinit-marks");
             spec.cwd = Some(dir.to_path_buf());
             apply(&mut spec, &none, true, None);
@@ -1217,6 +1203,12 @@ mod tests {
             assert_eq!(std::fs::read(dir.join("tt")).unwrap(), TT_SH.as_bytes());
             assert_eq!(mode(&dir.join("tt")), 0o755);
             assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+            // A folder created for the files is private (SA-02); the file inside stays executable.
+            let cli = dir.join("state").join("cli");
+            write_tt_files(&cli).unwrap();
+            assert_eq!(mode(&cli), 0o700);
+            assert_eq!(mode(&dir.join("state")), 0o700);
+            assert_eq!(mode(&cli.join("tt")), 0o755);
         }
         // The bash wrapper: LF line ends, the shebang, the arguments quoted.
         assert!(TT_SH.starts_with("#!/bin/sh\n"));

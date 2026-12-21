@@ -1,6 +1,7 @@
 //! Keyboard and mouse routing: shortcuts and chords, keys and text to the focused terminal,
 //! mouse selection, mouse reporting and the wheel (raw egui events, own capture logic).
 
+use crate::blockstate::ConnHost;
 use std::time::Instant;
 
 use eframe::egui::{self, Event, MouseWheelUnit, PointerButton, Pos2, Rect};
@@ -91,9 +92,9 @@ impl TangramApp {
             egui_page,
             egui_focus: ctx.memory(|m| m.focused()).is_some(),
             // The connections view keeps its own Tab order over its egui fields.
-            view_block: self
-                .focused()
-                .is_some_and(|b| self.is_view_block(b) && !self.conn_views.contains_key(&b)),
+            view_block: self.focused().is_some_and(|b| {
+                self.is_view_block(b) && !self.blocks.has_conn(ConnHost::Block(b))
+            }),
         }
     }
 
@@ -150,32 +151,20 @@ impl TangramApp {
         now: Instant,
     ) {
         let field = self.win.field_focus;
-        let idle = self
-            .conn_views
-            .get(&crate::connui::POPUP_CONN)
-            .is_none_or(|v| {
-                // A field of the tab "Geheimnisse" has the keyboard: Esc is for it.
-                !(field && v.section == crate::connview::Section::Secrets)
-                    && v.form.is_none()
-                    && v.confirm.is_none()
-                    && v.sessions.is_none()
-                    && v.search.is_empty()
-                    && v.focus == crate::connview::Focus::List
-            });
+        let idle = self.blocks.conn(ConnHost::Popup).is_none_or(|v| {
+            // A field of the tab "Geheimnisse" has the keyboard: Esc is for it.
+            !(field && v.section == crate::connview::Section::Secrets)
+                && v.form.is_none()
+                && v.confirm.is_none()
+                && v.sessions.is_none()
+                && v.search.is_empty()
+                && v.focus == crate::connview::Focus::List
+        });
         if key == egui::Key::Escape && idle && !self.win.popup_open {
             self.close_status_popup();
             return;
         }
-        self.conn_key(
-            crate::connui::POPUP_CONN,
-            key,
-            physical,
-            mods,
-            area,
-            m,
-            ppp,
-            now,
-        );
+        self.conn_key(ConnHost::Popup, key, physical, mods, area, m, ppp, now);
     }
 
     /// Runs a shortcut for a key that an overlay did not use.
@@ -471,13 +460,13 @@ impl TangramApp {
         {
             return true;
         }
-        let in_form = |id: BlockId| {
-            self.conn_views
-                .get(&id)
+        let in_form = |id: ConnHost| {
+            self.blocks
+                .conn(id)
                 .is_some_and(|v| v.form.is_some() || v.is_modal())
         };
-        focused.is_some_and(in_form)
-            || (self.settings_tab_active() && in_form(crate::connui::SETTINGS_CONN))
+        focused.map(ConnHost::Block).is_some_and(in_form)
+            || (self.settings_tab_active() && in_form(ConnHost::Settings))
     }
 
     pub(crate) fn handle_keyboard(
@@ -628,7 +617,7 @@ impl TangramApp {
                         if !std::mem::take(&mut self.win.suppress_text)
                             && !self.win.field_focus
                             && (bare_text || !self.win.text_alt)
-                            && let Some(v) = self.conn_views.get_mut(&crate::connui::POPUP_CONN)
+                            && let Some(v) = self.blocks.conn_mut(ConnHost::Popup)
                         {
                             v.text(&text);
                         }
@@ -694,7 +683,7 @@ impl TangramApp {
                         self.win.suppress_text = false;
                         self.win.text_alt = modifiers.alt;
                         self.conn_key(
-                            crate::connui::SETTINGS_CONN,
+                            ConnHost::Settings,
                             key,
                             physical_key,
                             modifiers,
@@ -708,7 +697,7 @@ impl TangramApp {
                         if !std::mem::take(&mut self.win.suppress_text)
                             && !self.win.field_focus
                             && (bare_text || !self.win.text_alt)
-                            && let Some(v) = self.conn_views.get_mut(&crate::connui::SETTINGS_CONN)
+                            && let Some(v) = self.blocks.conn_mut(ConnHost::Settings)
                         {
                             v.text(&text);
                         }
@@ -797,7 +786,7 @@ impl TangramApp {
                         continue;
                     }
                     if let Some(id) = focused
-                        && self.blocks.get(&id).is_some_and(BlockView::is_running)
+                        && self.blocks.term(&id).is_some_and(BlockView::is_running)
                     {
                         // Multiexec: also into the other receivers of the tab.
                         let targets = text_targets.unwrap_or_else(|| self.multiexec_targets(id));
@@ -842,7 +831,7 @@ impl TangramApp {
                 return;
             }
             if let Some(id) = self.focused()
-                && self.blocks.get(&id).is_some_and(BlockView::is_running)
+                && self.blocks.term(&id).is_some_and(BlockView::is_running)
             {
                 // Multiexec: also into the other receivers of the tab.
                 let targets = self.multiexec_targets(id);
@@ -876,8 +865,13 @@ impl TangramApp {
             self.win.suppress_text = true;
             return;
         }
+        // The list of durable sessions to take up: its keys only.
+        if self.durable_pick_key(id, key, mods) {
+            self.win.suppress_text = true;
+            return;
+        }
         // The question before a shell starts in a network folder: its keys only.
-        if let Some(ask) = self.blocks.get_mut(&id).and_then(|b| b.net_ask.as_mut()) {
+        if let Some(ask) = self.blocks.term_mut(&id).and_then(|b| b.net_ask.as_mut()) {
             self.win.suppress_text = true;
             if !mods.any()
                 && let Some(choice) = ask.key(key)
@@ -886,7 +880,7 @@ impl TangramApp {
             }
             return;
         }
-        let running = self.blocks.get(&id).is_some_and(BlockView::is_running);
+        let running = self.blocks.term(&id).is_some_and(BlockView::is_running);
         if !running {
             // Ended or failed to start: Enter starts the program again, other keys do nothing.
             self.win.suppress_text = true;
@@ -902,19 +896,19 @@ impl TangramApp {
             mods,
             self.config.settings.terminal.ctrl_c_copies,
             self.blocks
-                .get(&id)
+                .term(&id)
                 .and_then(|b| b.term.as_ref())
                 .is_some_and(|t| t.selected_text().is_some()),
         ) {
             self.win.suppress_text = true;
             self.copy(Some(id));
-            if let Some(t) = self.blocks.get(&id).and_then(|b| b.term.as_ref()) {
+            if let Some(t) = self.blocks.term(&id).and_then(|b| b.term.as_ref()) {
                 t.clear_selection();
             }
             return;
         }
         if let Some(k) = keys::term_key(key, physical)
-            && self.blocks.get(&id).is_some_and(|b| b.term.is_some())
+            && self.blocks.term(&id).is_some_and(|b| b.term.is_some())
         {
             // Multiexec: the other receivers of the tab get the key too, each terminal encoded
             // with its own key modes, each RDP block as scancodes (`mxkeys.rs`); those without an
@@ -941,14 +935,14 @@ impl TangramApp {
     // ----- mouse -----------------------------------------------------------------------------
 
     pub(crate) fn cell_of(&self, g: &BlockGeom, pos: Pos2) -> (CellPos, Side) {
-        let (rows, cols) =
-            self.blocks
-                .get(&g.id)
-                .and_then(|b| b.term.as_ref())
-                .map_or((1, 2), |t| {
-                    let s = t.size();
-                    (usize::from(s.rows), usize::from(s.cols))
-                });
+        let (rows, cols) = self
+            .blocks
+            .term(&g.id)
+            .and_then(|b| b.term.as_ref())
+            .map_or((1, 2), |t| {
+                let s = t.size();
+                (usize::from(s.rows), usize::from(s.cols))
+            });
         g.m.cell_at(g.origin, pos, cols, rows)
     }
 
@@ -1065,7 +1059,7 @@ impl TangramApp {
             && let Some(g) = geoms.iter().find(|g| g.body.contains(pos))
         {
             let (cell, _) = self.cell_of(g, pos);
-            if let Some(b) = self.blocks.get_mut(&g.id) {
+            if let Some(b) = self.blocks.term_mut(&g.id) {
                 b.wheel_accum += wheel;
                 let whole = b.wheel_accum.trunc();
                 b.wheel_accum -= whole;
@@ -1102,7 +1096,7 @@ impl TangramApp {
             return;
         }
         let (cell, side) = self.cell_of(&g, pos);
-        let Some(term) = self.blocks.get(&g.id).and_then(|b| b.term.as_ref()) else {
+        let Some(term) = self.blocks.term(&g.id).and_then(|b| b.term.as_ref()) else {
             return;
         };
         let tbutton = match button {
@@ -1163,7 +1157,7 @@ impl TangramApp {
                 };
                 let (cell, side) = self.cell_of(g, pos);
                 let moved = moved || (cell, side) != start;
-                if moved && let Some(t) = self.blocks.get(&block).and_then(|b| b.term.as_ref()) {
+                if moved && let Some(t) = self.blocks.term(&block).and_then(|b| b.term.as_ref()) {
                     t.update_selection(cell, side);
                 }
                 self.win.capture = Some(Capture::Select {
@@ -1176,7 +1170,7 @@ impl TangramApp {
             Some(Capture::Report { block, button, .. }) => {
                 if let Some(g) = geoms.iter().find(|g| g.id == block) {
                     let (cell, _) = self.cell_of(g, pos);
-                    if let Some(t) = self.blocks.get(&block).and_then(|b| b.term.as_ref()) {
+                    if let Some(t) = self.blocks.term(&block).and_then(|b| b.term.as_ref()) {
                         t.mouse_move(cell, keys::term_mods(mods));
                     }
                     self.win.capture = Some(Capture::Report {
@@ -1190,7 +1184,7 @@ impl TangramApp {
                 // Motion without a button (mode 1003) goes to the block under the pointer.
                 if let Some(g) = geoms.iter().find(|g| g.body.contains(pos)) {
                     let (cell, _) = self.cell_of(g, pos);
-                    if let Some(t) = self.blocks.get(&g.id).and_then(|b| b.term.as_ref())
+                    if let Some(t) = self.blocks.term(&g.id).and_then(|b| b.term.as_ref())
                         && t.mouse_reporting()
                     {
                         t.mouse_move(cell, keys::term_mods(mods));
@@ -1215,7 +1209,7 @@ impl TangramApp {
                 ..
             }) => {
                 if !moved && clicks == 1 {
-                    if let Some(t) = self.blocks.get(&block).and_then(|b| b.term.as_ref()) {
+                    if let Some(t) = self.blocks.term(&block).and_then(|b| b.term.as_ref()) {
                         t.clear_selection();
                     }
                 } else if self.config.settings.terminal.copy_on_select {
@@ -1245,7 +1239,7 @@ impl TangramApp {
                 }
                 if let Some(g) = geoms.iter().find(|g| g.id == block) {
                     let (cell, _) = self.cell_of(g, pos);
-                    if let Some(t) = self.blocks.get(&block).and_then(|b| b.term.as_ref()) {
+                    if let Some(t) = self.blocks.term(&block).and_then(|b| b.term.as_ref()) {
                         t.mouse_release(b, cell, keys::term_mods(mods));
                     }
                 }
@@ -1261,7 +1255,7 @@ impl TangramApp {
     pub(crate) fn end_capture(&mut self) {
         match self.win.capture.take() {
             Some(Capture::Select { block, moved, .. }) => {
-                if !moved && let Some(t) = self.blocks.get(&block).and_then(|b| b.term.as_ref()) {
+                if !moved && let Some(t) = self.blocks.term(&block).and_then(|b| b.term.as_ref()) {
                     t.clear_selection();
                 }
             }
@@ -1270,7 +1264,7 @@ impl TangramApp {
                 button,
                 cell,
             }) => {
-                if let Some(t) = self.blocks.get(&block).and_then(|b| b.term.as_ref()) {
+                if let Some(t) = self.blocks.term(&block).and_then(|b| b.term.as_ref()) {
                     t.mouse_release(button, cell, tangram_term::Modifiers::NONE);
                 }
             }

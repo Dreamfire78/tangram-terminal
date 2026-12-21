@@ -11,20 +11,21 @@ words *app menu* (☰ in the tab bar) and *block menu* (☰ in the block header)
 
 | To … | Do this |
 |---|---|
-| Open a terminal next to the active block, in the same folder and on the same connection | `Alt+N` |
+| Open a terminal next to the active block, on the same connection (in the same folder for a local terminal) | `Alt+N` |
 | Choose a shell or a connection for a new block | `Alt+G` (see [Terminals](terminals.md#choose-a-shell)) |
 | Open the Connections block | `Alt+Shift+G`, the **Connections** widget, or *☰ menu › Open › Connections* |
 | Open a Directory, System, or Processes block | The widgets in the sidebar, or *☰ menu › Open › Directory*, *System*, or *Processes* |
 | Open a Directory block for the connection of a block | *block menu › Open directory here* |
 | Open System or Processes for the connection of a block | *block menu › System of this computer* or *Processes of this computer* (for an SSH terminal, the entries name the host, for example **System of demo-server**) |
 
-A new block takes space from the active block: it opens next to it, or below it when the active block is taller than
-wide. A new tab starts empty and offers start actions: **New terminal**, **Shell or connection …**, **Connections**,
+A new block takes space from the active block: it opens next to it, or below it when the active block is taller than it
+is wide. A new tab starts empty and offers start actions: **New terminal**, **Shell or connection …**, **Connections**,
 **Directory**, and **Settings**, each with its key. Click one or press the key.
 
 ### Split a block
 
-Split the active block to get a new block next to it, with the same connection and the same folder:
+Split the active block to get a new block next to it, with the same connection and, for a local terminal, the same
+folder (a terminal on an SSH host or in WSL starts in the home folder):
 
 | To split … | Do this |
 |---|---|
@@ -122,8 +123,9 @@ accident:
 - a terminal with a running program (see [Closing a terminal](terminals.md#closing-a-terminal)),
 - a file with unsaved changes (**Save**, **Don't save**, and **Cancel**),
 - running file transfers (cancel and close),
-- a durable session on a remote host: **End** ends the shell on the remote host, and **Keep running** leaves it there;
-  see [Remote helper](remote-helper.md).
+- a durable session on a remote host: **End** ends the shell on the remote host, and **Keep running** leaves it there,
+  so that the next durable block of that connection can resume it; see
+  [Resume a session when you connect](remote-helper.md#resume-a-session-when-you-connect).
 
 In a file block with several file tabs, `Alt+W` closes only the shown file tab; the block closes with its last file.
 
@@ -193,6 +195,10 @@ Drag a tab out of the tab bar and drop it on another window to move it there. Dr
 window with that tab. The context menu of a tab also lists the other windows (**Window 2**, **Window “name”**) to move
 the tab there.
 
+You can also drag a block by its header onto a block in another window. On Windows, a window in the background stays
+behind when you press the mouse button on one of its block headers or tabs, so you can drag the block or the tab onto
+the window in front. If you only click, the window comes to the front when you release the mouse button.
+
 ## Windows
 
 Press `Alt+Shift+N` or choose *☰ menu › New window* to open another window. It starts with an empty tab that offers
@@ -219,7 +225,22 @@ next start they come back in one window.
 ### Network paths (Windows)
 
 If a shell or a widget asks to open a network path (`\\server\share`), Tangram Terminal first asks "Open network path?",
-because Windows has to connect to that server. Choose **Open** or **Cancel**.
+because Windows has to connect to that server. Choose **Open** or **Cancel**. Tangram Terminal does not access the
+path before you answer.
+
+After a restart, every restored block of this computer (not of a remote host) that shows a network path asks the same
+question first: a Directory block, a file block with each of its tabs, a log view, and a file or log that opened in a
+Directory block (**Back** returns to the folder). The question then ends with "The path comes from the saved state."
+Tangram Terminal does not read the path before you choose **Open**, and a log view does not retry in the background.
+A path that you type into a block yourself opens at once, without the question.
+
+- If you quit before you answer, the path stays in the saved state, and the question comes back at the next start.
+- If a block has more than one network path (for example, file tabs on two servers, or a file opened from a network
+  folder), it asks once for each path, one question after the other, even if the paths are on the same server. Two
+  blocks with the same path ask separately.
+- **Cancel** closes the block. The exception is a file block that also has tabs on this computer: **Cancel** removes
+  only the tabs of that network path, and the block stays open with the other tabs. A file block that has only
+  network tabs closes.
 
 ## Restore the session
 
@@ -254,7 +275,9 @@ Both ask for a name in a small dialog (`Enter` saves, `Esc` cancels):
 
 If the name already exists, Tangram Terminal asks whether to overwrite it. The app menu then shows the sections
 **Workspaces** and **Saved tabs** with your entries; click one to load it. Remote blocks of a loaded entry show "Not
-connected" until you click into the block or press `Enter`.
+connected" until you click into the block or press `Enter`. A block that showed a durable session resumes that
+session if it is still running and no other block shows it; see
+[Resume a session when you connect](remote-helper.md#resume-a-session-when-you-connect).
 
 **Manage workspaces and tabs …** opens a list:
 

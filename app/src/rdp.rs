@@ -1,8 +1,8 @@
 //! RDP blocks: one remote desktop session per block of kind
 //! [`BlockSpec::Rdp`](tangram_layout::BlockSpec::Rdp).
 //!
-//! The state of every RDP block lives here, in [`RdpBlocks`] of the app, keyed by block id (like
-//! `conn_views`): the block's view (`view/rdp.rs`) draws it, the dialogs (certificate, login), the block menu,
+//! The state of every RDP block lives here, in [`RdpBlocks`] of the app, keyed by block id (a
+//! subsystem of its own, not in `blockstate.rs`): the block's view (`view/rdp.rs`) draws it, the dialogs (certificate, login), the block menu,
 //! the connections block and the status bar reach it without the view.
 //!
 //! # Life of a block
@@ -503,7 +503,7 @@ impl TangramApp {
         let mut again = None;
         for id in pending {
             let place = self.session.locate_block(id).and_then(|(wid, tab)| {
-                let ws = self.windows.get(&wid)?;
+                let ws = self.win_state(wid)?;
                 Some((ws, tab))
             });
             let ready = place.is_some_and(|(ws, _)| {
@@ -685,6 +685,8 @@ impl TangramApp {
         };
         // The dialogs of the old session (if any) answer nobody any more.
         self.rdp_drop_dialogs(id);
+        // A new session starts with an empty clipboard.
+        self.rdp.clip.ended(id);
         if let Some(b) = self.rdp.blocks.get_mut(&id) {
             b.phase = Phase::Live(Box::new(live));
             b.render = Default::default();
@@ -836,33 +838,64 @@ impl TangramApp {
         }
     }
 
-    /// A change of the local clipboard goes to the connected sessions that share it (never back to the session
-    /// it came from). Cheap: only the sequence number is looked at unless it changed (`rdpclip.rs`).
-    fn rdp_clip_poll(&mut self) {
-        let targets: Vec<(BlockId, Arc<RdpSession>)> = self
+    /// The local clipboard goes only to the connected session (sharing it) whose block has the keyboard focus:
+    /// a change is offered to it (never back to the session it came from), a block that gets the focus is offered
+    /// the current text, one that loses it has the offer withdrawn (`rdpclip.rs`, security review SC-05). Only
+    /// that session may set the local clipboard, too: it alone has the clipboard focus in `tangram-rdp`. Runs
+    /// before the sessions' events and again after all windows ran their frame (so a focus change made in this
+    /// pass is not left for a later one). Cheap: only the sequence number is looked at unless it changed.
+    pub(crate) fn rdp_clip_poll(&mut self) {
+        let sharing = |l: &Live| l.clipboard && matches!(l.state, SessionState::Connected(_));
+        if !self
             .rdp
             .blocks
-            .iter()
-            .filter_map(|(id, b)| b.live().map(|l| (*id, l)))
-            .filter(|(_, l)| l.clipboard && matches!(l.state, SessionState::Connected(_)))
-            .map(|(id, l)| (id, Arc::clone(&l.session)))
-            .collect();
-        if targets.is_empty() {
+            .values()
+            .any(|b| b.live().is_some_and(sharing))
+        {
+            // Nobody to offer to; a block that had the focus has no session any more.
+            self.rdp.clip.ended_all();
             return;
         }
+        let focus = self.rdp_keyboard_block().filter(|id| {
+            self.rdp
+                .blocks
+                .get(id)
+                .and_then(RdpBlock::live)
+                .is_some_and(sharing)
+        });
         let mut cb = crate::rdpclip::SystemClip(&mut self.clipboard);
-        let offer = self.rdp.clip.poll(&mut cb);
+        let sends = self.rdp.clip.sync(&mut cb, focus);
         if self.rdp.clip.wants_retry() {
             (self.waker)();
         }
-        if let Some(o) = offer {
-            let text = crate::rdpclip::for_server(&o.text);
-            for (id, session) in targets {
-                if Some(id) != o.except {
-                    session.offer_clipboard_text(text.clone());
+        for (id, send) in sends {
+            let Some(l) = self.rdp.blocks.get(&id).and_then(RdpBlock::live) else {
+                continue;
+            };
+            match send {
+                crate::rdpclip::ToSession::Focus => l.session.set_clipboard_focus(true),
+                crate::rdpclip::ToSession::Offer(t) => {
+                    l.session
+                        .offer_clipboard_text(crate::rdpclip::for_server(&t));
+                }
+                crate::rdpclip::ToSession::Withdraw => {
+                    l.session.set_clipboard_focus(false);
+                    l.session.withdraw_clipboard_offer();
                 }
             }
         }
+    }
+
+    /// The block that has the keyboard focus: the focused block of the active tab in the window that has the
+    /// system's keyboard focus (detached blocks have windows of their own). `None` while another program, or
+    /// a minimized window, has the focus.
+    fn rdp_keyboard_block(&self) -> Option<BlockId> {
+        let window = self
+            .wins()
+            .filter(|w| self.session.window(w.id).is_some())
+            .find(|w| w.focused && !w.minimized)?;
+        let tab = self.session.window(window.id)?.active_tab?;
+        self.session.tab(tab)?.focused
     }
 
     fn rdp_event(&mut self, id: BlockId, ev: RdpEvent) {
@@ -933,14 +966,7 @@ impl TangramApp {
             RdpEvent::State(s @ SessionState::Connected(_)) => {
                 l.state = s;
                 up = true;
-                if l.clipboard {
-                    // Like mstsc: what is on the local clipboard now is available in the session.
-                    let session = Arc::clone(&l.session);
-                    let mut cb = crate::rdpclip::SystemClip(&mut self.clipboard);
-                    if let Some(t) = self.rdp.clip.at_connect(&mut cb) {
-                        session.offer_clipboard_text(crate::rdpclip::for_server(&t));
-                    }
-                }
+                // The local clipboard follows in `rdp_clip_poll`, if (and only if) the block has the focus.
                 if let Some(a) = attempt {
                     let store = self.remote.secrets.store();
                     if let Err(e) = crate::rdpcred::login_succeeded(

@@ -15,7 +15,7 @@ use tangram_layout::{BlockId, TabId, WindowId};
 use tangram_term::CellPos;
 
 use crate::actions::ChordState;
-use crate::app::{ACCENT, GAP, GAP_COLOR, TangramApp};
+use crate::app::{GAP, GAP_COLOR, TangramApp};
 use crate::closing::{CloseTarget, Confirm};
 use crate::dialog_keys::KeyHint;
 use crate::dnd::HitInfo;
@@ -27,6 +27,7 @@ use crate::search::SearchBar;
 use crate::statusbar::STATUS_H;
 use crate::tabbar::TABBAR_H;
 use crate::tiles::{BlockGeom, HeaderCmd};
+use crate::view::ui::ACCENT;
 
 /// A tab name being edited in the tab bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +165,14 @@ pub(crate) struct WinState {
     /// When the window last had the keyboard focus (overlapping windows: the most recent
     /// one is assumed to be on top).
     pub focus_time: Option<Instant>,
+    /// The primary button was pressed while the window had no keyboard focus (on Windows a press
+    /// on a block header or tab leaves the window inactive, dragsource.rs): released without a
+    /// drag out of it, the window is activated then.
+    pub activate_on_release: bool,
+    /// A drag of the press still held was cancelled (Esc): the press starts none again. The
+    /// source window's egui does not see an Esc pressed in another window and keeps reporting
+    /// the header drag.
+    pub drag_cancelled: bool,
     pub ppp: f32,
     /// Layout of the last frame (for drag & drop from any window).
     pub hit: HitInfo,
@@ -252,6 +261,8 @@ impl WinState {
             content: Rect::NOTHING,
             desktop_move_press: None,
             focus_time: None,
+            activate_on_release: false,
+            drag_cancelled: false,
             ppp: 1.0,
             hit: HitInfo::default(),
             last_blocks_tab: None,
@@ -595,11 +606,10 @@ impl TangramApp {
             if !g.full_screen {
                 self.header(ui, g, is_focused, &mut cmds);
             }
-            let number = self.tab().and_then(|t| t.number_of(g.id)).unwrap_or(0);
             let body_wait = if self.is_view_block(g.id) {
                 self.view_body(ui, g, is_focused, now)
             } else {
-                self.body(ui, g, &g.m, ppp, is_focused, now, number)
+                self.body(ui, g, &g.m, ppp, is_focused, now)
             };
             if let Some(w) = body_wait {
                 wait = Some(wait.map_or(w, |x| x.min(w)));
@@ -680,6 +690,7 @@ impl TangramApp {
         // Durable blocks that are not attached, and the question at a new shell.
         self.paint_durable_bars(ui, &geoms, &mut overlays);
         self.paint_durable_asks(ui, &geoms, &mut overlays);
+        self.paint_durable_picks(ui, &geoms, &mut overlays);
         // Terminals as another user that wait for the user.
         self.paint_run_as_bars(ui, &geoms, &mut overlays);
         if rdp_full.is_some()
@@ -841,6 +852,7 @@ impl TangramApp {
                 }
             }
         }
+        self.activate_after_press(&ctx, focused);
         if self.drag.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         } else {
@@ -880,6 +892,46 @@ impl TangramApp {
             ctx.request_repaint_after_for(w, ViewportId::ROOT);
         }
         self.win.field_prev = crate::inputs::field_focus(&ctx);
+        self.publish_drag_sources();
+    }
+
+    /// A press that left the window inactive (a block header or tab, dragsource.rs): released
+    /// without dragging something out of the window (a click), the window is activated now, like
+    /// a click into any inactive window. A drop into the window activates it in `finish_drag`.
+    fn activate_after_press(&mut self, ctx: &egui::Context, focused: bool) {
+        let (pressed, released) =
+            ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
+        if pressed {
+            self.win.activate_on_release = !focused;
+        }
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.win.drag_cancelled = false;
+        }
+        if released && std::mem::take(&mut self.win.activate_on_release) && !focused {
+            let dragged = self
+                .drag
+                .as_ref()
+                .is_some_and(|d| d.source == self.win.id && d.moved);
+            if !dragged {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+    }
+
+    /// Hands the window procedure this window's drag sources (dragsource.rs): the block headers
+    /// noted while drawing and the visible tabs.
+    fn publish_drag_sources(&self) {
+        let hit = &self.win.hit;
+        let tabs: Vec<Rect> = if hit.detached {
+            Vec::new()
+        } else {
+            hit.tabs
+                .iter()
+                .map(|(_, r)| r.intersect(hit.bar))
+                .filter(|r| r.is_positive())
+                .collect()
+        };
+        crate::dragsource::publish(self.win.id.0, self.win.screen, self.win.ppp, &tabs);
     }
 
     /// The open app menu; returns the entry the user chose with the mouse.
@@ -1109,7 +1161,7 @@ impl TangramApp {
                     };
                     if let Some(hint) = crate::dialog_keys::line(&question_hints(ok_label)) {
                         ui.add(tangram_i18n_egui::label_styled(hint, |r| {
-                            r.size(12.0).color(crate::app::DIM_TEXT)
+                            r.size(12.0).color(crate::view::ui::DIM)
                         }));
                     }
                 });
@@ -1263,7 +1315,7 @@ impl TangramApp {
             // is ("Abbrechen", "Weiterlaufen lassen").
             if let Some(hint) = crate::dialog_keys::line(hints) {
                 ui.add(tangram_i18n_egui::label_styled(hint, |r| {
-                    r.size(12.0).color(crate::app::DIM_TEXT)
+                    r.size(12.0).color(crate::view::ui::DIM)
                 }));
             }
         });

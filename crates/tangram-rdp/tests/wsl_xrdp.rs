@@ -10,7 +10,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
+mod common;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,24 +21,14 @@ use tangram_rdp::{
     SharedFrame, TrustDecision,
 };
 
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_XRDP_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-xrdp-test"))
-}
+use common::wsl_command;
 
 fn read(name: &str) -> String {
-    std::fs::read_to_string(test_dir().join(name))
-        .unwrap_or_else(|e| panic!("{name}: {e} - start scripts/test-xrdp-wsl.ps1 first"))
-        .trim()
-        .to_owned()
+    common::read(name, "start scripts/test-xrdp-wsl.ps1 first")
 }
 
-/// A fresh, empty pin file for one test; the folder is deleted when the guard is dropped.
 fn pin_file(test: &str) -> (tangram_testutil::TestDir, KnownHosts) {
-    let dir = tangram_testutil::TestDir::new(&format!("rdp-xrdp-{test}"));
-    let kh = KnownHosts::new(dir.join(KnownHosts::FILE_NAME));
-    (dir, kh)
+    common::pin_file("rdp-xrdp-", test)
 }
 
 fn options(known_hosts: KnownHosts) -> ConnectOptions {
@@ -96,6 +87,20 @@ impl Run {
         panic!(
             "no matching event within {limit:?}; state {:?}, events {:?}",
             self.session.state(),
+            self.events
+        );
+    }
+
+    /// Polls events for `span` and fails if one matches `pred`.
+    fn expect_no_event(&mut self, span: Duration, pred: impl Fn(&RdpEvent) -> bool) {
+        let end = Instant::now() + span;
+        while Instant::now() < end {
+            self.events.extend(self.session.poll_events());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !self.events.iter().any(pred),
+            "unexpected event within {span:?}: {:?}",
             self.events
         );
     }
@@ -348,19 +353,12 @@ fn nla_only_is_refused_by_xrdp() {
     assert_eq!(run.wait_finished(), DisconnectReason::NlaNotSupported);
 }
 
-fn wsl_command(args: &[&str]) -> std::process::Command {
-    let distro = std::env::var("TANGRAM_XRDP_DISTRO").unwrap_or_else(|_| "kali-linux".into());
-    let mut c = std::process::Command::new("wsl.exe");
-    c.args(["-d", &distro, "-u", "root", "--"]).args(args);
-    c
-}
-
-/// X display of the test user's session (found from its Xorg process).
+/// X display of the test user's session (found from its Xorg or Xvnc process).
 fn x_display() -> String {
     let out = wsl_command(&[
         "bash",
         "-c",
-        "pgrep -u tangramrdp -a Xorg | grep -oE ' :[0-9]+' | head -1 | tr -d ' '",
+        "pgrep -u tangramrdp -a -x 'Xorg|Xvnc' | grep -oE ' :[0-9]+' | head -1 | tr -d ' '",
     ])
     .output()
     .expect("wsl.exe");
@@ -440,9 +438,21 @@ fn clipboard_text_both_ways() {
     // The channel initialises right after the connection; give chansrv a moment.
     std::thread::sleep(Duration::from_secs(2));
 
-    // Server -> client
-    let text = "tangram clip äöü € 😀 zeile2";
+    let is_text = |e: &RdpEvent| matches!(e, RdpEvent::ClipboardText(_));
     let display = x_display();
+
+    // Without the clipboard focus a copy in the session is not taken over, and it is not caught up on when the
+    // focus comes.
+    let mut owner = x_set_clipboard(&display, "copied without focus");
+    run.expect_no_event(Duration::from_secs(5), is_text);
+    run.session.set_clipboard_focus(true);
+    run.expect_no_event(Duration::from_secs(3), is_text);
+    let _ = wsl_command(&["pkill", "-u", "tangramrdp", "xclip"]).status();
+    let _ = owner.kill();
+    let _ = owner.wait();
+
+    // Server -> client, with the focus
+    let text = "tangram clip äöü € 😀 zeile2";
     let mut owner = x_set_clipboard(&display, text);
     let RdpEvent::ClipboardText(got) = run.wait_event(Duration::from_secs(10), |e| {
         matches!(e, RdpEvent::ClipboardText(_))
@@ -471,6 +481,30 @@ fn clipboard_text_both_ways() {
     run.session.offer_clipboard_text("");
     std::thread::sleep(Duration::from_secs(2));
     assert_ne!(x_get_clipboard(&display).trim_end(), offer);
+
+    // Offered again and taken back, as when the block loses the focus.
+    run.session.offer_clipboard_text(offer);
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end && x_get_clipboard(&display).trim_end() != offer {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    run.session.withdraw_clipboard_offer();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_ne!(x_get_clipboard(&display).trim_end(), offer);
+
+    // The server copies something itself: a later withdrawal leaves its clipboard alone.
+    let own = "server copy";
+    let mut owner = x_set_clipboard(&display, own);
+    run.wait_event(
+        Duration::from_secs(10),
+        |e| matches!(e, RdpEvent::ClipboardText(t) if t.as_str().trim_end() == own),
+    );
+    run.session.withdraw_clipboard_offer();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(x_get_clipboard(&display).trim_end(), own);
+    let _ = wsl_command(&["pkill", "-u", "tangramrdp", "xclip"]).status();
+    let _ = owner.kill();
+    let _ = owner.wait();
     run.session.disconnect();
     run.wait_finished();
 }

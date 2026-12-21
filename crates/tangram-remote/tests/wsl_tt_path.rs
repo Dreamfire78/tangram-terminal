@@ -16,102 +16,33 @@
 
 mod common;
 
-use std::path::PathBuf;
+use common::{HomeExec, settle, wait_connected};
+
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use tangram_proto::session::{AttachSession, CreateSession, DEFAULT_RING};
 use tangram_proto::{Connection, Item, Reply, Request, StreamHandle, StreamMsg};
-use tangram_remote::exec::{self, Exec, SshExec};
 use tangram_remote::script::HelperDir;
 use tangram_remote::{
     Catalog, HelperPolicy, HelperState, Helpers, InstallPolicy, Options, SessionLinks, UpdatePolicy,
 };
-use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, HostParams, IdentityAgent, PromptPolicy, SshManager,
-    StrictHostKeyChecking,
-};
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
+use tangram_ssh::{ConnState, ConnectionKey, HostParams, PromptPolicy, SshManager};
 
 fn params() -> HostParams {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-ttpath-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-ttpath-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    p
+    common::params("tangram-ttpath-wsl-")
 }
 
-fn wait_connected(m: &SshManager, key: &ConnectionKey) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while m.state(key) != Some(ConnState::Connected) {
-        assert!(Instant::now() < deadline, "{:?}", m.state(key));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+/// Runs `line` with `HOME` = [`test_home`].
+fn sh(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> String {
+    common::sh_home(m, key, line, &test_home())
 }
 
 /// This run's own `HOME` on the target; the helper goes to `$HOME/.tangram` like on a real target (its shell
 /// launcher only uses its start files there).
 fn test_home() -> String {
     format!("/tmp/tangram-ttpath-{}-home", std::process::id())
-}
-
-/// Runs every command of the helpers with [`test_home`] as `HOME`.
-struct HomeExec(SshExec);
-
-impl Exec for HomeExec {
-    fn exec(&self, key: &ConnectionKey, command: &str) -> Arc<dyn exec::Channel> {
-        self.0
-            .exec(key, &format!("env HOME={} {command}", test_home()))
-    }
-}
-
-/// Runs `line` with `HOME` = [`test_home`].
-fn sh(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> String {
-    let line = format!("HOME={}; export HOME; {line}", test_home());
-    let ch = SshExec(Arc::clone(m)).exec(key, &line);
-    let out = exec::run(&ch, None, Duration::from_secs(20)).unwrap();
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn settle(h: &Helpers, key: &ConnectionKey) -> HelperState {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let s = h.state(key);
-        if !s.is_busy() || Instant::now() > deadline {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// Kills the helpers and daemon of this run and removes its home, also after a failure.
@@ -191,7 +122,7 @@ fn tt_is_on_path_in_a_durable_session_only() {
         ),
     );
     let helpers = Helpers::with(
-        Arc::new(HomeExec(SshExec(Arc::clone(&m)))),
+        Arc::new(HomeExec::new(&m, test_home())),
         Arc::new(|| {}),
         catalog,
         HelperDir::absolute(&format!("{home}/.tangram")).unwrap(),
@@ -257,6 +188,32 @@ fn tt_is_on_path_in_a_durable_session_only() {
         line.ends_with(&format!("path=/usr/bin:/bin:{home}/.tangram/bin")),
         "{line}"
     );
+    // The shared grammar: `tt /?` is the help here too (exit code 0); after a command `/?`
+    // gives the short usage (exit code 2), a wrong panel call names the command as typed, an unknown command
+    // gives the line and the usage.
+    c.request(&Request::SessionInput {
+        id: id.clone(),
+        bytes: b"tt '/?' > \"$HOME/help.txt\"; echo slash-rc=$?; grep -q '^  tt edit <' \"$HOME/help.txt\" && echo help-ok; tt mon '/?' > \"$HOME/mon.txt\" 2>&1; echo mon-rc=$?; grep -q 'tt help' \"$HOME/mon.txt\" && echo mon-usage; tt view '/?' > \"$HOME/view.txt\" 2>&1; echo view-rc=$?; grep -q 'tt help' \"$HOME/view.txt\" && echo view-usage; tt mon x > \"$HOME/monx.txt\" 2>&1; echo monx-rc=$?; grep -q 'tt mon:' \"$HOME/monx.txt\" && echo monx-typed; tt foo > \"$HOME/foo.txt\" 2>&1; echo foo-rc=$?; grep -q 'foo' \"$HOME/foo.txt\" && grep -q 'tt view <' \"$HOME/foo.txt\" && grep -q 'tt help' \"$HOME/foo.txt\" && echo foo-usage; echo done-$((40+50))\r"
+            .to_vec(),
+    })
+    .unwrap();
+    let out = read_until(&h, &rx, "done-90");
+    let rows: Vec<&str> = out.split(['\r', '\n']).collect();
+    assert!(rows.contains(&"help-ok"), "the help lists `tt edit`: {out}");
+    assert!(rows.contains(&"slash-rc=0"), "{out}");
+    // The same as the local `tt`.
+    for row in [
+        "mon-rc=2",
+        "mon-usage",
+        "view-rc=2",
+        "view-usage",
+        "monx-rc=2",
+        "monx-typed",
+        "foo-rc=2",
+        "foo-usage",
+    ] {
+        assert!(rows.contains(&row), "{row}: {out}");
+    }
     let _ = c.request(&Request::SessionClose { id });
 
     // A login shell as sshd starts it for a normal SSH shell (no launcher): no `tt`, the helper is there though.

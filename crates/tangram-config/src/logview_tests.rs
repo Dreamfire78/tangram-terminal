@@ -167,6 +167,10 @@ fn colors_and_regexes() {
     assert!(!is_valid_color("#00ff7"));
     assert!(!is_valid_color("red"));
     assert_eq!(parse_hex_color("#0a0B10"), Some([10, 11, 16]));
+    assert_eq!(parse_hex_color("#+1+2+3"), None);
+    assert_eq!(parse_hex_color("#abc"), None);
+    assert_eq!(parse_hex_color(" #0a0b10"), None);
+    assert_eq!(parse_hex_color("#äbcde"), None);
     let r = build_regex("a.b", false, false).unwrap();
     assert!(r.is_match("A.B"));
     assert!(!r.is_match("axb"));

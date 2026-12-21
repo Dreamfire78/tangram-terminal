@@ -15,7 +15,7 @@
 //! The calls block while the file does not answer (network drive): never call them on the UI thread.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tangram_i18n::Text;
 use tangram_i18n::t::linked as lm;
@@ -36,11 +36,14 @@ const ATTEMPTS: usize = 3;
 /// One connection of a linked file.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TeamEntry {
+    /// An SSH connection.
     Ssh(OwnSsh),
+    /// An RDP connection.
     Rdp(OwnRdp),
 }
 
 impl TeamEntry {
+    /// Whether it is an SSH or an RDP connection.
     pub fn kind(&self) -> TeamKind {
         match self {
             Self::Ssh(_) => TeamKind::Ssh,
@@ -48,6 +51,7 @@ impl TeamEntry {
         }
     }
 
+    /// Name of the connection.
     pub fn name(&self) -> &str {
         match self {
             Self::Ssh(e) => &e.name,
@@ -141,7 +145,12 @@ pub enum TeamChange {
     Add(TeamEntry),
     /// Changes connection `base` (as read when the edit began) to `entry` (another name renames it). Refused when
     /// the file holds something else under that name by now, or when the new name is taken.
-    Change { base: TeamEntry, entry: TeamEntry },
+    Change {
+        /// The connection as it was read when the edit began.
+        base: TeamEntry,
+        /// The connection as it is to be written.
+        entry: TeamEntry,
+    },
     /// Deletes connection `base` (as read when the user chose to delete it). Refused when it changed meanwhile.
     Remove(TeamEntry),
     /// Replaces the connection of that kind and name, whatever it holds, or adds it ("Ersetzen" when copying).
@@ -163,14 +172,27 @@ impl TeamChange {
 pub enum TeamRefusal {
     /// A colleague changed (`now`) or removed (`None`) the connection since the edit began.
     Changed {
+        /// Kind of the connection.
         kind: TeamKind,
+        /// Name of the connection.
         name: String,
+        /// The connection as the file holds it now; `None` if it is gone.
         now: Option<TeamEntry>,
     },
     /// The file already has a connection of that kind and name.
-    NameTaken { kind: TeamKind, name: String },
+    NameTaken {
+        /// Kind of the connection.
+        kind: TeamKind,
+        /// The name that is taken.
+        name: String,
+    },
     /// The file has several connections of that kind and name: it is not clear which one is meant.
-    Ambiguous { kind: TeamKind, name: String },
+    Ambiguous {
+        /// Kind of the connections.
+        kind: TeamKind,
+        /// The name several connections have.
+        name: String,
+    },
 }
 
 impl TeamRefusal {
@@ -197,6 +219,7 @@ impl TeamRefusal {
 pub struct TeamWriteReport {
     /// The changes made (kind and name as asked for).
     pub done: Vec<(TeamKind, String)>,
+    /// Changes that were not made, with the reason.
     pub refused: Vec<TeamRefusal>,
 }
 
@@ -211,6 +234,7 @@ pub enum TeamWriteError {
     NotAFile,
     /// A new file was to be made, but there is one already.
     Exists,
+    /// The file is larger than allowed; the number is its size in bytes.
     TooLarge(u64),
     /// The file cannot be read as a whole; it is not changed.
     Syntax(TeamSyntax),
@@ -225,6 +249,7 @@ pub enum TeamWriteError {
 }
 
 impl TeamWriteError {
+    /// Explanation for the user.
     pub fn text(&self) -> Text {
         match self {
             Self::ReadOnly => m::read_only(),
@@ -251,12 +276,11 @@ fn io_error(e: &std::io::Error) -> TeamWriteError {
     }
 }
 
-/// The file as it is now: its bytes, its text without BOM, whether it had one, and its permissions.
+/// The file as it is now: its bytes, its text without BOM and whether it had one.
 struct Current {
     raw: Vec<u8>,
     text: String,
     bom: bool,
-    permissions: std::fs::Permissions,
 }
 
 fn read_current(path: &Path) -> Result<Current, TeamWriteError> {
@@ -283,12 +307,7 @@ fn read_current(path: &Path) -> Result<Current, TeamWriteError> {
     })?;
     let text = strip_bom(&full).to_owned();
     let bom = text.len() != full.len();
-    Ok(Current {
-        raw,
-        text,
-        bom,
-        permissions: meta.permissions(),
-    })
+    Ok(Current { raw, text, bom })
 }
 
 fn name_of(t: &Table) -> &str {
@@ -566,118 +585,40 @@ pub fn write_team_file(
     Err(TeamWriteError::Busy)
 }
 
-/// A temporary file next to `path` that no other writer uses.
-fn temp_path(path: &Path) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    path.with_file_name(format!(".{name}.{}-{nanos}.tmp", std::process::id()))
-}
-
-/// The file a write replaces: for a symbolic link the file it points to (the link itself stays a link).
-fn target_of(path: &Path) -> Result<PathBuf, TeamWriteError> {
-    let link = std::fs::symlink_metadata(path)
-        .map_err(|e| io_error(&e))?
-        .file_type()
-        .is_symlink();
-    if link {
-        std::fs::canonicalize(path).map_err(|e| io_error(&e))
-    } else {
-        Ok(path.to_path_buf())
-    }
-}
-
-/// Replaces the file with `text` if it is still what was read (`cur`); `false`: it changed meanwhile. The file
-/// keeps who may read and write it: on Windows its access rights and attributes (`ReplaceFileW`), on Unix its
-/// group and mode. When that is not possible, nothing is replaced and the problem is reported.
+/// Replaces the file with `text` if it is still what was read (`cur`); `false`: it changed meanwhile. A link is
+/// followed (the file it points to is replaced, the link stays). The file keeps who may read and write it: on
+/// Windows its access rights and attributes (`ReplaceFileW`), on Unix its group and mode. When that is not
+/// possible, nothing is replaced and the problem is reported.
 fn replace(path: &Path, cur: &Current, text: &str) -> Result<bool, TeamWriteError> {
-    let target = target_of(path)?;
-    let tmp = temp_path(&target);
-    let fail = |e: TeamWriteError| {
-        let _ = std::fs::remove_file(&tmp);
-        e
+    use tangram_base::{ReplaceOptions, Rights, Symlink};
+    let opts = ReplaceOptions {
+        rights: Rights::Keep,
+        symlink: Symlink::Follow,
+        private: false,
+        create_parents: false,
+        ..ReplaceOptions::document()
     };
-    std::fs::write(&tmp, text).map_err(|e| fail(io_error(&e)))?;
-    #[cfg(unix)]
-    keep_owner_rights(&target, &tmp, cur).map_err(fail)?;
-    #[cfg(not(unix))]
-    let _ = &cur.permissions;
-    let still = std::fs::read(&target).map_err(|e| io_error(&e));
-    if !matches!(&still, Ok(now) if *now == cur.raw) {
-        let _ = std::fs::remove_file(&tmp);
-        return still.map(|_| false);
+    // Which step failed: before or while writing the temporary file, it is an I/O problem; after it (group, mode,
+    // the swap that carries the access rights over), a problem with the rights.
+    let mut written = false;
+    let mut changed = false;
+    let r = tangram_base::replace_file_with(path, opts, |f| {
+        f.write_all(text.as_bytes())?;
+        // Checked after writing, right before the swap: another writer may have saved meanwhile.
+        if std::fs::read(path)? != cur.raw {
+            changed = true;
+            return Err(std::io::Error::other("changed meanwhile"));
+        }
+        written = true;
+        Ok(())
+    });
+    match r {
+        Ok(_) => Ok(true),
+        Err(_) if changed => Ok(false),
+        Err(e) if !written => Err(io_error(&e)),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(TeamWriteError::ReadOnly),
+        Err(e) => Err(TeamWriteError::Rights(e.to_string())),
     }
-    swap(&target, &tmp).map_err(fail)?;
-    Ok(true)
-}
-
-/// Gives the new file the group and mode of the file it replaces (the owner is the one who writes; a file of a
-/// colleague stays usable for the group it belongs to).
-#[cfg(unix)]
-fn keep_owner_rights(target: &Path, tmp: &Path, cur: &Current) -> Result<(), TeamWriteError> {
-    use std::os::unix::fs::MetadataExt as _;
-    let meta = std::fs::metadata(target).map_err(|e| io_error(&e))?;
-    let now = std::fs::metadata(tmp).map_err(|e| io_error(&e))?;
-    if now.gid() != meta.gid() {
-        std::os::unix::fs::lchown(tmp, None, Some(meta.gid()))
-            .map_err(|e| TeamWriteError::Rights(e.to_string()))?;
-    }
-    std::fs::set_permissions(tmp, cur.permissions.clone())
-        .map_err(|e| TeamWriteError::Rights(e.to_string()))?;
-    let after = std::fs::metadata(tmp).map_err(|e| io_error(&e))?;
-    if after.gid() != meta.gid() || after.mode() & 0o7777 != meta.mode() & 0o7777 {
-        return Err(TeamWriteError::Rights(format!(
-            "group {} mode {:o} instead of group {} mode {:o}",
-            after.gid(),
-            after.mode() & 0o7777,
-            meta.gid(),
-            meta.mode() & 0o7777
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn swap(target: &Path, tmp: &Path) -> Result<(), TeamWriteError> {
-    std::fs::rename(tmp, target).map_err(|e| io_error(&e))
-}
-
-/// `ReplaceFileW` keeps the access rights (DACL), attributes, creation time and streams of the replaced file;
-/// it fails instead of replacing when they cannot be carried over.
-#[cfg(windows)]
-fn swap(target: &Path, tmp: &Path) -> Result<(), TeamWriteError> {
-    use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
-    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
-    let (t, r) = (wide(target), wide(tmp));
-    // SAFETY: both paths are NUL-terminated and live for the call; no backup file, no reserved pointers.
-    let ok = unsafe {
-        ReplaceFileW(
-            t.as_ptr(),
-            r.as_ptr(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    if ok != 0 {
-        return Ok(());
-    }
-    let e = std::io::Error::last_os_error();
-    Err(match e.kind() {
-        std::io::ErrorKind::PermissionDenied => TeamWriteError::ReadOnly,
-        _ => TeamWriteError::Rights(e.to_string()),
-    })
-}
-
-#[cfg(not(any(unix, windows)))]
-fn swap(target: &Path, tmp: &Path) -> Result<(), TeamWriteError> {
-    std::fs::rename(tmp, target).map_err(|e| io_error(&e))
 }
 
 /// Makes a new linked file at `path` with `entries` (without stored passwords). Refused when there is a file

@@ -5,6 +5,7 @@
 #   <version>/tangram                                 the program, stripped; the remote helpers (x64/arm64, musl)
 #                                                     are embedded, and so are the licence notices and the icons
 #   <version>/tangram-<version>-x86_64-linux.tar.gz   `tangram` (mode 755, the archive keeps the execute bit) and LICENSE
+#   <version>/tangram-<version>-x86_64-linux.tar.gz.sha256   checksum of the archive (`sha256sum -c`)
 #
 # Nothing else is shipped: no libraries (X11, Wayland, GPU and D-Bus are loaded at run time from the system), no
 # desktop file (the program writes its menu entry itself, on request in the settings).
@@ -120,3 +121,6 @@ gzip -9 -n "$plain"
 entries="$(tar -tzf "$tarball" | paste -sd ' ')"
 [ "$entries" = "tangram LICENSE" ] || fail "unexpected archive content: $entries"
 echo "Archive: $tarball ($(stat -c %s "$tarball") bytes)"
+# Checksum next to the archive, in the format of `sha256sum -c` (published with every release, SC-08).
+(cd "$(dirname "$tarball")" && sha256sum "$(basename "$tarball")" > "$(basename "$tarball").sha256")
+echo "Checksum: $tarball.sha256 ($(cut -d' ' -f1 "$tarball.sha256"))"

@@ -49,12 +49,12 @@ The editor lists the colors in groups that you open with a click: **Window**, **
 messages**, **Text**, **Input fields**, **Buttons and controls**, **Accent and selection**, **Terminal search**,
 **Settings**, and **Chips**. For each color you see:
 
-- a swatch that opens a color picker, and a field in which you can type a value as `#rrggbb` or, with transparency,
+- A swatch that opens a color picker, and a field in which you can type a value as `#rrggbb` or, with transparency,
   `#rrggbbaa`. Colors that can be see-through also have an opacity slider and a percentage field.
-- the word **auto** behind colors that are derived from other colors as long as you do not set them yourself. Setting
+- The word **auto** behind colors that are derived from other colors as long as you do not set them yourself. Setting
   such a color overrides the derived one. The derived colors keep text readable: for example, **Accent as text color**
   is the accent color, made lighter or darker where it would be hard to read on its background.
-- a **Reset** button that returns the color to the value of the base theme. Colors that you have not changed come from
+- A **Reset** button that returns the color to the value of the base theme. Colors that you have not changed come from
   the base theme.
 
 Click **Done** (or press `Esc`) to close the editor. Changes are saved as you make them. Built-in themes can only be

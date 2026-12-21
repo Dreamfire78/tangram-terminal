@@ -23,16 +23,10 @@ use crate::dialog_keys::KeyHint;
 use crate::fit;
 use crate::palette::{AppColor, Tok};
 use crate::style;
+use crate::view::scrollbar::{self, BarDrag, BarLook, ScrollBar};
+use crate::view::ui::{BTN, BTN_HOVER, DANGER, DIM, ERROR, FIELD, PANEL, TEXT};
 
-const BG: Tok = Tok(AppColor::MenuBg);
 const WARN_BORDER: Tok = Tok(AppColor::WarnBorder);
-const WARN_TITLE: Tok = Tok(AppColor::ErrorText);
-const TEXT: Tok = Tok(AppColor::Text);
-const DIM: Tok = Tok(AppColor::TextSecondary);
-const FIELD_BG: Tok = Tok(AppColor::PopupInputBg);
-const BUTTON_BG: Tok = Tok(AppColor::ButtonBg);
-const BUTTON_HOVER: Tok = Tok(AppColor::ButtonHover);
-const DANGER_BG: Tok = Tok(AppColor::DangerBg);
 const MAX_W: f32 = 560.0;
 const FIELD_H: f32 = 26.0;
 /// Shortest visible part of the scrolling content before the dialog uses the whole window instead of
@@ -88,6 +82,10 @@ pub(crate) enum FormAction {
     Pick(usize),
     /// "Gemerktes Passwort vergessen" in the password question as another user.
     Forget,
+    /// Key file of a linked connection file or an import on another computer: open it (and remember the path).
+    OpenKey,
+    /// Key file on another computer: connect without it.
+    SkipKey,
 }
 
 /// What a key does in a dialog (for the key hints; see [`Form::key_effects`]).
@@ -405,6 +403,45 @@ impl Form {
         f
     }
 
+    /// The question before a key file of a linked connection file or an import on another computer is opened.
+    /// The path has a line of its own (selectable, copyable). The keyboard starts on "Nicht öffnen", and Esc
+    /// answers the same, so nothing agrees by accident; only "Öffnen" touches the path.
+    fn foreign_key_file(
+        host: &str,
+        key_file: &std::path::Path,
+        origin: tangram_ssh::KeyOrigin,
+        server: Option<&str>,
+    ) -> Self {
+        let path = key_file.display().to_string();
+        let target = match server {
+            Some(s) => t::blocks::target_server(s.to_owned()),
+            None if tangram_base::netpath::is_remote_drive(&path) => t::blocks::target_drive(),
+            None => t::prompt::keyfile_target_unknown(),
+        };
+        let origin = match origin {
+            tangram_ssh::KeyOrigin::TeamFile => t::prompt::keyfile_origin_team(),
+            tangram_ssh::KeyOrigin::Import => t::prompt::keyfile_origin_import(),
+        };
+        let mut f = Self::new(
+            t::prompt::keyfile_title(Text::data(host.to_owned())),
+            t::prompt::keyfile_text(origin, target),
+            Vec::new(),
+            vec![
+                button(t::prompt::btn_open_key(), FormAction::OpenKey),
+                button(t::prompt::btn_skip_key(), FormAction::SkipKey),
+            ],
+        );
+        f.warning = true;
+        f.icon = "key";
+        f.cursor = 1;
+        f.escape = FormAction::SkipKey;
+        f.facts = vec![Fact {
+            label: t::prompt::keyfile_path(),
+            value: path,
+        }];
+        f
+    }
+
     fn for_kind(req: &PromptRequest) -> Self {
         match &req.kind {
             PromptKind::HostKeyUnknown {
@@ -421,6 +458,11 @@ impl Form {
                 save_to.as_deref(),
             ),
             PromptKind::Password { retry, .. } => Self::password(&req.host, *retry),
+            PromptKind::ForeignKeyFile {
+                key_file,
+                origin,
+                server,
+            } => Self::foreign_key_file(&req.host, key_file, *origin, server.as_deref()),
             PromptKind::Passphrase { key_file, retry } => {
                 let key = Text::data(key_file.display().to_string());
                 Self::passphrase(&req.host, key, *retry)
@@ -1036,7 +1078,7 @@ impl Form {
             .min((area.width() - 2.0 * fit::MARGIN).max(1.0));
         let inner_w = width - 24.0;
         let rows = button_rows(&button_w, inner_w);
-        let title_color = if self.warning { WARN_TITLE } else { TEXT };
+        let title_color = if self.warning { ERROR } else { TEXT };
         let icon_w = if self.icon.is_empty() { 0.0 } else { 24.0 };
         let info_w = if self.details.is_some() { 22.0 } else { 0.0 };
         let title = p.layout_t(
@@ -1053,7 +1095,7 @@ impl Form {
         let error = self
             .error
             .as_ref()
-            .map(|e| p.layout_t(e, font.clone(), WARN_TITLE.c(), inner_w));
+            .map(|e| p.layout_t(e, font.clone(), ERROR.c(), inner_w));
         let labels: Vec<_> = self
             .fields
             .iter()
@@ -1207,7 +1249,7 @@ impl Form {
         }
 
         let p = &p.with_clip_rect(rect);
-        p.rect_filled(rect, style::round(style::RADIUS), BG);
+        p.rect_filled(rect, style::round(style::RADIUS), PANEL);
         p.rect_stroke(
             rect,
             style::round(style::RADIUS),
@@ -1335,7 +1377,7 @@ impl Form {
             pv.galley(pos2(left, at(y_after)), g, TEXT.c());
         }
         if let Some(e) = error {
-            pv.galley(pos2(left, at(y_error)), e, WARN_TITLE.c());
+            pv.galley(pos2(left, at(y_error)), e, ERROR.c());
         }
         for (i, label) in labels.into_iter().enumerate() {
             let y0 = at(y_fields[i]);
@@ -1376,7 +1418,7 @@ impl Form {
             let resp =
                 visible(row).map(|r| ui.interact(r, Id::unique(("dlg-check", id)), Sense::CLICK));
             let bx = Rect::from_center_size(pos2(left + 8.0, row.center().y), vec2(14.0, 14.0));
-            pv.rect_filled(bx, 2.0, FIELD_BG);
+            pv.rect_filled(bx, 2.0, FIELD);
             pv.rect_stroke(
                 bx,
                 2.0,
@@ -1417,16 +1459,21 @@ impl Form {
         }
 
         if max_scroll > 0.0 {
-            // Thin scroll bar at the right edge of the content.
-            let track = Rect::from_min_size(pos2(rect.max.x - 8.0, view.min.y), vec2(3.0, view_h));
-            let thumb_h = (view_h * view_h / content_h).max(12.0);
-            let thumb_y = track.min.y + (view_h - thumb_h) * scroll / max_scroll;
-            pv.rect_filled(track, 1.5, BUTTON_BG);
-            pv.rect_filled(
-                Rect::from_min_size(pos2(track.min.x, thumb_y), vec2(3.0, thumb_h)),
-                1.5,
-                DIM,
-            );
+            // The standard bar of the drawn views at the right edge of the content (the dialog is not
+            // zoomed).
+            let strip = Rect::from_x_y_ranges(view.min.x..=rect.max.x, view.y_range());
+            let bar = ScrollBar::new(
+                scrollbar::track_in(strip, 1.0),
+                view_h,
+                content_h,
+                scroll,
+                max_scroll,
+            )
+            .look(BarLook::zoomed(1.0));
+            // Dragging moves the thumb like in the menu; takes effect in the next frame.
+            if let Some(pos) = bar.show(ui, pv, Id::unique(("dlg-scroll", id)), BarDrag::Follow) {
+                self.scroll = (pos * max_scroll).clamp(0.0, max_scroll);
+            }
         }
         if more {
             // "There is more below": a fade at the lower edge with a chevron; a click scrolls on.
@@ -1434,7 +1481,7 @@ impl Form {
                 pos2(rect.min.x + 1.0, view.max.y - 24.0),
                 pos2(rect.max.x - 1.0, view.max.y),
             );
-            let solid = BG.c();
+            let solid = PANEL.c();
             let clear = egui::Color32::TRANSPARENT;
             let mut mesh = egui::Mesh::default();
             mesh.colored_vertex(fade.left_top(), clear);
@@ -1445,7 +1492,7 @@ impl Form {
             mesh.add_triangle(0, 2, 3);
             pv.add(egui::Shape::mesh(mesh));
             let c = pos2(rect.max.x - 30.0, view.max.y - 9.0);
-            pv.circle_filled(c, 9.0, BUTTON_BG);
+            pv.circle_filled(c, 9.0, BTN);
             crate::icons::paint(pv, "chevron-down", c, 13.0, TEXT.c());
             let cue = Rect::from_center_size(c, vec2(20.0, 18.0));
             let resp = ui
@@ -1479,7 +1526,7 @@ impl Form {
                 x += w + BUTTON_GAP;
                 let resp = ui.interact(r, Id::unique(("dlg-button", id, i)), Sense::CLICK);
                 let fill = if danger && enabled {
-                    DANGER_BG.c()
+                    DANGER.c()
                 } else if primary == Some(i) {
                     let accent = style::accent();
                     if resp.hovered() {
@@ -1488,9 +1535,9 @@ impl Form {
                         accent
                     }
                 } else if resp.hovered() && enabled {
-                    BUTTON_HOVER.c()
+                    BTN_HOVER.c()
                 } else {
-                    BUTTON_BG.c()
+                    BTN.c()
                 };
                 p.rect_filled(r, style::round(style::RADIUS_SM), fill);
                 if focused_button == Some(i) {
@@ -1798,6 +1845,17 @@ impl Dialog {
                     (FormAction::TrustOnce, PromptKind::HostKeyUnknown { .. }) => {
                         r.answer_host_key(tangram_ssh::HostKeyDecision::TrustOnce);
                     }
+                    (FormAction::OpenKey, PromptKind::ForeignKeyFile { .. }) => {
+                        r.answer_key_file(true);
+                    }
+                    (FormAction::SkipKey, PromptKind::ForeignKeyFile { .. }) => {
+                        r.answer_key_file(false);
+                    }
+                    (FormAction::Submit, PromptKind::ForeignKeyFile { .. }) => {
+                        // No fields: Enter without a button selected does nothing.
+                        *req = Some(r);
+                        return DialogResult::Keep;
+                    }
                     (FormAction::Submit, PromptKind::Password { .. })
                     | (FormAction::Submit, PromptKind::Passphrase { .. }) => {
                         let remember = self.form.remember();
@@ -1879,6 +1937,25 @@ mod tests {
         let mut danger = password_form();
         danger.buttons[0].danger = true;
         assert_eq!(danger.primary_button(), None);
+    }
+
+    /// The question before a key file of a linked file or an import on another computer names the path,
+    /// where it comes from and the server; Enter and Esc never open it.
+    #[test]
+    fn the_key_file_question_names_path_origin_and_server_and_defaults_to_no() {
+        let p = std::path::Path::new(r"\\srv\share\k");
+        let mut f =
+            Form::foreign_key_file("ops@web", p, tangram_ssh::KeyOrigin::TeamFile, Some("srv"));
+        assert_eq!(f.facts[0].value, r"\\srv\share\k");
+        let text = de(&f.text);
+        assert!(text.contains("eingebundenen Verbindungsdatei"), "{text}");
+        assert!(text.contains("„srv“"), "{text}");
+        assert!(en(&f.title).contains("ops@web"));
+        assert_eq!(f.key(egui::Key::Escape, NONE), Some(FormAction::SkipKey));
+        assert_eq!(f.cursor, 1, "the keyboard starts on \"Nicht öffnen\"");
+        assert_eq!(f.key(egui::Key::Enter, NONE), Some(FormAction::SkipKey));
+        let imported = Form::foreign_key_file("web", p, tangram_ssh::KeyOrigin::Import, None);
+        assert!(en(&imported.text).contains("an import"));
     }
 
     #[test]

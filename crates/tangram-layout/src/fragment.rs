@@ -3,7 +3,8 @@
 //!
 //! The part is an ordinary [`Session`], so it is stored with the same serialisation as the restored
 //! state (no second format for layouts). What only makes sense while the program runs is left out:
-//! the settings tab and the attachment to a running durable session.
+//! the settings tab, and the attachment to a running durable session, which is kept only as the session to take
+//! up again when the block connects (`resume`).
 
 use std::collections::HashMap;
 
@@ -89,7 +90,7 @@ impl Session {
     /// Adds all windows of `part` to this session under new IDs: the normal windows and the detached
     /// windows (whose origin tab is mapped to the new tab). `part` should have passed
     /// [`Session::repair`]; blocks without a spec are left out of their layout. Durable sessions are not
-    /// taken over.
+    /// attached directly, only remembered to be taken up again (`resume`).
     pub fn import_windows(&mut self, part: &Session) -> Imported {
         let ids = self.new_ids(part);
         let mut out = Imported::default();
@@ -184,12 +185,17 @@ impl Session {
     }
 }
 
-/// What a spec keeps in a saved part: everything but the link to a running durable session (two
-/// blocks must never attach to the same one; loading a part twice would do that).
+/// What a spec keeps in a saved part: the link to a running durable session becomes the session to take up
+/// again (`resume`), which the program only uses if the session is free; a block never attaches to it directly
+/// (two blocks must never attach to the same one; loading a part twice would do that).
 fn saved_spec(spec: &BlockSpec) -> BlockSpec {
     let mut spec = spec.clone();
-    if let BlockSpec::Terminal { durable, .. } = &mut spec {
-        *durable = None;
+    if let BlockSpec::Terminal {
+        durable, resume, ..
+    } = &mut spec
+        && let Some(d) = durable.take()
+    {
+        *resume = Some(d);
     }
     spec
 }
@@ -358,13 +364,20 @@ mod tests {
         assert_eq!(part.windows[0].tabs.len(), 2);
         assert!(part.windows[1].is_detached());
         assert_eq!(part.blocks.len(), 4);
-        // No link to a running durable session is saved.
+        // No link to a running durable session is saved, only the session to take up again.
         assert!(part.blocks.values().all(|b| !matches!(
             b,
             BlockSpec::Terminal {
                 durable: Some(_),
                 ..
             }
+        )));
+        assert!(part.blocks.values().any(|b| matches!(
+            b,
+            BlockSpec::Terminal {
+                resume: Some(r),
+                ..
+            } if r.id == "d-1"
         )));
 
         // Through the file format, into a session whose IDs overlap the saved ones.

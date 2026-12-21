@@ -127,6 +127,7 @@ impl LogLevelDef {
         }
     }
 
+    /// Whether it is one of the levels every installation has (they cannot be removed).
     pub fn is_builtin(&self) -> bool {
         BUILTIN_LEVELS.contains(&self.id.as_str())
     }
@@ -204,6 +205,7 @@ pub struct LogOpenPattern {
 }
 
 impl LogOpenPattern {
+    /// A pattern for files of at least `min_size_mb` MB (0: any size).
     pub fn new(pattern: impl Into<String>, min_size_mb: u64) -> Self {
         Self {
             pattern: pattern.into(),
@@ -244,18 +246,23 @@ fn glob_at(p: &[char], n: &[char]) -> bool {
 /// A highlighting rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRule {
+    /// Name shown in the rule list.
     pub name: String,
+    /// Text or regular expression to look for, see `regex`.
     pub pattern: String,
     /// The pattern is a regular expression (otherwise plain text).
     pub regex: bool,
+    /// Upper and lower case differ.
     pub case_sensitive: bool,
     /// Palette name ([`LOG_COLORS`]) or `#rrggbb`.
     pub color: String,
+    /// Show the coloured text in bold.
     pub bold: bool,
     /// Colour the whole line instead of the match only.
     pub whole_line: bool,
     /// The rule decides the level of a line it matches (the id of a level, see [`LogLevelDef`]).
     pub level: Option<String>,
+    /// Whether the rule is applied; a switched-off rule is kept in the file.
     pub enabled: bool,
 }
 
@@ -437,18 +444,19 @@ pub fn is_valid_color(c: &str) -> bool {
 
 /// `#rrggbb` as bytes.
 pub fn parse_hex_color(c: &str) -> Option<[u8; 3]> {
-    let h = c.strip_prefix('#')?;
-    if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+    if c.len() != 7 {
         return None;
     }
-    let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
-    Some([b(0)?, b(2)?, b(4)?])
+    let rgb = crate::theme::Rgb::from_hex(c)?;
+    Some([rgb.r, rgb.g, rgb.b])
 }
 
 /// Everything in `logview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogViewConfig {
+    /// File name patterns for which a file is opened as a log.
     pub open: Vec<LogOpenPattern>,
+    /// The highlighting rules, applied in order.
     pub rules: Vec<LogRule>,
     /// All levels in the order of the buttons of the filter bar (the built-in ones always in it).
     pub levels: Vec<LogLevelDef>,

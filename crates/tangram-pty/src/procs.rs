@@ -110,15 +110,10 @@ pub(crate) fn process_table() -> Option<Vec<ProcEntry>> {
         };
         let mut ok = Process32FirstW(snap, &mut e) != 0;
         while ok {
-            let len = e
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(e.szExeFile.len());
             out.push(ProcEntry {
                 pid: e.th32ProcessID,
                 parent: e.th32ParentProcessID,
-                name: String::from_utf16_lossy(&e.szExeFile[..len]),
+                name: tangram_base::wide::from_wide(&e.szExeFile),
                 start: start_time(e.th32ProcessID),
             });
             ok = Process32NextW(snap, &mut e) != 0;

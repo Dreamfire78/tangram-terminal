@@ -4,23 +4,18 @@
 
 use std::path::Path;
 
+use tangram_base::ReplaceOptions;
+
 use tangram_i18n::{Text, t};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 use crate::error::{ConfigIssue, syntax_error};
 
-/// Writes `text` atomically: temporary file in the same folder, then rename.
+/// Writes a file of the program's configuration atomically ([`tangram_base::replace_file`] with
+/// [`ReplaceOptions::private`]: on disk before the swap, missing folders created; on Unix the file is 0600 and
+/// new folders 0700, on Windows an existing file keeps its access rights).
 pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut tmp_name = path.as_os_str().to_owned();
-    tmp_name.push(".tmp");
-    let tmp = std::path::PathBuf::from(tmp_name);
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    tangram_base::replace_file(path, text.as_bytes(), ReplaceOptions::private()).map(|_| ())
 }
 
 /// Maps an I/O error while saving to an issue; `what` names the content (`Settings`, `Connections`, …).

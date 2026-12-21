@@ -90,6 +90,8 @@ reason-legacy-rejected = Alte „Standard RDP Security“ nicht bestätigt – V
 reason-legacy-no-encryption = Der Server bietet keine Verschlüsselung an – Verbindung abgebrochen
 reason-legacy-unsupported = Die Verschlüsselung des Servers („Standard RDP Security“) wird nicht unterstützt
 reason-integrity = Datenprüfung fehlgeschlagen (Daten unterwegs verändert?) – Verbindung getrennt
+reason-desktop-too-large = Der Server verlangt eine Desktopgröße von {width} × {height}; erlaubt sind höchstens {max} × {max} – Verbindung getrennt
+reason-desktop-out-of-memory = Nicht genug Speicher für die Desktopgröße {width} × {height} des Servers – Verbindung getrennt
 reason-legacy-weak-bits = Der Server bietet nur RC4 mit {bits} bit an; Tangram Terminal akzeptiert nur 128 bit – Verbindung abgebrochen
 reason-legacy-weak-low = Der Server verschlüsselt seine eigenen Daten nicht (Verschlüsselungsstufe „niedrig“) – Verbindung abgebrochen
 

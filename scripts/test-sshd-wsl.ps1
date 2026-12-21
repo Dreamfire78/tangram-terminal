@@ -16,6 +16,9 @@
 #   Run         set up and run sshd in the foreground of this console (Ctrl+C stops it)
 #   Stop        stop the test sshd
 #   Status      show whether it runs
+#   KillHelpers end the `tangram-helper` processes (incl. session daemons) of the test users in the test
+#               distribution. Never automatic: use it at the end of a check with durable sessions, and only when
+#               no other check currently has a session to the test sshd (it would be cut off)
 #   RemoveUser  stop sshd, delete all test users (incl. homes), the sudoers file and the test folders
 #
 # Files:
@@ -37,7 +40,7 @@
 #   scripts\test-sshd-wsl.ps1 -Action RemoveUser
 # (deletes all users above with their homes, the sudoers file, /tmp/tangram-sshd-test and the Windows folder)
 param(
-    [ValidateSet('Start', 'Run', 'Stop', 'Status', 'RemoveUser')]
+    [ValidateSet('Start', 'Run', 'Stop', 'Status', 'KillHelpers', 'RemoveUser')]
     [string]$Action = 'Start',
     [string]$Distro = 'kali-linux',
     [int]$Port = 2222
@@ -213,6 +216,12 @@ switch ($Action) {
     }
     'Status' {
         if (Test-Running) { Write-Host 'test sshd running' } else { Write-Host 'test sshd not running' }
+    }
+    'KillHelpers' {
+        # Only processes named exactly `tangram-helper` of the test users (`-x`, `-u`); lists them first.
+        $users = $AllUsers -join ' '
+        & wsl.exe -d $Distro -u root --exec sh -c "n=0; for u in $users; do id `$u >/dev/null 2>&1 || continue; for p in `$(pgrep -u `$u -x tangram-helper); do echo killing tangram-helper of `$u pid `$p; kill `$p 2>/dev/null; n=`$((n+1)); done; done; sleep 1; for u in $users; do id `$u >/dev/null 2>&1 || continue; pkill -KILL -u `$u -x tangram-helper 2>/dev/null; done; echo helpers ended: `$n"
+        if ($LASTEXITCODE -ne 0) { throw "KillHelpers in WSL failed ($LASTEXITCODE)" }
     }
     'RemoveUser' {
         & $PSCommandPath -Action Stop -Distro $Distro -Port $Port

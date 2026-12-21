@@ -15,6 +15,8 @@ name = "tangram-helper"
 path = "src/main.rs"
 
 [dependencies]
+# Atomic, private file writes (tt state), poison-tolerant locks.
+tangram-base = { workspace = true }
 tangram-proto.workspace = true
 tangram-fs.workspace = true
 tangram-sys.workspace = true

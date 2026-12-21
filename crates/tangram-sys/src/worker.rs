@@ -1,65 +1,38 @@
-//! A single worker thread for one-off requests (process list, terminate) so the UI never blocks (same pattern as
-//! `tangram-fs`). One thread is enough: the requests are short and come one at a time.
+//! A single worker thread for one-off requests (process list, terminate) so the UI never blocks (the same
+//! [`tangram_base::worker::JobWorker`] as `tangram-fs`). One thread is enough: the requests are short and come one at
+//! a time.
 
 use crate::SystemSource;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use tangram_base::Waker;
+use tangram_base::worker::JobWorker;
 
-type Job = Box<dyn FnOnce(&dyn SystemSource) + Send>;
-type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use tangram_base::worker::Pending;
 
-/// Result of a queued job.
-pub struct Pending<T> {
-    rx: Receiver<T>,
-}
-
-impl<T> Pending<T> {
-    /// Non-blocking: `Some` once the job is done (only once).
-    pub fn try_take(&self) -> Option<T> {
-        self.rx.try_recv().ok()
-    }
-
-    /// Blocking wait (tests); `None` if the worker was dropped before running the job.
-    pub fn wait(self) -> Option<T> {
-        self.rx.recv().ok()
-    }
-}
-
+/// Runs [`SystemSource`] requests on its own thread; results are picked up with [`Pending`].
+///
+/// A panicking request yields nothing, later requests still run. Dropping the worker ends the thread after the
+/// current request; it does not wait for it.
 pub struct SysWorker {
-    tx: Option<Sender<Job>>,
-    waker: Arc<Mutex<Option<Waker>>>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    inner: JobWorker<dyn SystemSource>,
 }
 
 impl SysWorker {
+    /// Starts the worker thread for `source`.
     pub fn new(source: Arc<dyn SystemSource>) -> Self {
-        let (tx, rx) = mpsc::channel::<Job>();
-        let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
-        let w = waker.clone();
-        let thread = std::thread::Builder::new()
-            .name("tangram-sys-worker".into())
-            .spawn(move || {
-                while let Ok(job) = rx.recv() {
-                    job(source.as_ref());
-                    let waker = w.lock().ok().and_then(|g| g.clone());
-                    if let Some(f) = waker {
-                        f();
-                    }
-                }
-            })
-            .ok();
         Self {
-            tx: Some(tx),
-            waker,
-            thread,
+            inner: JobWorker::new(source, 1, |_| "tangram-sys-worker".into()),
         }
     }
 
     /// Called after every finished job (e.g. request a repaint).
     pub fn set_waker(&self, waker: Option<Waker>) {
-        if let Ok(mut g) = self.waker.lock() {
-            *g = waker;
-        }
+        self.inner.set_waker(waker);
+    }
+
+    /// False if the worker thread could not be started (requests then yield nothing).
+    pub fn is_running(&self) -> bool {
+        self.inner.threads() > 0
     }
 
     /// Queues `f`; if the worker thread could not be started, the `Pending` yields nothing.
@@ -67,20 +40,7 @@ impl SysWorker {
         &self,
         f: impl FnOnce(&dyn SystemSource) -> T + Send + 'static,
     ) -> Pending<T> {
-        let (rtx, rrx) = mpsc::channel();
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(Box::new(move |s| {
-                let _ = rtx.send(f(s));
-            }));
-        }
-        Pending { rx: rrx }
-    }
-}
-
-impl Drop for SysWorker {
-    fn drop(&mut self) {
-        // Closing the channel ends the thread after the current job; do not wait for it.
-        self.tx.take();
-        self.thread.take();
+        // `&dyn SystemSource` in the signature is `&'a (dyn SystemSource + 'a)`; the context is `+ 'static`.
+        self.inner.run(move |s: &(dyn SystemSource + 'static)| f(s))
     }
 }

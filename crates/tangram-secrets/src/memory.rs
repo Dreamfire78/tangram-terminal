@@ -23,12 +23,13 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
+    /// Creates an empty store.
     pub fn new() -> Self {
         Self::default()
     }
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<SecretKey, Item>> {
-        self.items.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.items)
     }
 }
 

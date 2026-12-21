@@ -10,6 +10,8 @@
 //!
 //! Other systems have no implementation yet (`pkexec`/`sudo` may follow); [`supported`] says so.
 
+#![warn(missing_docs)]
+
 pub mod proto;
 
 #[cfg(windows)]

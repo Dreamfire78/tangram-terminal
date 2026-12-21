@@ -10,9 +10,9 @@ use crate::sys;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
+use tangram_base::ReplaceOptions;
 
 /// Size of the pieces a local reader returns.
 pub const CHUNK: usize = 256 * 1024;
@@ -54,28 +54,9 @@ pub trait FileWriter: Send + Sync {
     fn abort(&self);
 }
 
-static PART_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Longest part of the target name kept in the temporary name (file names are limited to 255 bytes).
-const NAME_KEEP: usize = 180;
-
-/// `.<name>.tangram-part-<pid>-<n>` next to `target` (a hidden file on Unix; hidden attribute on Windows).
-pub(crate) fn part_sibling(target: &Path) -> PathBuf {
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut cut = name.len().min(NAME_KEEP);
-    while !name.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let n = PART_COUNTER.fetch_add(1, Ordering::Relaxed);
-    target.with_file_name(format!(
-        ".{}.tangram-part-{}-{n}",
-        &name[..cut],
-        std::process::id()
-    ))
-}
+/// Tag of the temporary file of a file being written in pieces: `.<name>.<random>.tangram-part` next to the
+/// target (a hidden file on Unix; hidden attribute on Windows). See [`crate::transfer::is_part_name`].
+pub(crate) const PART_TAG: &str = "tangram-part";
 
 /// Reads a local file in pieces of [`CHUNK`] bytes.
 pub(crate) struct LocalReader {
@@ -140,7 +121,6 @@ impl LocalWriter {
         if !pmd.is_dir() {
             return Err(FsError::new(ErrorKind::NotADirectory, path, ""));
         }
-        let tmp = part_sibling(&target);
         let mut oo = fs::OpenOptions::new();
         oo.write(true).create_new(true);
         #[cfg(unix)]
@@ -157,7 +137,20 @@ impl LocalWriter {
         }
         #[cfg(not(any(unix, windows)))]
         let _ = opts;
-        let file = oo.open(&tmp).map_err(|e| FsError::from_io(&e, path))?;
+        // An unpredictable name, created exclusively: nobody can prepare a file or link under it.
+        let (tmp, file) = (|| {
+            let mut last = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+            for _ in 0..8 {
+                let tmp = tangram_base::temp_sibling(&target, PART_TAG)?;
+                match oo.open(&tmp) {
+                    Ok(f) => return Ok((tmp, f)),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(last)
+        })()
+        .map_err(|e| FsError::from_io(&e, path))?;
         Ok(Self {
             path: path.to_owned(),
             target,
@@ -170,7 +163,7 @@ impl LocalWriter {
     }
 
     fn lock(&self) -> MutexGuard<'_, WriterState> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.state)
     }
 
     fn err(&self, e: &std::io::Error) -> FsError {
@@ -231,7 +224,11 @@ impl LocalWriter {
         drop(file);
         #[cfg(windows)]
         clear_hidden(&self.tmp).map_err(|e| self.err(&e))?;
-        fs::rename(&self.tmp, &target).map_err(|e| self.err(&e))
+        // The swap keeps the access rights of a replaced file (Windows: DACL, attributes and streams via
+        // `ReplaceFileW`); `target` is already resolved, a link is not followed again.
+        tangram_base::commit_temp(&self.tmp, &target, ReplaceOptions::document())
+            .map(|_| ())
+            .map_err(|e| self.err(&e))
     }
 
     /// Copy the temporary file into the existing `target` (keeps its owner), then remove the temporary file.
@@ -318,11 +315,10 @@ const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 
 #[cfg(windows)]
 fn clear_hidden(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_NORMAL, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
     };
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide = tangram_base::wide::wide(path);
     // SAFETY: `wide` is a NUL-terminated UTF-16 string that lives across both calls.
     unsafe {
         let attrs = GetFileAttributesW(wide.as_ptr());
@@ -477,8 +473,10 @@ mod tests {
     #[test]
     fn long_names_get_a_short_enough_temporary_name() {
         let long = "ä".repeat(120); // 240 bytes
-        let t = part_sibling(Path::new(&format!("/x/{long}")));
+        let t =
+            tangram_base::temp_sibling(Path::new(&format!("/x/{long}")), PART_TAG).expect("name");
         let name = t.file_name().expect("name").to_string_lossy().into_owned();
         assert!(name.len() < 255, "{}", name.len());
+        assert!(crate::transfer::is_part_name(&name), "{name}");
     }
 }

@@ -62,6 +62,7 @@ detail-remembered = {detail} · password remembered
 
 # Buttons.
 btn-cancel = Cancel
+btn-discard = Discard
 btn-save = Save
 btn-delete = Delete
 btn-remove = Remove
@@ -90,6 +91,7 @@ btn-new-rdp = + RDP
 
 # Questions.
 confirm-delete = Delete connection “{name}” from connections.toml?\nOpen connections and blocks stay open. “{cancel}” leaves everything unchanged.
+confirm-discard = Discard the changes in this form?\nWhat you entered is lost. “{cancel}” returns to the form.
 confirm-delete-rdp = Delete RDP connection “{name}” from connections.toml?\nOpen connections and blocks stay open. “{cancel}” leaves everything unchanged.
 confirm-delete-rdp-remembered = Delete RDP connection “{name}” from connections.toml? The remembered password is deleted as well.\nOpen connections and blocks stay open. “{cancel}” leaves everything unchanged.
 confirm-remove-overrides = Remove the overrides for “{name}” from connections.toml?\nThen only the values from ~/.ssh/config apply again (that file is not changed). “{cancel}” leaves everything unchanged.
@@ -277,3 +279,4 @@ pick-key-title = Choose key file
 err-host-or-name-missing = Enter a host or a name.
 err-name-host-chars = The host does not work as a name. Enter a name.
 err-name-taken-host = “{name}” already exists. Enter a different name.
+tip-more-actions = More actions

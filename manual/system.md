@@ -54,7 +54,8 @@ legend appears when you hover. If a device you chose earlier is gone, the entry 
 Every drive or mounted file system has a bar with the percentage used and, to the right, how much is used of the total
 size (for example "4.8 / 1006.9 GB"). The bar turns yellow at 80% and red at 90%. You can change these limits with
 **Disk warning level (%)** (`system.disk_warn`) and **Disk error level (%)** (`system.disk_crit`) in the
-[settings](settings.md).
+[settings](settings.md). If there are more drives than fit into the panel, the list scrolls with the mouse wheel or
+its scroll bar at the right edge; the scroll bar grows with the zoom of the block.
 
 - Click the button **↓ Name** or **↓ Used** at the top right of the panel to sort the drives by name or by used
   space.
@@ -104,7 +105,7 @@ block header).
 
 ### Find processes
 
-Press `Ctrl+F` (or use **Find** in the menu) and type a name, a PID, or part of a command line (**Name, PID or command
+Press `Ctrl+F` (or use **Find** in the menu) and type a name, a PID, or part of a command line (**Name, PID, or command
 line …**). The list shows only the matches, and the status line says "3 of 51 processes". `Esc` closes the search.
 
 ### End processes

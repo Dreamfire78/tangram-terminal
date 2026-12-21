@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::blockstate::ConnHost;
 use tangram_i18n::{Text, t};
 use tangram_layout::{BlockId, BlockSpec, Connection, RunAs, Via};
 use tangram_proto::session::SessionState;
@@ -21,10 +22,7 @@ use crate::app::{NoticeSource, TangramApp};
 use crate::connview::{OpenRow, SessionRow, program_title, row_key, since_text};
 use crate::remote_text;
 use crate::sessmanage::{Purpose, Survey};
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use crate::sync::lock;
 
 /// A message from a worker thread for the UI thread.
 pub(crate) enum Note {
@@ -40,7 +38,7 @@ pub(crate) enum Note {
     },
     /// The sessions of a target were asked for a menu entry (`sessmanage.rs`).
     Listed {
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         name: String,
         key: ConnectionKey,
         purpose: Purpose,
@@ -48,7 +46,7 @@ pub(crate) enum Note {
     },
     /// "Alle beenden" ended: how many sessions there were, which could not be ended.
     EndedAll {
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         name: String,
         result: Result<(usize, Vec<String>), ManageError>,
     },

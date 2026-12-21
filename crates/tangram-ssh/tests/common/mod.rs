@@ -666,7 +666,9 @@ pub fn manager() -> SshManager {
     SshManager::new(Arc::new(|| {})).unwrap()
 }
 
-pub const WAIT: Duration = Duration::from_secs(20);
+/// Upper bound only (a test ends as soon as the event arrives): a machine under heavy load by parallel builds can
+/// hold a test thread or the connection task up for far longer than a few seconds.
+pub const WAIT: Duration = Duration::from_secs(120);
 
 /// Waits for the next prompt, collecting other events into `log`.
 pub fn wait_prompt(m: &SshManager, log: &mut Vec<String>) -> PromptRequest {
@@ -813,4 +815,60 @@ pub fn wait_exit(sh: &ShellHandle) -> ShellExit {
 
 pub fn localhost(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The OpenSSH test server in WSL (`scripts/test-sshd-wsl.ps1`), for the ignored `wsl_*` tests.
+
+/// Folder of the test server's keys, ports and passwords (`TANGRAM_SSHD_TEST_DIR` overrides it).
+pub fn test_dir() -> PathBuf {
+    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
+}
+
+/// Port of the running test server.
+pub fn port() -> u16 {
+    let p = std::fs::read_to_string(test_dir().join("port.txt"))
+        .expect("test sshd not set up: run scripts\\test-sshd-wsl.ps1 -Action Start");
+    p.trim().parse().unwrap()
+}
+
+/// Writes the host keys of the test server into `<dir>/known_hosts`.
+pub fn trust_all(dir: &Path) {
+    let lookup = tangram_ssh::known_hosts::lookup_name("127.0.0.1", port());
+    for t in ["ed25519", "ecdsa", "rsa"] {
+        let text = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
+        let key = PublicKey::from_openssh(text.trim()).unwrap();
+        tangram_ssh::known_hosts::append(&dir.join("known_hosts"), &lookup, &key, false).unwrap();
+    }
+}
+
+/// A connection to the test server as `tangramtest` with the test key (own known_hosts in a folder of `tag`).
+pub fn connect(tag: &str) -> (SshManager, ConnectionKey) {
+    let dir = temp_dir(tag);
+    trust_all(&dir);
+    let mut p = params(port(), &dir);
+    p.alias = "wsl-sshd".into();
+    p.user = "tangramtest".into();
+    p.preferred_auth = vec![tangram_ssh::AuthMethod::PublicKey];
+    p.identity_files = vec![test_dir().join("id_ed25519")];
+    let m = manager();
+    let key = m.connect(&p, tangram_ssh::PromptPolicy::Interactive);
+    assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
+    (m, key)
+}
+
+/// Panics when `pgrep -a` output `out` lists helpers of `user`: precondition of the tests that check at the end
+/// that no `tangram-helper` of the test user runs any more. An old session daemon (left by an earlier GUI check)
+/// would fail that check much later with a confusing message; this one names the processes and the way out.
+pub fn stale_helper_check(user: &str, out: &str) {
+    let out = out.trim();
+    assert!(
+        out.is_empty(),
+        "old tangram-helper of {user} running on the test target (left by an earlier GUI check or test):\n{out}\n\
+         The check at the end of this test would fail. End them first: \
+         powershell -ExecutionPolicy Bypass -File scripts\\test-sshd-wsl.ps1 -Action KillHelpers \
+         (only when no other check uses the test sshd), or `kill <pid>` as root in the test distribution."
+    );
 }

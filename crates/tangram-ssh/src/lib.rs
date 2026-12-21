@@ -13,6 +13,8 @@
 //!   binary stdin/stdout as [`ExecWriter`]/[`ExecReader`], stderr kept apart, exit status.
 //! * [`known_hosts`] reads and changes `known_hosts` files compatible with OpenSSH.
 
+#![warn(missing_docs)]
+
 mod agent;
 mod auth;
 mod connection;
@@ -36,9 +38,13 @@ pub use exec::{
     ExecHandle, ExecOptions, ExecReader, ExecWriter, STDERR_LIMIT, Stderr, StderrUpdate,
 };
 pub use manager::{
-    ConnState, ConnectionInfo, ConnectionKey, PromptPolicy, SshEvent, SshManager, Waker,
+    ConnState, ConnectionInfo, ConnectionKey, KeyApprovals, PromptPolicy, SshEvent, SshManager,
+    Waker,
 };
-pub use params::{AuthMethod, HostParams, IdentityAgent, StrictHostKeyChecking, alias_with_host};
+pub use params::{
+    AuthMethod, ForeignKeyFile, HostParams, IdentityAgent, KeyOrigin, StrictHostKeyChecking,
+    alias_with_host,
+};
 pub use prompt::{
     HostKeyDecision, KbdPrompt, PromptId, PromptKind, PromptRequest, Remember, Secret, StoredSource,
 };
@@ -46,4 +52,3 @@ pub use shell::{
     OpenFailure, PtySize, ShellExit, ShellHandle, ShellOptions, ShellReader, ShellStatus,
     sanitize_banner,
 };
-pub use tangram_secrets;

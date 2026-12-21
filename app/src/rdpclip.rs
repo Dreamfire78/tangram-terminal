@@ -1,22 +1,36 @@
 //! Text clipboard of RDP blocks, local side.
 //!
-//! `tangram-rdp` brings the channel ([`tangram_rdp::RdpSession::offer_clipboard_text`], `RdpEvent::ClipboardText`);
-//! this module decides **what** goes where, like mstsc, as long as a session is connected:
+//! `tangram-rdp` brings the channel ([`tangram_rdp::RdpSession::offer_clipboard_text`],
+//! [`tangram_rdp::RdpSession::withdraw_clipboard_offer`], `RdpEvent::ClipboardText`); this module decides **what**
+//! goes where, as long as a session is connected:
 //!
+//! - **Only the block with the keyboard focus** gets the local clipboard (security review SC-05): the RDP block
+//!   that is focused in its tab, in the window that has the system's keyboard focus (also a detached block or a
+//!   block shown full screen; the app decides which one that is). When a block gets the focus, the current text
+//!   is offered to it; when it loses the focus, the offer is withdrawn (the server is told the clipboard is
+//!   empty and its data requests are refused). A session without the focus gets neither an offer nor data. A
+//!   session that just connected is no exception: it gets the text when (and only if) its block has the focus.
 //! - **Windows -> session**: a change of the local clipboard is noticed by its **sequence number**
 //!   (`GetClipboardSequenceNumber`, a counter the system bumps on every change; reading it costs nothing and
-//!   never touches the contents). Only when it changed the text is read (once) and offered to all sessions.
-//!   What wakes the program up is a clipboard format listener (a hidden message-only window on its own thread
-//!   that only calls the waker), so nothing polls: without it a copy in another program would be seen only at
-//!   the next frame, i.e. after the paste in the session.
-//! - **Session -> Windows**: the text is put on the local clipboard; the sequence number right after writing
-//!   is remembered together with the block it came from. When the change is noticed, it is offered to all
-//!   *other* sessions (never back to its origin) without being read again.
+//!   never touches the contents). Only when it changed the text is read (once) and offered to the focused
+//!   session. What wakes the program up is a clipboard format listener (a hidden message-only window on its own
+//!   thread that only calls the waker), so nothing polls: without it a copy in another program would be seen
+//!   only at the next frame, i.e. after the paste in the session.
+//! - **Session -> Windows**: only the session whose block has the keyboard focus may set the local clipboard
+//!   (a server in a background tab must not replace what the user just copied locally). A block that gets the
+//!   focus is told so ([`ToSession::Focus`]): only from then on does `tangram-rdp` fetch what the server
+//!   announces; a block that loses it stops fetching
+//!   ([`ToSession::Withdraw`]). What a session without the focus copies is lost: it is neither fetched nor caught
+//!   up on when its block gets the focus again, and text that still arrives from it (a request already under
+//!   way) is dropped here. The text is put on the local clipboard; the sequence number right after writing is
+//!   remembered together with the block it came from. When the change is noticed, it is offered to the focused
+//!   session unless that is its origin (never back to its origin).
 //! - Echo protection also by content: text equal to what was last offered or written is dropped (a server that
 //!   echoes our offer back cannot make two sessions ping-pong).
 //!
 //! Contents are never logged or shown; the types here do not derive `Debug`. Under Unix there is no cheap
-//! sequence number: only session -> local works there (and the text at connect time is offered once).
+//! sequence number: only session -> local works continuously there; the text is read once when a block gets
+//! the focus.
 
 use tangram_layout::BlockId;
 
@@ -90,12 +104,25 @@ fn to_crlf(text: &str) -> String {
     out
 }
 
-/// What to offer to the sessions.
-pub(crate) struct Offer {
-    /// Empty: withdraw the offer (the clipboard holds no text any more).
-    pub text: String,
+/// A local change to pass on.
+struct Change {
+    /// Empty: the clipboard holds no text any more.
+    text: String,
     /// The session the text came from (does not get it back).
-    pub except: Option<BlockId>,
+    except: Option<BlockId>,
+}
+
+/// What a session is sent.
+#[derive(PartialEq, Eq)]
+pub(crate) enum ToSession {
+    /// The block got the focus: the session may take over what its server announces from now on (nothing it
+    /// announced before). Always sent before an [`ToSession::Offer`] to the same block.
+    Focus,
+    /// Offer this text (CRLF not yet applied); empty: announce an empty clipboard (the local one holds no text).
+    Offer(String),
+    /// The block lost the focus: take the offer back (`tangram-rdp` sends nothing if the server copied
+    /// something itself since) and stop taking over what the server announces.
+    Withdraw,
 }
 
 /// A text written by a session, waiting to be noticed as a local change.
@@ -116,20 +143,33 @@ pub(crate) struct ClipSync {
     written: Option<Written>,
     /// Text last offered to the sessions or written locally (echo protection).
     current: Option<String>,
+    /// The session whose own copy the local text is (it holds it already; nothing to offer it).
+    origin: Option<BlockId>,
+    /// The session that had the focus at the last [`ClipSync::sync`] (and holds our offer, if any).
+    focus: Option<BlockId>,
     busy: u8,
     retry: bool,
 }
 
 impl ClipSync {
-    /// A session sent `text`: put it on the local clipboard. `false`: dropped (empty, same as before, failed).
+    /// A session sent `text`: put it on the local clipboard. `false`: dropped (from a block without the focus,
+    /// empty, same as before, failed).
     pub fn session_text(&mut self, cb: &mut impl LocalClip, from: BlockId, text: &str) -> bool {
-        if text.is_empty() || self.current.as_deref() == Some(text) {
+        // Only the focused session may set the local clipboard; `tangram-rdp` fetches nothing for the
+        // others, this catches what was under way when the focus moved.
+        if self.focus != Some(from) || text.is_empty() {
+            return false;
+        }
+        if self.current.as_deref() == Some(text) {
+            // An echo: the session holds this text as its own copy now.
+            self.origin = Some(from);
             return false;
         }
         if !cb.write(&for_local(text)) {
             return false;
         }
         self.current = Some(text.to_owned());
+        self.origin = Some(from);
         self.written = Some(Written {
             seq: cb.sequence(),
             origin: from,
@@ -138,8 +178,78 @@ impl ClipSync {
         true
     }
 
-    /// Looks at the local clipboard (cheap: only the sequence number unless it changed). Returns what to offer.
-    pub fn poll(&mut self, cb: &mut impl LocalClip) -> Option<Offer> {
+    /// Looks at the local clipboard and at the focus; returns what to send to which session. `focus`: the
+    /// connected RDP block (sharing the clipboard) that has the keyboard focus, if any. Cheap: only the sequence
+    /// number is looked at unless it changed, the clipboard is read when the focus moves only without one.
+    pub fn sync(
+        &mut self,
+        cb: &mut impl LocalClip,
+        focus: Option<BlockId>,
+    ) -> Vec<(BlockId, ToSession)> {
+        let change = self.poll(cb);
+        let mut out = Vec::new();
+        if self.focus != focus {
+            if let Some(old) = self.focus {
+                out.push((old, ToSession::Withdraw));
+            }
+            self.focus = focus;
+            let Some(new) = focus else {
+                return out;
+            };
+            out.push((new, ToSession::Focus));
+            if cb.sequence().is_none() {
+                // No change counter (Unix): what is on the clipboard now is only known by reading it.
+                self.read_now(cb);
+            }
+            // The current text includes the change, if any. Nothing to offer: the block keeps what it has
+            // (its own copy, or nothing since our offer was withdrawn).
+            if self.origin != Some(new)
+                && let Some(t) = &self.current
+            {
+                out.push((new, ToSession::Offer(t.clone())));
+            }
+        } else if let (Some(c), Some(f)) = (change, focus)
+            && c.except != Some(f)
+        {
+            out.push((f, ToSession::Offer(c.text)));
+        }
+        out
+    }
+
+    /// The session of block `id` ended (it may connect again with an empty clipboard).
+    pub fn ended(&mut self, id: BlockId) {
+        if self.origin == Some(id) {
+            self.origin = None;
+        }
+        if self.focus == Some(id) {
+            self.focus = None;
+        }
+    }
+
+    /// No session shares the clipboard any more.
+    pub fn ended_all(&mut self) {
+        self.origin = None;
+        self.focus = None;
+    }
+
+    fn read_now(&mut self, cb: &mut impl LocalClip) {
+        match cb.read() {
+            Read::Text(t) => {
+                if self.current.as_deref() != Some(t.as_str()) {
+                    self.origin = None;
+                    self.current = Some(t);
+                }
+            }
+            Read::NoText => {
+                self.origin = None;
+                self.current = None;
+            }
+            Read::Busy => {}
+        }
+    }
+
+    /// Looks at the local clipboard (cheap: only the sequence number unless it changed). Returns the change.
+    fn poll(&mut self, cb: &mut impl LocalClip) -> Option<Change> {
         self.retry = false;
         let seq = cb.sequence()?;
         if self.seen == Some(seq) {
@@ -149,7 +259,7 @@ impl ClipSync {
             && w.seq == Some(seq)
         {
             self.seen = Some(seq);
-            return Some(Offer {
+            return Some(Change {
                 text: w.text,
                 except: Some(w.origin),
             });
@@ -172,7 +282,8 @@ impl ClipSync {
                     return None;
                 }
                 self.current = Some(t.clone());
-                Some(Offer {
+                self.origin = None;
+                Some(Change {
                     text: t,
                     except: None,
                 })
@@ -180,23 +291,13 @@ impl ClipSync {
             Read::NoText => {
                 self.busy = 0;
                 self.seen = Some(seq);
+                self.origin = None;
                 self.current.take()?;
-                Some(Offer {
+                Some(Change {
                     text: String::new(),
                     except: None,
                 })
             }
-        }
-    }
-
-    /// The text to offer to a session that just connected (read once).
-    pub fn at_connect(&mut self, cb: &mut impl LocalClip) -> Option<String> {
-        match cb.read() {
-            Read::Text(t) => {
-                self.current = Some(t.clone());
-                Some(t)
-            }
-            _ => None,
         }
     }
 
@@ -324,6 +425,8 @@ mod tests {
         text: Option<String>,
         busy: bool,
         fail_write: bool,
+        /// Like Unix: no change counter.
+        no_seq: bool,
     }
 
     impl Fake {
@@ -336,7 +439,7 @@ mod tests {
 
     impl LocalClip for Fake {
         fn sequence(&self) -> Option<u32> {
-            Some(self.seq)
+            (!self.no_seq).then_some(self.seq)
         }
         fn read(&mut self) -> Read {
             if self.busy {
@@ -358,16 +461,260 @@ mod tests {
     }
 
     const A: BlockId = BlockId(1);
+    const B: BlockId = BlockId(2);
 
-    fn offer_text(o: Option<Offer>) -> Option<(String, Option<BlockId>)> {
+    fn change(o: Option<Change>) -> Option<(String, Option<BlockId>)> {
         o.map(|o| (o.text, o.except))
     }
 
+    /// Readable form of what was sent (`ToSession` has no `Debug`: contents are never printed by the app).
+    fn sent(v: Vec<(BlockId, ToSession)>) -> Vec<(u64, String)> {
+        v.into_iter()
+            .map(|(id, s)| match s {
+                ToSession::Focus => focus(id),
+                ToSession::Offer(t) => offer(id, &t),
+                ToSession::Withdraw => withdraw(id),
+            })
+            .collect()
+    }
+
+    fn offer(id: BlockId, t: &str) -> (u64, String) {
+        (id.0, format!("offer {t:?}"))
+    }
+
+    fn focus(id: BlockId) -> (u64, String) {
+        (id.0, "focus".into())
+    }
+
+    fn withdraw(id: BlockId) -> (u64, String) {
+        (id.0, "withdraw".into())
+    }
+
+    // ----- focus (SC-05) -----
+
     #[test]
-    fn a_local_copy_is_offered_once_to_everybody() {
+    fn a_local_copy_goes_only_to_the_focused_session() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![focus(A)],
+            "nothing to offer yet"
+        );
+        cb.user_copies("secret");
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![offer(A, "secret")],
+            "B (connected, without focus) gets nothing"
+        );
+        assert!(s.sync(&mut cb, Some(A)).is_empty(), "offered once");
+    }
+
+    #[test]
+    fn without_a_focused_session_nobody_gets_the_copy() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("secret");
+        assert!(s.sync(&mut cb, None).is_empty());
+        cb.user_copies("other");
+        assert!(s.sync(&mut cb, None).is_empty());
+    }
+
+    #[test]
+    fn a_focus_change_withdraws_and_offers_the_current_text() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("one");
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![focus(A), offer(A, "one")]
+        );
+        // Copied while a local terminal has the focus: nobody gets it.
+        assert_eq!(sent(s.sync(&mut cb, None)), vec![withdraw(A)]);
+        cb.user_copies("two");
+        assert!(s.sync(&mut cb, None).is_empty());
+        // B gets the focus: the current text, not the stale one.
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(B))),
+            vec![focus(B), offer(B, "two")]
+        );
+        // Straight from B to A.
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![withdraw(B), focus(A), offer(A, "two")]
+        );
+    }
+
+    #[test]
+    fn a_change_and_a_focus_change_in_one_frame_offer_once() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("x");
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![focus(A), offer(A, "x")]
+        );
+    }
+
+    #[test]
+    fn a_session_text_goes_local_and_to_the_next_focused_session_not_back() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        s.sync(&mut cb, Some(A));
+        assert!(s.session_text(&mut cb, A, "from A"));
+        assert_eq!(cb.text.as_deref(), Some("from A"));
+        assert!(s.sync(&mut cb, Some(A)).is_empty(), "not back to A");
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(B))),
+            vec![withdraw(A), focus(B), offer(B, "from A")]
+        );
+        // A gets the focus again: it holds this text itself, nothing is offered back.
+        assert_eq!(sent(s.sync(&mut cb, Some(A))), vec![withdraw(B), focus(A)]);
+    }
+
+    // ----- session -> local only from the focused block -----
+
+    #[test]
+    fn a_session_without_focus_cannot_change_the_local_clipboard() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("local");
+        s.sync(&mut cb, Some(B));
+        let seq = cb.seq;
+        assert!(!s.session_text(&mut cb, A, "from A"));
+        assert_eq!(cb.text.as_deref(), Some("local"));
+        assert_eq!(cb.seq, seq, "nothing was written");
+        assert!(s.sync(&mut cb, Some(B)).is_empty(), "nothing to pass on");
+    }
+
+    #[test]
+    fn without_a_focused_block_no_session_changes_the_local_clipboard() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("local");
+        s.sync(&mut cb, Some(A));
+        // Another program (or a local terminal) gets the focus.
+        s.sync(&mut cb, None);
+        assert!(!s.session_text(&mut cb, A, "late"));
+        assert!(!s.session_text(&mut cb, B, "other"));
+        assert_eq!(cb.text.as_deref(), Some("local"));
+    }
+
+    #[test]
+    fn a_copy_without_focus_is_not_caught_up_on_with_the_focus() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("local");
+        s.sync(&mut cb, Some(B));
+        assert!(!s.session_text(&mut cb, A, "lost"));
+        // A gets the focus: it is told so (only what its server announces from now on counts) and gets the
+        // local text; its earlier copy stays lost.
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![withdraw(B), focus(A), offer(A, "local")]
+        );
+        assert_eq!(cb.text.as_deref(), Some("local"));
+        // What it copies now counts.
+        assert!(s.session_text(&mut cb, A, "now"));
+        assert_eq!(cb.text.as_deref(), Some("now"));
+    }
+
+    #[test]
+    fn an_unfocused_echo_does_not_make_the_text_its_own() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("x");
+        s.sync(&mut cb, Some(B));
+        // A (without focus) announces the same text: ignored, so A is still offered it when it gets the focus.
+        assert!(!s.session_text(&mut cb, A, "x"));
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![withdraw(B), focus(A), offer(A, "x")]
+        );
+    }
+
+    #[test]
+    fn the_focused_session_copying_gets_nothing_back() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        s.sync(&mut cb, Some(A));
+        assert!(s.session_text(&mut cb, A, "mine"));
+        assert!(s.sync(&mut cb, Some(A)).is_empty());
+        // Back after a local terminal: still its own copy, nothing to offer.
+        s.sync(&mut cb, None);
+        assert_eq!(sent(s.sync(&mut cb, Some(A))), vec![focus(A)]);
+    }
+
+    #[test]
+    fn an_echo_makes_the_text_the_sessions_own() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("x");
+        s.sync(&mut cb, Some(A));
+        // A copies the same text again: dropped as an echo, but A holds it itself now.
+        assert!(!s.session_text(&mut cb, A, "x"));
+        s.sync(&mut cb, None);
+        assert_eq!(sent(s.sync(&mut cb, Some(A))), vec![focus(A)]);
+    }
+
+    #[test]
+    fn a_non_text_copy_is_announced_to_the_focused_session_only() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("t");
+        s.sync(&mut cb, Some(A));
+        cb.seq += 1;
+        cb.text = None;
+        assert_eq!(sent(s.sync(&mut cb, Some(A))), vec![offer(A, "")]);
+        // Another block gets the focus: there is no text to offer.
+        assert_eq!(sent(s.sync(&mut cb, Some(B))), vec![withdraw(A), focus(B)]);
+    }
+
+    #[test]
+    fn a_new_session_gets_the_text_only_with_the_focus() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.user_copies("t");
+        s.sync(&mut cb, None);
+        // B connected, its block has no focus: nothing (the app passes only focused, connected blocks).
+        assert!(s.sync(&mut cb, None).is_empty());
+        // Its block gets the focus.
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(B))),
+            vec![focus(B), offer(B, "t")]
+        );
+    }
+
+    #[test]
+    fn a_reconnected_session_gets_its_old_copy_again() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        s.sync(&mut cb, Some(A));
+        s.session_text(&mut cb, A, "mine");
+        s.sync(&mut cb, Some(A));
+        // The session ends and connects again in the same (focused) block.
+        s.ended(A);
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![focus(A), offer(A, "mine")]
+        );
+    }
+
+    #[test]
+    fn without_a_sequence_number_the_clipboard_is_read_on_focus() {
+        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        cb.no_seq = true;
+        cb.user_copies("t");
+        assert!(s.sync(&mut cb, None).is_empty());
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![focus(A), offer(A, "t")]
+        );
+        cb.user_copies("u");
+        assert!(
+            s.sync(&mut cb, Some(A)).is_empty(),
+            "no counter: changes are not noticed"
+        );
+        s.sync(&mut cb, None);
+        assert_eq!(
+            sent(s.sync(&mut cb, Some(A))),
+            vec![focus(A), offer(A, "u")]
+        );
+    }
+
+    // ----- change detection -----
+
+    #[test]
+    fn a_local_copy_is_noticed_once() {
         let (mut s, mut cb) = (ClipSync::default(), Fake::default());
         cb.user_copies("hello");
-        assert_eq!(offer_text(s.poll(&mut cb)), Some(("hello".into(), None)));
+        assert_eq!(change(s.poll(&mut cb)), Some(("hello".into(), None)));
         assert!(
             s.poll(&mut cb).is_none(),
             "the same sequence number is not read again"
@@ -375,23 +722,22 @@ mod tests {
     }
 
     #[test]
-    fn a_text_from_a_session_goes_to_the_others_not_back() {
+    fn a_text_from_a_session_names_its_origin() {
         let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        s.focus = Some(A);
         assert!(s.session_text(&mut cb, A, "from A"));
         assert_eq!(cb.text.as_deref(), Some("from A"));
-        assert_eq!(
-            offer_text(s.poll(&mut cb)),
-            Some(("from A".into(), Some(A)))
-        );
+        assert_eq!(change(s.poll(&mut cb)), Some(("from A".into(), Some(A))));
         assert!(s.poll(&mut cb).is_none());
     }
 
     #[test]
     fn a_copy_between_write_and_poll_is_a_local_change_for_all() {
         let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        s.focus = Some(A);
         s.session_text(&mut cb, A, "from A");
         cb.user_copies("mine");
-        assert_eq!(offer_text(s.poll(&mut cb)), Some(("mine".into(), None)));
+        assert_eq!(change(s.poll(&mut cb)), Some(("mine".into(), None)));
     }
 
     #[test]
@@ -399,6 +745,7 @@ mod tests {
         let (mut s, mut cb) = (ClipSync::default(), Fake::default());
         cb.user_copies("x");
         s.poll(&mut cb);
+        s.focus = Some(A);
         assert!(!s.session_text(&mut cb, A, "x"));
         let seq = cb.seq;
         assert!(s.poll(&mut cb).is_none());
@@ -408,18 +755,20 @@ mod tests {
     #[test]
     fn two_sessions_do_not_ping_pong() {
         let (mut s, mut cb) = (ClipSync::default(), Fake::default());
-        let b = BlockId(2);
+        s.focus = Some(A);
         s.session_text(&mut cb, A, "t");
         let o = s.poll(&mut cb).unwrap();
         assert_eq!(o.except, Some(A));
-        // B echoes what it got from us.
-        assert!(!s.session_text(&mut cb, b, "t"));
+        // B (focused now) echoes what it got from us.
+        s.focus = Some(B);
+        assert!(!s.session_text(&mut cb, B, "t"));
         assert!(s.poll(&mut cb).is_none());
     }
 
     #[test]
     fn empty_text_from_a_session_and_failed_writes_change_nothing() {
         let (mut s, mut cb) = (ClipSync::default(), Fake::default());
+        s.focus = Some(A);
         assert!(!s.session_text(&mut cb, A, ""));
         cb.fail_write = true;
         assert!(!s.session_text(&mut cb, A, "t"));
@@ -439,27 +788,19 @@ mod tests {
         assert!(!s.wants_retry(), "given up");
         cb.busy = false;
         cb.user_copies("u");
-        assert_eq!(offer_text(s.poll(&mut cb)), Some(("u".into(), None)));
+        assert_eq!(change(s.poll(&mut cb)), Some(("u".into(), None)));
     }
 
     #[test]
-    fn a_non_text_copy_withdraws_the_offer_once() {
+    fn a_non_text_copy_is_a_change_once() {
         let (mut s, mut cb) = (ClipSync::default(), Fake::default());
         cb.user_copies("t");
         s.poll(&mut cb);
         cb.seq += 1;
         cb.text = None;
-        assert_eq!(offer_text(s.poll(&mut cb)), Some((String::new(), None)));
+        assert_eq!(change(s.poll(&mut cb)), Some((String::new(), None)));
         cb.seq += 1;
         assert!(s.poll(&mut cb).is_none(), "nothing left to withdraw");
-    }
-
-    #[test]
-    fn a_new_session_gets_the_current_text() {
-        let (mut s, mut cb) = (ClipSync::default(), Fake::default());
-        assert_eq!(s.at_connect(&mut cb), None);
-        cb.user_copies("t");
-        assert_eq!(s.at_connect(&mut cb).as_deref(), Some("t"));
     }
 
     #[test]

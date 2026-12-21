@@ -1,8 +1,10 @@
-//! File access behind a trait. `LocalFs` is the local implementation; M5 adds a remote one with the
-//! same `FileSystem` trait. All trait methods block; `FsWorker` runs them on worker threads so the UI never waits.
+//! File access behind a trait. `LocalFs` is the local implementation; the remote helper client
+//! (`tangram-proto`) implements the same `FileSystem` trait. All trait methods block; `FsWorker` runs them on worker threads so the UI never waits.
 //!
 //! Paths are plain `&str`/`String` (not `Path`) so that a remote implementation can use the paths of another
 //! operating system.
+
+#![warn(missing_docs)]
 
 mod error;
 mod legacy;
@@ -26,12 +28,12 @@ mod types;
 mod watch;
 mod worker;
 
-pub use error::{ErrorKind, FsError, Result};
+pub use error::{Cause, ErrorKind, FsError, Result};
 pub use local::LocalFs;
 pub use path::{join, normalize, parent};
 pub use sort::{SortKey, SortOptions, compare_entries, natural_cmp, sort_entries};
 pub use stream::{CHUNK, CommitOptions, FileReader, FileWriter, WriteOptions};
-pub use style::{PathCrumb, PathStyle};
+pub use style::{NameProblem, PathCrumb, PathStyle};
 pub use sys::FileId;
 pub use tail::{
     Appended, Chunk, FollowEvent, FollowHandle, FollowOptions, decode_narrow as decode_log_text,
@@ -74,6 +76,7 @@ pub trait FileSystem: Send + Sync {
     /// Metadata of one path (does not follow a final symlink).
     fn stat(&self, path: &str) -> Result<Entry>;
 
+    /// Creates a directory; the parent must exist, fails with `AlreadyExists` if present.
     fn create_dir(&self, path: &str) -> Result<()>;
     /// Creates an empty file; fails with `AlreadyExists` if present.
     fn create_file(&self, path: &str) -> Result<()>;

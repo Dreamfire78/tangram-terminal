@@ -1,5 +1,5 @@
 //! A terminal block of the app: the `tangram-term` session plus the UI state that belongs to it
-//! (title, connection, resize throttling, wheel remainder, timing flag).
+//! (title, connection, resize throttling, wheel remainder).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,6 +21,71 @@ const LOOKUP_TRIES: u8 = 2;
 
 /// Minimum time between two PTY resizes while the user drags a divider.
 const RESIZE_INTERVAL: Duration = Duration::from_millis(60);
+
+/// How the local programs of terminal blocks (shells, WSL) start: in a pseudo-terminal, or in tests in memory,
+/// where no process runs.
+#[derive(Clone, Default)]
+pub enum LocalStart {
+    #[default]
+    Pty,
+    /// Every start gets a fresh [`tangram_term::TestBackend`]; each is recorded with its command.
+    #[cfg(test)]
+    Memory(MemoryStarts),
+}
+
+/// The in-memory starts of [`LocalStart::Memory`], oldest first.
+#[cfg(test)]
+pub type MemoryStarts = Arc<std::sync::Mutex<Vec<(CommandSpec, Arc<tangram_term::TestBackend>)>>>;
+
+impl LocalStart {
+    fn terminal(
+        &self,
+        command: &CommandSpec,
+        size: TermSize,
+        options: TermOptions,
+        waker: Waker,
+        history: &History,
+    ) -> Result<Terminal, tangram_term::TermError> {
+        match self {
+            Self::Pty => {
+                Terminal::spawn_with_history(command.clone(), size, options, waker, history)
+            }
+            #[cfg(test)]
+            Self::Memory(starts) => Terminal::with_backend(
+                MemoryStarter {
+                    command: command.clone(),
+                    starts: Arc::clone(starts),
+                },
+                size,
+                options,
+                waker,
+                history,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+struct MemoryStarter {
+    command: CommandSpec,
+    starts: MemoryStarts,
+}
+
+#[cfg(test)]
+impl tangram_term::Starter for MemoryStarter {
+    fn start(
+        &mut self,
+        _size: TermSize,
+    ) -> Result<Arc<dyn tangram_term::Backend>, tangram_term::TermError> {
+        let backend = tangram_term::TestBackend::new(false);
+        crate::sync::lock(&self.starts).push((self.command.clone(), Arc::clone(&backend)));
+        Ok(backend)
+    }
+
+    fn command(&self) -> Option<&CommandSpec> {
+        Some(&self.command)
+    }
+}
 
 /// Colour scheme of the configuration as terminal palette.
 pub fn palette(theme: &Theme) -> Palette {
@@ -292,8 +357,6 @@ pub struct BlockView {
     wanted: Option<TermSize>,
     /// Fractional mouse-wheel lines not yet scrolled.
     pub wheel_accum: f32,
-    /// The `TANGRAM_SPIKE_TIMING` line was written.
-    pub timing_logged: bool,
     /// Visible line of the cursor in the last drawn frame (`None`: hidden or not drawn); bars
     /// over the block (helper question) keep clear of it.
     pub cursor_line: Option<usize>,
@@ -311,8 +374,9 @@ pub struct BlockView {
 
 impl BlockView {
     /// Starts `command`, with `history` (restored text) above its output. A start error is kept
-    /// and shown in the block (restart retries).
-    pub fn spawn(
+    /// and shown in the block (restart retries). `start`: in a pseudo-terminal, or in memory in tests.
+    pub fn spawn_in(
+        start: &LocalStart,
         command: CommandSpec,
         profile_name: String,
         size: TermSize,
@@ -320,7 +384,7 @@ impl BlockView {
         waker: Waker,
         history: &History,
     ) -> Self {
-        let started = Terminal::spawn_with_history(command.clone(), size, options, waker, history);
+        let started = start.terminal(&command, size, options, waker, history);
         let (term, error) = match started {
             Ok(t) => (Some(t), None),
             Err(e) => (None, Some(start_error(&command, &e))),
@@ -460,7 +524,7 @@ impl BlockView {
     /// The durable session state of an SSH block (`None`: a normal shell block).
     pub fn durable(&self) -> Option<Arc<crate::durable::Durable>> {
         let d = self.ssh.as_ref()?.durable.as_ref()?;
-        d.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        crate::sync::lock(d).clone()
     }
 
     /// A block whose start failed before anything ran (e.g. an SSH target that cannot be
@@ -499,7 +563,6 @@ impl BlockView {
             last_resize: Instant::now(),
             wanted: None,
             wheel_accum: 0.0,
-            timing_logged: false,
             cursor_line: None,
             admin: None,
             admin_start: false,
@@ -572,7 +635,7 @@ impl BlockView {
                 Phase::Starting if waiting => return Some(LinkState::Waiting),
                 Phase::Starting | Phase::Waiting(_) => return Some(LinkState::Connecting),
                 // The question needs the connection.
-                Phase::Asking => return Some(LinkState::Connected),
+                Phase::Asking | Phase::Choosing => return Some(LinkState::Connected),
                 Phase::Plain(_) => {}
             }
         }
@@ -795,7 +858,8 @@ mod tests {
     #[test]
     fn lookup_is_scheduled_by_enter_or_program_title_only() {
         let waker: Waker = Arc::new(|| {});
-        let mut b = BlockView::spawn(
+        let mut b = BlockView::spawn_in(
+            &LocalStart::Pty,
             CommandSpec::new("tangram-no-such-program"),
             "X".into(),
             TermSize::default(),

@@ -215,7 +215,36 @@ mod tests {
     use super::*;
     use crate::paths::testutil::TempDir;
 
-    const WAIT: Duration = Duration::from_secs(5);
+    /// Upper bound for waiting on an event; only reached when something is really wrong. The tests wait for the
+    /// event they expect, never for a fixed time, so the generous limit costs nothing when the machine is idle
+    /// and keeps them stable when it is not.
+    const WAIT: Duration = Duration::from_secs(60);
+
+    /// Waits for the first event that satisfies `accept`. The tests write with `std::fs::write` (truncate, then
+    /// write); on a loaded machine the watcher may look in between and report the half-written file first, which
+    /// is a legitimate intermediate event, so such events are skipped instead of being treated as failures.
+    fn wait_for(
+        w: &ConfigWatcher,
+        what: &str,
+        accept: impl Fn(&ReloadEvent) -> bool,
+    ) -> ReloadEvent {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match w.receiver().recv_timeout(left) {
+                Ok(ev) if accept(&ev) => return ev,
+                Ok(_) => {}
+                Err(e) => panic!("no event for `{what}` within {WAIT:?}: {e:?}"),
+            }
+        }
+    }
+
+    fn wait_loaded(w: &ConfigWatcher, what: &str, ok: impl Fn(&Config) -> bool) -> Box<Config> {
+        match wait_for(w, what, |ev| matches!(ev, ReloadEvent::Loaded(c) if ok(c))) {
+            ReloadEvent::Loaded(c) => c,
+            _ => unreachable!("wait_for returned a rejected event"),
+        }
+    }
 
     fn start(paths: &Paths) -> ConfigWatcher {
         ConfigWatcher::start_with_shells(paths.clone(), Duration::from_millis(20), Vec::new, || {})
@@ -238,13 +267,16 @@ mod tests {
         );
 
         std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 18\n").unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert_eq!(c.settings.terminal.font_size, 18.0),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "font size 18", |c| {
+            c.settings.terminal.font_size == 18.0
+        });
 
         std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 9999\n").unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
+        match wait_for(
+            &w,
+            "broken settings",
+            |ev| matches!(ev, ReloadEvent::Failed(e) if e.line == Some(2)),
+        ) {
             ReloadEvent::Failed(e) => assert_eq!(e.line, Some(2)),
             other => panic!("unexpected: {other:?}"),
         }
@@ -256,10 +288,9 @@ mod tests {
         );
 
         std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 20\n").unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert_eq!(c.settings.terminal.font_size, 20.0),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "font size 20", |c| {
+            c.settings.terminal.font_size == 20.0
+        });
     }
 
     #[test]
@@ -276,10 +307,9 @@ mod tests {
         .unwrap();
         std::fs::write(paths.settings_file(), "[terminal]\nfont_size = 17\n").unwrap();
         w.check_now();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert_eq!(c.settings.terminal.font_size, 17.0),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "font size 17", |c| {
+            c.settings.terminal.font_size == 17.0
+        });
         // nothing changed: looking again reports nothing
         w.check_now();
         assert!(
@@ -298,10 +328,7 @@ mod tests {
         let mut t = crate::theme::builtin_themes().swap_remove(0);
         t.name = "Neu".into();
         std::fs::write(paths.themes_dir().join("Neu.toml"), t.to_toml()).unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert!(c.themes.get("Neu").is_some()),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "theme Neu", |c| c.themes.get("Neu").is_some());
         drop(w); // joins the thread; must not hang
     }
 
@@ -313,10 +340,7 @@ mod tests {
         let w = start(&paths);
         let t = crate::app_theme::default_app_theme().copy_as("Neu");
         std::fs::write(paths.app_themes_dir().join("Neu.toml"), t.to_toml()).unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert!(c.app_themes.get("Neu").is_some()),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "app theme Neu", |c| c.app_themes.get("Neu").is_some());
     }
 
     #[test]
@@ -355,10 +379,9 @@ name = \"own\"
 ",
         )
         .unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert_eq!(c.connections.entries().len(), 2),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "two entries (own + ssh_config)", |c| {
+            c.connections.entries().len() == 2
+        });
 
         // an Include that appears later is picked up, and so is a change inside it
         std::fs::write(
@@ -367,10 +390,9 @@ name = \"own\"
 ",
         )
         .unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert_eq!(c.connections.entries().len(), 3),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "Include appeared", |c| {
+            c.connections.entries().len() == 3
+        });
         std::fs::write(
             ssh_dir.join("extra"),
             "Host fromextra
@@ -378,10 +400,9 @@ Host more
 ",
         )
         .unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => assert_eq!(c.connections.entries().len(), 4),
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "Include changed", |c| {
+            c.connections.entries().len() == 4
+        });
 
         // broken connections.toml: warning, the rest keeps working
         std::fs::write(
@@ -390,13 +411,9 @@ Host more
 ",
         )
         .unwrap();
-        match w.receiver().recv_timeout(WAIT).unwrap() {
-            ReloadEvent::Loaded(c) => {
-                assert_eq!(c.connections.entries().len(), 3);
-                assert!(!c.warnings.is_empty());
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        wait_loaded(&w, "broken connections.toml", |c| {
+            c.connections.entries().len() == 3 && !c.warnings.is_empty()
+        });
     }
 }
 

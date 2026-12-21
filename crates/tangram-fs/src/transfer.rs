@@ -25,13 +25,15 @@ pub const FOLDER_REPLACE_MERGES: bool = true;
 pub const SKIP_NESTED_DIR_LINKS: bool = true;
 
 /// Called when the snapshot changed (to repaint the UI).
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use tangram_base::Waker;
 
 /// What to copy where.
 pub struct TransferSpec {
+    /// File system the items are read from.
     pub src: Arc<dyn FileSystem>,
     /// Paths on `src` (files and folders).
     pub items: Vec<String>,
+    /// File system the items are written to.
     pub dst: Arc<dyn FileSystem>,
     /// Folder on `dst` the items are copied into.
     pub dst_dir: String,
@@ -46,8 +48,11 @@ pub struct TransferSpec {
 /// Answer to a conflict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
+    /// Overwrite the existing target.
     Replace,
+    /// Leave the existing target alone and go on with the next item.
     Skip,
+    /// Write the item under a different, free name.
     KeepBoth,
 }
 
@@ -58,31 +63,41 @@ pub struct Question {
     pub name: String,
     /// The folder it is in (target path rules).
     pub dir: String,
+    /// The item being copied.
     pub source: Entry,
+    /// The target that is in the way.
     pub existing: Entry,
 }
 
+/// Stage of a transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     /// Counting files and sizes.
     Scanning,
+    /// Copying the data.
     Copying,
+    /// Finished (also after cancelling or a fatal error; see [`Summary`]).
     Done,
 }
 
 /// Progress for the UI.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
+    /// Current stage.
     pub phase: Phase,
     /// Name of the file being copied (or the folder being scanned).
     pub current: String,
     /// Files handled (copied, skipped or failed) and in total.
     pub files_done: u64,
+    /// Number of files to handle in total (grows while scanning).
     pub files_total: u64,
+    /// Bytes copied so far.
     pub bytes_done: u64,
+    /// Bytes to copy in total (grows while scanning).
     pub bytes_total: u64,
     /// Bytes per second (smoothed).
     pub rate: f64,
+    /// Conflict waiting for an answer; `None` while the copy runs.
     pub question: Option<Question>,
 }
 
@@ -97,15 +112,16 @@ pub struct Summary {
     pub errors: Vec<FsError>,
     /// An error that stopped the transfer (connection lost, disk full, target unusable).
     pub fatal: Option<FsError>,
+    /// The user cancelled; the transfer stopped early.
     pub cancelled: bool,
     /// Names created at the top level of the target folder (the view may select them).
     pub created: Vec<String>,
 }
 
-/// Whether `name` is the temporary file of a file being written in pieces (`.<name>.tangram-part-<pid>-<n>`): lists
-/// leave it out, it gets its real name when complete.
+/// Whether `name` is the temporary file of a file being written in pieces (`.<name>.<random>.tangram-part`, from
+/// older versions `.<name>.tangram-part-<pid>-<n>`): lists leave it out, it gets its real name when complete.
 pub fn is_part_name(name: &str) -> bool {
-    name.starts_with('.') && name.contains(".tangram-part-")
+    name.starts_with('.') && (name.ends_with(".tangram-part") || name.contains(".tangram-part-"))
 }
 
 /// Detail text of the error for a folder dropped into itself or one of its subfolders.
@@ -117,12 +133,28 @@ pub const NAME_IS_FOLDER: &str = "a folder of that name exists";
 /// Detail text of the error for a folder whose name is taken by a file at the target.
 pub const NAME_IS_FILE: &str = "a file of that name exists";
 
+/// Detail text of the error for a name from the source that is not a single valid name at the target (`a\b`,
+/// `..`, `C:x`, `CON` on Windows; `/x`, `..` on POSIX): the entry is skipped, nothing is written outside the
+/// target folder. The path of the error is the name itself (control characters escaped), not a path.
+pub const INVALID_NAME: &str = "the name is not valid at the target";
+
+/// Detail text of the error for a folder nested deeper than [`MAX_DEPTH`] below the chosen item.
+pub const TOO_DEEP: &str = "folders nested too deeply";
+
+/// How deep folders below a chosen item are copied: a source that invents a subfolder for every folder must
+/// end with an error, not with a stack overflow.
+pub const MAX_DEPTH: usize = 256;
+
 /// The kinds of transfer errors the UI tells apart (it has its own wording per language; the `Display` of
 /// `FsError` stays English for the log).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem {
     /// A folder was copied into itself or one of its subfolders.
     IntoItself,
+    /// A name from the source is not valid at the target; the entry was skipped.
+    InvalidName,
+    /// Folders nested deeper than [`MAX_DEPTH`]; the folder was not copied.
+    TooDeep,
     /// The target has no space left.
     DiskFull,
     /// A file cannot be written: a folder of that name is at the target.
@@ -135,6 +167,10 @@ pub enum Problem {
 pub fn problem(e: &FsError) -> Option<Problem> {
     if e.detail() == INTO_ITSELF {
         Some(Problem::IntoItself)
+    } else if e.kind() == ErrorKind::InvalidPath && e.detail() == INVALID_NAME {
+        Some(Problem::InvalidName)
+    } else if e.kind() == ErrorKind::Other && e.detail() == TOO_DEEP {
+        Some(Problem::TooDeep)
     } else if is_disk_full(e) {
         Some(Problem::DiskFull)
     } else if e.kind() == ErrorKind::IsADirectory && e.detail() == NAME_IS_FOLDER {
@@ -165,6 +201,19 @@ fn is_fatal(e: &FsError) -> bool {
     matches!(e.kind(), ErrorKind::Disconnected | ErrorKind::Unsupported) || is_disk_full(e)
 }
 
+/// A name as it may be shown and logged: control characters escaped (`\n`), everything else unchanged.
+fn shown_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
 /// `name (n).ext` for files, `name (n)` for folders and names without extension (`.bashrc` → `.bashrc (n)`).
 pub fn keep_both_name(name: &str, n: u32, is_dir: bool) -> String {
     match name.rfind('.') {
@@ -191,7 +240,7 @@ struct Shared {
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.state)
     }
 
     fn wake(&self) {
@@ -314,6 +363,7 @@ impl Transfer {
         })
     }
 
+    /// The current progress.
     pub fn snapshot(&self) -> Snapshot {
         self.shared.lock().snap.clone()
     }
@@ -475,7 +525,7 @@ impl<'a> Job<'a> {
             self.check()?;
             match self.spec.src.stat(p) {
                 Ok(e) => {
-                    if let Some(n) = self.scan(e, true)? {
+                    if let Some(n) = self.scan(e, 0)? {
                         roots.push(n);
                     }
                 }
@@ -518,8 +568,10 @@ impl<'a> Job<'a> {
         trim(&src) == trim(&dst) || style.child_of(&src, &dst).is_some()
     }
 
-    fn scan(&mut self, e: Entry, top: bool) -> std::result::Result<Option<Node>, Stop> {
+    /// Scan `e` at `depth` below the chosen item (0: the item itself).
+    fn scan(&mut self, e: Entry, depth: usize) -> std::result::Result<Option<Node>, Stop> {
         self.check()?;
+        let top = depth == 0;
         let dir_like = match e.kind {
             EntryKind::File => false,
             EntryKind::Dir => true,
@@ -537,6 +589,10 @@ impl<'a> Job<'a> {
             });
             return Ok(Some(Node::File(e)));
         }
+        if depth >= MAX_DEPTH {
+            self.fail(FsError::new(ErrorKind::Other, &e.path, TOO_DEEP))?;
+            return Ok(None);
+        }
         let name = e.name.clone();
         self.sh.update(|s| s.current = name);
         let mut list = match self.spec.src.list_dir(&e.path) {
@@ -549,7 +605,7 @@ impl<'a> Job<'a> {
         list.sort_by(|a, b| a.name.cmp(&b.name));
         let mut children = Vec::with_capacity(list.len());
         for c in list {
-            if let Some(n) = self.scan(c, false)? {
+            if let Some(n) = self.scan(c, depth + 1)? {
                 children.push(n);
             }
         }
@@ -571,7 +627,9 @@ impl<'a> Job<'a> {
             return Ok(());
         }
         let src = node.entry();
-        let target = self.dst_style.join(dir, name);
+        let Some(target) = self.dst_style.join_name(dir, name) else {
+            return self.invalid_name(node, name);
+        };
         let existing = if mode == Mode::Fresh {
             None
         } else {
@@ -630,14 +688,27 @@ impl<'a> Job<'a> {
                         return self.fail(e);
                     }
                 };
+                let Some(target) = self.dst_style.join_name(dir, &free) else {
+                    return self.invalid_name(node, &free);
+                };
                 if top {
                     self.summary.created.push(free.clone());
                 }
-                let target = self.dst_style.join(dir, &free);
                 self.create(node, &target, false)
             }
             Answer::Replace => self.replace(node, &existing, &target, name, top),
         }
+    }
+
+    /// Skip `node`, whose name is not valid at the target, with everything in it, and report it.
+    fn invalid_name(&mut self, node: &Node, name: &str) -> Flow {
+        let (f, b) = node.totals();
+        self.done_without_copy(f, b);
+        self.fail(FsError::new(
+            ErrorKind::InvalidPath,
+            shown_name(name),
+            INVALID_NAME,
+        ))
     }
 
     fn replace(

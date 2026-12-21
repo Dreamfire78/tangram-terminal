@@ -140,7 +140,7 @@ impl Helpers {
         key: &ConnectionKey,
         wait: Duration,
     ) -> Result<(), RemoveError> {
-        let host = || crate::hub::host_of(key);
+        let host = || key.display_name().to_owned();
         let (daemon, list) = self.ask_sessions(key, wait).map_err(|_| RemoveError {
             host: host(),
             kind: RemoveKind::SessionsUnknown,

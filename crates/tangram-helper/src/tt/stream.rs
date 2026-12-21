@@ -42,12 +42,14 @@ pub const ACK_LIMIT: Duration = Duration::from_secs(10);
 /// The stream request of `tt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamRequest {
+    /// What kind of stream.
     pub kind: StreamKind,
     /// The command line as typed (empty for a pipe).
     pub title: String,
 }
 
 impl StreamRequest {
+    /// The encoded request, without the length prefix.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut e = Encoder::new();
         e.u8(VERSION);
@@ -88,6 +90,7 @@ pub trait StreamConn: Send {
     /// Reads what is there, waiting at most about [`READ_TICK`]: `Ok(0)` at the end, `Err` with
     /// `WouldBlock`/`TimedOut` when nothing came.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>;
+    /// Writes all of `data`.
     fn write_all(&mut self, data: &[u8]) -> io::Result<()>;
     /// Ends the connection at once (`tt` sees the end and stops its command).
     fn close(&mut self);
@@ -107,12 +110,13 @@ pub struct Streams {
 }
 
 impl Streams {
+    /// No stream yet.
     pub fn new() -> Self {
         Self::default()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.inner)
     }
 
     /// Keeps `conn` under a new number for the program; `None` when there are too many streams.

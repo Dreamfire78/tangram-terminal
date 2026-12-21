@@ -1,20 +1,22 @@
 //! Drawing of the import preview ("Importieren …" of the connections block): title, file, counts, one line
 //! per session with its check mark, status and notes, and the buttons. The state is in `connview/import.rs`.
 
+use crate::blockstate::ConnHost;
 use eframe::egui::{self, Align2, Id, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use tangram_config::Key;
 use tangram_config::mobaxterm::{ImportEntry, ImportItem, ImportStatus};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText};
-use tangram_layout::BlockId;
 
 use super::{
-    BTN_GAP, BTN_H, BTN_ROW_GAP, ERROR_TEXT, HOVER_BG, MUTED, Painted, SCROLLED_LIST_ROWS,
-    SELECTED_BG, button_ex, fit_text, font, text_width, wrap_slots,
+    BTN_GAP, BTN_H, BTN_ROW_GAP, Painted, SCROLLED_LIST_ROWS, fit_text, font, text_width,
+    wrap_slots,
 };
-use crate::app::{DIM_TEXT, HEADER_TEXT};
+
 use crate::connview::{ConnView, ImportAct, ImportPanel};
 use crate::style::{self, Tone};
+use crate::view::ui::{ButtonLook, DIM, TEXT};
+use crate::view::ui::{ERROR, HOVER, MUTED, SELECTED};
 use crate::view::zscale::sc;
 
 /// Height of a line of the preview (two lines of text).
@@ -134,7 +136,7 @@ pub(super) fn paint_box(p: &egui::Painter, center: egui::Pos2, checked: bool, en
         p.rect_stroke(
             r,
             style::round(3.0),
-            Stroke::new(1.2, if enabled { DIM_TEXT.c() } else { MUTED.c() }),
+            Stroke::new(1.2, if enabled { DIM.c() } else { MUTED.c() }),
             StrokeKind::Inside,
         );
     }
@@ -210,7 +212,7 @@ impl Lay {
 fn in_scroll_area(
     ui: &egui::Ui,
     area: Rect,
-    salt: (&'static str, BlockId),
+    salt: (&'static str, ConnHost),
     (w, total): (f32, f32),
     list_takes_wheel: bool,
     content: impl FnOnce(&egui::Ui, Rect),
@@ -239,7 +241,7 @@ pub(super) fn paint(
     ui: &egui::Ui,
     p: &egui::Painter,
     inner: Rect,
-    id: BlockId,
+    id: ConnHost,
     view: &mut ConnView,
     out: &mut Painted,
 ) {
@@ -306,7 +308,7 @@ fn paint_body(
     ui: &egui::Ui,
     p: &egui::Painter,
     inner: Rect,
-    id: BlockId,
+    id: ConnHost,
     panel: &mut ImportPanel,
     lay: &Lay,
     scrolled: bool,
@@ -323,7 +325,7 @@ fn paint_body(
         Align2::LEFT_CENTER,
         title,
         font(15.0),
-        HEADER_TEXT.c(),
+        TEXT.c(),
     );
     let hint = t::import::hint_keys(Key::Enter.label(), Key::Escape.label(), Key::Space.label());
     let hint_w = text_width(&pp, &hint.resolve(), 11.5);
@@ -333,15 +335,15 @@ fn paint_body(
             Align2::RIGHT_CENTER,
             hint,
             font(11.5),
-            DIM_TEXT.c(),
+            DIM.c(),
         );
     }
     y += title_h;
     // File, counts, the promise about passwords.
     let lines = [
-        (panel.place(), DIM_TEXT.c()),
-        (panel.summary(), HEADER_TEXT.c()),
-        (t::import::no_passwords(), DIM_TEXT.c()),
+        (panel.place(), DIM.c()),
+        (panel.summary(), TEXT.c()),
+        (t::import::no_passwords(), DIM.c()),
     ];
     for (k, (text, color)) in lines.into_iter().enumerate() {
         let full = text.resolve();
@@ -375,7 +377,7 @@ fn paint_body(
             Align2::LEFT_CENTER,
             Text::data(shown),
             font(12.0),
-            ERROR_TEXT.c(),
+            ERROR.c(),
         );
         list_bottom -= sc(22.0);
     }
@@ -425,9 +427,9 @@ fn paint_body(
             }
             let resp = ui.interact(r, Id::unique(("conn-import-row", id, k)), Sense::CLICK);
             if k == panel.cursor && panel.focus.is_none() {
-                lp.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
+                lp.rect_filled(r, style::round(style::RADIUS_SM), SELECTED);
             } else if resp.hovered() {
-                lp.rect_filled(r, style::round(style::RADIUS_SM), HOVER_BG);
+                lp.rect_filled(r, style::round(style::RADIUS_SM), HOVER);
             }
             let enabled = item.selectable();
             let detail = detail(item);
@@ -467,7 +469,7 @@ fn paint_body(
                 Align2::LEFT_CENTER,
                 Text::data(name),
                 font(13.5),
-                if enabled { HEADER_TEXT.c() } else { MUTED.c() },
+                if enabled { TEXT.c() } else { MUTED.c() },
             );
             let target = target_text(item);
             let target_room = room - name_w - sc(10.0);
@@ -477,14 +479,14 @@ fn paint_body(
                     Align2::LEFT_CENTER,
                     Text::data(fit_text(&lp, &target, 12.0, target_room)),
                     font(12.0),
-                    DIM_TEXT.c(),
+                    DIM.c(),
                 );
             }
             if let Some(d) = detail {
                 let color = match item.status {
                     ImportStatus::WithNotes => style::chip_colors(Tone::Warn).text,
-                    ImportStatus::Unusable(_) => ERROR_TEXT.c(),
-                    _ => DIM_TEXT.c(),
+                    ImportStatus::Unusable(_) => ERROR.c(),
+                    _ => DIM.c(),
                 };
                 let room = r.max.x - sc(8.0) - left;
                 lp.text_t(
@@ -541,15 +543,16 @@ fn paint_body(
             ),
             vec2(widths[j], sc(BTN_H)),
         );
-        if button_ex(
+        if crate::view::ui::button(
             ui,
             &pp,
             r,
             Id::unique(("conn-import-btn", id, j)),
             label,
-            (panel.enabled(*act), false, *act == ImportAct::Apply),
-            panel.focus == Some(j),
-            true,
+            ButtonLook::PLAIN
+                .focus(panel.focus == Some(j))
+                .enabled(panel.enabled(*act))
+                .primary(*act == ImportAct::Apply),
         ) {
             *chosen = Some(*act);
         }
@@ -576,7 +579,7 @@ pub(super) fn paint_choice(
     ui: &egui::Ui,
     p: &egui::Painter,
     inner: Rect,
-    id: BlockId,
+    id: ConnHost,
     view: &mut ConnView,
     cx: &crate::connview::ListCtx,
 ) {
@@ -624,7 +627,7 @@ fn paint_choice_body(
     ui: &egui::Ui,
     p: &egui::Painter,
     inner: Rect,
-    id: BlockId,
+    id: ConnHost,
     choice: &mut crate::connview::ImportChoice,
     (acts, ys): (&[crate::connview::ChoiceAct], &[f32]),
     scrolled: bool,
@@ -639,7 +642,7 @@ fn paint_choice_body(
         Align2::LEFT_CENTER,
         title,
         font(15.0),
-        HEADER_TEXT.c(),
+        TEXT.c(),
     );
     let hint = t::putty::choose_hint(
         Key::ArrowDown.label(),
@@ -654,7 +657,7 @@ fn paint_choice_body(
             Align2::RIGHT_CENTER,
             hint,
             font(11.5),
-            DIM_TEXT.c(),
+            DIM.c(),
         );
     }
     let labels: Vec<Text> = acts.iter().map(|a| choice.label(*a)).collect();
@@ -677,15 +680,13 @@ fn paint_choice_body(
             }
             ui.ctx().data_mut(|d| d.insert_temp(key, j));
         }
-        if button_ex(
+        if crate::view::ui::button(
             ui,
             &pp,
             r,
             Id::unique(("conn-import-choice", id, j)),
             &labels[j],
-            (true, false, false),
-            choice.cursor == j,
-            true,
+            ButtonLook::PLAIN.focus(choice.cursor == j),
         ) {
             *chosen = Some(*act);
         }

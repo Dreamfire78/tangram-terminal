@@ -55,6 +55,7 @@ type EventFn = Arc<dyn Fn(&[u8]) + Send + Sync>;
 pub struct EventSink(pub EventFn);
 
 impl EventSink {
+    /// A sink that calls `f` with the payload of every `EVENT`.
     pub fn new(f: impl Fn(&[u8]) + Send + Sync + 'static) -> Self {
         Self(Arc::new(f))
     }
@@ -93,12 +94,23 @@ pub enum ConnectError {
     Timeout(Duration),
     /// The helper is not installed (or not executable) on the target: the shell said so (exit code 127/126 or
     /// "not found" on stderr). `detail`: the shell's message, shortened.
-    NotInstalled { detail: String },
+    NotInstalled {
+        /// The shell's message, shortened.
+        detail: String,
+    },
     /// Something other than the helper answered (shell text, an echo of our input, binary noise).
     /// `output`: the start of it, shortened and without control characters.
-    Unexpected { output: String },
+    Unexpected {
+        /// The start of what answered, shortened and without control characters.
+        output: String,
+    },
     /// The program ended before answering, without output. `stderr`: its message, shortened.
-    Exited { code: Option<u32>, stderr: String },
+    Exited {
+        /// Exit code of the program; `None` if it ended without one.
+        code: Option<u32>,
+        /// Its message, shortened.
+        stderr: String,
+    },
 }
 
 impl ConnectError {
@@ -137,23 +149,46 @@ impl ConnectError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandshakeFault {
     /// Reading or writing the transport failed, or the stream was corrupt (English detail).
-    Transport { detail: String },
+    Transport {
+        /// English detail text.
+        detail: String,
+    },
     /// No common protocol version: the helper's version and protocol range.
     Rejected {
+        /// Version of the helper.
         helper_version: String,
+        /// Lowest protocol version the helper speaks.
         min_version: u16,
+        /// Highest protocol version the helper speaks.
         max_version: u16,
     },
     /// The answer was no valid `WELCOME`/`REJECT` (English detail).
-    Protocol { detail: String },
+    Protocol {
+        /// English detail text.
+        detail: String,
+    },
     /// No answer within `secs` seconds.
-    Timeout { secs: u64 },
+    Timeout {
+        /// Seconds waited.
+        secs: u64,
+    },
     /// Not installed (the shell's message, shortened; may be empty).
-    NotInstalled { detail: String },
+    NotInstalled {
+        /// The shell's message, shortened; may be empty.
+        detail: String,
+    },
     /// Something else answered (the start of it).
-    Unexpected { output: String },
+    Unexpected {
+        /// The start of what answered.
+        output: String,
+    },
     /// Ended without answering (exit code, end of stderr).
-    Exited { code: Option<u32>, stderr: String },
+    Exited {
+        /// Exit code of the program; `None` if it ended without one.
+        code: Option<u32>,
+        /// The end of its stderr.
+        stderr: String,
+    },
 }
 
 /// English, for logs.
@@ -230,6 +265,7 @@ impl From<io::Error> for ConnectError {
 /// What a stream callback receives.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamMsg {
+    /// One element of the stream.
     Item(Item),
     /// The stream ended (final response); no more messages follow.
     End(Response),
@@ -258,7 +294,7 @@ impl StreamCb {
         if self.cancelled.load(Ordering::Acquire) {
             return;
         }
-        let mut f = self.f.lock().unwrap_or_else(|p| p.into_inner());
+        let mut f = tangram_base::lock(&self.f);
         // Re-check: a cancel may have arrived while we waited for the callback lock.
         if self.cancelled.load(Ordering::Acquire) {
             return;
@@ -292,7 +328,7 @@ struct Inner {
 impl Inner {
     fn lock(&self) -> std::sync::MutexGuard<'_, Routes> {
         // A panicking callback must not take the whole connection down.
-        self.routes.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.routes)
     }
 
     fn register(&self, route: Route) -> Result<u64, RemoteError> {
@@ -496,6 +532,7 @@ impl Connection {
         &self.inner.welcome
     }
 
+    /// Whether the helper announced capability `cap`.
     pub fn has(&self, cap: &str) -> bool {
         self.inner.welcome.has(cap)
     }
@@ -707,6 +744,7 @@ impl fmt::Debug for StreamHandle {
 }
 
 impl StreamHandle {
+    /// ID of the stream; the same as in the frames.
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -754,14 +792,24 @@ impl Default for RemoteFsOptions {
     }
 }
 
-/// Detail of the `Unsupported` error of `open_write` on a helper without `fs.write_stream` (an older helper).
-pub const HELPER_TOO_OLD: &str =
-    "the helper is too old for writing files in pieces (fs.write_stream)";
+/// The `Unsupported` error (cause `HelperTooOld`) of `open_write` on a helper without `fs.write_stream`.
+fn helper_no_write_stream(path: &str) -> FsError {
+    FsError::helper_too_old(
+        path,
+        caps::FS_WRITE_STREAM,
+        "the helper is too old for writing files in pieces (fs.write_stream)",
+    )
+}
 
-/// Detail of the `Unsupported` error of `read_file_as`, and of `write_file` in a single-byte encoding, on a helper
-/// without `fs.encodings` (an older helper).
-pub const HELPER_NO_ENCODINGS: &str =
-    "the helper is too old for single-byte text encodings (fs.encodings)";
+/// The `Unsupported` error (cause `HelperTooOld`) of `read_file_as`, and of `write_file` in a single-byte encoding,
+/// on a helper without `fs.encodings`.
+fn helper_no_encodings(path: &str) -> FsError {
+    FsError::helper_too_old(
+        path,
+        caps::FS_ENCODINGS,
+        "the helper is too old for single-byte text encodings (fs.encodings)",
+    )
+}
 
 static WRITE_TOKEN: AtomicU64 = AtomicU64::new(1);
 
@@ -856,7 +904,7 @@ struct RemoteWriter {
 
 impl RemoteWriter {
     fn lock(&self) -> std::sync::MutexGuard<'_, WriteState> {
-        self.state.0.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.state.0)
     }
 
     fn closed(&self) -> FsError {
@@ -889,7 +937,7 @@ impl FileWriter for RemoteWriter {
             data: data.to_vec(),
         };
         let sent = self.conn.request_async(&req, move |resp| {
-            let mut s = state.0.lock().unwrap_or_else(|p| p.into_inner());
+            let mut s = tangram_base::lock(&state.0);
             s.inflight = s.inflight.saturating_sub(1);
             match resp {
                 Ok(Reply::Unit) => {}
@@ -978,14 +1026,17 @@ fn unexpected(path: &str, rep: &Reply) -> FsError {
 }
 
 impl RemoteFs {
+    /// A client on `conn` with the default options.
     pub fn new(conn: Connection) -> Self {
         Self::with_options(conn, RemoteFsOptions::default())
     }
 
+    /// A client on `conn` with `opts`.
     pub fn with_options(conn: Connection, opts: RemoteFsOptions) -> Self {
         Self { conn, opts }
     }
 
+    /// The connection the client uses.
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
@@ -1139,11 +1190,7 @@ impl FileSystem for RemoteFs {
         raw: bool,
     ) -> tangram_fs::Result<FileContent> {
         if !self.conn.has(caps::FS_ENCODINGS) {
-            return Err(FsError::new(
-                ErrorKind::Unsupported,
-                path,
-                HELPER_NO_ENCODINGS,
-            ));
+            return Err(helper_no_encodings(path));
         }
         let req = Request::ReadText {
             path: path.into(),
@@ -1240,7 +1287,7 @@ impl FileSystem for RemoteFs {
         opts: &WriteOptions,
     ) -> tangram_fs::Result<Box<dyn FileWriter>> {
         if !self.conn.has(caps::FS_WRITE_STREAM) {
-            return Err(FsError::new(ErrorKind::Unsupported, path, HELPER_TOO_OLD));
+            return Err(helper_no_write_stream(path));
         }
         let token = WRITE_TOKEN.fetch_add(1, Ordering::Relaxed);
         let req = Request::WriteOpen {
@@ -1270,11 +1317,7 @@ impl FileSystem for RemoteFs {
     ) -> tangram_fs::Result<FileInfo> {
         // An older helper cannot decode the codes of single-byte encodings: refuse here, write nothing.
         if (format.encoding.is_single_byte() || format.raw) && !self.conn.has(caps::FS_ENCODINGS) {
-            return Err(FsError::new(
-                ErrorKind::Unsupported,
-                path,
-                HELPER_NO_ENCODINGS,
-            ));
+            return Err(helper_no_encodings(path));
         }
         let req = Request::WriteFile {
             path: path.into(),
@@ -1681,15 +1724,9 @@ mod tests {
         let e = fs
             .read_file_as("/t", 9, Encoding::Iso8859_1, false)
             .unwrap_err();
-        assert_eq!(
-            (e.kind(), e.detail()),
-            (ErrorKind::Unsupported, HELPER_NO_ENCODINGS)
-        );
+        assert_eq!(e, helper_no_encodings(e.path()));
         let e = fs.write_file("/t", "x", latin1, None).unwrap_err();
-        assert_eq!(
-            (e.kind(), e.detail()),
-            (ErrorKind::Unsupported, HELPER_NO_ENCODINGS)
-        );
+        assert_eq!(e, helper_no_encodings(e.path()));
         let info = FileInfo {
             size: 1,
             modified: None,

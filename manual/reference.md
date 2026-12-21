@@ -16,6 +16,8 @@ create) and the **state folder** (what the program remembers by itself). Where t
 | `TANGRAM_HOME` is set | `<TANGRAM_HOME>\config` | `<TANGRAM_HOME>\state` |
 | Portable mode (`portable.txt` next to the program) | `data/config` next to the program | `data/state` next to the program |
 
+On Linux, the program creates the files in these folders so that only your user account can read them.
+
 `TANGRAM_HOME` takes precedence over portable mode, and portable mode over the standard folders. The About dialog
 (*☰ menu › About Tangram Terminal*; ☰ is the app menu in the tab bar) shows the folders in use;
 *☰ menu › Configuration › Open configuration folder* opens the first one. See
@@ -47,6 +49,7 @@ once, without a restart. If a file has an error, it keeps the last valid configu
 | `app-themes/<name>.toml` | Your own app themes (colors of the interface) | *Settings › App theme*; see [Appearance](appearance.md) |
 | `workspaces/`, `tabs/` | Saved workspaces and saved tabs | *☰ menu › Save workspace as …*; see [Blocks, tabs, and windows](blocks-tabs-windows.md) |
 | `rdp_known_hosts.toml` | Certificates of RDP servers you trusted | The certificate question of an RDP block; see [Remote desktop (RDP)](rdp.md#server-certificates) |
+| `key_paths.toml` | Key files on other computers that you allowed to open (`approved`), and the key files that an import entered (`imported`) | The key file question of an SSH block; see [SSH](ssh.md#a-key-file-on-another-computer) |
 | `known_hosts` | SSH host keys, only in portable mode | The host key question; see [SSH](ssh.md#host-keys) |
 
 Files that do not exist yet are created when you first change something in the program. To start over with the
@@ -108,7 +111,7 @@ in. The full description is in [The `tt` command](remote-helper.md#the-tt-comman
 | `tt procs` (or `tt ps`) | Opens the Processes block of that computer or SSH host |
 | `command \| tt view` | Shows the output of a pipe live in a log view |
 | `tt view -- command args …` | Runs the command and shows its output live; `tt` ends with the exit code of the command |
-| `tt help` (also `tt`, `-h`, `--help`) | Shows the help |
+| `tt help` (also `tt`, `-h`, `--help`, `-?`, `/?`) | Shows the help |
 | `tt --version` (or `-V`) | Shows the version (on an SSH host, the version of the helper) |
 
 Exit codes: `0` opened (or help shown), `1` error (path missing or Tangram Terminal not reachable), `2` wrong use;

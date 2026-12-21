@@ -28,7 +28,10 @@ pub enum SecretError {
     /// The name of a named secret is not acceptable.
     InvalidName(NameProblem),
     /// The value does not fit into a credential (limit in bytes).
-    ValueTooLarge { max_bytes: usize },
+    ValueTooLarge {
+        /// Largest value size the store accepts, in bytes.
+        max_bytes: usize,
+    },
     /// The target name would exceed the platform limit.
     KeyTooLong,
     /// Rename: source does not exist.
@@ -36,7 +39,10 @@ pub enum SecretError {
     /// Rename: destination already exists.
     AlreadyExists,
     /// The platform store reported an error (Win32 error code).
-    Os { code: u32 },
+    Os {
+        /// Win32 error code (`GetLastError`) of the failed credential call.
+        code: u32,
+    },
     /// Delete: the entry is still readable after the store reported the delete (and repeated tries).
     StillPresent,
     /// No store on this platform yet.
@@ -46,13 +52,22 @@ pub enum SecretError {
     /// The keyring is locked: unlocking was declined, or the desktop is still asking (Linux).
     Locked,
     /// The keyring did not answer within `secs` seconds (Linux).
-    Timeout { secs: u64 },
+    Timeout {
+        /// Seconds waited for the keyring before giving up.
+        secs: u64,
+    },
     /// The keyring has no default collection to store into (Linux).
     NoDefaultCollection,
     /// The keyring reported an error (Linux; the D-Bus error, never a value).
-    Service { detail: String },
+    Service {
+        /// Text of the D-Bus error; never contains a secret value.
+        detail: String,
+    },
     /// The access to the keyring failed inside this program (Linux; `what` is for logs only).
-    Internal { what: &'static str },
+    Internal {
+        /// Short static description of the failing step, for the log only.
+        what: &'static str,
+    },
 }
 
 impl fmt::Display for NameProblem {

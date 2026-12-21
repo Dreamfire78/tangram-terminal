@@ -24,7 +24,7 @@ You look after a Linux server: you want a shell, its files, its logs, and an eye
    name the server, for example **System of web-01**), or type `tt mon` and `tt ps`. See
    [System and processes](system.md).
 6. **Work as root.** When you must, choose **Switch user …** in the block menu, then **root**. A new terminal opens as
-   root next to your own; your first terminal stays as you. See
+   root next to your own; your first terminal keeps running as your own user. See
    [Run as another user](remote-helper.md#run-as-another-user).
 
 > **Tip**
@@ -156,7 +156,7 @@ computers and networks without internet access.
 4. To use the same connections on another computer, copy `connections.toml` (and your `~/.ssh/config`, if you use
    it) along.
 
-There are no update checks, no telemetry, and no online services, so nothing waits for a time-out in a network
+There are no update checks, no telemetry, and no online services, so nothing waits for a timeout in a network
 without internet. See [Privacy](README.md#privacy).
 
 ## Switch from PuTTY or MobaXterm
@@ -173,8 +173,8 @@ You have used PuTTY, SuperPuTTY, or MobaXterm for years, and your sessions and k
    [Import connections](connections.md#import-connections).
 3. **Keep your keys.** PuTTY keys (`.ppk`) work as they are: choose them as **Key file** in the connection form. See
    [PuTTY key files](ssh.md#putty-key-files-ppk).
-4. **Passwords** are never taken over. Enter each one at the first sign-in and select **Remember in the Windows
-   Credential Manager**, or create a named secret for servers that share a password. See
+4. **Enter the passwords.** Passwords are never taken over. Enter each one at the first sign-in and select **Remember
+   in the Windows Credential Manager**, or create a named secret for servers that share a password. See
    [Secrets](connections.md#secrets-and-remembered-passwords).
 
 **Example:** Your SuperPuTTY folders "Customer A" and "Customer B" become the tags `Customer-A` and `Customer-B`. Type
@@ -194,12 +194,12 @@ network drive, and everyone links it.
 2. **Link it.** Everyone else clicks **Link connection file …** in **Manage**, enters the same path, and clicks
    **Link**. **Allow changes** stays off, so for them the file is only read. A block **Team Ops** appears below their
    own connections. See [Link a connection file](connections.md#link-a-connection-file).
-3. **Adjust it for yourself.** If you sign in with your own user name or key, select the connection and click **Edit**
-   (or **Only for me …** if you may change the file). What you fill in is kept in your own `connections.toml`; the
-   file stays as it is. Passwords are never in the file: remember them at the first sign-in. See
-   [Use the connections of a read-only file](connections.md#use-the-connections-of-a-read-only-file).
+3. **Adjust it for yourself.** If you sign in with your own user name or key, select the connection and click
+   **Edit**. If you may change the file, leave **Applies to** at **only me (override)**. What you fill in is kept in
+   your own `connections.toml`; the file stays as it is. Passwords are never in the file: remember them at the first
+   sign-in. See [Use the connections of a read-only file](connections.md#use-the-connections-of-a-read-only-file).
 4. **Keep it up to date.** When a server is added or changes its address, the person who looks after the file uses
-   **+ SSH** with **Applies to** set to **everyone in "Team Ops"**, or **Edit**. The others see the change within a few
+   **+ SSH** or **Edit** with **Applies to** set to **everyone in "Team Ops"**. The others see the change within a few
    seconds. If two people change the same connection at the same time, the second change is not saved and the form
    says so. See
    [When colleagues change the file at the same time](connections.md#when-colleagues-change-the-file-at-the-same-time).
@@ -221,7 +221,7 @@ A few minutes of setup make the program yours.
    connection form, so you always see where you type. See [Appearance](appearance.md).
 2. **Sidebar.** Add buttons for what you open often, for example a Directory block of your project folder or a terminal
    on your build server: **New widget** in *Settings › Sidebar*. See [Sidebar widgets](appearance.md#sidebar-widgets).
-3. **Shortcuts.** Change the keys you do not like in *Settings › Keyboard shortcuts*: search the action, click
+3. **Shortcuts.** Change the keys you do not like in *Settings › Keyboard shortcuts*: search for the action, click
    **+ Shortcut**, and press the new keys. See [Change a shortcut](keyboard-shortcuts.md#change-a-shortcut).
 4. **Shells.** Add your own shell profiles, for example PowerShell 7 or a shell with a start folder, in
    *Settings › Shells*. See [Shell profiles](terminals.md#shell-profiles).

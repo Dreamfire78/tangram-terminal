@@ -22,7 +22,7 @@ use windows_sys::Win32::Security::{
     TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, GetDriveTypeW, OPEN_EXISTING,
+    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
     PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -48,8 +48,6 @@ use crate::view::log::stream::StreamConn;
 const IO_LIMIT: Duration = Duration::from_secs(2);
 /// How long the client waits for a busy pipe (another client is being served).
 const BUSY_WAIT_MS: u32 = 2000;
-/// `GetDriveTypeW`: a network drive (`DRIVE_REMOTE`, WindowsProgramming).
-const DRIVE_REMOTE: u32 = 4;
 /// Pipe instances at most: the one waiting for clients and up to 16 output streams.
 const MAX_INSTANCES: u32 = 17;
 /// How long a stream reader waits for data before it looks whether its block was closed.
@@ -57,9 +55,7 @@ const STREAM_TICK: Duration = Duration::from_millis(250);
 /// "No limit" for the writes and reads of a stream client (`INFINITE`): the other side ends it.
 const NO_LIMIT: Duration = Duration::from_millis(u32::MAX as u64);
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
+use tangram_base::wide::wide;
 
 fn last_error() -> u32 {
     // SAFETY: no arguments.
@@ -167,18 +163,6 @@ pub(super) fn pipe_name(state_dir: &Path) -> Result<String, IpcError> {
         r"\\.\pipe\tangram-{sid}-{session}-{}",
         instance_key(state_dir)
     ))
-}
-
-/// Whether `path` is on a network drive (`X:\…` with `DRIVE_REMOTE`).
-pub(super) fn is_remote_drive(path: &str) -> bool {
-    let p = path.strip_prefix(r"\\?\").unwrap_or(path);
-    let b = p.as_bytes();
-    if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
-        return false;
-    }
-    let root = wide(&format!("{}:\\", char::from(b[0])));
-    // SAFETY: NUL-terminated root path.
-    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
 }
 
 /// A manual-reset event for overlapped I/O.

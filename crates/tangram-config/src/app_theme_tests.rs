@@ -23,6 +23,9 @@ fn hex_with_and_without_alpha() {
     assert_eq!(Rgba::from_hex("#0000008c"), Some(Rgba::black_alpha(140)));
     assert_eq!(Rgba::from_hex("0000008c"), None);
     assert_eq!(Rgba::from_hex("#00000g8c"), None);
+    assert_eq!(Rgba::from_hex("#+1+2+3+4"), None);
+    assert_eq!(Rgba::from_hex("#+f+f+f+f"), None);
+    assert_eq!(Rgba::from_hex("#+1+2+3"), None);
     assert_eq!(Rgba::rgb(0x102030).to_hex(), "#102030");
     assert_eq!(Rgba::black_alpha(140).to_hex(), "#0000008c");
 }
@@ -129,7 +132,7 @@ fn multiexec_colours_are_readable_and_apart_from_the_accent() {
         assert_ne!(m, p.get(AppColor::BlockFocusBorder));
     }
     // A design file of an earlier version has no such keys: the base design's values.
-    let (t, _) = parse("base = \"Tide Light\"\ntext = \"#000000\"\n").unwrap();
+    let (t, _) = parse("base = \"Tangram Light\"\ntext = \"#000000\"\n").unwrap();
     let light = builtin_app_theme(LIGHT_APP_THEME).unwrap().resolve(None);
     let p = t.resolve(None);
     assert_eq!(p.get(AppColor::Multiexec), light.get(AppColor::Multiexec));
@@ -159,7 +162,7 @@ fn accent_override_replaces_the_accent_and_its_tints() {
 
 #[test]
 fn missing_colours_come_from_the_base_design() {
-    let (t, w) = parse("base = \"Tide Hell\"\nwindow_bg = \"#112233\"\n").unwrap();
+    let (t, w) = parse("base = \"Tangram Hell\"\nwindow_bg = \"#112233\"\n").unwrap();
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(t.base, LIGHT_APP_THEME);
     let p = t.resolve(None);
@@ -278,7 +281,7 @@ fn builtin_designs_are_protected() {
     // a file named like a built-in design is ignored with a warning
     std::fs::create_dir_all(p.app_themes_dir()).unwrap();
     std::fs::write(
-        p.app_themes_dir().join("Tide Dunkel.toml"),
+        p.app_themes_dir().join("Tangram Dunkel.toml"),
         "text = \"#ff0000\"\n",
     )
     .unwrap();
@@ -346,9 +349,9 @@ fn chip_colours_opacity_and_text_are_set_by_the_design() {
 }
 
 #[test]
-fn old_german_names_are_aliases_of_the_built_in_designs() {
-    // `base =` accepts the old names and stores the canonical one
-    let (t, w) = parse("base = \"Tide Hell\"\n").unwrap();
+fn german_names_are_aliases_of_the_built_in_designs() {
+    // `base =` accepts the German names and stores the canonical one
+    let (t, w) = parse("base = \"Tangram Hell\"\n").unwrap();
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(t.base, LIGHT_APP_THEME);
     let (t, _) = parse("base = \"tangram dunkel\"\n").unwrap();
@@ -357,18 +360,19 @@ fn old_german_names_are_aliases_of_the_built_in_designs() {
     // lookup, built-in check and canonical name
     let set = AppThemeSet::builtin();
     assert_eq!(
-        set.get("Tide Dunkel").map(|t| t.name.as_str()),
+        set.get("Tangram Dunkel").map(|t| t.name.as_str()),
         Some("Tangram Dark")
     );
     assert_eq!(
         set.get(" tangram hell ").map(|t| t.name.as_str()),
         Some("Tangram Light")
     );
-    assert!(is_builtin_app_theme("Tide Hell"));
-    assert_eq!(canonical_app_theme_name("Tide Dunkel"), DEFAULT_APP_THEME);
+    assert!(is_builtin_app_theme("Tangram Hell"));
+    assert_eq!(
+        canonical_app_theme_name("Tangram Dunkel"),
+        DEFAULT_APP_THEME
+    );
     assert_eq!(canonical_app_theme_name(" Mein Design "), "Mein Design");
-    assert_eq!(canonical_app_theme_name("Tide Dark"), DEFAULT_APP_THEME);
-    assert_eq!(canonical_app_theme_name("Tide Light"), LIGHT_APP_THEME);
     assert_eq!(
         canonical_app_theme_name("Tangram Dunkel"),
         DEFAULT_APP_THEME
@@ -384,7 +388,7 @@ fn built_in_designs_are_shown_in_the_current_language() {
     assert_eq!(dark.title().resolve_in(Lang::En), "Tangram Dark");
     assert_eq!(dark.title().resolve_in(Lang::De), "Tangram Dunkel");
     assert_eq!(
-        app_theme_title("Tide Hell").resolve_in(Lang::En),
+        app_theme_title("Tangram Hell").resolve_in(Lang::En),
         "Tangram Light"
     );
     assert_eq!(
@@ -652,4 +656,12 @@ fn new_readable_colours_can_be_set_and_old_files_still_load() {
         !src.contains("accent_icon") && !src.contains("selection_text"),
         "{src}"
     );
+}
+
+#[test]
+fn names_from_before_the_rename_are_ordinary_unknown_names() {
+    let old = format!("{} Dark", ["Ti", "de"].concat());
+    assert_eq!(canonical_app_theme_name(&old), old);
+    assert!(!is_builtin_app_theme(&old));
+    assert!(AppThemeSet::builtin().get(&old).is_none());
 }

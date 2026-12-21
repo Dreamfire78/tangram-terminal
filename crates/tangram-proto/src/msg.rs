@@ -17,17 +17,32 @@ pub const PROTOCOL_VERSION: u16 = 2;
 /// Oldest protocol version this build still speaks.
 pub const MIN_PROTOCOL_VERSION: u16 = 2;
 
+/// The line `tangram-helper --version` prints, and with which the installation recognises a helper of this build.
+/// The workspace shares one version, so the version of this crate is the one of the helper and of the program.
+pub fn helper_version_line() -> String {
+    format!(
+        "tangram-helper {} protocol {MIN_PROTOCOL_VERSION}..={PROTOCOL_VERSION}",
+        env!("CARGO_PKG_VERSION"),
+    )
+}
+
 /// Capability names announced by the helper.
 pub mod caps {
+    /// Files: list, stat, create, rename, trash, remove, read and write.
     pub const FS: &str = "fs";
+    /// Watching a folder or file (`WATCH`).
     pub const FS_WATCH: &str = "fs.watch";
+    /// Following a growing file (`FOLLOW`).
     pub const FS_FOLLOW: &str = "fs.follow";
+    /// Reading a file as a stream of chunks (`READ_STREAM`).
     pub const FS_READ_STREAM: &str = "fs.read_stream";
     /// Writing a file in pieces through a temporary file (`WRITE_OPEN` ... `WRITE_COMMIT`).
     pub const FS_WRITE_STREAM: &str = "fs.write_stream";
     /// Text in single-byte encodings (Windows-1252, ISO-8859-1/15): `READ_TEXT` and these encodings in `WRITE_FILE`.
     pub const FS_ENCODINGS: &str = "fs.encodings";
+    /// System values and the process list (`SAMPLE`, `PROCESSES`, `TERMINATE`, `TERMINATE_TREE`).
     pub const SYS: &str = "sys";
+    /// Regular samples as a stream (`SUBSCRIBE`).
     pub const SYS_SUBSCRIBE: &str = "sys.subscribe";
     /// Disk usage (`DISKS`). The disk I/O fields at the end of a sample need no capability (absent = empty).
     pub const SYS_DISKS: &str = "sys.disks";
@@ -62,8 +77,11 @@ pub struct HelloKeepalive {
 /// Client → helper, first message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hello {
+    /// Lowest protocol version the client speaks.
     pub min_version: u16,
+    /// Highest protocol version the client speaks.
     pub max_version: u16,
+    /// Version of the client program (for diagnostics).
     pub client_version: String,
     /// Largest message the client accepts (reassembled).
     pub max_message: u64,
@@ -130,15 +148,21 @@ pub use tangram_fs::PathStyle;
 /// Helper → client: accepted, with the chosen version and what the helper offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Welcome {
+    /// Protocol version chosen.
     pub version: u16,
+    /// Version of the helper program.
     pub helper_version: String,
     /// `std::env::consts::OS` of the helper (e.g. `linux`, `windows`).
     pub os: String,
     /// `std::env::consts::ARCH` of the helper (e.g. `x86_64`, `aarch64`).
     pub arch: String,
+    /// Path rules of the helper's machine.
     pub path_style: PathStyle,
+    /// Home folder of the user on that machine; `None` if unknown.
     pub home: Option<String>,
+    /// Process ID of the helper.
     pub pid: u32,
+    /// Capability names ([`caps`]) the helper offers.
     pub capabilities: Vec<String>,
     /// Largest message the helper accepts (reassembled).
     pub max_message: u64,
@@ -150,6 +174,7 @@ pub struct Welcome {
 }
 
 impl Welcome {
+    /// Whether the helper offers capability `cap`.
     pub fn has(&self, cap: &str) -> bool {
         self.capabilities.iter().any(|c| c == cap)
     }
@@ -211,9 +236,13 @@ impl Wire for Welcome {
 /// Helper → client: no common protocol version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reject {
+    /// Lowest protocol version the helper speaks.
     pub min_version: u16,
+    /// Highest protocol version the helper speaks.
     pub max_version: u16,
+    /// Version of the helper program.
     pub helper_version: String,
+    /// English reason, for diagnostics.
     pub message: String,
 }
 
@@ -243,44 +272,75 @@ pub fn negotiate(client_min: u16, client_max: u16, own_min: u16, own_max: u16) -
 /// Operation codes. Ranges: 0x10-0x2F files, 0x40-0x5F system, 0x80-0x9F reserved (durable
 /// sessions), 0xA0-0xBF reserved (commands from the remote shell).
 pub mod op {
+    /// Operation code of [`Request::Ping`].
     pub const PING: u16 = 0x01;
+    /// Operation code of [`Request::ListDir`].
     pub const LIST_DIR: u16 = 0x10;
+    /// Operation code of [`Request::Stat`].
     pub const STAT: u16 = 0x11;
+    /// Operation code of [`Request::CreateDir`].
     pub const CREATE_DIR: u16 = 0x12;
+    /// Operation code of [`Request::CreateFile`].
     pub const CREATE_FILE: u16 = 0x13;
+    /// Operation code of [`Request::Rename`].
     pub const RENAME: u16 = 0x14;
+    /// Operation code of [`Request::Trash`].
     pub const TRASH: u16 = 0x15;
+    /// Operation code of [`Request::Remove`].
     pub const REMOVE: u16 = 0x16;
+    /// Operation code of [`Request::FileInfo`].
     pub const FILE_INFO: u16 = 0x17;
+    /// Operation code of [`Request::ReadFile`].
     pub const READ_FILE: u16 = 0x18;
+    /// Operation code of [`Request::ReadBytes`].
     pub const READ_BYTES: u16 = 0x19;
+    /// Operation code of [`Request::WriteFile`].
     pub const WRITE_FILE: u16 = 0x1A;
+    /// Operation code of [`Request::ReadTail`].
     pub const READ_TAIL: u16 = 0x1B;
+    /// Operation code of [`Request::ReadAppended`].
     pub const READ_APPENDED: u16 = 0x1C;
+    /// Operation code of [`Request::ReadRange`].
     pub const READ_RANGE: u16 = 0x1D;
+    /// Operation code of [`Request::Watch`].
     pub const WATCH: u16 = 0x20;
+    /// Operation code of [`Request::Follow`].
     pub const FOLLOW: u16 = 0x21;
+    /// Operation code of [`Request::ReadStream`].
     pub const READ_STREAM: u16 = 0x22;
     /// File written in pieces (capability `fs.write_stream`).
     pub const WRITE_OPEN: u16 = 0x23;
+    /// Operation code of [`Request::WriteChunk`].
     pub const WRITE_CHUNK: u16 = 0x24;
+    /// Operation code of [`Request::WriteCommit`].
     pub const WRITE_COMMIT: u16 = 0x25;
+    /// Operation code of [`Request::WriteAbort`].
     pub const WRITE_ABORT: u16 = 0x26;
     /// A text file with detection of single-byte encodings or in a given encoding (capability `fs.encodings`).
     pub const READ_TEXT: u16 = 0x27;
+    /// Operation code of [`Request::Sample`].
     pub const SAMPLE: u16 = 0x40;
+    /// Operation code of [`Request::Processes`].
     pub const PROCESSES: u16 = 0x41;
+    /// Operation code of [`Request::Terminate`].
     pub const TERMINATE: u16 = 0x42;
+    /// Operation code of [`Request::TerminateTree`].
     pub const TERMINATE_TREE: u16 = 0x43;
     /// Disk usage (capability `sys.disks`).
     pub const DISKS: u16 = 0x44;
+    /// Operation code of [`Request::Subscribe`].
     pub const SUBSCRIBE: u16 = 0x50;
     /// Durable sessions (`crate::session`).
     pub const SESSION_LIST: u16 = 0x80;
+    /// Operation code of [`Request::SessionCreate`].
     pub const SESSION_CREATE: u16 = 0x81;
+    /// Operation code of [`Request::SessionAttach`].
     pub const SESSION_ATTACH: u16 = 0x82;
+    /// Operation code of [`Request::SessionInput`].
     pub const SESSION_INPUT: u16 = 0x83;
+    /// Operation code of [`Request::SessionResize`].
     pub const SESSION_RESIZE: u16 = 0x84;
+    /// Operation code of [`Request::SessionClose`].
     pub const SESSION_CLOSE: u16 = 0x85;
     /// The daemon of this host if one runs; never starts one.
     pub const SESSION_STATUS: u16 = 0x86;
@@ -294,125 +354,201 @@ pub mod op {
 /// `Item::Started`, then items, and finally one response.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
+    /// Checks that the helper answers (also the keepalive).
     Ping,
+    /// Lists a directory.
     ListDir {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Metadata of one path.
     Stat {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Creates a directory.
     CreateDir {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Creates an empty file.
     CreateFile {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Renames or moves within a volume.
     Rename {
+        /// Path to rename.
         from: String,
+        /// The new path.
         to: String,
     },
+    /// Moves to the trash; never deletes permanently.
     Trash {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Deletes permanently (folders recursively).
     Remove {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Size and flags of a file without reading it.
     FileInfo {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Reads a text file for the editor.
     ReadFile {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Largest file size in bytes; a larger file fails with `TooLarge`.
         max_bytes: u64,
     },
+    /// Reads the raw bytes of a file.
     ReadBytes {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Largest file size in bytes; a larger file fails with `TooLarge`.
         max_bytes: u64,
     },
     /// `format.raw` travels as a `bool` at the end of the message (only with `fs.encodings`; an older helper
     /// would ignore it).
     WriteFile {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// The new content; the line ending comes from `format`.
         text: String,
+        /// Encoding and line ending to write with.
         format: TextFormat,
+        /// Modification time seen at read time; if the file changed since, the write fails with `Conflict`.
         expected_modified: Option<std::time::SystemTime>,
     },
+    /// Reads the last lines of a file.
     ReadTail {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Most lines to return.
         max_lines: u64,
+        /// Most bytes to return.
         max_bytes: u64,
     },
+    /// Reads what was appended after an offset.
     ReadAppended {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Byte offset to read from.
         offset: u64,
+        /// Most bytes to return.
         max_bytes: u64,
     },
+    /// Reads a range of raw bytes.
     ReadRange {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Byte offset of the first byte.
         offset: u64,
+        /// Most bytes to return.
         max_len: u64,
     },
     /// Like `ReadFile`, but may answer with a single-byte encoding: `None` detects (Windows-1252 for text that
     /// is neither UTF-8 nor UTF-16), `Some` reads in that encoding (`NotText` if the bytes are not valid in it).
     /// `raw` (only with `Some`): a file that is not text, opened anyway (`tangram_fs::decode_raw`).
     ReadText {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Largest file size in bytes; a larger file fails with `TooLarge`.
         max_bytes: u64,
+        /// Encoding to read in; `None`: detect it.
         encoding: Option<Encoding>,
+        /// Open a file that is not text anyway (`tangram_fs::decode_raw`).
         raw: bool,
     },
+    /// Watches a folder or file; a stream of [`Item::FsEvent`].
     Watch {
+        /// Absolute path on the helper's machine.
         path: String,
     },
+    /// Follows a growing file like `tail -F`; a stream of [`Item::Follow`].
     Follow {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Number of last lines delivered at the start.
         initial_lines: u64,
+        /// Time between two looks at the file.
         interval: std::time::Duration,
+        /// Most bytes in one event.
         max_chunk: u64,
     },
     /// Raw bytes in chunks with credit-based flow control: at most `window` chunks unacknowledged.
     ReadStream {
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Most bytes to send.
         max_bytes: u64,
+        /// Size of one chunk in bytes.
         chunk: u64,
+        /// Number of chunks the helper may send before the first `CREDIT`.
         window: u32,
     },
     /// Start writing `path` through a temporary file next to it. `token` is chosen by the client and
     /// names the file in the following requests; answer `Reply::Unit`.
     WriteOpen {
+        /// Chosen by the client; names the file in the following requests.
         token: u64,
+        /// Absolute path on the helper's machine.
         path: String,
+        /// Unix permission bits of the new file; `None`: the default.
         mode: Option<u32>,
     },
     /// Bytes at `offset` of the file `token`; pieces may be handled in any order. Answer `Reply::Unit` once
     /// written (the client keeps a window of unanswered pieces).
     WriteChunk {
+        /// Chosen by the client; names the file in the following requests.
         token: u64,
+        /// Byte offset in the file.
         offset: u64,
+        /// The bytes to write.
         data: Vec<u8>,
     },
     /// Check the size, set the time, move the file to its target (`replace`: an existing one); answer
     /// `Reply::Unit`. The token is gone afterwards, also after an error (the temporary file is removed).
     WriteCommit {
+        /// Chosen by the client; names the file in the following requests.
         token: u64,
+        /// Expected final size in bytes.
         size: u64,
+        /// Replace an existing file at the target.
         replace: bool,
+        /// Modification time to set; `None`: leave the time of writing.
         modified: Option<std::time::SystemTime>,
     },
     /// Remove the temporary file of `token`; answer `Reply::Unit` (also for an unknown token).
     WriteAbort {
+        /// Chosen by the client; names the file in the following requests.
         token: u64,
     },
+    /// One measurement of the system values.
     Sample,
+    /// The process list.
     Processes,
+    /// Ends a process.
     Terminate {
+        /// Process ID.
         pid: u32,
+        /// Signal to send.
         signal: Signal,
     },
+    /// Ends a process and its children.
     TerminateTree {
+        /// Process ID.
         pid: u32,
+        /// Signal to send.
         signal: Signal,
     },
+    /// Regular system samples; a stream of [`Item::Sample`].
     Subscribe {
+        /// Time between two samples.
         interval: std::time::Duration,
     },
     /// `DISKS`: usage of the mounted file systems, answer `Reply::Disks`. Takes up to the helper's time
@@ -421,18 +557,29 @@ pub enum Request {
     /// Durable sessions. `SessionAttach` is a stream: `Item::SessionStarted`, `SessionOutput`s, maybe
     /// `SessionExited`, then `Reply::SessionEnd`. Input and resize keep their order per session.
     SessionList,
+    /// Starts a new session.
     SessionCreate(CreateSession),
+    /// Attaches to a session and follows its output.
     SessionAttach(AttachSession),
+    /// Types bytes into the terminal of a session.
     SessionInput {
+        /// ID of the session.
         id: String,
+        /// Bytes to type into the terminal.
         bytes: Vec<u8>,
     },
+    /// Changes the terminal size of a session.
     SessionResize {
+        /// ID of the session.
         id: String,
+        /// Terminal width in character columns.
         cols: u16,
+        /// Terminal height in character rows.
         rows: u16,
     },
+    /// Ends a session and forgets it.
     SessionClose {
+        /// ID of the session.
         id: String,
     },
     /// `SESSION_STATUS`: the session daemon of this host if one runs, without starting one.
@@ -442,20 +589,26 @@ pub enum Request {
     /// `wait_ms`; else nothing is written (`SessionErrorKind::NoPrompt`). Answer `Reply::Unit` when written. An
     /// older daemon answers an error and writes nothing.
     SessionSecret {
+        /// ID of the session.
         id: String,
+        /// The password.
         secret: crate::session::SecretBytes,
+        /// Longest wait for the prompt, in milliseconds (at most [`crate::session::MAX_SECRET_WAIT_MS`]).
         wait_ms: u32,
     },
     /// `SHELL_STREAM`: take the stream `stream` the helper announced (`ShellEvent::Stream`). A stream with credits
     /// (`window` at first, one `CREDIT` per further chunk): `Item::Started`, `Item::ShellData`s, then
     /// `Reply::ShellEnd`. `CANCEL` closes the stream (the `tt` process ends, its command too).
     ShellStream {
+        /// ID of the stream the helper announced.
         stream: u64,
+        /// Number of chunks the helper may send before the first `CREDIT`.
         window: u32,
     },
 }
 
 impl Request {
+    /// The operation code of this request ([`op`]).
     pub fn op(&self) -> u16 {
         match self {
             Request::Ping => op::PING,
@@ -517,6 +670,7 @@ impl Request {
         (op::SESSION_LIST..=0x9F).contains(&self.op())
     }
 
+    /// A `Follow` request for `path` with the options `o`.
     pub fn follow(path: &str, o: FollowOptions) -> Self {
         Request::Follow {
             path: path.to_owned(),
@@ -819,19 +973,31 @@ impl Wire for Request {
 /// Successful result of a request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
+    /// No data: the request worked.
     Unit,
+    /// The entries of a directory.
     Entries(Vec<Entry>),
+    /// One entry.
     Entry(Entry),
+    /// Size and flags of a file.
     FileInfo(FileInfo),
+    /// The content of a file: text or not text.
     Content(FileContent),
+    /// Raw bytes.
     Bytes(Vec<u8>),
+    /// Text read from a file.
     Chunk(Chunk),
+    /// Data appended to a file.
     Appended(Appended),
+    /// One measurement of the system values.
     Sample(SystemSample),
+    /// The process list.
     Processes(Vec<ProcessInfo>),
+    /// Which processes of a tree were ended.
     TreeReport(TreeReport),
     /// End of a stream that ended by itself (e.g. all bytes sent); `bytes` = total payload bytes sent.
     Done {
+        /// Total payload bytes sent.
         bytes: u64,
     },
     /// `SESSION_LIST`.
@@ -849,6 +1015,7 @@ pub enum Reply {
 }
 
 impl Reply {
+    /// Short name of the variant, for error messages.
     pub fn name(&self) -> &'static str {
         match self {
             Reply::Unit => "unit",
@@ -983,25 +1150,35 @@ impl Wire for Reply {
 pub enum Item {
     /// The stream is running (the starting call can return).
     Started,
+    /// A change in a watched path.
     FsEvent(FsEvent),
+    /// An event of a followed file.
     Follow(FollowEvent),
+    /// One chunk of a file.
     Bytes(Vec<u8>),
+    /// One measurement of the system values.
     Sample(SystemSample),
     /// First item of a `SESSION_ATTACH` stream.
     SessionStarted(AttachStart),
     /// Output of a session from absolute offset `offset`.
     SessionOutput {
+        /// Offset of the first byte of `bytes` in the output of the session, counted from its start.
         offset: u64,
+        /// The output bytes.
         bytes: Vec<u8>,
     },
     /// The shell of the attached session ended.
     SessionExited {
+        /// Exit code; `None` if the shell ended by a signal.
         code: Option<i32>,
+        /// Name of the signal (`HUP`, `KILL`); `None` if it ended by itself.
         signal: Option<String>,
     },
     /// Output of a `SHELL_STREAM` stream (one chunk, raw bytes).
     ShellData {
+        /// Standard output or standard error.
         channel: crate::pipe::Channel,
+        /// The output bytes.
         bytes: Vec<u8>,
     },
 }
@@ -1284,6 +1461,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
     e.into_bytes()
 }
 
+/// Reads a response: status byte 0 and a [`Reply`], or 1 and a [`RemoteError`].
 pub fn decode_response(buf: &[u8]) -> DecodeResult<Response> {
     let mut d = Decoder::new(buf);
     match d.u8()? {
@@ -1303,6 +1481,7 @@ pub fn encode_credit(n: u32) -> Vec<u8> {
     e.into_bytes()
 }
 
+/// Reads the payload of a `CREDIT` frame: the number of additional chunks.
 pub fn decode_credit(buf: &[u8]) -> DecodeResult<u32> {
     Decoder::new(buf).u32()
 }

@@ -24,6 +24,7 @@ use std::time::Duration;
 /// Text read from a file together with the byte range it covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chunk {
+    /// The data that was read, decoded to text.
     pub text: String,
     /// Byte offset of the first byte of `text` in the file.
     pub start: u64,
@@ -39,7 +40,10 @@ pub enum Appended {
     /// New data (possibly empty text if nothing was added).
     Data(Chunk),
     /// File is shorter than the given offset: it was truncated; restart at 0.
-    Truncated { size: u64 },
+    Truncated {
+        /// Current size of the file in bytes.
+        size: u64,
+    },
 }
 
 /// Event of a followed file.

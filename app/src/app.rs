@@ -19,10 +19,11 @@ use tangram_layout::{
     BlockId, BlockSpec, Connection, DEFAULT_ZOOM_PERCENT, Direction, Session, TabId, WindowId,
 };
 use tangram_ssh::{ConnState, ConnectionKey, DisconnectReason, PromptPolicy, SshEvent};
-use tangram_term::{History, TermEvent, TermSize, Waker};
+use tangram_term::{History, TermEvent, TermSize, Waker, shell_integration};
 
 use crate::actions::Action;
 use crate::block::{self, BlockView};
+use crate::blockstate::ConnHost;
 use crate::closing::{self, ClosePlan, CloseTarget, Confirm};
 use crate::dnd::Drag;
 use crate::input::Capture;
@@ -36,7 +37,7 @@ use crate::render::Metrics;
 use crate::search::SearchBar;
 use crate::tabbar::{self, TABBAR_H};
 use crate::window::{Rename, WinState};
-use crate::{fontfallback, fonts, shellinit, zoom};
+use crate::{fontfallback, fonts, zoom};
 use tangram_i18n::{Text, t};
 
 pub(crate) const HEADER_H: f32 = 24.0;
@@ -61,18 +62,6 @@ pub(crate) const GAP_COLOR: Tok = Tok(AppColor::WindowBg);
 pub(crate) const HEADER_BG: Tok = Tok(AppColor::BlockHeaderBg);
 /// Header of the focused block (a tint of the accent by default).
 pub(crate) const HEADER_BG_FOCUSED: Tok = Tok(AppColor::BlockHeaderFocused);
-/// The accent colour (design or `window.accent_color`).
-pub(crate) const ACCENT: Tok = Tok(AppColor::Accent);
-/// Text in accent colour (readable on every surface).
-pub(crate) const ACCENT_TEXT: Tok = Tok(AppColor::AccentText);
-pub(crate) const HEADER_TEXT: Tok = Tok(AppColor::Text);
-pub(crate) const DIM_TEXT: Tok = Tok(AppColor::TextSecondary);
-/// Text under the mouse / of the active item.
-pub(crate) const STRONG_TEXT: Tok = Tok(AppColor::TextStrong);
-pub(crate) const BUTTON_BG: Tok = Tok(AppColor::ButtonBg);
-pub(crate) const BUTTON_HOVER: Tok = Tok(AppColor::ButtonHover);
-pub(crate) const NOTICE_BG: Tok = Tok(AppColor::NoticeBg);
-pub(crate) const NOTICE_ERROR_BG: Tok = Tok(AppColor::NoticeErrorBg);
 
 /// Where a notice comes from (config notices are replaced on every reload).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,8 +92,10 @@ pub struct TangramApp {
     pub(crate) config: Config,
     pub(crate) watcher: Option<ConfigWatcher>,
     pub(crate) session: Session,
-    /// Terminals of all blocks of all windows.
-    pub(crate) blocks: BTreeMap<BlockId, BlockView>,
+    /// What is kept for each block of all windows (`blockstate.rs`); only `forget_block` removes a block from it.
+    pub(crate) blocks: crate::blockstate::Blocks,
+    /// How local shells start (a pseudo-terminal; in tests in memory).
+    pub(crate) local_start: block::LocalStart,
     pub(crate) clipboard: Option<tangram_clipboard::Clipboard>,
     pub(crate) zoom: f32,
     /// Terminal font family the fonts were built for.
@@ -117,8 +108,12 @@ pub struct TangramApp {
     pub(crate) next_notice: u64,
     /// State of the window whose frame is running (see module docs).
     pub(crate) win: WinState,
-    /// State of all other windows (while a frame runs) / of all windows (between frames).
-    pub(crate) windows: BTreeMap<WindowId, WinState>,
+    /// A window frame is running: `win` is that window's state (else it is a placeholder).
+    win_active: bool,
+    /// State of all other windows (while a frame runs) / of all windows (between frames). Only
+    /// reached through `wins()`, `wins_mut()`, `other_wins()`, `win_state()`, `win_state_mut()`,
+    /// `insert_window()` and `remove_window()`: whether `win` counts depends on `win_active`.
+    other_windows: BTreeMap<WindowId, WinState>,
     /// GPU blur behind magnified blocks (shared by all windows).
     pub(crate) backdrop: crate::backdrop::Backdrop,
     /// Block that was told it has the focus (focus reports, mode 1004).
@@ -149,20 +144,12 @@ pub struct TangramApp {
     /// Block zoom of a view that is taken out of `views` while it handles a key and runs a shortcut itself (the
     /// connections block): `block:zoom-*` changes it here and the view picks it up afterwards.
     pub(crate) taken_view_zoom: Option<(BlockId, u16)>,
-    /// State of the connections blocks (`connui.rs`); these blocks have no terminal.
-    pub(crate) conn_views: BTreeMap<BlockId, crate::connview::ConnView>,
     /// Commands of connections blocks and the status bar, run at the end of the frame.
-    pub(crate) pending_conn: Vec<(Option<BlockId>, crate::connview::ConnCmd)>,
-    /// State of the tab "Geheimnisse" of the connections blocks that show it.
-    pub(crate) conn_secrets: BTreeMap<BlockId, crate::connui::SecretsTab>,
+    pub(crate) pending_conn: Vec<(Option<ConnHost>, crate::connview::ConnCmd)>,
     /// State of the settings tabs (`settings/`).
     pub(crate) settings_ui: crate::settings::SettingsHub,
-    /// Views of the blocks that are not terminals (`view/`), e.g. directory blocks.
-    pub(crate) views: BTreeMap<BlockId, crate::view::ViewStack>,
     /// What the views asked for, run at the end of the window's frame.
     pub(crate) pending_views: Vec<(BlockId, crate::view::ViewAction)>,
-    /// When each block was last focused (a counter, higher = later; `editblock.rs`).
-    pub(crate) focus_ranks: std::collections::HashMap<BlockId, u64>,
     pub(crate) focus_seq: u64,
     /// Where the views get files and system data: one shared handle per source.
     pub(crate) sources: crate::view::source::Sources,
@@ -172,11 +159,8 @@ pub struct TangramApp {
     pub(crate) net_questions: Vec<String>,
     /// Output streams of `tt view` waiting for their block (`streams.rs`).
     pub(crate) streams: crate::streams::PendingStreams,
-    /// Answers to the network-folder question of a terminal block, used by the next
-    /// `spawn_block` of that block.
-    pub(crate) net_start: std::collections::HashMap<BlockId, crate::block::StartChoice>,
-    /// The questions "Dauerhafte Sitzung verwenden?" of the blocks that ask.
-    pub(crate) durable_asks: crate::durable_ask::Asks,
+    /// Sessions just handed to new blocks ("Alle öffnen").
+    pub(crate) durable_reserved: crate::durable_pick::Reserved,
     /// Sessions of PuTTY and SuperPuTTY, read in the background (`foreign.rs`).
     pub(crate) foreign: crate::foreign::Foreign,
     /// Linked connection files, read on threads of their own (`linked.rs`).
@@ -196,12 +180,93 @@ pub struct TangramApp {
     pub(crate) saved: crate::saved::Saved,
 }
 
+/// What [`TangramApp::with_parts`] takes from the app's surroundings. The program gets it from eframe
+/// (`TangramApp::new`); tests give stand-ins: no window, no GPU, no processes (`app_tests.rs`).
+pub(crate) struct Parts<'a> {
+    pub config: Config,
+    /// Problems found while loading the configuration (shown as errors).
+    pub notices: Vec<Text>,
+    /// Wakes the UI thread (output of terminals, finished background work).
+    pub waker: Waker,
+    pub watcher: Option<ConfigWatcher>,
+    /// Why the configuration is not watched (shown as a warning).
+    pub watch_error: Option<Text>,
+    pub clipboard: Option<tangram_clipboard::Clipboard>,
+    /// The GPU device: the blur behind magnified blocks, and whether the adapter rasters on the CPU.
+    pub render_state: Option<eframe::egui_wgpu::RenderState>,
+    /// The context whose fonts are set up (`None`: the fonts stay as they are).
+    pub fonts: Option<&'a egui::Context>,
+    pub local_start: block::LocalStart,
+}
+
+/// The start of a durable SSH terminal as every such block has it: session `id` (or a new one), the
+/// connection's orphan timeout, the program's environment and the waits. The session runs the login shell,
+/// shows no notes and makes its own session without looking for free ones; callers change that.
+fn durable_config(
+    name: &str,
+    resolved: &tangram_config::ResolvedHost,
+    policy: PromptPolicy,
+    mode: crate::durable::StartMode,
+    id: Option<String>,
+) -> crate::durable::DurableConfig {
+    crate::durable::DurableConfig {
+        id,
+        orphan_s: resolved.app.durable_orphan.unwrap_or_default().seconds(),
+        env: crate::durable::session_env(),
+        name: name.to_owned(),
+        interactive: policy == PromptPolicy::Interactive,
+        mode,
+        decide_wait: crate::durable::DECIDE_WAIT,
+        create_wait: crate::durable::CREATE_WAIT,
+        command: None,
+        plain_command: None,
+        notes: Vec::new(),
+        lookup: false,
+        hint: None,
+    }
+}
+
 pub(crate) fn to_layout(r: Rect) -> tangram_layout::Rect {
     tangram_layout::Rect::new(r.min.x, r.min.y, r.width(), r.height())
 }
 
 pub(crate) fn from_layout(r: tangram_layout::Rect) -> Rect {
     Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h))
+}
+
+/// The windows of [`TangramApp::wins`]: `current` only while its frame runs, then the others.
+fn wins_of<'a>(
+    active: bool,
+    current: &'a WinState,
+    others: &'a BTreeMap<WindowId, WinState>,
+) -> impl Iterator<Item = &'a WinState> {
+    active.then_some(current).into_iter().chain(others.values())
+}
+
+#[cfg(test)]
+mod wins_tests {
+    use super::*;
+
+    fn ws(id: u64) -> WinState {
+        WinState::new(WindowId(id), vec2(100.0, 100.0), None)
+    }
+
+    #[test]
+    fn between_frames_the_placeholder_is_not_a_window() {
+        let others: BTreeMap<_, _> = [(WindowId(1), ws(1)), (WindowId(2), ws(2))].into();
+        let ids: Vec<_> = wins_of(false, &WinState::default(), &others)
+            .map(|w| w.id.0)
+            .collect();
+        assert_eq!(ids, [1, 2]);
+    }
+
+    #[test]
+    fn in_a_frame_the_current_window_comes_first() {
+        let others: BTreeMap<_, _> = [(WindowId(2), ws(2)), (WindowId(3), ws(3))].into();
+        let cur = ws(1);
+        let ids: Vec<_> = wins_of(true, &cur, &others).map(|w| w.id.0).collect();
+        assert_eq!(ids, [1, 2, 3]);
+    }
 }
 
 impl TangramApp {
@@ -236,7 +301,6 @@ impl TangramApp {
             wake_ctx.request_repaint_of(ViewportId::ROOT);
             crate::uiwait::wake();
         });
-        let linked_waker = Arc::clone(&waker);
         // SIGTERM/SIGHUP (logout, `kill`): saved and ended like closing the last window (`ui`).
         crate::termsig::install(Arc::clone(&waker));
         // Frames that need not be drawn keep the refresh pace with this wait.
@@ -250,9 +314,62 @@ impl TangramApp {
                 Err(e) => (None, Some(t::app::config_not_watched(e))),
             };
 
+        let (mut app, restored) = Self::with_parts(Parts {
+            config,
+            notices,
+            waker,
+            watcher,
+            watch_error,
+            clipboard: tangram_clipboard::Clipboard::new().ok(),
+            render_state: cc.wgpu_render_state.clone(),
+            fonts: Some(&ctx),
+            local_start: block::LocalStart::Pty,
+        });
+        if app.rdp.software {
+            // Every frame is rastered on the CPU: a wheel notch in one frame, not smoothed over
+            // several (`direct_wheel.rs`). With a GPU egui's smoothing stays.
+            cc.egui_ctx
+                .add_plugin(crate::direct_wheel::DirectWheel::default());
+        }
+
+        // `tangram view`: only the instance that saves the state takes requests
+        // (a second instance would not find its blocks again after a restart).
+        if app.persist.is_writable() {
+            let wake_ctx = ctx.clone();
+            match crate::ipc::Server::start(&app.config.paths.state_dir, move || {
+                wake_ctx.request_repaint_of(ViewportId::ROOT)
+            }) {
+                Ok(s) => app.ipc = Some(s),
+                Err(e) => app.notify(NoticeSource::Files, false, e),
+            }
+        }
+        app.start(restored, open);
+        app
+    }
+
+    /// The app from what it gets from its surroundings (`new`: from eframe; tests: stand-ins without window, GPU
+    /// or processes), with its notices, before any window exists. [`Self::start`] then shows the saved session.
+    pub(crate) fn with_parts(parts: Parts<'_>) -> (Self, Restored) {
+        let Parts {
+            config,
+            notices,
+            waker,
+            watcher,
+            watch_error,
+            clipboard,
+            render_state,
+            fonts,
+            local_start,
+        } = parts;
+        let linked_waker = Arc::clone(&waker);
         let (persist, restored) = Persist::open(&config.paths.state_dir, &config.settings);
         let cfg_dir = config.paths.config_dir.clone();
+        let key_approvals = crate::keyapprove::KeyApprovalFile::new(config.paths.clone());
         let sources = crate::view::source::Sources::new(waker.clone());
+        // Image uploads are bundled on a software adapter (WARP).
+        let software = render_state
+            .as_ref()
+            .is_some_and(|rs| rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu);
         let mut app = Self {
             persist,
             quitting: false,
@@ -264,45 +381,39 @@ impl TangramApp {
             config,
             watcher,
             session: Session::new(),
-            blocks: BTreeMap::new(),
-            clipboard: tangram_clipboard::Clipboard::new().ok(),
+            blocks: Default::default(),
+            local_start,
+            clipboard,
             notices: Vec::new(),
             next_notice: 1,
             win: WinState::default(),
-            windows: BTreeMap::new(),
-            backdrop: crate::backdrop::Backdrop::new(cc.wgpu_render_state.clone()),
+            win_active: false,
+            other_windows: BTreeMap::new(),
+            backdrop: crate::backdrop::Backdrop::new(render_state),
             reported_focus: None,
             blink_start: Instant::now(),
             last_cursor: None,
             cursor_hold: Default::default(),
             drag: None,
             waker,
-            remote: Remote::default(),
+            remote: Remote::with_key_approvals(Arc::new(key_approvals)),
             dialogs: Vec::new(),
             next_dialog: 1,
             run_as_ui: Default::default(),
             rdp: crate::rdp::RdpBlocks {
-                // Image uploads are bundled on a software adapter (WARP).
-                software: cc.wgpu_render_state.as_ref().is_some_and(|rs| {
-                    rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu
-                }),
+                software,
                 ..Default::default()
             },
             taken_view_zoom: None,
-            conn_views: BTreeMap::new(),
-            conn_secrets: BTreeMap::new(),
             pending_conn: Vec::new(),
             settings_ui: Default::default(),
-            views: BTreeMap::new(),
             pending_views: Vec::new(),
-            focus_ranks: std::collections::HashMap::new(),
             focus_seq: 0,
             sources,
             ipc: None,
             net_questions: Vec::new(),
             streams: crate::streams::PendingStreams::default(),
-            net_start: std::collections::HashMap::new(),
-            durable_asks: crate::durable_ask::Asks::new(),
+            durable_reserved: crate::durable_pick::Reserved::default(),
             foreign: crate::foreign::Foreign::default(),
             linked: crate::linked::Linked::new(move || linked_waker()),
             durable_restart: Vec::new(),
@@ -317,12 +428,6 @@ impl TangramApp {
         app.refresh_foreign();
         // Linked connection files: each on a thread of its own (none without such files), nothing waits.
         app.sync_linked();
-        if app.rdp.software {
-            // Every frame is rastered on the CPU: a wheel notch in one frame, not smoothed over
-            // several (`direct_wheel.rs`). With a GPU egui's smoothing stays.
-            cc.egui_ctx
-                .add_plugin(crate::direct_wheel::DirectWheel::default());
-        }
         for n in notices {
             app.notify(NoticeSource::Config, true, n);
         }
@@ -330,7 +435,9 @@ impl TangramApp {
             app.notify(NoticeSource::Config, false, e);
         }
         app.config_warnings();
-        app.load_fonts(&ctx);
+        if let Some(ctx) = fonts {
+            app.load_fonts(ctx);
+        }
         // The first frame already uses the fonts set here.
         if let Some(f) = app.pending_fonts.take() {
             app.extra_fonts = f;
@@ -341,32 +448,27 @@ impl TangramApp {
         if let Some(n) = app.saved.unreadable_notice() {
             app.notify(NoticeSource::State, false, n);
         }
+        (app, restored)
+    }
 
-        // `tangram view`: only the instance that saves the state takes requests
-        // (a second instance would not find its blocks again after a restart).
-        if app.persist.is_writable() {
-            let wake_ctx = ctx.clone();
-            match crate::ipc::Server::start(&app.config.paths.state_dir, move || {
-                wake_ctx.request_repaint_of(ViewportId::ROOT)
-            }) {
-                Ok(s) => app.ipc = Some(s),
-                Err(e) => app.notify(NoticeSource::Files, false, e),
-            }
-        }
-
-        // Nothing saved: one window with an empty tab, no shell. A restored session starts its shells
-        // right away, in parallel with the first frame.
+    /// Shows the saved session (nothing saved: one window with an empty tab, no shell) and then the path given
+    /// at start.
+    pub(crate) fn start(
+        &mut self,
+        restored: Restored,
+        open: Option<Result<crate::ipc::OpenRequest, crate::ipc::IpcError>>,
+    ) {
+        // A restored session starts its shells right away, in parallel with the first frame.
         if restored.session.windows.is_empty() {
-            app.new_window(None);
+            self.new_window(None);
         } else {
-            app.restore(restored);
+            self.restore(restored);
         }
         match open {
-            Some(Ok(r)) => app.queue_open_request(&r),
-            Some(Err(e)) => app.notify(NoticeSource::Files, true, t::app::view_failed(e.text())),
+            Some(Ok(r)) => self.queue_open_request(&r),
+            Some(Err(e)) => self.notify(NoticeSource::Files, true, t::app::view_failed(e.text())),
             None => {}
         }
-        app
     }
 
     /// Shows a restored session: every window with its bounds, every block's shell started
@@ -376,6 +478,7 @@ impl TangramApp {
             session, mut texts, ..
         } = restored;
         self.session = session;
+        self.ask_for_restored_network_blocks();
         let separator = persist::separator(persist::local_now());
         let s = &self.config.settings.window;
         let default_size = vec2(s.width as f32, s.height as f32);
@@ -439,7 +542,7 @@ impl TangramApp {
         }
         let mut ws = WinState::new(wid, size, pos);
         ws.initial_maximized = maximized;
-        self.windows.insert(wid, ws);
+        self.insert_window(ws);
     }
 
     /// Rough terminal sizes for all blocks of a window of `size` points (all tabs), before any
@@ -532,7 +635,7 @@ impl TangramApp {
 
     /// Extra font of block `id` (own font of its connection), if loaded.
     pub(crate) fn block_font(&self, id: BlockId) -> Option<u8> {
-        let fam = self.blocks.get(&id)?.style.font_family.as_deref()?;
+        let fam = self.blocks.term(&id)?.style.font_family.as_deref()?;
         let i = self
             .extra_fonts
             .iter()
@@ -592,7 +695,7 @@ impl TangramApp {
         crate::style::apply_config(ctx, &self.config);
         self.load_fonts(ctx);
         self.restyle_blocks();
-        for b in self.blocks.values_mut() {
+        for b in self.blocks.term_views_mut() {
             let options = block::term_options_for(&self.config, &b.style);
             if let Some(t) = &mut b.term {
                 t.set_options(options);
@@ -605,7 +708,7 @@ impl TangramApp {
     fn restyle_blocks(&mut self) {
         let ids: Vec<(BlockId, String)> = self
             .blocks
-            .iter()
+            .terms()
             .filter_map(|(id, b)| b.ssh.as_ref().map(|s| (*id, s.name.clone())))
             .collect();
         for (id, name) in ids {
@@ -615,7 +718,7 @@ impl TangramApp {
                 .resolve_ssh(&name)
                 .map(|h| BlockStyle::of(&h.app))
                 .unwrap_or_default();
-            if let Some(b) = self.blocks.get_mut(&id) {
+            if let Some(b) = self.blocks.term_mut(&id) {
                 b.style = style;
             }
         }
@@ -641,7 +744,7 @@ impl TangramApp {
     }
 
     pub(crate) fn focused_view(&self) -> Option<&BlockView> {
-        self.blocks.get(&self.focused()?)
+        self.blocks.term(&self.focused()?)
     }
 
     /// State of any window, also the one whose frame is running.
@@ -649,7 +752,7 @@ impl TangramApp {
         if self.win.id == id {
             Some(&self.win)
         } else {
-            self.windows.get(&id)
+            self.other_windows.get(&id)
         }
     }
 
@@ -657,7 +760,55 @@ impl TangramApp {
         if self.win.id == id {
             Some(&mut self.win)
         } else {
-            self.windows.get_mut(&id)
+            self.other_windows.get_mut(&id)
+        }
+    }
+
+    /// All windows: the one whose frame runs (only then) and the others. Between frames that is
+    /// every window (`win` is a placeholder and not part of it).
+    pub(crate) fn wins(&self) -> impl Iterator<Item = &WinState> {
+        wins_of(self.win_active, &self.win, &self.other_windows)
+    }
+
+    pub(crate) fn wins_mut(&mut self) -> impl Iterator<Item = &mut WinState> {
+        self.win_active
+            .then_some(&mut self.win)
+            .into_iter()
+            .chain(self.other_windows.values_mut())
+    }
+
+    /// The windows other than the one whose frame runs (all of them between frames).
+    pub(crate) fn other_wins(&self) -> impl Iterator<Item = &WinState> {
+        self.other_windows.values()
+    }
+
+    /// Registers the state of a new window (shown from the next frame on).
+    pub(crate) fn insert_window(&mut self, ws: WinState) {
+        self.other_windows.insert(ws.id, ws);
+    }
+
+    /// Forgets the state of a closed window.
+    pub(crate) fn remove_window(&mut self, id: WindowId) {
+        self.other_windows.remove(&id);
+    }
+
+    /// The frame of window `wid` begins: its state becomes `win` (see module docs). `false`: no such window.
+    fn enter_window(&mut self, wid: WindowId) -> bool {
+        let Some(ws) = self.other_windows.remove(&wid) else {
+            return false;
+        };
+        self.win = ws;
+        self.win_active = true;
+        true
+    }
+
+    /// The frame of window `wid` ends: its state goes back among the others, unless the window was closed
+    /// during the frame.
+    fn leave_window(&mut self, wid: WindowId) {
+        let ws = std::mem::take(&mut self.win);
+        self.win_active = false;
+        if self.session.window(wid).is_some() {
+            self.insert_window(ws);
         }
     }
 
@@ -723,7 +874,7 @@ impl TangramApp {
         zscale::set_global(zoom);
         let ratio = zscale::clamp_global(zoom) / old;
         if (ratio - 1.0).abs() > f32::EPSILON {
-            for st in self.views.values_mut() {
+            for st in self.blocks.view_stacks_mut() {
                 st.rescale(ratio);
             }
         }
@@ -734,7 +885,7 @@ impl TangramApp {
     pub(crate) fn block_factor(&self, id: BlockId) -> f32 {
         let own = self
             .blocks
-            .get(&id)
+            .term(&id)
             .and_then(|b| b.style.font_size)
             .map_or(1.0, |s| {
                 s / self.config.settings.terminal.font_size.max(1.0)
@@ -791,19 +942,13 @@ impl TangramApp {
                 run_as,
                 ..
             }) => {
-                return BlockSpec::Terminal {
-                    profile: profile.clone(),
-                    connection: connection.clone(),
-                    cwd: None,
-                    zoom_percent: DEFAULT_ZOOM_PERCENT,
-                    run: None,
-                    durable: None,
-                    durable_mode: None,
-                    run_as: run_as
-                        .clone()
-                        .filter(|_| matches!(connection, Connection::Ssh { .. })),
-                    admin: false,
-                };
+                return BlockSpec::terminal(profile.clone())
+                    .with_connection(connection.clone())
+                    .with_run_as(
+                        run_as
+                            .clone()
+                            .filter(|_| matches!(connection, Connection::Ssh { .. })),
+                    );
             }
             // A remote view as another user: a terminal on its connection as that user. (As the login
             // user a view keeps giving the local default shell, as before.)
@@ -813,19 +958,8 @@ impl TangramApp {
                     run_as: Some(run_as),
                 }) = spec.source() =>
             {
-                return BlockSpec::Terminal {
-                    profile: String::new(),
-                    connection: Connection::Ssh {
-                        name: connection.clone(),
-                    },
-                    cwd: None,
-                    zoom_percent: DEFAULT_ZOOM_PERCENT,
-                    run: None,
-                    durable: None,
-                    durable_mode: None,
-                    run_as: Some(run_as.clone()),
-                    admin: false,
-                };
+                return BlockSpec::ssh_terminal(connection.clone())
+                    .with_run_as(Some(run_as.clone()));
             }
             Some(BlockSpec::Terminal {
                 profile,
@@ -833,17 +967,7 @@ impl TangramApp {
                 cwd,
                 ..
             }) if self.config.shell(profile).is_some() => {
-                return BlockSpec::Terminal {
-                    profile: profile.clone(),
-                    connection: Connection::Local,
-                    cwd: cwd.clone(),
-                    zoom_percent: DEFAULT_ZOOM_PERCENT,
-                    run: None,
-                    durable: None,
-                    durable_mode: None,
-                    run_as: None,
-                    admin: false,
-                };
+                return BlockSpec::terminal(profile.clone()).with_cwd(cwd.clone());
             }
             _ => {}
         }
@@ -885,7 +1009,7 @@ impl TangramApp {
             )
         ) {
             // No terminal: the block shows a view (`view/`), e.g. the connections.
-            self.blocks.remove(&id);
+            self.blocks.take_term(&id);
             // Deferred: a remote source does not connect before "Verbinden".
             self.saved.no_connect = deferred;
             self.create_view(id);
@@ -900,7 +1024,7 @@ impl TangramApp {
             if let Some(h) = history {
                 self.saved.held_history.insert(id, h.clone());
             }
-            self.blocks.insert(id, view);
+            self.blocks.set_term(id, view);
             self.reanchor_dialogs();
             return;
         }
@@ -916,6 +1040,7 @@ impl TangramApp {
                 run,
                 durable,
                 durable_mode,
+                resume,
                 run_as,
                 admin,
                 ..
@@ -924,7 +1049,11 @@ impl TangramApp {
                 connection.clone(),
                 cwd.clone(),
                 run.clone(),
-                (durable.as_ref().map(|d| d.id.clone()), *durable_mode),
+                (
+                    durable.as_ref().map(|d| d.id.clone()),
+                    *durable_mode,
+                    resume.as_ref().map(|d| d.id.clone()),
+                ),
                 run_as.clone(),
                 // A profile "immer als Administrator" makes every block of it one (only where admin shells
                 // exist: elsewhere the profile starts as it is).
@@ -942,7 +1071,7 @@ impl TangramApp {
                 Connection::Local,
                 None,
                 None,
-                (None, None),
+                (None, None, None),
                 None,
                 false,
             ),
@@ -963,7 +1092,7 @@ impl TangramApp {
                     self.admin_waiting_view(&profile_id)
                 }
                 Connection::Local => {
-                    let choice = self.net_start.remove(&id);
+                    let choice = self.blocks.take_net_start(&id);
                     self.local_view(
                         &profile_id,
                         cwd.as_deref(),
@@ -990,7 +1119,7 @@ impl TangramApp {
         if let Some(t) = &view.term {
             self.persist.started(id, t);
         }
-        self.blocks.insert(id, view);
+        self.blocks.set_term(id, view);
         self.reanchor_dialogs();
     }
 
@@ -1071,18 +1200,19 @@ impl TangramApp {
             }
         } else if self.config.settings.terminal.shell_integration {
             let marks = self.config.settings.terminal.prompt_marks;
-            let files = shellinit::init_dir(&self.config.paths.state_dir);
-            shellinit::apply(&mut command, &|k| std::env::var_os(k), marks, files);
+            let files = shell_integration::init_dir(&self.config.paths.state_dir);
+            shell_integration::apply(&mut command, &|k| std::env::var_os(k), marks, files);
         }
         // `tt` from this shell: only in the block's own environment.
         if let Ok(exe) = std::env::current_exe() {
-            let tt = shellinit::tt_dir(&self.config.paths.state_dir);
-            shellinit::add_cli(&mut command, &exe, tt, &|k| std::env::var_os(k));
+            let tt = shell_integration::tt_dir(&self.config.paths.state_dir);
+            shell_integration::add_cli(&mut command, &exe, tt, &|k| std::env::var_os(k));
         }
         if admin {
             return self.admin_view(profile, command, name, size, history);
         }
-        BlockView::spawn(
+        BlockView::spawn_in(
+            &self.local_start,
             command,
             name,
             size,
@@ -1129,7 +1259,8 @@ impl TangramApp {
         }
         let _ = profile;
         // Tangram already runs as administrator: the shell is started like any other.
-        let mut view = BlockView::spawn(
+        let mut view = BlockView::spawn_in(
+            &self.local_start,
             command,
             name,
             size,
@@ -1147,7 +1278,8 @@ impl TangramApp {
         let mut command = tangram_term::CommandSpec::new(program);
         command.args = args.into_iter().map(Into::into).collect();
         command.cwd = block::home_dir();
-        BlockView::spawn(
+        BlockView::spawn_in(
+            &self.local_start,
             command,
             remote::wsl_label(distro),
             size,
@@ -1167,7 +1299,7 @@ impl TangramApp {
         size: TermSize,
         history: &History,
         policy: PromptPolicy,
-        durable: (Option<String>, Option<bool>),
+        durable: (Option<String>, Option<bool>, Option<String>),
         run_as: Option<&tangram_layout::RunAs>,
     ) -> BlockView {
         let label = match run {
@@ -1197,7 +1329,7 @@ impl TangramApp {
         // Durable: a session to attach to; durable by the block's choice or the connection's
         // setting; or ask at every new interactive shell (not restored ones, not with the helper off). `tt` exists
         // only in durable sessions (they start through the helper's launcher); normal shells are plain.
-        let (durable_id, durable_mode) = durable;
+        let (durable_id, durable_mode, resume) = durable;
         let mode = crate::durable::start_mode(
             durable_id.is_some(),
             durable_mode,
@@ -1228,17 +1360,13 @@ impl TangramApp {
             let starter = crate::durable::DurableStarter {
                 env: Arc::new(env),
                 cfg: crate::durable::DurableConfig {
-                    id: durable_id,
-                    orphan_s: resolved.app.durable_orphan.unwrap_or_default().seconds(),
-                    env: crate::durable::session_env(),
-                    name: name.to_owned(),
-                    interactive: policy == PromptPolicy::Interactive,
-                    mode,
-                    decide_wait: crate::durable::DECIDE_WAIT,
-                    create_wait: crate::durable::CREATE_WAIT,
                     command: shell.as_deref().map(tangram_remote::shell_session_argv),
                     plain_command: shell.clone(),
                     notes: self.config.connections.foreign_unused(name),
+                    // A session that runs on is taken up before a new one is made (`durable_pick.rs`).
+                    lookup: true,
+                    hint: resume,
+                    ..durable_config(name, &resolved, policy, mode, durable_id)
                 },
                 waker: Arc::clone(&self.waker),
                 current: Arc::default(),
@@ -1311,24 +1439,15 @@ impl TangramApp {
                 };
                 let starter = crate::durable::DurableStarter {
                     env: Arc::new(env),
-                    cfg: crate::durable::DurableConfig {
-                        id: durable_id,
-                        orphan_s: resolved.app.durable_orphan.unwrap_or_default().seconds(),
-                        env: crate::durable::session_env(),
-                        name: name.to_owned(),
-                        interactive: policy == PromptPolicy::Interactive,
-                        mode,
-                        decide_wait: crate::durable::DECIDE_WAIT,
-                        create_wait: crate::durable::CREATE_WAIT,
-                        command: None,
-                        plain_command: None,
-                        notes: Vec::new(),
-                    },
+                    cfg: durable_config(name, resolved, policy, mode, durable_id),
                     waker: Arc::clone(&self.waker),
                     current: Arc::default(),
                 };
                 let current = Arc::clone(&starter.current);
-                (crate::run_as_term::Runner::Durable(starter), Some(current))
+                (
+                    crate::run_as_term::Runner::Durable(Box::new(starter)),
+                    Some(current),
+                )
             }
             _ => (
                 crate::run_as_term::Runner::Plain {
@@ -1446,25 +1565,37 @@ impl TangramApp {
     /// Ends the terminals of removed blocks and forgets state that refers to them.
     fn drop_views(&mut self, blocks: &[BlockId]) {
         for b in blocks {
-            // Dropping the view ends its program.
-            self.blocks.remove(b);
-            self.drop_view(*b);
-            self.conn_views.remove(b);
-            self.conn_secrets.remove(b);
-            if self.reported_focus == Some(*b) {
-                self.reported_focus = None;
-            }
-            for w in std::iter::once(&mut self.win).chain(self.windows.values_mut()) {
-                if matches!(w.capture, Some(Capture::Select { block, .. } | Capture::Report { block, .. }) if block == *b)
-                {
-                    w.capture = None;
-                }
-                if w.search.as_ref().is_some_and(|s| s.block == *b) {
-                    w.search = None;
-                }
-            }
+            self.forget_block(*b);
         }
         self.reanchor_dialogs();
+    }
+
+    /// The one place that cleans up after a closed block: its terminal and views end, and everything kept per
+    /// block goes. Block IDs are never used again, so nothing keyed by a block may outlive it. New per-block state
+    /// of the app belongs into `BlockState` (`blockstate.rs`), which goes as a whole here; per-block state of a
+    /// subsystem the app owns is removed here, too.
+    fn forget_block(&mut self, b: BlockId) {
+        // The views close first (they may still look at the app); dropping the terminal ends its program.
+        self.drop_view(b);
+        self.blocks.forget(b);
+        self.saved.defer.remove(&b);
+        self.saved.held_history.remove(&b);
+        self.saved.held_restored.remove(&b);
+        self.foreign.quiet.remove(&b);
+        self.run_as_ui.auto_ask.remove(&b);
+        self.run_as_ui.pending_recent.remove(&b);
+        if self.reported_focus == Some(b) {
+            self.reported_focus = None;
+        }
+        for w in self.wins_mut() {
+            if matches!(w.capture, Some(Capture::Select { block, .. } | Capture::Report { block, .. }) if block == b)
+            {
+                w.capture = None;
+            }
+            if w.search.as_ref().is_some_and(|s| s.block == b) {
+                w.search = None;
+            }
+        }
     }
 
     /// The connection list (Alt+G, terminal widget of the sidebar): the choice
@@ -1580,10 +1711,10 @@ impl TangramApp {
         ppp: f32,
         area: Rect,
     ) {
-        if !self.blocks.get(&id).is_some_and(|b| b.net_ask.is_some()) {
+        if !self.blocks.term(&id).is_some_and(|b| b.net_ask.is_some()) {
             return;
         }
-        self.net_start.insert(id, choice);
+        self.blocks.set_net_start(id, choice);
         let size = self.size_of_block(id, area, m, ppp);
         self.spawn_block(id, size);
     }
@@ -1592,7 +1723,7 @@ impl TangramApp {
     pub(crate) fn apply_net_answers(&mut self, m: &Metrics, ppp: f32, area: Rect) {
         let answered: Vec<(BlockId, block::StartChoice)> = self
             .blocks
-            .iter_mut()
+            .terms_mut()
             .filter_map(|(id, b)| Some((*id, b.net_ask.as_mut()?.take_answer()?)))
             .collect();
         for (id, choice) in answered {
@@ -1602,13 +1733,13 @@ impl TangramApp {
         // connect: starts it, like Enter.
         let clicked: Vec<BlockId> = self
             .blocks
-            .iter_mut()
+            .terms_mut()
             .filter_map(|(id, b)| std::mem::take(&mut b.admin_start).then_some(*id))
             .collect();
         for id in clicked {
             if self
                 .blocks
-                .get(&id)
+                .term(&id)
                 .is_some_and(|b| b.admin_needs_rights() || b.connect_on_click)
             {
                 self.restart_block(id, m, ppp, area);
@@ -1619,7 +1750,7 @@ impl TangramApp {
     /// Starts block `id` again: the program (local), a new channel (SSH, with prompts) or the
     /// whole block if nothing could be started before.
     pub(crate) fn restart_block(&mut self, id: BlockId, m: &Metrics, ppp: f32, area: Rect) {
-        let Some(view) = self.blocks.get(&id) else {
+        let Some(view) = self.blocks.term(&id) else {
             return;
         };
         // A durable session that still runs is not started again: connect it now.
@@ -1642,12 +1773,12 @@ impl TangramApp {
             match self.config.connections.resolve_ssh(&name) {
                 Ok(r) => {
                     let params = remote::host_params(&r, self.ssh_dir().as_ref());
-                    if let Some(s) = self.blocks.get(&id).and_then(|b| b.ssh.as_ref()) {
+                    if let Some(s) = self.blocks.term(&id).and_then(|b| b.ssh.as_ref()) {
                         s.slot.set_params(params);
                     }
                 }
                 Err(e) => {
-                    if let Some(t) = self.blocks.get(&id).and_then(|b| b.term.as_ref()) {
+                    if let Some(t) = self.blocks.term(&id).and_then(|b| b.term.as_ref()) {
                         // Written into the terminal: stays in the language of this moment.
                         t.show_message(
                             &t::block::resolve_failed(
@@ -1661,7 +1792,7 @@ impl TangramApp {
                 }
             }
         }
-        if let Some(b) = self.blocks.get_mut(&id) {
+        if let Some(b) = self.blocks.term_mut(&id) {
             b.restart();
         }
         self.reanchor_dialogs();
@@ -1672,7 +1803,7 @@ impl TangramApp {
     /// Blocks on SSH connection `key`.
     pub(crate) fn blocks_on(&self, key: &ConnectionKey) -> Vec<BlockId> {
         self.blocks
-            .iter()
+            .terms()
             .filter(|(_, b)| b.connection().as_ref() == Some(key))
             .map(|(id, _)| *id)
             .collect()
@@ -1680,8 +1811,8 @@ impl TangramApp {
 
     /// View blocks showing a remote machine over SSH connection `key`.
     pub(crate) fn view_blocks_on(&self, key: &ConnectionKey) -> Vec<BlockId> {
-        self.views
-            .keys()
+        self.blocks
+            .view_ids()
             .filter(|id| self.view_connection(**id).as_ref() == Some(key))
             .copied()
             .collect()
@@ -1689,13 +1820,13 @@ impl TangramApp {
 
     /// The SSH connection a remote view block `id` shows.
     pub(crate) fn view_connection(&self, id: BlockId) -> Option<ConnectionKey> {
-        self.views.get(&id)?.remote()?.link()?.connection_key()
+        self.blocks.view(&id)?.remote()?.link()?.connection_key()
     }
 
     /// Whether block `id` uses connection `key` (a terminal on it or a remote view block).
     fn block_uses(&self, id: BlockId, key: &ConnectionKey) -> bool {
         self.blocks
-            .get(&id)
+            .term(&id)
             .is_some_and(|b| b.connection().as_ref() == Some(key))
             || self.view_blocks_on(key).contains(&id)
             || self.survey_block(key) == Some(id)
@@ -1708,8 +1839,8 @@ impl TangramApp {
     fn anchor_block(&self, key: &ConnectionKey) -> Option<BlockId> {
         let mut on = self.blocks_on(key);
         on.extend(self.view_blocks_on(key));
-        let focused_window = std::iter::once(&self.win)
-            .chain(self.windows.values())
+        let focused_window = self
+            .wins()
             .filter(|w| w.focused)
             .filter_map(|w| self.session.window(w.id))
             .filter_map(|w| w.active())
@@ -1811,7 +1942,7 @@ impl TangramApp {
                     connection, text, ..
                 } => {
                     for id in self.blocks_on(&connection) {
-                        if let Some(ssh) = self.blocks.get(&id).and_then(|v| v.ssh.as_ref()) {
+                        if let Some(ssh) = self.blocks.term(&id).and_then(|v| v.ssh.as_ref()) {
                             ssh.slot.show_banner(&text);
                         }
                     }
@@ -1919,14 +2050,14 @@ impl TangramApp {
         // A durable session ends on the target.
         if self
             .blocks
-            .get(&id)
+            .term(&id)
             .and_then(BlockView::durable)
             .is_some_and(|d| d.is_live())
         {
             self.end_durable(&[id]);
             return;
         }
-        if let Some(s) = self.blocks.get(&id).and_then(|b| b.ssh.as_ref()) {
+        if let Some(s) = self.blocks.term(&id).and_then(|b| b.ssh.as_ref()) {
             s.slot.close_shell();
         }
     }
@@ -1935,7 +2066,7 @@ impl TangramApp {
     /// detached and keeps running on the target; a normal SSH shell or a WSL program ends. The block
     /// stays; "Neu verbinden" (or Enter) starts it again.
     pub(crate) fn disconnect_block(&mut self, id: BlockId) {
-        let Some(view) = self.blocks.get(&id) else {
+        let Some(view) = self.blocks.term(&id) else {
             return;
         };
         if let Some(d) = view.durable().filter(|d| d.is_live()) {
@@ -1953,7 +2084,7 @@ impl TangramApp {
 
     /// "Verbindung trennen": all blocks of the connection; asks first if several use it.
     pub(crate) fn request_disconnect(&mut self, id: BlockId) {
-        let Some(key) = self.blocks.get(&id).and_then(BlockView::connection) else {
+        let Some(key) = self.blocks.term(&id).and_then(BlockView::connection) else {
             return;
         };
         self.request_disconnect_key(key);
@@ -2051,8 +2182,7 @@ impl TangramApp {
         // A new window never reaches under the taskbar or off the monitor; the first one (no
         // position to cascade from) is centered and at most 90 % of the work area.
         let (size, pos) = crate::onscreen::place_window_now(pos, size, None, true);
-        self.windows
-            .insert(window, WinState::new(window, size, pos));
+        self.insert_window(WinState::new(window, size, pos));
     }
 
     /// Asks to close a block, tab, window or the program (closing rules: `closing.rs`). With
@@ -2182,7 +2312,7 @@ impl TangramApp {
             else {
                 continue;
             };
-            let Some(view) = self.blocks.get(b) else {
+            let Some(view) = self.blocks.term(b) else {
                 continue;
             };
             out.push(closing::TermEntry {
@@ -2258,13 +2388,13 @@ impl TangramApp {
             self.drop_views(&closed.blocks);
             if let Some(w) = closed.window {
                 // The viewport disappears when it is no longer shown.
-                self.windows.remove(&w);
+                self.remove_window(w);
             }
             // Its detached windows close with it and do not come back.
             for d in detached {
                 if let Ok(c) = self.session.close_window(d) {
                     self.drop_views(&c.blocks);
-                    self.windows.remove(&d);
+                    self.remove_window(d);
                 }
             }
         }
@@ -2401,7 +2531,7 @@ impl TangramApp {
 
     pub(crate) fn copy(&mut self, id: Option<BlockId>) {
         let text = id
-            .and_then(|id| self.blocks.get(&id))
+            .and_then(|id| self.blocks.term(&id))
             .and_then(|b| b.term.as_ref())
             .and_then(|t| t.selected_text());
         if let (Some(text), Some(cb)) = (text, self.clipboard.as_mut()) {
@@ -2412,7 +2542,8 @@ impl TangramApp {
     /// Pastes the clipboard into the terminal of block `id` (asking first if the paste protection
     /// says so, `pasteguard.rs`).
     pub(crate) fn paste(&mut self, id: Option<BlockId>) {
-        let Some(id) = id.filter(|id| self.blocks.get(id).is_some_and(|b| b.term.is_some())) else {
+        let Some(id) = id.filter(|id| self.blocks.term(id).is_some_and(|b| b.term.is_some()))
+        else {
             return;
         };
         if let Some(text) = self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()) {
@@ -2599,8 +2730,7 @@ impl TangramApp {
     /// window that has the keyboard focus.
     pub(crate) fn report_focus(&mut self) {
         let now_focused = self
-            .windows
-            .values()
+            .wins()
             .find(|w| w.focused)
             .and_then(|w| self.session.window(w.id))
             .and_then(|w| w.active())
@@ -2610,13 +2740,13 @@ impl TangramApp {
         }
         if let Some(t) = self
             .reported_focus
-            .and_then(|id| self.blocks.get(&id))
+            .and_then(|id| self.blocks.term(&id))
             .and_then(|b| b.term.as_ref())
         {
             t.set_focus(false);
         }
         if let Some(t) = now_focused
-            .and_then(|id| self.blocks.get(&id))
+            .and_then(|id| self.blocks.term(&id))
             .and_then(|b| b.term.as_ref())
         {
             t.set_focus(true);
@@ -2630,7 +2760,7 @@ impl TangramApp {
         let now = Instant::now();
         let mut wake: Option<Instant> = None;
         let mut cwds = Vec::new();
-        for (id, b) in &mut self.blocks {
+        for (id, b) in self.blocks.terms_mut() {
             let Some(t) = &b.term else {
                 continue;
             };
@@ -2652,7 +2782,7 @@ impl TangramApp {
                         b.title = title;
                     }
                     TermEvent::Cwd(dir) if local => {
-                        cwds.push((*id, shellinit::resolve_cwd(dir, &program)));
+                        cwds.push((*id, shell_integration::resolve_cwd(dir, &program)));
                     }
                     // A path on the SSH machine: kept in the block only, for "Verzeichnis hier
                     // öffnen" there.
@@ -2739,27 +2869,26 @@ impl eframe::App for TangramApp {
         let session = &self.session;
         self.transfers.poll(|b| session.locate_block(b).is_some());
         let ids: Vec<WindowId> = self.session.windows.iter().map(|w| w.id).collect();
-        self.windows.retain(|id, _| ids.contains(id));
+        self.other_windows.retain(|id, _| ids.contains(id));
         self.poll_open_requests();
         self.prune_multiexec();
         for &wid in &ids {
-            let Some(ws) = self.windows.remove(&wid) else {
+            if !self.enter_window(wid) {
                 continue;
-            };
-            self.win = ws;
+            }
             let builder = self.win.builder(self.window_title(wid));
             let viewport = self.win.viewport;
             ctx.show_viewport_immediate(viewport, builder, |ui, _class| self.window_frame(ui));
-            let ws = std::mem::take(&mut self.win);
-            if self.session.window(wid).is_some() {
-                self.windows.insert(wid, ws);
-            }
+            self.leave_window(wid);
         }
         // The RDP server's pointer as the system cursor: what a view over an RDP image claimed in this pass, or
         // the windows' own cursor again.
         crate::rdpcursor::end_pass();
+        // Drag sources of closed windows are no more (dragsource.rs).
+        let open: Vec<u64> = self.wins().map(|w| w.id.0).collect();
+        crate::dragsource::retain(&open);
         // Windows opened during this frame are shown in the next one.
-        if self.windows.keys().any(|k| !ids.contains(k)) {
+        if self.wins().any(|w| !ids.contains(&w.id)) {
             ctx.request_repaint_of(ViewportId::ROOT);
         }
 
@@ -2775,6 +2904,8 @@ impl eframe::App for TangramApp {
         self.drive_window_move(&ctx);
         self.finish_drag(&ctx);
         self.report_focus();
+        // The local clipboard follows a focus change made in this pass at once.
+        self.rdp_clip_poll();
         // After all windows ran their frame (a moved block is never missing in between): SSH connections no block
         // uses any more close. Not while the program ends (its blocks stay for the saved state).
         if !self.quitting {
@@ -2798,7 +2929,7 @@ impl eframe::App for TangramApp {
         self.transfers.shutdown();
         // Ends all programs (dropping a terminal kills its process) and connections.
         self.dialogs.clear();
-        self.blocks.clear();
+        self.blocks.end_terms();
         self.remote = Remote::default();
     }
 }
@@ -2825,11 +2956,10 @@ pub(crate) fn extra_font_families(config: &Config, primary: &str) -> Vec<String>
 
 /// The terminals whose text is saved for the next start. Not the shells as administrator: their output would be
 /// readable on disk by any process of the user without admin rights.
-fn terms(
-    blocks: &BTreeMap<BlockId, BlockView>,
-) -> impl Iterator<Item = (BlockId, &tangram_term::Terminal)> + Clone {
+fn terms<'a>(
+    blocks: impl Iterator<Item = (&'a BlockId, &'a BlockView)> + Clone,
+) -> impl Iterator<Item = (BlockId, &'a tangram_term::Terminal)> + Clone {
     blocks
-        .iter()
         .filter(|(_, b)| b.admin.is_none())
         .filter_map(|(id, b)| b.term.as_ref().map(|t| (*id, t)))
 }
@@ -2840,7 +2970,7 @@ impl TangramApp {
         let (errors, wait) = self.persist.tick(
             Instant::now(),
             &self.session,
-            terms(&self.blocks),
+            terms(self.blocks.terms()),
             &self.config.settings,
         );
         if let Some(e) = errors.into_iter().last() {
@@ -2856,8 +2986,11 @@ impl TangramApp {
     }
 
     fn save_for_exit(&mut self) {
-        self.persist
-            .shutdown(&self.session, terms(&self.blocks), &self.config.settings);
+        self.persist.shutdown(
+            &self.session,
+            terms(self.blocks.terms()),
+            &self.config.settings,
+        );
     }
 }
 
@@ -2910,7 +3043,8 @@ mod tests {
             } else {
                 vec!["-c".into(), "true".into()]
             };
-            BlockView::spawn(
+            BlockView::spawn_in(
+                &block::LocalStart::Pty,
                 c,
                 "X".into(),
                 tangram_term::TermSize::default(),
@@ -2925,7 +3059,7 @@ mod tests {
             .into_iter()
             .collect();
         assert!(blocks.values().all(|b| b.term.is_some()));
-        let saved: Vec<BlockId> = terms(&blocks).map(|(id, _)| id).collect();
+        let saved: Vec<BlockId> = terms(blocks.iter()).map(|(id, _)| id).collect();
         assert_eq!(saved, [BlockId(1)]);
     }
 
@@ -2985,3 +3119,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod app_tests;

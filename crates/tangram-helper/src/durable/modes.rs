@@ -52,6 +52,7 @@ impl Default for ModeTrack {
 }
 
 impl ModeTrack {
+    /// A tracker with the default state of every tracked mode.
     pub fn new() -> Self {
         Self {
             on: TRACKED.map(|(_, d)| d),

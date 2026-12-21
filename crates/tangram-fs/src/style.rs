@@ -19,10 +19,29 @@ pub enum PathStyle {
     Windows,
 }
 
+/// Why a text cannot be used as a single name (one path component) in a [`PathStyle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameProblem {
+    /// Empty.
+    Empty,
+    /// `.` or `..`.
+    Dots,
+    /// POSIX: `/` or NUL (the only characters a POSIX name cannot hold).
+    Separator,
+    /// Windows: `\ / : * ? " < > |` or a control character (U+0001..U+001F, NUL).
+    Chars,
+    /// Windows: ends with a dot or a space (Windows would drop it: another name).
+    DotSpace,
+    /// Windows: a device name (`CON`, `NUL`, `COM1`, `LPT1`, ..., also with an extension).
+    Reserved,
+}
+
 /// One part of a path for a breadcrumb bar: the label to show and the path up to and including it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathCrumb {
+    /// Text of the breadcrumb button (the name of the folder, or the root such as `C:\`).
     pub label: String,
+    /// Path of the folder the button leads to.
     pub path: String,
 }
 
@@ -68,6 +87,31 @@ impl PathStyle {
         }
     }
 
+    /// Why `name` is not a single, valid name in this style (`None`: it is). The one check for every name that
+    /// comes from elsewhere (another system, the user) and becomes a component of a path in this style.
+    pub fn name_problem(self, name: &str) -> Option<NameProblem> {
+        if name.is_empty() {
+            return Some(NameProblem::Empty);
+        }
+        if name == "." || name == ".." {
+            return Some(NameProblem::Dots);
+        }
+        match self {
+            PathStyle::Posix => name.contains(['/', '\0']).then_some(NameProblem::Separator),
+            PathStyle::Windows => windows_name_problem(name),
+        }
+    }
+
+    /// `dir` joined with the single name `name`, or `None` if `name` is not a valid name in this style or the
+    /// result would not be the child `name` of `dir` (a name from another system never leaves `dir`).
+    pub fn join_name(self, dir: &str, name: &str) -> Option<String> {
+        if self.name_problem(name).is_some() {
+            return None;
+        }
+        let path = self.join(dir, name);
+        (self.child_of(dir, &path).as_deref() == Some(name)).then_some(path)
+    }
+
     /// Parent directory (`None` at the root and for a single relative component).
     pub fn parent(self, path: &str) -> Option<String> {
         match self {
@@ -109,6 +153,36 @@ impl PathStyle {
             PathStyle::Windows => windows::crumbs(path),
         }
     }
+}
+
+/// Windows rules for one name (lexical, the same on every host).
+fn windows_name_problem(name: &str) -> Option<NameProblem> {
+    if name.chars().any(|c| {
+        matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || u32::from(c) < 0x20
+    }) {
+        return Some(NameProblem::Chars);
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Some(NameProblem::DotSpace);
+    }
+    // Device names count with any extension (`nul.txt`) and with spaces before it (`CON .log`).
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let upper = stem.to_uppercase();
+    let numbered = |prefix: &str| {
+        upper.strip_prefix(prefix).is_some_and(|n| {
+            let mut c = n.chars();
+            matches!(
+                (c.next(), c.next()),
+                (Some('0'..='9' | '¹' | '²' | '³'), None)
+            )
+        })
+    };
+    let reserved = matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT");
+    reserved.then_some(NameProblem::Reserved)
 }
 
 /// POSIX rules, lexical, the same on every host.
@@ -531,6 +605,129 @@ mod tests {
             crumb_paths(&P.crumbs("//a//b/")),
             vec![("/", "/"), ("a", "/a"), ("b", "/a/b")]
         );
+    }
+
+    #[test]
+    fn names_valid_in_both_styles() {
+        for ok in [
+            "a.txt",
+            "Größe (2).txt",
+            "Neuer Ordner",
+            ".gitignore",
+            "a.b.c",
+            "..x",
+            "x..y",
+            "COMPUTER",
+            "CON1",
+            "COM10",
+            "lpt",
+            "nul-device",
+            " leading",
+        ] {
+            assert_eq!(P.name_problem(ok), None, "{ok:?}");
+            assert_eq!(PathStyle::Windows.name_problem(ok), None, "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn posix_name_problems() {
+        assert_eq!(P.name_problem(""), Some(NameProblem::Empty));
+        assert_eq!(P.name_problem("."), Some(NameProblem::Dots));
+        assert_eq!(P.name_problem(".."), Some(NameProblem::Dots));
+        assert_eq!(P.name_problem("a/b"), Some(NameProblem::Separator));
+        assert_eq!(P.name_problem("/etc"), Some(NameProblem::Separator));
+        assert_eq!(P.name_problem("a\0b"), Some(NameProblem::Separator));
+        // Everything else is a valid POSIX name.
+        for ok in [
+            "a\\b",
+            "C:x",
+            "CON",
+            "x.",
+            "x ",
+            "a:b",
+            "<>|?*",
+            "tab\there",
+        ] {
+            assert_eq!(P.name_problem(ok), None, "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn windows_name_problems() {
+        let w = PathStyle::Windows;
+        use NameProblem::*;
+        for (bad, why) in [
+            ("", Empty),
+            (".", Dots),
+            ("..", Dots),
+            ("..\\x", Chars),
+            ("a\\b", Chars),
+            ("a/b", Chars),
+            ("C:x", Chars),
+            ("C:\\x", Chars),
+            ("\\\\server\\share\\x", Chars),
+            ("x:stream", Chars),
+            ("a*b", Chars),
+            ("a?b", Chars),
+            ("a\"b", Chars),
+            ("a<b", Chars),
+            ("a>b", Chars),
+            ("a|b", Chars),
+            ("a\0b", Chars),
+            ("tab\there", Chars),
+            ("line\nbreak", Chars),
+            ("x.", DotSpace),
+            ("x ", DotSpace),
+            ("x. ", DotSpace),
+            ("...", DotSpace),
+            ("CON", Reserved),
+            ("con", Reserved),
+            ("nul.txt", Reserved),
+            ("NUL.tar.gz", Reserved),
+            ("CON .log", Reserved),
+            ("aux", Reserved),
+            ("prn.x", Reserved),
+            ("COM1", Reserved),
+            ("com9.txt", Reserved),
+            ("COM0", Reserved),
+            ("LPT3", Reserved),
+            ("COM¹", Reserved),
+            ("lpt².txt", Reserved),
+            ("CONIN$", Reserved),
+            ("conout$.x", Reserved),
+        ] {
+            assert_eq!(w.name_problem(bad), Some(why), "{bad:?}");
+        }
+        // DEL and C1 characters are valid on Windows.
+        assert_eq!(w.name_problem("a\u{7f}b\u{85}"), None);
+    }
+
+    #[test]
+    fn join_name_stays_in_the_folder() {
+        assert_eq!(P.join_name("/a", "b").as_deref(), Some("/a/b"));
+        assert_eq!(P.join_name("/a/", "b\\c").as_deref(), Some("/a/b\\c"));
+        assert_eq!(P.join_name("/", "x").as_deref(), Some("/x"));
+        for bad in ["", ".", "..", "/etc/passwd", "../x", "a/b"] {
+            assert_eq!(P.join_name("/a", bad), None, "{bad:?}");
+        }
+        let w = PathStyle::Windows;
+        let base = r"C:\a\b";
+        assert_eq!(
+            w.join_name(base, "ä ö.txt").as_deref(),
+            Some(r"C:\a\b\ä ö.txt")
+        );
+        for bad in [
+            r"..\..\evil.txt",
+            r"C:\x",
+            r"\\h\s\x",
+            r"\x",
+            "C:x",
+            "x:stream",
+            "nul.txt",
+            "..",
+        ] {
+            assert_eq!(w.join_name(base, bad), None, "{bad:?}");
+        }
     }
 
     #[test]

@@ -31,21 +31,19 @@ impl Fingerprint {
 
     /// Lowercase hex without separators (storage form).
     pub fn to_hex(&self) -> String {
-        self.0.iter().map(|b| format!("{b:02x}")).collect()
+        tangram_base::hex::encode(&self.0)
     }
 
     /// Parses the storage form (64 hex digits; `:` separators and case are ignored).
     pub fn from_hex(text: &str) -> Option<Self> {
-        let digits: Vec<u8> = text.bytes().filter(|b| *b != b':').collect();
+        let digits: String = text.chars().filter(|c| *c != ':').collect();
         if digits.len() != 64 {
             return None;
         }
-        let mut out = [0u8; 32];
-        for (i, pair) in digits.chunks(2).enumerate() {
-            let s = std::str::from_utf8(pair).ok()?;
-            out[i] = u8::from_str_radix(s, 16).ok()?;
-        }
-        Some(Self(out))
+        tangram_base::hex::decode(&digits)?
+            .try_into()
+            .ok()
+            .map(Self)
     }
 }
 

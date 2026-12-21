@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Poison-tolerant locks.
+tangram-base = { workspace = true }
 # Data types carried by the protocol. No other dependencies: the encoding is our own.
 tangram-fs.workspace = true
 tangram-sys.workspace = true

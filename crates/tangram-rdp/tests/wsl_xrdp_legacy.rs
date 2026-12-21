@@ -1,7 +1,7 @@
 //! Standard RDP Security (RC4) against the xrdp test server in WSL. Ignored by default; run with
 //!
 //! ```text
-//! powershell -ExecutionPolicy Bypass -File scripts\test-xrdp-wsl.ps1 -Action Start -Security rdp [-CryptLevel high|medium|low]
+//! powershell -ExecutionPolicy Bypass -File scripts\test-xrdp-wsl.ps1 -Action Start -Security rdp [-CryptLevel high|medium|low] [-Session Xorg|Xvnc]
 //! cargo test --release -p tangram-rdp --test wsl_xrdp_legacy -- --ignored --test-threads=1
 //! powershell -ExecutionPolicy Bypass -File scripts\test-xrdp-wsl.ps1 -Action Stop
 //! ```
@@ -11,13 +11,15 @@
 //! `legacy-vectors.txt` into the test folder: server-to-client frames only (never the client's Client Info PDU,
 //! which carries the password) plus the session's client random, recovered with xrdp's own private key
 //! (`/etc/xrdp/rsakeys.ini`, read in memory, never written or printed).
+//! The helper that talks to the X session (`x_script`) finds both an `Xorg` and an `Xvnc` session.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
 
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,20 +30,17 @@ use tangram_rdp::{
     ServerKeySource, SessionState, SharedFrame, TrustDecision,
 };
 
-const IGNORE: &str = "needs scripts/test-xrdp-wsl.ps1 -Action Start -Security rdp";
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_XRDP_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-xrdp-test"))
-}
+use common::{test_dir, wsl_command};
 
 fn read(name: &str) -> String {
-    std::fs::read_to_string(test_dir().join(name))
-        .unwrap_or_else(|e| panic!("{name}: {e} - {IGNORE}"))
-        .trim()
-        .to_owned()
+    common::read(name, IGNORE)
 }
+
+fn pin_file(test: &str) -> (tangram_testutil::TestDir, KnownHosts) {
+    common::pin_file("rdp-xrdp-legacy-", test)
+}
+
+const IGNORE: &str = "needs scripts/test-xrdp-wsl.ps1 -Action Start -Security rdp";
 
 fn xrdp_port() -> u16 {
     assert_eq!(read("security.txt"), "rdp", "{IGNORE}");
@@ -72,13 +71,6 @@ fn expected_security() -> (KeyStrength, LegacyLevel) {
         "40-bit RC4 and level LOW are refused; start xrdp with -CryptLevel high"
     );
     announced
-}
-
-/// A fresh, empty pin file for one test; the folder is deleted when the guard is dropped.
-fn pin_file(test: &str) -> (tangram_testutil::TestDir, KnownHosts) {
-    let dir = tangram_testutil::TestDir::new(&format!("rdp-xrdp-legacy-{test}"));
-    let kh = KnownHosts::new(dir.join(KnownHosts::FILE_NAME));
-    (dir, kh)
 }
 
 fn options(known_hosts: KnownHosts, port: u16) -> ConnectOptions {
@@ -220,18 +212,12 @@ impl Run {
 
 const BACKGROUND: [u8; 3] = [0x1e, 0x50, 0x80];
 
-fn wsl_command(args: &[&str]) -> std::process::Command {
-    let distro = std::env::var("TANGRAM_XRDP_DISTRO").unwrap_or_else(|_| "kali-linux".into());
-    let mut c = std::process::Command::new("wsl.exe");
-    c.args(["-d", &distro, "-u", "root", "--"]).args(args);
-    c
-}
-
-/// Runs `script` with bash as the test user on its X display (found from its Xorg process). The script goes
+/// Runs `script` with bash as the test user on its X display (found from its Xorg or Xvnc process). The script goes
 /// through stdin, so no shell on the way expands it.
 fn x_script(script: &str) {
     let user = read("user.txt");
-    let find = format!("pgrep -u {user} -a Xorg | grep -oE ' :[0-9]+' | head -1 | tr -d ' '");
+    let find =
+        format!("pgrep -u {user} -a -x 'Xorg|Xvnc' | grep -oE ' :[0-9]+' | head -1 | tr -d ' '");
     let out = wsl_command(&["bash", "-c", &find])
         .output()
         .expect("wsl.exe");
@@ -684,10 +670,7 @@ impl Drop for Proxy {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+    tangram_base::hex::encode(bytes)
 }
 
 /// Records a real exchange through a loopback proxy and writes the server-to-client test vectors

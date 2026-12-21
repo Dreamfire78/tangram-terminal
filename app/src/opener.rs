@@ -64,14 +64,11 @@ static CONTEXT: OnceLock<Context> = OnceLock::new();
 /// The failures of earlier [`open`] calls whose program ended with an error; call once per frame.
 pub(crate) fn take_failures(ctx: &Context) -> Vec<Text> {
     CONTEXT.get_or_init(|| ctx.clone());
-    std::mem::take(&mut *FAILURES.lock().unwrap_or_else(|e| e.into_inner()))
+    std::mem::take(&mut *crate::sync::lock(&FAILURES))
 }
 
 fn report(text: Text) {
-    FAILURES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(text);
+    crate::sync::lock(&FAILURES).push(text);
     if let Some(ctx) = CONTEXT.get() {
         ctx.request_repaint_of(ViewportId::ROOT);
     }

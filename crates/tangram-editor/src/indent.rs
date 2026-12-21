@@ -15,7 +15,9 @@ const DETECT_LINES: usize = 2000;
 /// One level of indentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndentUnit {
+    /// A tab character.
     Tab,
+    /// This many spaces.
     Spaces(usize),
 }
 
@@ -26,6 +28,7 @@ impl Default for IndentUnit {
 }
 
 impl IndentUnit {
+    /// The text one level inserts: a tab or the spaces.
     pub fn text(self) -> String {
         match self {
             Self::Tab => "\t".to_owned(),

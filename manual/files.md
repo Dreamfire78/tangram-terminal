@@ -64,6 +64,11 @@ On Windows, paths of network shares (`\\server\share\…`) work like any other p
 block shows "Loading … (the drive is not responding)" instead of freezing; the rest of Tangram Terminal keeps
 working.
 
+When a block that showed a network path is restored at the next start (a Directory block, or a file or log that
+opened in it), it first asks "Open network path?" and reads nothing until you choose **Open**; see
+[Network paths](blocks-tabs-windows.md#network-paths-windows). A path that you type into the block yourself opens
+without this question.
+
 ### Filter the list
 
 Press `Ctrl+F` or click the **Filter** button. A filter field appears above the list; type a part of a name, and the
@@ -186,7 +191,7 @@ Transfers use the connection that is already open, so you can keep working in yo
 
 If an entry of the same name exists at the target, a question appears in the target block:
 
-![The question that README.md already exists at the destination, with the sizes and dates of both files, the option For all further conflicts, and the buttons Replace, Skip, Keep both, and Cancel; below it the progress strip of the upload](images/files-conflict.png)
+![The question that README.md already exists at the destination, with the sizes and dates of both files, a line with the keys, the option For all further conflicts, and the buttons Replace, Skip, Keep both, and Cancel; below it the progress strip of the upload](images/files-conflict.png)
 
 The question names the entry and shows the size and modification date of the existing and of the new one. Choose:
 
@@ -199,10 +204,23 @@ The question names the entry and shows the size and modification date of the exi
 
 Select **For all further conflicts** first to give the same answer to every following question of this transfer. With
 the keyboard, use `Left`/`Right` or `Tab` to move between the buttons, `Space` to toggle the checkbox, `Enter` to
-answer, and `Esc` to cancel.
+answer, and `Esc` to cancel; a line of the question lists these keys.
 
-Copying a folder into itself is refused ("A folder cannot be copied into itself."), as is a copy where a folder
-stands in the way of a file of the same name or the other way around.
+Tangram Terminal refuses to copy a folder into itself, and to copy where a folder stands in the way of a file of the
+same name or the other way around. In the first case, it says "A folder cannot be copied into itself."
+
+### Names that are not allowed at the destination
+
+A Linux host allows file names that Windows does not, for example names with `\`, `:`, `*`, `?`, `"`, `<`, `>`, or
+`|`, names that end with a dot or a space, and device names such as `CON`, `NUL`, or `COM1` (even with an extension,
+as in `nul.txt`). When you download a folder to a Windows computer, Tangram Terminal skips such entries (a folder with
+everything in it) and copies the rest. The notice at the end counts them as errors and names the first one, for
+example: "a:b: Skipped, this name is not allowed at the destination." Rename the entry on the remote host and
+download it again.
+
+If you download a single file with such a name, no file dialog opens; instead, the block says "This file cannot be
+downloaded, its name is not allowed on this computer." Folders nested more than 256 levels deep are not copied
+either; the notice then says "Skipped, the folders are nested too deeply (more than 256 levels)."
 
 ## Run as another user
 

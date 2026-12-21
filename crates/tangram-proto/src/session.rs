@@ -63,6 +63,7 @@ pub fn valid_session_id(id: &str) -> bool {
 /// `SESSION_CREATE`: start a shell (or a command) on a new PTY that outlives the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateSession {
+    /// ID of the session (lower-case hexadecimal).
     pub id: String,
     /// Program and arguments; `None`: the user's login shell (from the password database, never from the request).
     pub command: Option<Vec<String>>,
@@ -71,7 +72,9 @@ pub struct CreateSession {
     /// The whole environment of the new process. The program sends only its own entries (`TERM`, shell
     /// integration); the helper puts the environment of the current SSH login underneath before forwarding.
     pub env: Vec<(String, String)>,
+    /// Terminal width in character columns.
     pub cols: u16,
+    /// Terminal height in character rows.
     pub rows: u16,
     /// Size of the output ring in bytes (clamped to `MIN_RING..=MAX_RING`).
     pub ring_limit: u64,
@@ -86,18 +89,22 @@ pub struct CreateSession {
 pub struct SecretBytes(Vec<u8>);
 
 impl SecretBytes {
+    /// Wraps `bytes`.
     pub fn new(bytes: Vec<u8>) -> Self {
         Self(bytes)
     }
 
+    /// The bytes; the one place where the secret is read.
     pub fn expose(&self) -> &[u8] {
         &self.0
     }
 
+    /// Number of bytes.
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// Whether there is no byte.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -123,10 +130,13 @@ pub const MAX_SECRET_WAIT_MS: u32 = 60_000;
 /// `SESSION_ATTACH` (stream): replay from `from` and follow the output. A second attach takes over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachSession {
+    /// ID of the session to attach to.
     pub id: String,
     /// Offset of the first byte wanted; `None`: everything still held (after a restart of the program).
     pub from: Option<u64>,
+    /// Terminal width in character columns.
     pub cols: u16,
+    /// Terminal height in character rows.
     pub rows: u16,
     /// `Output` items the daemon may send before the first `CREDIT`.
     pub window: u32,
@@ -184,11 +194,14 @@ pub(crate) fn decode_attach(d: &mut Decoder<'_>) -> DecodeResult<AttachSession> 
 /// Whether the shell of a session still runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionState {
+    /// The shell runs.
     Running,
     /// The shell ended; output and status stay until the program read them and closed the session (or the orphan
     /// timeout ends it). `signal`: name like `HUP`, `KILL`.
     Exited {
+        /// Exit code; `None` if the shell ended by a signal.
         code: Option<i32>,
+        /// Name of the signal that ended it (`HUP`, `KILL`); `None` if it ended by itself.
         signal: Option<String>,
     },
 }
@@ -224,16 +237,23 @@ impl Wire for SessionState {
 /// One entry of `SESSION_LIST`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
+    /// ID of the session.
     pub id: String,
+    /// Whether the shell runs.
     pub state: SessionState,
+    /// Whether a client is attached.
     pub attached: bool,
+    /// Process ID of the shell.
     pub pid: u32,
     /// Short description of what runs (`-bash`, the command line).
     pub command: String,
+    /// When the session was created.
     pub created: SystemTime,
     /// Since when no client is attached (`None` while attached).
     pub detached_since: Option<SystemTime>,
+    /// Terminal width in character columns.
     pub cols: u16,
+    /// Terminal height in character rows.
     pub rows: u16,
     /// End of the output (bytes since the start).
     pub written: u64,
@@ -368,6 +388,7 @@ pub enum SessionErrorKind {
     /// `SESSION_SECRET`: the session's own process did not wait for a password (no-echo line input in the
     /// foreground) within the time given; nothing was written.
     NoPrompt,
+    /// Any other failure.
     Other,
 }
 
@@ -402,12 +423,14 @@ impl SessionErrorKind {
 /// A failed session operation (`RemoteError::Session`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionError {
+    /// What failed.
     pub kind: SessionErrorKind,
     /// Detail (English, for diagnostics; the program words each kind itself and shows this only as data).
     pub text: String,
 }
 
 impl SessionError {
+    /// An error of `kind` with the English `text`.
     pub fn new(kind: SessionErrorKind, text: impl Into<String>) -> Self {
         Self {
             kind,
@@ -439,6 +462,7 @@ impl Wire for SessionError {
 /// number of sessions in the connections block and keeps the daemon out of "Beenden" in the process list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonStatus {
+    /// Process ID of the daemon.
     pub pid: u32,
     /// Sessions the daemon holds (running or ended and not yet closed).
     pub sessions: u32,
@@ -463,7 +487,9 @@ impl Wire for DaemonStatus {
 /// Helper → daemon: first message on the socket (after the magic).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonHello {
+    /// Lowest protocol version the helper speaks.
     pub min_version: u16,
+    /// Highest protocol version the helper speaks.
     pub max_version: u16,
     /// Version of the helper (diagnostics).
     pub helper_version: String,
@@ -487,11 +513,15 @@ impl Wire for DaemonHello {
 /// Daemon → helper: accepted (`version` > 0) or refused (`version` = 0, no common version).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonWelcome {
+    /// Version chosen; 0 if there is no common one.
     pub version: u16,
+    /// Lowest protocol version the daemon speaks.
     pub min_version: u16,
+    /// Highest protocol version the daemon speaks.
     pub max_version: u16,
     /// Version of the daemon's binary (may be older than the helper after an update).
     pub daemon_version: String,
+    /// Process ID of the daemon.
     pub pid: u32,
 }
 

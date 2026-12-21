@@ -13,6 +13,7 @@ use super::format;
 use crate::palette::{AppColor, Tok};
 use crate::style;
 use crate::view::lineedit::text_width;
+use crate::view::scrollbar::{self, BarLook, ScrollBar};
 use crate::view::ui::{self, font};
 
 pub(super) const ROW_H: f32 = 20.0;
@@ -417,8 +418,16 @@ pub(super) fn paint_list(
     }
     st.scroll = st.scroll.clamp(0.0, max_scroll);
     let scrollable = max_scroll > 0.0;
+    // The standard bar at the right edge of the cell, at the block's zoom.
+    let track = scrollbar::track_in(
+        Rect::from_x_y_ranges(list.min.x..=cell.max.x, list.y_range()),
+        z,
+    );
     let body = if scrollable {
-        Rect::from_min_max(list.min, pos2(list.max.x - 6.0, list.max.y))
+        Rect::from_min_max(
+            list.min,
+            pos2((track.min.x - 4.0).min(list.max.x - 6.0), list.max.y),
+        )
     } else {
         list
     };
@@ -475,14 +484,9 @@ pub(super) fn paint_list(
         resp.on_hover_t(tooltip_text(d));
     }
     if scrollable {
-        let track = Rect::from_min_max(pos2(list.max.x - 4.0, list.min.y), list.max);
-        let th = (track.height() * list.height() / total_h).max(16.0);
-        let ty = track.min.y + (track.height() - th) * st.scroll / max_scroll;
-        p.with_clip_rect(cell).rect_filled(
-            Rect::from_min_size(pos2(track.min.x, ty), vec2(4.0, th)),
-            2.0,
-            Tok(AppColor::Scrollbar).c(),
-        );
+        ScrollBar::new(track, list.height(), total_h, st.scroll, max_scroll)
+            .look(BarLook::zoomed(z))
+            .paint(&p.with_clip_rect(cell));
     }
     out
 }

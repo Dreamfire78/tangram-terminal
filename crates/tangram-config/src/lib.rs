@@ -19,12 +19,15 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+#![warn(missing_docs)]
+
 mod app_theme;
 mod config;
 mod edit;
 mod error;
-pub mod keymap;
-pub mod keys;
+mod key_paths;
+mod keymap;
+mod keys;
 mod linked;
 mod linked_set;
 mod linked_team;
@@ -38,7 +41,7 @@ pub mod putty;
 #[cfg(windows)]
 mod registry;
 mod resolve;
-pub mod schema;
+mod schema;
 mod settings;
 mod settings_edit;
 mod shell;
@@ -57,6 +60,7 @@ pub use app_theme::{
 };
 pub use config::{Config, ensure_settings_file};
 pub use error::ConfigIssue;
+pub use key_paths::{KeyPaths, approve_key_path, record_imported_key_paths};
 pub use keymap::{
     ActionDef, Conflict, ConflictKind, Keymap, KeymapError, Lookup, RdpRoute, action_defs,
     is_navigation, rdp_route, rdp_route_for,
@@ -97,9 +101,10 @@ pub use own::{
 };
 pub use paths::{APP_NAME, HOME_ENV, PORTABLE_MARKER, PRODUCT_NAME, PathMode, Paths, PathsError};
 pub use resolve::{
-    ConnectionEntry, ConnectionKind, ConnectionSource, Connections, ForeignList, HostAppSettings,
-    LinkedRef, RdpTarget, ResolveError, ResolvedHost, StrictHostKeyChecking, Target,
-    all_connections, is_own_connection, parse_rdp_target, parse_target,
+    ConnectionEntry, ConnectionKind, ConnectionSource, Connections, ForeignKeyFile, ForeignList,
+    HostAppSettings, KeyOrigin, LinkedRef, RdpTarget, ResolveError, ResolvedHost,
+    StrictHostKeyChecking, Target, all_connections, is_own_connection, parse_rdp_target,
+    parse_target,
 };
 pub use schema::{
     DefaultValue, Kind, SectionDef, SettingDef, find_setting, section_title, sections,

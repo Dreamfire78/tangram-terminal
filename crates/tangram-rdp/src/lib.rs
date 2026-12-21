@@ -15,6 +15,8 @@
 //! * Authentication: CredSSP with NTLM only; the authentication layer gets no network access
 //!   ([`NoNetwork`]); the only name resolved is the target's.
 
+#![warn(missing_docs)]
+
 mod activation;
 pub mod cert;
 mod client;
@@ -38,12 +40,12 @@ pub use client::{
 pub use clipboard::ClipboardText;
 pub use error::{AuthStatus, DisconnectReason, NegotiationIssue, NetworkFailure, ServerCause};
 pub use frame::{
-    DirtyRegion, FrameSink, FrameState, FrameView, PointerBitmap, PointerShape, PointerUpdate,
-    Rect, SharedFrame,
+    DirtyRegion, FrameAllocError, FrameSink, FrameState, FrameView, PointerBitmap, PointerShape,
+    PointerUpdate, Rect, SharedFrame,
 };
 pub use input::{InputEvent, LockKeys, MouseButton, ctrl_alt_del};
 pub use known_hosts::{KeyPinStatus, KnownHost, KnownHosts, KnownHostsError, PinKind, PinStatus};
 pub use legacy::{KeyStrength, LegacyLevel, LegacyPrompt, PreviousPin, ServerKeySource};
 pub use license::LicenseStore;
 pub use net::NoNetwork;
-pub use options::{ConnectOptions, DesktopSize, Password, SecurityMode};
+pub use options::{ConnectOptions, DesktopSize, MAX_DESKTOP_SIDE, Password, SecurityMode};

@@ -39,9 +39,7 @@ fn wait_written(backend: &TestBackend, want: &[u8]) {
     assert_eq!(got, want);
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use tangram_base::lock;
 
 /// A starter that hands out a new [`TestBackend`] per start and keeps them for the test.
 fn test_starter(absolute: bool) -> (impl Starter, Arc<Mutex<Vec<Arc<TestBackend>>>>) {

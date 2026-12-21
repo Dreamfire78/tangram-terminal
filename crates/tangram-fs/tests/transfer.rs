@@ -102,6 +102,9 @@ fn part_files_are_recognised() {
     assert!(tangram_fs::transfer::is_part_name(
         ".big.bin.tangram-part-12-0"
     ));
+    assert!(tangram_fs::transfer::is_part_name(
+        ".big.bin.0123456789abcdef.tangram-part"
+    ));
     assert!(!tangram_fs::transfer::is_part_name("big.bin"));
     assert!(!tangram_fs::transfer::is_part_name(".bashrc"));
 }

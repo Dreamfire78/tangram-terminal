@@ -1,38 +1,35 @@
-//! Small file helpers: atomic write, UTF-8-safe truncation, process liveness.
+//! Small file helpers: atomic write, UTF-8-safe truncation.
 
 use crate::error::{IoAction, StateError};
-use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use tangram_base::ReplaceOptions;
 
-/// Path of the temporary file used while writing `target`.
-fn tmp_path(target: &Path) -> PathBuf {
-    let mut name = target
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    name.push(".tmp");
-    target.with_file_name(name)
-}
-
-/// Writes `data` to `target` atomically: temp file next to it, flush to disk, rename over the
-/// target (`std::fs::rename` replaces an existing file on Windows and Unix). On failure the old
-/// target is untouched and the temp file is removed.
+/// Writes `data` to `target` atomically ([`tangram_base::replace_file_with`], private: on Unix the file is 0600
+/// and new folders 0700; on Windows an existing file keeps its access rights). The data is on disk before the
+/// swap; on failure the old target is untouched and the temporary file is removed.
+///
+/// Errors name the step: writing (and flushing) the data is [`IoAction::Write`], everything after it (the swap)
+/// [`IoAction::RenameTo`], both with `target` as the path.
 pub(crate) fn write_atomic(target: &Path, data: &[u8]) -> Result<(), StateError> {
-    let tmp = tmp_path(target);
-    let result = (|| {
-        let mut f = fs::File::create(&tmp).map_err(|e| StateError::io(IoAction::Write, &tmp, e))?;
-        f.write_all(data)
-            .map_err(|e| StateError::io(IoAction::Write, &tmp, e))?;
-        f.sync_all()
-            .map_err(|e| StateError::io(IoAction::Write, &tmp, e))?;
-        drop(f);
-        fs::rename(&tmp, target).map_err(|e| StateError::io(IoAction::RenameTo, target, e))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    let mut written = false;
+    tangram_base::replace_file_with(target, ReplaceOptions::private(), |f| {
+        f.write_all(data)?;
+        // Flushed here so that a failing flush is reported as writing, as before; the second flush in
+        // `replace_file_with` finds nothing left to do.
+        f.sync_all()?;
+        written = true;
+        Ok(())
+    })
+    .map(|_| ())
+    .map_err(|e| {
+        let action = if written {
+            IoAction::RenameTo
+        } else {
+            IoAction::Write
+        };
+        StateError::io(action, target, e)
+    })
 }
 
 /// Keeps the newest part of `text` within `max_bytes`: drops the oldest lines, never splits a
@@ -59,6 +56,7 @@ pub(crate) fn truncate_oldest(text: &str, max_bytes: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn truncate_keeps_short_text() {
@@ -93,23 +91,47 @@ mod tests {
 
     #[test]
     fn atomic_write_replaces_and_leaves_no_tmp() {
-        let dir = crate::testutil::TempDir::new();
+        let dir = tangram_testutil::TestDir::new("state");
         let f = dir.path().join("a.txt");
         write_atomic(&f, b"one").unwrap();
         write_atomic(&f, b"two").unwrap();
         assert_eq!(fs::read(&f).unwrap(), b"two");
-        assert!(!tmp_path(&f).exists());
+        assert_eq!(tangram_testutil::entries(dir.path()), ["a.txt"]);
+    }
+
+    /// A file at the old fixed temporary name (`a.txt.tmp`) is neither used nor removed.
+    #[test]
+    fn atomic_write_ignores_a_planted_temporary_file() {
+        let dir = tangram_testutil::TestDir::new("state");
+        let f = dir.path().join("a.txt");
+        fs::write(dir.path().join("a.txt.tmp"), b"planted").unwrap();
+        write_atomic(&f, b"one").unwrap();
+        assert_eq!(fs::read(dir.path().join("a.txt.tmp")).unwrap(), b"planted");
+        assert_eq!(
+            tangram_testutil::entries(dir.path()),
+            ["a.txt", "a.txt.tmp"]
+        );
     }
 
     #[test]
     fn atomic_write_failure_cleans_up() {
-        let dir = crate::testutil::TempDir::new();
+        let dir = tangram_testutil::TestDir::new("state");
         // The target is a non-empty directory: the rename must fail.
         let target = dir.path().join("t");
         fs::create_dir(&target).unwrap();
         fs::write(target.join("x"), b"x").unwrap();
-        assert!(write_atomic(&target, b"data").is_err());
-        assert!(!tmp_path(&target).exists());
+        let e = write_atomic(&target, b"data").unwrap_err();
+        assert!(
+            matches!(
+                e,
+                StateError::Io {
+                    action: IoAction::Write,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert_eq!(tangram_testutil::entries(dir.path()), ["t"]);
         assert!(target.join("x").exists());
     }
 }

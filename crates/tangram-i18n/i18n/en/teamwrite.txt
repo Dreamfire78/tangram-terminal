@@ -26,13 +26,12 @@ applies-me-own = only me
 applies-me-override = only me (override)
 applies-file = everyone in "{name}"
 title-edit-file = Edit {name} in "{file}" (for everyone)
-hint-file = Applies to everyone who uses the connection file "{file}". Stored passwords are never saved there; use "Only for me …" for them.
-hint-only-me = Only for you: fields you fill in are saved as your own override in connections.toml; the connection file stays unchanged. "Edit" changes the connection for everyone.
-err-no-secret = Stored passwords are never written into a connection file. Leave this empty and choose the password with "Only for me …" afterwards.
+hint-file = Applies to everyone who uses the connection file "{file}". Stored passwords are never saved there; choose "only me" under "Applies to" to set them.
+hint-only-me = Only for you: fields you fill in are saved as your own override in connections.toml; the connection file stays unchanged. Choose the file under "Applies to" to change the connection for everyone.
+err-no-secret = Stored passwords are never written into a connection file. Leave this empty and choose the password with "Edit" only for you afterward.
 saving = Saving in the connection file …
 
 # Buttons and context menu.
-btn-only-me = Only for me …
 btn-copy = Copy to connection file …
 
 # Deleting from a connection file.
@@ -43,7 +42,7 @@ confirm-delete-many[other] = {n} connections are deleted from their connection f
 # Copying own connections into a connection file.
 title-copy[one] = Copy {n} connection to a connection file
 title-copy[other] = Copy {n} connections to a connection file
-hint-copy = The connections are copied into the connection file and apply to everyone who uses it; your own ones stay. Never copied: stored passwords and the program's answers (remote helper, durable sessions). User name and key file are often personal: switch them off if needed.
+hint-copy = The connections are copied into the connection file and apply to everyone who uses it; your own ones stay as long as "remove my own ones afterward" is off. Never copied: stored passwords and the program's answers (remote helper, durable sessions); when moving, they stay as your own overrides. User name and key file are often personal: switch them off if needed.
 label-copy-file = Connection file
 label-preview = Will be copied
 btn-browse = Browse …
@@ -55,7 +54,9 @@ label-new-name = Name of the block
 ph-new-name = from the file name
 switch-copy-user = copy the user name
 switch-copy-key = copy the key file
+switch-move = remove my own ones afterward
 label-same = Same name
+label-move = Move
 same-skip = skip
 same-replace = replace
 same-rename = rename
@@ -73,11 +74,13 @@ info-copied[one] = {n} connection copied into "{file}".
 info-copied[other] = {n} connections copied into "{file}".
 info-created[one] = Connection file "{file}" created with {n} connection and linked (changes allowed).
 info-created[other] = Connection file "{file}" created with {n} connections and linked (changes allowed).
+info-own-removed[one] = {n} of your own connections removed.
+info-own-removed[other] = {n} of your own connections removed.
 info-copy-skipped[one] = {n} skipped (name exists).
 info-copy-skipped[other] = {n} skipped (names exist).
 
 # Tooltip of the source chip of a connection of a file that may be changed.
-tip-chip = From the linked connection file "{name}" (changes allowed: "Edit" changes it for everyone; "Only for me …" keeps overrides of your own in connections.toml)
+tip-chip = From the linked connection file "{name}" (changes allowed: "Edit" with "Applies to" changes it for everyone, "only me" keeps overrides of your own in connections.toml)
 # Same, but the file is write-protected for the user although "Allow changes" is on.
 tip-chip-protected = From the linked connection file "{name}" (write-protected for you: only read; overrides of your own are kept in connections.toml)
 

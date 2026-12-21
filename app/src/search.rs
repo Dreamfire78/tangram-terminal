@@ -18,22 +18,15 @@ use tangram_i18n_egui::{PainterText, ResponseText};
 use crate::palette::{AppColor, Tok};
 use crate::render::Metrics;
 use crate::style;
+use crate::view::ui::{
+    BTN_HOVER, DIM, ERROR, FIELD_BORDER, PANEL, SEARCH_CURRENT, SEARCH_CURRENT_BORDER,
+    SEARCH_MATCH, TEXT,
+};
 
 /// Most matches collected (the counter then shows "10000+").
 const MAX_MATCHES: usize = 10_000;
 /// Minimum time between two searches caused by new output.
 const RESEARCH_INTERVAL: Duration = Duration::from_millis(300);
-
-const BAR_BG: Tok = Tok(AppColor::MenuBg);
-const BORDER: Tok = Tok(AppColor::InputBorder);
-const TEXT: Tok = Tok(AppColor::Text);
-const DIM: Tok = Tok(AppColor::TextSecondary);
-const ERROR: Tok = Tok(AppColor::ErrorText);
-const HOVER: Tok = Tok(AppColor::ButtonHover);
-/// Translucent yellow (premultiplied) for all matches, orange for the current one.
-const MATCH_BG: Tok = Tok(AppColor::SearchMatch);
-const CURRENT_BG: Tok = Tok(AppColor::SearchCurrent);
-const CURRENT_BORDER: Tok = Tok(AppColor::SearchCurrentBorder);
 
 /// Result of a key press for the bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,15 +231,15 @@ impl SearchBar {
                     vec2((c1 + 1 - c0) as f32 * m.cell_w, m.cell_h),
                 );
                 if current {
-                    painter.rect_filled(r, 0.0, CURRENT_BG);
+                    painter.rect_filled(r, 0.0, SEARCH_CURRENT);
                     painter.rect_stroke(
                         r,
                         0.0,
-                        Stroke::new(1.0, CURRENT_BORDER),
+                        Stroke::new(1.0, SEARCH_CURRENT_BORDER),
                         StrokeKind::Inside,
                     );
                 } else {
-                    painter.rect_filled(r, 0.0, MATCH_BG);
+                    painter.rect_filled(r, 0.0, SEARCH_MATCH);
                 }
             }
         }
@@ -269,7 +262,7 @@ impl SearchBar {
         let rect =
             crate::fit::place(body, area, vec2(width, h), crate::fit::HAlign::Right, 6.0).rect;
         let p = ui.painter();
-        p.rect_filled(rect, style::round(style::RADIUS), BAR_BG);
+        p.rect_filled(rect, style::round(style::RADIUS), PANEL);
         p.rect_stroke(
             rect,
             style::round(style::RADIUS),
@@ -278,7 +271,7 @@ impl SearchBar {
                 if self.focused {
                     crate::style::accent()
                 } else {
-                    BORDER.c()
+                    FIELD_BORDER.c()
                 },
             ),
             StrokeKind::Inside,
@@ -300,7 +293,7 @@ impl SearchBar {
                     Tok(AppColor::SelectionBg),
                 );
             } else if resp.hovered() {
-                p.rect_filled(r, style::round(style::RADIUS_SM), HOVER);
+                p.rect_filled(r, style::round(style::RADIUS_SM), BTN_HOVER);
             }
             // "@name" is a Font Awesome icon, anything else is drawn as text.
             if let Some(icon) = label.strip_prefix('@') {

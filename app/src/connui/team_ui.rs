@@ -2,10 +2,10 @@
 //! managing files (settings), and saving or removing the own overrides of one of their connections with the
 //! binding of its password to the connection's target.
 
+use crate::blockstate::ConnHost;
 use eframe::egui;
 use tangram_config::{Connections, OwnRdp, OwnSsh, TeamKind};
 use tangram_i18n::{Text, t};
-use tangram_layout::BlockId;
 
 use crate::app::TangramApp;
 use crate::connview::TeamSave;
@@ -59,7 +59,7 @@ impl TangramApp {
     /// binds its password: to the target after saving when `bind` says so, removed without a secret.
     pub(super) fn save_team(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         save: TeamSave,
         ctx: &egui::Context,
     ) {
@@ -168,7 +168,7 @@ impl TangramApp {
         }
         match late_problem {
             None => {
-                if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+                if let Some(v) = block.and_then(|b| self.blocks.conn_mut(b)) {
                     v.form = None;
                     v.select_after_save(&id);
                 }
@@ -182,7 +182,7 @@ impl TangramApp {
     /// Removes the own overrides of a connection of a linked file and the binding of its password.
     pub(super) fn remove_team_overrides(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         kind: TeamKind,
         id: &str,
         ctx: &egui::Context,
@@ -213,9 +213,9 @@ impl TangramApp {
         }
     }
 
-    fn team_form_error(&mut self, block: Option<BlockId>, text: Text) {
+    fn team_form_error(&mut self, block: Option<ConnHost>, text: Text) {
         if let Some(f) = block
-            .and_then(|b| self.conn_views.get_mut(&b))
+            .and_then(|b| self.blocks.conn_mut(b))
             .and_then(|v| v.form.as_mut())
         {
             f.error = Some(text);

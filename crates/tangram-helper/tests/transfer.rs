@@ -14,8 +14,7 @@ use tangram_proto::frame::{self, CLIENT_MAGIC, HELPER_MAGIC, Kind, MAX_FRAME, Me
 use tangram_proto::msg::decode_response;
 use tangram_proto::wire::Wire;
 use tangram_proto::{
-    ClientOptions, Connection, HELPER_TOO_OLD, Hello, PROTOCOL_VERSION, PathStyle, RemoteFs,
-    Request, Welcome, caps,
+    ClientOptions, Connection, Hello, PROTOCOL_VERSION, PathStyle, RemoteFs, Request, Welcome, caps,
 };
 
 fn helper_exe() -> PathBuf {
@@ -272,7 +271,12 @@ fn a_helper_without_write_stream_says_it_is_too_old() {
         .err()
         .expect("unsupported");
     assert_eq!(e.kind(), ErrorKind::Unsupported);
-    assert_eq!(e.detail(), HELPER_TOO_OLD);
+    assert_eq!(
+        e.cause(),
+        Some(tangram_fs::Cause::HelperTooOld {
+            capability: "fs.write_stream"
+        })
+    );
 }
 
 /// Throughput of a download from the helper process: `cargo test -p tangram-helper --release --test transfer

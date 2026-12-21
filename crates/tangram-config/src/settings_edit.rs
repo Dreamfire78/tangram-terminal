@@ -23,9 +23,13 @@ use crate::settings::{Settings, ShellProfileDef, allowed_markers, check_value, s
 /// A value for [`set_setting`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingValue {
+    /// A truth value.
     Bool(bool),
+    /// An integer.
     Int(i64),
+    /// A number.
     Float(f64),
+    /// A text.
     Text(String),
 }
 

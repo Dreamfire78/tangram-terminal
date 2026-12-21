@@ -17,7 +17,7 @@ use crate::error::{
 };
 use crate::keyfile::{self, PemEncryption, Probe};
 use crate::manager::Prompter;
-use crate::params::{AuthMethod, HostParams};
+use crate::params::{AuthMethod, HostParams, KeyOrigin};
 use crate::ppk::{self, Ppk, PpkFile};
 use crate::prompt::{KbdPrompt, PromptAnswer, PromptKind, Secret};
 use crate::stored::{
@@ -410,7 +410,34 @@ async fn publickey(
 ) -> Result<Outcome, DisconnectReason> {
     let user = ctx.params.user.clone();
     let mut files: Vec<KeyFile> = Vec::new();
-    for p in ctx.params.effective_identity_files() {
+    let approvals = ctx.prompter.key_approvals.clone();
+    let approved = |p: &Path| approvals.as_ref().is_some_and(|a| a.is_approved(p));
+    // `is_plain_local` runs synchronously here on purpose: it only reads text, the drive table
+    // (`GetDriveTypeW`, which answers from the mounted-volume data and does not open the path or contact a
+    // server, so a network drive that hangs does not block it) and, for local paths, `symlink_metadata` /
+    // `read_link` of the folders on the way, which never follow a link. Nothing here waits for a network
+    // server; the key file itself is read right below with a plain blocking read in the same async context.
+    // Caveat, not covered: a `subst` drive to a share counts as a fixed drive and its folders are looked at.
+
+    for (p, gate) in plan_key_files(
+        ctx.params,
+        &approved,
+        &tangram_base::netpath::is_plain_local,
+    ) {
+        if let KeyGate::Ask(origin) = gate {
+            // Without prompts the key file is left out and the other ways are tried.
+            match ask_key_file(ctx, &p, origin).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    soft(e, notes)?;
+                    continue;
+                }
+            }
+            if let Some(a) = &approvals {
+                a.approve(&p);
+            }
+        }
         match load_key_file(&p) {
             Some(Ok(f)) => files.push(f),
             Some(Err(problem)) => unusable(ctx, notes, p, problem),
@@ -552,6 +579,65 @@ async fn publickey(
         }
     }
     Ok(last)
+}
+
+/// What happens to a key file before anything touches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyGate {
+    /// Open it: entered by the user (or a default key), certainly on this computer, or approved.
+    Open,
+    /// From a team file or an import and not certainly on this computer: ask first (opening a network path signs
+    /// in to that computer with the account of the user).
+    Ask(KeyOrigin),
+}
+
+/// The key files of an attempt in order, each with its [`KeyGate`]. Only the texts of the paths are looked at
+/// (`plain_local`: `tangram_base::netpath::is_plain_local`, which reads the drive table and local links but never
+/// the path itself); `approved` asks the remembered answers.
+pub(crate) fn plan_key_files(
+    params: &HostParams,
+    approved: &dyn Fn(&Path) -> bool,
+    plain_local: &dyn Fn(&str) -> bool,
+) -> Vec<(PathBuf, KeyGate)> {
+    params
+        .effective_identity_files()
+        .into_iter()
+        .map(|p| {
+            let gate = match params.foreign_origin(&p) {
+                Some(origin) if !plain_local(&p.to_string_lossy()) && !approved(&p) => {
+                    KeyGate::Ask(origin)
+                }
+                _ => KeyGate::Open,
+            };
+            (p, gate)
+        })
+        .collect()
+}
+
+/// Asks whether the key file `path` of a team file or an import may be opened. `Ok(false)`: leave it out of this
+/// attempt. Without prompts: `Err(NeedsInput::ForeignKeyFile)`.
+async fn ask_key_file(
+    ctx: &AuthCtx<'_>,
+    path: &Path,
+    origin: KeyOrigin,
+) -> Result<bool, DisconnectReason> {
+    let answer = ctx
+        .prompter
+        .ask(
+            ctx.label,
+            PromptKind::ForeignKeyFile {
+                key_file: path.to_owned(),
+                origin,
+                server: tangram_base::netpath::server_of(&path.to_string_lossy()),
+            },
+            NeedsInput::ForeignKeyFile(path.to_owned()),
+            None,
+        )
+        .await?;
+    match answer {
+        PromptAnswer::KeyFile(open) => Ok(open),
+        _ => Err(DisconnectReason::Cancelled),
+    }
 }
 
 /// Records a key file that cannot be used. A warning (also after a successful sign-in) only for
@@ -887,6 +973,98 @@ async fn keyboard_interactive(
         }
     }
     Ok(last)
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+    use crate::params::ForeignKeyFile;
+    use std::cell::RefCell;
+
+    fn params(files: &[&str], foreign: &[(&str, KeyOrigin)]) -> HostParams {
+        let mut p = HostParams::new("h");
+        p.identity_files = files.iter().map(PathBuf::from).collect();
+        p.foreign_identity_files = foreign
+            .iter()
+            .map(|(f, origin)| ForeignKeyFile {
+                path: PathBuf::from(f),
+                origin: *origin,
+            })
+            .collect();
+        p
+    }
+
+    #[test]
+    fn foreign_key_files_off_this_computer_are_asked_for_first() {
+        let net = r"\\tangram-nonexistent-srv\share\k";
+        let p = params(
+            &[
+                net,
+                r"C:\Keys\team",
+                r"\\own\share\k",
+                "//srv/share/imported",
+            ],
+            &[
+                (net, KeyOrigin::TeamFile),
+                (r"C:\Keys\team", KeyOrigin::TeamFile),
+                ("//srv/share/imported", KeyOrigin::Import),
+            ],
+        );
+        // The paths the check was asked about: only the text is used.
+        let seen = RefCell::new(Vec::new());
+        let local = |s: &str| {
+            seen.borrow_mut().push(s.to_owned());
+            s.starts_with("C:")
+        };
+        let plan = plan_key_files(&p, &|_| false, &local);
+        assert_eq!(
+            plan.iter().map(|(_, g)| *g).collect::<Vec<_>>(),
+            [
+                KeyGate::Ask(KeyOrigin::TeamFile),
+                // A local key of a team file opens as before.
+                KeyGate::Open,
+                // Entered by the user: never asked, never checked.
+                KeyGate::Open,
+                KeyGate::Ask(KeyOrigin::Import),
+            ]
+        );
+        assert_eq!(
+            *seen.borrow(),
+            [net, r"C:\Keys\team", "//srv/share/imported"],
+            "only foreign key files are checked"
+        );
+    }
+
+    #[test]
+    fn approved_key_files_open_without_a_question() {
+        let net = r"\\srv\share\k";
+        let p = params(&[net], &[(net, KeyOrigin::Import)]);
+        let approved = |q: &Path| q == Path::new(net);
+        assert_eq!(
+            plan_key_files(&p, &approved, &|_| false)[0].1,
+            KeyGate::Open
+        );
+        let other = params(
+            &[r"\\srv\share\k2"],
+            &[(r"\\srv\share\k2", KeyOrigin::Import)],
+        );
+        assert_eq!(
+            plan_key_files(&other, &approved, &|_| false)[0].1,
+            KeyGate::Ask(KeyOrigin::Import),
+            "a changed path asks again"
+        );
+    }
+
+    #[test]
+    fn default_keys_are_never_asked_for() {
+        let mut p = params(&[], &[]);
+        p.default_identity_dir = Some(PathBuf::from(r"\\home-srv\u\.ssh"));
+        assert!(
+            plan_key_files(&p, &|_| false, &|_| false)
+                .iter()
+                .all(|(_, g)| *g == KeyGate::Open)
+        );
+    }
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 //! way out [`Text::data`]) make. Missing a wrapper? Add one here: it takes `impl AsRef<Text>` and resolves it
 //! with [`Text::resolve`] (current language), nothing else.
 #![allow(clippy::disallowed_methods)] // this crate is the allowed place (scripts/i18n-check.ps1)
+#![warn(missing_docs)]
 
 use std::sync::Arc;
 
@@ -81,22 +82,35 @@ pub fn layout_job(ui: &Ui, job: LayoutJob) -> Arc<Galley> {
 pub trait UiText {
     /// A label from a [`RichText`] made with [`rich`] (or an icon glyph): the words came from a [`Text`].
     fn label_rich(&mut self, text: RichText) -> Response;
+    /// A label from a [`Text`] in the current language.
     fn label_t(&mut self, text: impl AsRef<Text>) -> Response;
+    /// A label in `color`.
     fn colored_label_t(&mut self, color: Color32, text: impl AsRef<Text>) -> Response;
+    /// Bold text (`Ui::strong`).
     fn strong_t(&mut self, text: impl AsRef<Text>) -> Response;
+    /// Dimmed text (`Ui::weak`).
     fn weak_t(&mut self, text: impl AsRef<Text>) -> Response;
+    /// Small text (`Ui::small`).
     fn small_t(&mut self, text: impl AsRef<Text>) -> Response;
+    /// A heading (`Ui::heading`).
     fn heading_t(&mut self, text: impl AsRef<Text>) -> Response;
+    /// A button; the response tells whether it was clicked.
     fn button_t(&mut self, text: impl AsRef<Text>) -> Response;
+    /// A small button (no frame padding), for toolbars and rows.
     fn small_button_t(&mut self, text: impl AsRef<Text>) -> Response;
+    /// A selectable label, shown highlighted when `selected`.
     fn selectable_label_t(&mut self, selected: bool, text: impl AsRef<Text>) -> Response;
+    /// A checkbox that reads and writes `checked`.
     fn checkbox_t(&mut self, checked: &mut bool, text: impl AsRef<Text>) -> Response;
+    /// A radio button, on when `selected`.
     fn radio_t(&mut self, selected: bool, text: impl AsRef<Text>) -> Response;
+    /// A menu button; `add_contents` fills the popup and its result is `Some` while the menu is open.
     fn menu_button_t<R>(
         &mut self,
         text: impl AsRef<Text>,
         add_contents: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<Option<R>>;
+    /// A collapsing header; `add_contents` runs only while it is open.
     fn collapsing_t<R>(
         &mut self,
         text: impl AsRef<Text>,
@@ -159,8 +173,11 @@ impl UiText for Ui {
 
 /// Tooltips on a `Response`.
 pub trait ResponseText: Sized {
+    /// A tooltip shown when the widget is hovered.
     fn on_hover_t(self, text: impl AsRef<Text>) -> Self;
+    /// A tooltip that follows the pointer instead of sitting next to the widget.
     fn on_hover_t_at_pointer(self, text: impl AsRef<Text>) -> Self;
+    /// A tooltip shown while the widget is disabled.
     fn on_disabled_hover_t(self, text: impl AsRef<Text>) -> Self;
 }
 

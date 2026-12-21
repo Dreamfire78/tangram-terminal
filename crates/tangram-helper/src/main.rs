@@ -63,12 +63,7 @@ fn main() -> ExitCode {
         return match arg.as_str() {
             // For the installer (M5): which helper is on the target.
             "--version" => {
-                println!(
-                    "tangram-helper {} protocol {}..={}",
-                    env!("CARGO_PKG_VERSION"),
-                    tangram_proto::MIN_PROTOCOL_VERSION,
-                    tangram_proto::PROTOCOL_VERSION
-                );
+                println!("{}", tangram_proto::helper_version_line());
                 ExitCode::SUCCESS
             }
             // The session daemon, started by the helper itself when a durable session is needed.

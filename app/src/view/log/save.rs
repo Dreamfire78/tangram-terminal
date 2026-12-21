@@ -19,7 +19,7 @@ pub(super) enum Saving {
     Writing(Receiver<Result<(), String>>),
 }
 
-type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+use tangram_base::Waker as Wake;
 
 /// Opens the dialog for `text` with the suggested file `name`.
 pub(super) fn start(text: String, name: String, wake: Wake) -> Saving {
@@ -72,7 +72,14 @@ fn write(path: PathBuf, text: String, wake: Wake) -> Receiver<Result<(), String>
     let spawned = std::thread::Builder::new()
         .name("tangram-save-output".into())
         .spawn(move || {
-            let r = std::fs::write(&path, text.as_bytes()).map_err(|e| e.to_string());
+            // A file of the user's choice: replaced atomically, rights kept, a link followed.
+            let r = tangram_base::replace_file(
+                &path,
+                text.as_bytes(),
+                tangram_base::ReplaceOptions::document(),
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string());
             let _ = tx.send(r);
             wake();
         });
@@ -138,6 +145,19 @@ mod tests {
         }
         assert!(s.is_none());
         assert_eq!(std::fs::read(&path).unwrap(), "a\nb\u{e4}\n".as_bytes());
+        // An existing file is replaced as a whole; no temporary file stays behind.
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(vec![path.clone()])).unwrap();
+        let mut s = Some(Saving::Asking {
+            rx,
+            text: "new\n".into(),
+        });
+        while matches!(poll(&mut s, &wake), Ok(true)) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"new\n");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         // Cancelled: nothing happens.
         let (tx, rx) = mpsc::channel();
         tx.send(Ok(Vec::new())).unwrap();

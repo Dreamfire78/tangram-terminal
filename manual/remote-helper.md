@@ -6,6 +6,8 @@ connection drops, open things from its shell with the `tt` command, and work as 
 connection is a plain terminal. This chapter explains how to install, update, and remove the helper, and describes
 everything it enables.
 
+The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
+
 ## What the helper does
 
 The helper is one small file (about 1.4 MB; the bar that offers it shows the size) in the folder `~/.tangram` of your
@@ -108,7 +110,7 @@ computer or SSH host whose shell you typed it in.
 | `tt procs` (or `tt ps`) | Opens the Processes block of that computer or SSH host |
 | `command \| tt view` | Shows the output of a command live in a log view |
 | `tt view -- command args …` | Runs the command in this shell and shows its output live: standard output and standard error in different colors, each switchable, with the exit code at the end |
-| `tt help` (also `tt`, `-h`, `--help`) | Shows the help |
+| `tt help` (also `tt`, `-h`, `--help`, `-?`, `/?`) | Shows the help |
 | `tt --version` (or `-V`) | Shows the version (on an SSH host, the version of the helper) |
 
 ![An SSH terminal on demo-server with the Directory block that tt view opened below it](images/helper-tt-view.png)
@@ -133,12 +135,21 @@ with `Ctrl+F`, and when the build ends, the exit code is shown at the bottom.
 
 ### Exit codes and messages
 
+`tt` behaves the same on this computer and on an SSH host. `/?` after a command (for example `tt view /?`) shows the
+short usage; `tt help` shows the full help. A wrong or incomplete command names the command as you typed it and shows
+the short usage with the pointer "More: tt help"; for example `tt view` without a path says "tt view: path
+missing", and an unknown command says that it is unknown.
+
 `tt` ends with 0 when it opened something (or showed the help), 1 for an error (path missing, Tangram Terminal not
 reachable, or block closed), and 2 for wrong use. Its messages are in the language of the shell (`LANG` on the SSH host)
-and say what is wrong, for example "Tangram Terminal is not connected to the helper of this connection" (the connection
-was lost or the shell was not started by Tangram Terminal), "… does not exist", "Too many output streams at the same
-time; please close one of their blocks.", or "The Tangram Terminal connected to this helper does not know this command
-(older version); please update Tangram Terminal."
+and say what is wrong, for example:
+
+- "Tangram Terminal is not connected to the helper of this connection" (the connection was lost, or the shell was not
+  started by Tangram Terminal)
+- "… does not exist"
+- "Too many output streams at the same time; please close one of their blocks."
+- "The Tangram Terminal connected to this helper does not know this command (older version); please update Tangram
+  Terminal."
 
 ## Durable sessions
 
@@ -164,7 +175,8 @@ The block does not close. A bar tells what is going on:
 | Bar | Meaning |
 |---|---|
 | Disconnected – reconnecting … (next attempt in 12 s; reason) | The program tries again by itself, at growing intervals. Click **Connect now** to try at once. |
-| Disconnected – reason. Enter: connect | Nothing is retried, for example after you disconnected on purpose. Press `Enter`. |
+| Disconnected by you. Enter: connect | You disconnected on purpose, so nothing is retried. Press `Enter` to connect again. |
+| Disconnected – reason. Enter: connect | Nothing is retried. Press `Enter` to connect again. |
 | Session lost: it no longer runs on the remote host (restarted?) | The session is gone, for example after a reboot. Click **New shell** to start a new one. |
 | Input discarded: the session is not connected right now. | Keys you typed while disconnected are not stored |
 
@@ -177,6 +189,32 @@ during the disconnection is lost]" marks the gap. On Linux, durable sessions rec
 up or the network changes.
 
 If the helper cannot start a session, the terminal says why and offers `Enter` to try again, or **Start normal shell**.
+
+### Resume a session when you connect
+
+When a new durable block connects (with `Alt+G`, from the Connections block, as a new block, or from a saved tab),
+Tangram Terminal first looks for free durable sessions on the SSH host, that is, sessions that no block shows, for
+example sessions you kept running when you closed their blocks:
+
+- If none is free, a new session starts.
+- If exactly one is free and runs as the user of the connection, the block resumes it at once.
+- If several are free, or if the only free one runs as another user (for example `root`), the block lists them, so that
+  nobody lands in a session of another user without a question:
+
+![The list "Running durable sessions on demo-server" with two bash sessions and the buttons Resume, New session, Open all, and End session](images/helper-durable-resume.png)
+
+| Button | Key | What it does |
+|---|---|---|
+| **Resume** | `Enter` | Attaches the block to the selected session (select with `Up` and `Down`) |
+| **New session** | `N` | Starts a new session and leaves the others running |
+| **Open all** | `A` | The block resumes the selected session; every other free session opens in its own block beside it |
+| **End session** | `Del` | Ends the selected session after a confirmation; the list stays open |
+
+`Esc` connects nothing: the block says "Not connected: no durable session chosen." Press `Enter` to look for free
+sessions again. A saved tab or workspace remembers which session each block showed, and its blocks resume exactly these
+sessions if they are still free; a block that remembers a session takes it up without a question, even one that runs as
+another user. A session that runs as another user (see [Switch user …](#run-as-another-user)) is offered in the list as
+well, with that user in its row. Shells of **Switch user …** and normal shells never ask.
 
 ### Turn durable sessions on or off
 
@@ -286,9 +324,9 @@ deletes a remembered one.
 > A block that works as another user also deletes into that user's trash, not your own. The block says so when you
 > delete something.
 
-**Example:** You want to read a log that only `root` may read. In an SSH terminal, open the block menu,
-choose **Switch user …**, choose **root**, and enter your password. A new terminal opens as root; in it,
-`tt view /var/log/auth.log` opens the file in a log view next to it, and your first terminal stays as you.
+**Example:** You want to read a log that only `root` may read. In an SSH terminal, open the block menu, choose **Switch
+user …**, choose **root**, and enter your password. A new terminal opens as root; in it, `tt view /var/log/auth.log`
+opens the file in a log view next to it, and your first terminal keeps running as your own user.
 
 ## See also
 

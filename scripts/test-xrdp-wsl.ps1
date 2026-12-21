@@ -106,6 +106,12 @@ fi
 for b in xsetroot xeyes; do
     command -v "$b" >/dev/null || apt_install x11-apps x11-xserver-utils
 done
+# The clipboard test (tests/wsl_xrdp.rs) sets and reads the X selection with xclip.
+command -v xclip >/dev/null || apt_install xclip
+# Lock files of X servers that no longer run make sesman skip display numbers.
+for l in /tmp/.X1[0-9]-lock /tmp/.X2[0-9]-lock; do
+    [ -f "$l" ] && ! kill -0 "$(tr -d ' ' < "$l")" 2>/dev/null && rm -f "$l"
+done
 if ! id "$USER_NAME" >/dev/null 2>&1; then
     useradd -m -s /bin/bash -c "tangram RDP test user" "$USER_NAME"
 fi

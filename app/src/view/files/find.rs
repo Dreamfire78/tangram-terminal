@@ -7,7 +7,6 @@ use tangram_i18n_egui::PainterText;
 use super::super::lineedit::{EditOutcome, LineEdit};
 use super::super::ui::{self, font};
 use super::super::{Host, KeyPress};
-use crate::style;
 
 /// Height of the bar.
 pub(crate) const BAR_H: f32 = 32.0;
@@ -80,11 +79,7 @@ impl FindBar {
         let ctrl = k.mods.ctrl && !k.mods.alt;
         match k.key {
             Key::V if ctrl => {
-                let text = host
-                    .app
-                    .clipboard
-                    .as_mut()
-                    .and_then(|cb| cb.get_text().ok());
+                let text = host.clipboard_get();
                 if let Some(t) = text {
                     let line = t.lines().next().unwrap_or_default().to_owned();
                     if self.edit.insert(&line) {
@@ -95,18 +90,14 @@ impl FindBar {
             }
             Key::C if ctrl => {
                 let s = self.edit.selected_text().to_owned();
-                if !s.is_empty()
-                    && let Some(cb) = host.app.clipboard.as_mut()
-                {
-                    let _ = cb.set_text(s);
+                if !s.is_empty() {
+                    host.clipboard_set(s);
                 }
                 return FindKey::Used;
             }
             Key::X if ctrl => {
                 if let Some(s) = self.edit.cut() {
-                    if let Some(cb) = host.app.clipboard.as_mut() {
-                        let _ = cb.set_text(s);
-                    }
+                    host.clipboard_set(s);
                     return FindKey::Changed;
                 }
                 return FindKey::Used;
@@ -180,20 +171,7 @@ impl FindBar {
             self.focused = true;
         }
         let focused = self.focused && active;
-        p.rect_filled(field, style::round(style::RADIUS_SM), ui::FIELD.c());
-        p.rect_stroke(
-            field,
-            style::round(style::RADIUS_SM),
-            egui::Stroke::new(
-                1.0,
-                if focused {
-                    ui::FIELD_FOCUS.c()
-                } else {
-                    ui::FIELD_BORDER.c()
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
+        ui::field_frame(&p, field, ui::FieldState::focused(focused));
         let inner = field.shrink2(vec2(6.0, 0.0));
         if self.edit.text().is_empty() {
             p.text_t(

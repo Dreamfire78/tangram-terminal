@@ -1,8 +1,9 @@
 use super::*;
 use crate::connview::{
-    BtnAct, ConfirmKind, ConnView, FileHead, MRow, Section, ValidateCtx, filter_manage,
-    manage_items,
+    BtnAct, ConfirmKind, ConnView, FileHead, FormOutcome, MRow, Section, ValidateCtx,
+    filter_manage, manage_items,
 };
+use eframe::egui;
 use std::sync::Arc;
 use tangram_config::{LinkedFile, LinkedFiles, LinkedSet, TeamChange, TeamFile};
 use tangram_i18n::Lang;
@@ -161,17 +162,24 @@ fn a_connection_of_a_file_that_may_be_changed_is_edited_for_everyone() {
     let mut v = view();
     select(&mut v, &cx, DB, ConnectionKind::Ssh);
     let acts: Vec<BtnAct> = v.buttons(&cx).iter().map(|b| b.act).collect();
-    assert!(acts.contains(&BtnAct::EditOverrides) && acts.contains(&BtnAct::Delete));
+    assert!(acts.contains(&BtnAct::Delete));
     v.activate(BtnAct::Edit, &cx);
+    // "Edit" starts with "only me": the overrides, the file stays as it is.
+    let f = v.form.as_ref().unwrap();
+    assert!(f.team.is_some() && f.file.is_none());
+    assert_eq!(f.value(FieldId::AppliesTo), "");
+    // Choosing the file switches to the form of the file's connection.
+    set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "abc");
+    v.sync_applies(&cx);
     let f = v.form.as_mut().unwrap();
-    assert!(!f.name_locked());
+    assert!(!f.name_locked() && f.team.is_none());
     // The form says whom it is for and has no field for a stored password.
     let applies = f
         .fields
         .iter()
         .find(|x| x.id == FieldId::AppliesTo)
         .unwrap();
-    let shown = applies.choice_text(&applies.choices.as_ref().unwrap()[0]);
+    let shown = applies.choice_text(&applies.choices.as_ref().unwrap()[1]);
     assert!(shown.resolve_in(Lang::De).contains("Team"));
     assert!(!has(f, FieldId::PasswordSecret) && !has(f, FieldId::PassphraseSecret));
     assert_eq!(f.value(FieldId::Host), "db.example.test");
@@ -198,12 +206,12 @@ fn a_connection_of_a_file_that_may_be_changed_is_edited_for_everyone() {
 }
 
 #[test]
-fn only_for_me_opens_the_overrides_and_says_so() {
+fn edit_opens_the_overrides_first_and_says_so() {
     let fx = Fx::new();
     let cx = fx.cx();
     let mut v = view();
     select(&mut v, &cx, DB, ConnectionKind::Rdp);
-    v.activate(BtnAct::EditOverrides, &cx);
+    v.activate(BtnAct::Edit, &cx);
     let f = v.form.as_ref().unwrap();
     assert!(f.team.is_some() && f.file.is_none());
     let applies = f
@@ -215,6 +223,95 @@ fn only_for_me_opens_the_overrides_and_says_so() {
         .choice_text(&applies.choices.as_ref().unwrap()[0])
         .resolve_in(Lang::En);
     assert!(text.contains("only me"), "{text}");
+    // The list offers both ways, not just one entry.
+    assert_eq!(applies.choices.as_ref().unwrap().len(), 2);
+    assert_eq!(f.value(FieldId::AppliesTo), "");
+}
+
+#[test]
+fn applies_to_switches_between_the_overrides_and_the_file_in_both_ways() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let mut v = view();
+    for kind in [ConnectionKind::Ssh, ConnectionKind::Rdp] {
+        select(&mut v, &cx, DB, kind);
+        v.activate(BtnAct::Edit, &cx);
+        assert!(v.form.as_ref().unwrap().team.is_some());
+        set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "abc");
+        v.sync_applies(&cx);
+        let f = v.form.as_ref().unwrap();
+        assert!(f.file.is_some() && f.team.is_none());
+        assert_eq!(f.value(FieldId::AppliesTo), "abc");
+        // Back to the overrides: the field shows what the form is.
+        set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "");
+        v.sync_applies(&cx);
+        let f = v.form.as_ref().unwrap();
+        assert!(f.file.is_none() && f.team.is_some());
+        assert_eq!(f.value(FieldId::AppliesTo), "");
+        v.form = None;
+    }
+}
+
+#[test]
+fn switching_applies_to_carries_what_was_entered_in_both_forms() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let mut v = view();
+    select(&mut v, &cx, DB, ConnectionKind::Ssh);
+    v.activate(BtnAct::Edit, &cx);
+    v.form.as_mut().unwrap().ensure_baseline();
+    set(v.form.as_mut().unwrap(), FieldId::User, "typed-user");
+    set(v.form.as_mut().unwrap(), FieldId::Port, "2299");
+    set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "abc");
+    v.sync_applies(&cx);
+    let f = v.form.as_ref().unwrap();
+    assert!(f.file.is_some() && f.team.is_none());
+    assert_eq!(f.value(FieldId::User), "typed-user");
+    assert_eq!(f.value(FieldId::Port), "2299");
+    assert!(f.changed(), "carried values count as entered");
+    // Entered in the form for everyone, carried back to the overrides; what was only prefilled stays behind.
+    set(v.form.as_mut().unwrap(), FieldId::User, "other-user");
+    set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "");
+    v.sync_applies(&cx);
+    let f = v.form.as_ref().unwrap();
+    assert!(f.file.is_none() && f.team.is_some());
+    assert_eq!(f.value(FieldId::User), "other-user");
+    assert_eq!(f.value(FieldId::Port), "2299");
+    assert_eq!(
+        f.value(FieldId::Host),
+        "",
+        "the file's host is not copied into the overrides"
+    );
+}
+
+#[test]
+fn switching_applies_to_without_entries_carries_nothing() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let mut v = view();
+    select(&mut v, &cx, DB, ConnectionKind::Ssh);
+    v.activate(BtnAct::Edit, &cx);
+    v.form.as_mut().unwrap().ensure_baseline();
+    set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "abc");
+    v.sync_applies(&cx);
+    set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "");
+    v.sync_applies(&cx);
+    let f = v.form.as_ref().unwrap();
+    assert_eq!(f.value(FieldId::Host), "");
+}
+
+#[test]
+fn the_form_for_everyone_saves_into_the_file_only_after_choosing_it() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let mut v = view();
+    select(&mut v, &cx, DB, ConnectionKind::Ssh);
+    v.activate(BtnAct::Edit, &cx);
+    // Left on "only me": saving writes overrides, never the file.
+    assert!(!matches!(
+        v.save_form(&cx),
+        Some(ConnCmd::WriteTeam { .. }) | Some(ConnCmd::WriteTeamMany(_))
+    ));
 }
 
 #[test]
@@ -224,7 +321,7 @@ fn a_read_only_file_keeps_the_former_behaviour() {
     let mut v = view();
     select(&mut v, &cx, "team:ro/ro1", ConnectionKind::Ssh);
     let acts: Vec<BtnAct> = v.buttons(&cx).iter().map(|b| b.act).collect();
-    assert!(!acts.contains(&BtnAct::EditOverrides) && !acts.contains(&BtnAct::Delete));
+    assert!(!acts.contains(&BtnAct::Delete));
     v.activate(BtnAct::Edit, &cx);
     let f = v.form.as_ref().unwrap();
     assert!(f.team.is_some() && f.file.is_none() && !has(f, FieldId::AppliesTo));
@@ -339,12 +436,15 @@ fn the_copy_form_previews_and_leaves_out_what_is_personal() {
         dest,
         entries,
         same,
+        remove_own,
     }) = v.save_form(&cx)
     else {
         panic!();
     };
     assert_eq!(dest, CopyDest::File("abc".into()));
     assert_eq!(same, SameName::Skip);
+    // Moving is off unless it is switched on.
+    assert_eq!(remove_own, None);
     let [TeamEntry::Ssh(e)] = entries.as_slice() else {
         panic!("{entries:?}");
     };
@@ -574,6 +674,8 @@ fn the_note_about_a_new_name_shows_only_once_the_name_changed() {
     let mut v = view();
     select(&mut v, &cx, DB, ConnectionKind::Ssh);
     v.activate(BtnAct::Edit, &cx);
+    set(v.form.as_mut().unwrap(), FieldId::AppliesTo, "abc");
+    v.sync_applies(&cx);
     let f = v.form.as_mut().unwrap();
     assert!(crate::connui::team_write::rename_note(f).is_none());
     set(f, FieldId::Name, "db-new");
@@ -671,8 +773,8 @@ fn a_write_protected_file_is_treated_like_a_read_only_one() {
     select(&mut v, &cx, DB, ConnectionKind::Ssh);
     let buttons = v.buttons(&cx);
     let acts: Vec<BtnAct> = buttons.iter().map(|b| b.act).collect();
-    // No "for everyone": no Delete of the entry, no "Only for me …" as a second way; Edit keeps overrides.
-    assert!(!acts.contains(&BtnAct::EditOverrides) && !acts.contains(&BtnAct::Delete));
+    // No "for everyone": no Delete of the entry; Edit keeps overrides.
+    assert!(!acts.contains(&BtnAct::Delete));
     let remove = buttons
         .iter()
         .find(|b| b.act == BtnAct::RemoveOverrides)
@@ -800,4 +902,282 @@ fn imported_connections_are_chosen_and_the_first_is_revealed() {
         v.clamp(&cx);
     }
     assert!(v.select_imported.is_none() && v.picked.is_empty());
+}
+
+fn copy_cmd(v: &mut ConnView, cx: &ListCtx, items: &[&ManageItem], switch_move: bool) -> ConnCmd {
+    v.copy_form(items, cx);
+    let f = v.form.as_mut().unwrap();
+    let field = f
+        .fields
+        .iter_mut()
+        .find(|x| x.id == FieldId::CopyMove)
+        .unwrap();
+    // Off before it is touched.
+    assert!(!field.switch_on());
+    field.set_switch(switch_move);
+    f.fields
+        .iter_mut()
+        .find(|x| x.id == FieldId::CopyUser)
+        .unwrap()
+        .set_switch(false);
+    v.save_form(cx).unwrap()
+}
+
+#[test]
+fn the_copy_form_moves_only_when_asked_and_keeps_what_it_leaves_out_as_overrides() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let items: Vec<&ManageItem> = fx
+        .it
+        .iter()
+        .filter(|i| i.entry.source == ConnectionSource::Own)
+        .collect();
+    let mut v = view();
+    let ConnCmd::CopyToTeam { remove_own, .. } = copy_cmd(&mut v, &cx, &items, false) else {
+        panic!()
+    };
+    assert_eq!(remove_own, None);
+    let mut v = view();
+    let ConnCmd::CopyToTeam {
+        remove_own: Some(own),
+        entries,
+        ..
+    } = copy_cmd(&mut v, &cx, &items, true)
+    else {
+        panic!()
+    };
+    assert_eq!((own.ssh.len(), own.rdp.len()), (1, 1));
+    assert!(!own.with_user && own.with_key);
+    assert_eq!(entries.len(), 2);
+    // What the copy left out stays as the overrides of the connection of the file.
+    let dev = move_override_ssh(&own.ssh[0], "team:abc/mine", own.with_user, own.with_key);
+    assert_eq!(dev.name, "team:abc/mine");
+    assert_eq!(dev.user.as_deref(), Some("me"));
+    assert_eq!(dev.password_secret.as_deref(), Some("pw"));
+    assert_eq!(dev.helper, Some(true));
+    assert_eq!(
+        (dev.identity_file, dev.host, dev.tags),
+        (None, None, vec![])
+    );
+    let dev = move_override_rdp(&own.rdp[0], "team:abc/desk", own.with_user);
+    assert_eq!(dev.user.as_deref(), Some("me"));
+    assert_eq!(dev.host, None);
+}
+
+#[test]
+fn only_the_copies_that_were_written_are_known_as_written() {
+    let file = TeamFile {
+        ssh: vec![OwnSsh {
+            name: "web".into(),
+            ..OwnSsh::default()
+        }],
+        ..TeamFile::default()
+    };
+    let e = |n: &str| {
+        TeamEntry::Ssh(OwnSsh {
+            name: n.into(),
+            ..OwnSsh::default()
+        })
+    };
+    let list = [e("web"), e("db")];
+    // "skip": the name the file has is refused, the other one is written.
+    let changes = copy_changes(Some(&file), &list, SameName::Skip);
+    let report = tangram_config::TeamWriteReport {
+        done: vec![(tangram_config::TeamKind::Ssh, "db".into())],
+        refused: Vec::new(),
+    };
+    assert_eq!(
+        copy_written(&changes, &report),
+        [None, Some("db".to_owned())]
+    );
+    // "rename": the copy of "web" is written as "web-2".
+    let changes = copy_changes(Some(&file), &list, SameName::Rename);
+    let report = tangram_config::TeamWriteReport {
+        done: vec![
+            (tangram_config::TeamKind::Ssh, "web-2".into()),
+            (tangram_config::TeamKind::Ssh, "db".into()),
+        ],
+        refused: Vec::new(),
+    };
+    assert_eq!(
+        copy_written(&changes, &report),
+        [Some("web-2".to_owned()), Some("db".to_owned())]
+    );
+    // Nothing written (the write failed or a colleague's change is in the way): nothing is known as written.
+    let none = tangram_config::TeamWriteReport::default();
+    assert_eq!(copy_written(&changes, &none), [None, None]);
+}
+
+#[test]
+fn a_form_with_changes_asks_before_esc_and_one_without_closes() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let none = egui::Modifiers::NONE;
+    let mut v = view();
+    // Every form of the block: edit of a connection of a file (both ways), a new one, several, a copy.
+    let open: Vec<fn(&mut ConnView)> = vec![
+        |v| {
+            let cx = Fx::new();
+            let cx = cx.cx();
+            select(v, &cx, DB, ConnectionKind::Ssh);
+            v.activate(BtnAct::Edit, &cx);
+        },
+        |v| {
+            let fx = Fx::new();
+            let cx = fx.cx();
+            v.activate(BtnAct::New, &cx);
+        },
+        |v| {
+            let fx = Fx::new();
+            v.form = Some(multi_form(&fx, &[DB]));
+        },
+        |v| {
+            let fx = Fx::new();
+            let cx = fx.cx();
+            let items: Vec<&ManageItem> = fx
+                .it
+                .iter()
+                .filter(|i| i.entry.source == ConnectionSource::Own)
+                .collect();
+            v.copy_form(&items, &cx);
+        },
+    ];
+    for (n, make) in open.iter().enumerate() {
+        v.form = None;
+        v.confirm = None;
+        make(&mut v);
+        assert!(v.form.is_some(), "form {n}");
+        v.form.as_mut().unwrap().ensure_baseline();
+        // Untouched: Esc closes at once.
+        assert_eq!(v.key(egui::Key::Escape, none, &cx), None);
+        assert!(v.form.is_none() && v.confirm.is_none(), "form {n}");
+        // Changed: Esc asks, the form stays.
+        make(&mut v);
+        let f = v.form.as_mut().unwrap();
+        f.ensure_baseline();
+        let i = f
+            .fields
+            .iter()
+            .position(|x| x.choices.is_none() && x.switch.is_none() && x.id != FieldId::Preview)
+            .unwrap_or(0);
+        if f.fields[i].switch.is_none() && f.fields[i].choices.is_none() {
+            f.fields[i].value.push('x');
+        } else {
+            f.cycle(0, true);
+        }
+        assert_eq!(v.key(egui::Key::Escape, none, &cx), None);
+        assert!(v.form.is_some(), "form {n}");
+        assert_eq!(
+            v.confirm.as_ref().map(|c| c.kind.clone()),
+            Some(ConfirmKind::DiscardForm),
+            "form {n}"
+        );
+    }
+}
+
+#[test]
+fn the_discard_question_keeps_the_form_on_esc_and_drops_it_on_yes() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let none = egui::Modifiers::NONE;
+    let mut v = view();
+    v.activate(BtnAct::New, &cx);
+    let f = v.form.as_mut().unwrap();
+    f.ensure_baseline();
+    set(f, FieldId::Name, "web");
+    v.key(egui::Key::Escape, none, &cx);
+    // The default of the question is the harmless button.
+    assert_eq!(v.confirm.as_ref().unwrap().cursor, 1);
+    // Esc in the question goes back to the form with what was typed.
+    v.key(egui::Key::Escape, none, &cx);
+    assert!(v.confirm.is_none());
+    assert_eq!(v.form.as_ref().unwrap().value(FieldId::Name), "web");
+    // Enter on the default does not discard either.
+    v.key(egui::Key::Escape, none, &cx);
+    v.key(egui::Key::Enter, none, &cx);
+    assert!(v.form.is_some() && v.confirm.is_none());
+    // The button "Verwerfen" does.
+    v.key(egui::Key::Escape, none, &cx);
+    v.key(egui::Key::Tab, none, &cx);
+    assert_eq!(v.confirm.as_ref().unwrap().cursor, 0);
+    v.key(egui::Key::Enter, none, &cx);
+    assert!(v.form.is_none() && v.confirm.is_none());
+    // The button "Abbrechen" of the form itself closes without a question (it says so).
+    v.activate(BtnAct::New, &cx);
+    let f = v.form.as_mut().unwrap();
+    f.ensure_baseline();
+    set(f, FieldId::Name, "db");
+    assert_eq!(v.form_outcome(FormOutcome::Cancel, &cx), None);
+    assert!(v.form.is_none() && v.confirm.is_none());
+}
+
+#[test]
+fn typing_and_undoing_leaves_the_form_unchanged() {
+    let fx = Fx::new();
+    let cx = fx.cx();
+    let mut v = view();
+    v.activate(BtnAct::New, &cx);
+    let f = v.form.as_mut().unwrap();
+    f.ensure_baseline();
+    assert!(!f.changed());
+    set(f, FieldId::Name, "a");
+    assert!(f.changed());
+    set(f, FieldId::Name, "");
+    assert!(!f.changed());
+    f.cycle(0, true);
+    assert!(f.changed());
+}
+
+#[test]
+fn moving_own_connections_into_a_file_writes_overrides_then_removes_them() {
+    let dir = std::env::temp_dir().join(format!("tangram-move-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = tangram_config::Paths {
+        config_dir: dir.clone(),
+        state_dir: dir.clone(),
+        mode: tangram_config::PathMode::Override,
+    };
+    let fx = Fx::new();
+    for e in &fx.c.own.ssh {
+        tangram_config::upsert_ssh(&paths, e.clone()).unwrap();
+    }
+    for e in fx.c.own_rdp() {
+        tangram_config::upsert_rdp(&paths, e.clone()).unwrap();
+    }
+    let own = MoveOwn {
+        ssh: fx.c.own.ssh.clone(),
+        rdp: fx.c.own_rdp().cloned().collect(),
+        with_user: false,
+        with_key: true,
+    };
+    let mut secrets = Vec::new();
+    // Only the SSH one was written ("desk" was skipped: the file has the name).
+    let written = [Some("mine".to_owned()), None];
+    let n = crate::connui::team_write::move_own_config(
+        &paths,
+        &fx.c,
+        "abc",
+        &own,
+        &written,
+        &mut |a, b| {
+            secrets.push((a.to_owned(), b.to_owned()));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(n, 1);
+    let text = std::fs::read_to_string(paths.connections_file()).unwrap();
+    let bindings = std::fs::read_to_string(paths.linked_files_file()).unwrap();
+    // The own connection is gone, an override of the one in the file took its place, "desk" stays.
+    assert!(!text.contains("name = \"mine\""), "{text}");
+    assert!(
+        text.contains("team:abc/mine") && text.contains("password_secret"),
+        "{text}"
+    );
+    assert!(text.contains("name = \"desk\""), "{text}");
+    assert!(secrets.is_empty());
+    // The password is bound to the target of the connection.
+    assert!(bindings.contains("me@mine.example.test:22"), "{bindings}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

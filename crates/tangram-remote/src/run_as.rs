@@ -179,6 +179,7 @@ impl fmt::Display for RunAsError {
 /// A failed start: the class and what is useful to show in a details area.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchError {
+    /// The class of the failure.
     pub kind: RunAsError,
     /// Exit code of the script, if it ended with one.
     pub code: Option<u32>,
@@ -211,8 +212,11 @@ impl std::error::Error for LaunchError {}
 /// A helper started as the target user. The streams stand right before the helper's protocol magic: hand them to
 /// `tangram_proto::Connection::connect_with` with [`crate::exec::ChannelCtl`] of `channel`.
 pub struct Launched {
+    /// Output of the launcher on the target.
     pub reader: Box<dyn Read + Send>,
+    /// Input of the launcher on the target.
     pub writer: Box<dyn Write + Send>,
+    /// The channel of the launcher; ends when the helper ends.
     pub channel: Arc<dyn Channel>,
     /// uid of the launcher, i.e. the user the helper runs as (checked against the target's).
     pub uid: u32,
@@ -237,6 +241,7 @@ pub struct Launcher {
 }
 
 impl Launcher {
+    /// A launcher that runs its commands with `exec`.
     pub fn new(exec: Arc<dyn Exec>) -> Launcher {
         Launcher {
             exec,
@@ -261,7 +266,7 @@ impl Launcher {
             .ok_or_else(|| LaunchError::new(RunAsError::InvalidRequest))?;
         let slot = (key.clone(), target.to_owned());
         {
-            let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+            let mut busy = tangram_base::lock(&self.busy);
             if !busy.insert(slot.clone()) {
                 return Err(LaunchError::new(RunAsError::Busy));
             }
@@ -306,10 +311,7 @@ struct BusyGuard<'a> {
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        self.set
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.slot);
+        tangram_base::lock(self.set).remove(&self.slot);
     }
 }
 
@@ -390,7 +392,7 @@ pub(crate) fn nonce() -> String {
         );
         b[..8].copy_from_slice(&h.finish().to_le_bytes());
     }
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    tangram_base::hex::encode(&b)
 }
 
 /// The command line for the exec channel (`sh -c '<one line>'`), or `None` if a value is not safe to put into

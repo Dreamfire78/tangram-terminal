@@ -13,7 +13,9 @@ use tangram_i18n::{Text, t};
 /// Line ending used when the document is written out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LineEnding {
+    /// Unix line break (`\n`).
     Lf,
+    /// Windows line break (`\r\n`).
     CrLf,
 }
 
@@ -23,6 +25,7 @@ impl LineEnding {
         if cfg!(windows) { Self::CrLf } else { Self::Lf }
     }
 
+    /// The characters of the line break.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Lf => "\n",
@@ -38,6 +41,7 @@ impl LineEnding {
         }
     }
 
+    /// Both line endings, for choice lists.
     pub const ALL: [Self; 2] = [Self::Lf, Self::CrLf];
 }
 
@@ -45,9 +49,13 @@ impl LineEnding {
 /// the caller can write the file back the same way (or in the encoding the user picked).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Encoding {
+    /// UTF-8 without a byte order mark.
     Utf8,
+    /// UTF-8 with a byte order mark.
     Utf8Bom,
+    /// UTF-16 little endian, with a byte order mark.
     Utf16Le,
+    /// UTF-16 big endian, with a byte order mark.
     Utf16Be,
     /// UTF-16 LE without a BOM (detected by heuristic when loading).
     Utf16LeNoBom,
@@ -104,7 +112,9 @@ impl Encoding {
 /// How many line breaks of each kind a text has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LineEndingCount {
+    /// Number of `\n` line breaks that are not part of a `\r\n`.
     pub lf: usize,
+    /// Number of `\r\n` line breaks.
     pub crlf: usize,
 }
 
@@ -120,6 +130,7 @@ impl LineEndingCount {
         }
     }
 
+    /// Whether both kinds occur.
     pub fn is_mixed(self) -> bool {
         self.lf > 0 && self.crlf > 0
     }
@@ -159,6 +170,7 @@ impl PreparedText {
         }
     }
 
+    /// Line ending the text will be written with.
     pub fn line_ending(&self) -> LineEnding {
         self.line_ending
     }
@@ -168,10 +180,12 @@ impl PreparedText {
         self.mixed
     }
 
+    /// Encoding the text will be written with.
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }
 
+    /// Number of lines; a trailing line break counts one more, empty line.
     pub fn len_lines(&self) -> usize {
         self.rope.len_lines()
     }
@@ -222,10 +236,12 @@ pub struct TextSnapshot {
 }
 
 impl TextSnapshot {
+    /// Line ending the snapshot will be written with.
     pub fn line_ending(&self) -> LineEnding {
         self.line_ending
     }
 
+    /// Encoding the snapshot will be written with.
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }

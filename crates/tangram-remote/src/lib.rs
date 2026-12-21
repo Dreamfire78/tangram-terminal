@@ -19,6 +19,8 @@
 //! → [`RunAsState`], [`Helpers::file_system_of`] / [`Helpers::system_of`], and for the user
 //! [`Helpers::submit_password`], [`Helpers::retry_run_as`], [`Helpers::cancel`], [`Helpers::forget_password`].
 
+#![warn(missing_docs)]
+
 mod decide;
 mod delegate;
 mod embedded;

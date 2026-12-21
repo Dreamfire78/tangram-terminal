@@ -204,7 +204,7 @@ struct StatusInner {
 
 impl Status {
     fn lock(&self) -> MutexGuard<'_, StatusInner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        tangram_base::lock(&self.inner)
     }
 }
 
@@ -328,7 +328,7 @@ impl SecretServiceStore {
     }
 
     fn sender(&self) -> Result<mpsc::UnboundedSender<Job>> {
-        let mut slot = self.shared.sender.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = tangram_base::lock(&self.shared.sender);
         if let Some(s) = slot.as_ref().filter(|s| !s.is_closed()) {
             return Ok(s.clone());
         }

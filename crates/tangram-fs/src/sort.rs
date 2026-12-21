@@ -3,19 +3,26 @@
 use crate::types::Entry;
 use std::cmp::Ordering;
 
+/// Column a listing is sorted by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
+    /// By file name, in natural order (`file2` before `file10`).
     #[default]
     Name,
+    /// By size in bytes.
     Size,
+    /// By time of the last modification.
     Modified,
     /// By extension, then name.
     Kind,
 }
 
+/// How a listing is sorted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SortOptions {
+    /// Column to sort by.
     pub key: SortKey,
+    /// Reverse the order of `key`.
     pub descending: bool,
     /// Directories (and links to directories) always before files, independent of direction.
     pub dirs_first: bool,

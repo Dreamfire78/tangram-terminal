@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use tangram_fs::transfer::{Answer, Question, TransferSpec};
-use tangram_fs::{FileSystem, LocalFs};
+use tangram_fs::{FileSystem, LocalFs, PathStyle};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
 
@@ -20,6 +20,7 @@ use crate::transfers::{self, Verb};
 use crate::view::Host;
 use crate::view::KeyPress;
 use crate::view::dir::format::{modified_cell, size_text};
+use crate::view::ui::ButtonLook;
 use crate::view::ui::{self, font};
 use crate::view::zscale::sc;
 
@@ -79,6 +80,18 @@ impl DirView {
             return;
         }
         let paths: Vec<String> = targets.iter().map(|e| e.path.clone()).collect();
+        // The save dialog would take a name from the server as a path (`..\x`, `C:\x`): such a file is
+        // not offered there but reported, like in a folder download.
+        if let [one] = targets.as_slice()
+            && !one.is_dir_like()
+            && PathStyle::host().name_problem(&one.name).is_some()
+        {
+            self.banner = Some(Banner {
+                text: t::dir::download_invalid_name(t::dir::quoted(one.name.clone())),
+                error: true,
+            });
+            return;
+        }
         let (ask, save_as) = match targets.as_slice() {
             [one] if !one.is_dir_like() => (
                 Ask::SaveAs {
@@ -120,7 +133,7 @@ impl DirView {
         if self.dialog.is_some() {
             return; // one at a time per block
         }
-        let waker = host.app.waker.clone();
+        let waker = host.waker();
         let rx = filedlg::show(ask, move || waker());
         self.dialog = Some(OpenDialog { rx, what });
     }
@@ -198,15 +211,11 @@ impl DirView {
                 (Verb::Upload, spec, into)
             }
         };
-        let waker = host.app.waker.clone();
-        if let Err(e) = host.app.transfers.start(
-            host.block,
-            None,
+        if let Err(e) = host.start_transfer(
             verb,
             spec,
             into_block,
             self.src.connection_key().into_iter().collect(),
-            Arc::new(move || waker()),
         ) {
             self.banner = Some(Banner {
                 text: e,
@@ -217,7 +226,7 @@ impl DirView {
 
     /// Results of finished transfers of this block: banner, reload, select what was created.
     pub(super) fn take_transfer_results(&mut self, host: &mut Host) {
-        for o in host.app.transfers.take_done(host.block) {
+        for o in host.take_transfers_done() {
             self.banner = Some(Banner {
                 text: o.text,
                 error: o.error,
@@ -235,23 +244,13 @@ impl DirView {
 
     /// Whether a conflict question of this block is open.
     pub(super) fn question_open(host: &mut Host) -> bool {
-        let block = host.block;
-        host.app
-            .transfers
-            .of_block(block)
-            .any(|j| j.snapshot().question.is_some())
+        host.transfers().any(|j| j.snapshot().question.is_some())
     }
 
     /// Keys while the conflict question is open: arrows/Tab move, Space ticks "für alle", Enter answers, Esc
     /// cancels the transfer.
     pub(super) fn key_question(host: &mut Host, k: &KeyPress) -> bool {
-        let block = host.block;
-        let Some(job) = host
-            .app
-            .transfers
-            .of_block(block)
-            .find(|j| j.snapshot().question.is_some())
-        else {
+        let Some(job) = host.transfers().find(|j| j.snapshot().question.is_some()) else {
             return false;
         };
         match k.key {
@@ -293,8 +292,7 @@ impl DirView {
     /// Start dragging the entries of row `i` at `pos`.
     pub(super) fn start_drag(&mut self, host: &mut Host, i: usize, pos: Pos2) {
         let (paths, files) = self.drag_entries(i);
-        host.app.start_file_drag(
-            host.block,
+        host.start_file_drag(
             FileDrag {
                 src: self.src.clone(),
                 paths,
@@ -339,10 +337,10 @@ impl DirView {
 
 /// Highlight where entries dragged over this block would land (another block's entries only).
 pub(super) fn paint_drop_hint(v: &DirView, host: &Host, ui: &egui::Ui) {
-    let Some(pos) = host.app.file_drag_pos() else {
+    let Some(pos) = host.file_drag_pos() else {
         return;
     };
-    let from = host.app.drag.as_ref().map(|d| d.kind);
+    let from = host.drag_kind();
     if from == Some(crate::dnd::DragKind::Files(host.block)) {
         return;
     }
@@ -381,23 +379,16 @@ pub(super) fn paint_drop_hint(v: &DirView, host: &Host, ui: &egui::Ui) {
 
 /// Height the progress strip of this block needs.
 pub(super) fn strip_height(host: &mut Host) -> f32 {
-    let block = host.block;
-    let n = host.app.transfers.of_block(block).count().min(STRIP_MAX);
+    let n = host.transfers().count().min(STRIP_MAX);
     n as f32 * sc(STRIP_ROW_H)
 }
 
 /// The progress strip: one row per transfer (name, counts, %, speed, bar, "Abbrechen").
 pub(super) fn paint_strip(host: &mut Host, ui: &egui::Ui, p: &egui::Painter, r: Rect, modal: bool) {
     let block = host.block;
-    let total = host.app.transfers.of_block(block).count();
+    let total = host.transfers().count();
     let mut y = r.min.y;
-    for (k, job) in host
-        .app
-        .transfers
-        .of_block(block)
-        .take(STRIP_MAX)
-        .enumerate()
-    {
+    for (k, job) in host.transfers().take(STRIP_MAX).enumerate() {
         let row = Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), sc(STRIP_ROW_H)));
         y += sc(STRIP_ROW_H);
         p.line_segment(
@@ -452,9 +443,7 @@ pub(super) fn paint_strip(host: &mut Host, ui: &egui::Ui, p: &egui::Painter, r: 
             btn,
             Id::unique(("dir-transfer-cancel", block, job.id)),
             &t::dir::cancel(),
-            false,
-            false,
-            !modal && !job.cancelling(),
+            ButtonLook::PLAIN.enabled(!modal && !job.cancelling()),
         ) {
             job.cancel();
         }
@@ -483,12 +472,7 @@ fn question_lines(q: &Question) -> Vec<(Text, egui::Color32)> {
 /// The conflict question over the block (fits small blocks: the buttons wrap).
 pub(super) fn paint_question(host: &mut Host, ui: &egui::Ui, body: Rect) {
     let block = host.block;
-    let Some(job) = host
-        .app
-        .transfers
-        .of_block(block)
-        .find(|j| j.snapshot().question.is_some())
-    else {
+    let Some(job) = host.transfers().find(|j| j.snapshot().question.is_some()) else {
         return;
     };
     let Some(q) = job.snapshot().question else {
@@ -622,9 +606,7 @@ pub(super) fn paint_question(host: &mut Host, ui: &egui::Ui, body: Rect) {
                 r,
                 Id::unique(("dir-transfer-q", block, i)),
                 &answer_label(i),
-                false,
-                job.focus == i,
-                true,
+                ButtonLook::PLAIN.focus(job.focus == i),
             ) {
                 clicked = Some(i);
             }

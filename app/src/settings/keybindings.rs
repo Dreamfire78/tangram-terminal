@@ -18,9 +18,10 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText, rich};
 
 use super::{Cx, SearchItem, SectionId, widgets};
-use crate::app::{ACCENT_TEXT, DIM_TEXT};
+
 use crate::icons;
 use crate::style::{self, Tone};
+use crate::view::ui::{ACCENT_TEXT, DIM};
 
 // ---------------------------------------------------------------------------------------------
 // Capture of key presses (shared with the input handling of the window)
@@ -438,11 +439,7 @@ fn action_row(
         let mid_part = |ui: &mut egui::Ui, remove: &mut Option<String>| {
             ui.horizontal_wrapped(|ui| {
                 if now.is_empty() {
-                    ui.label_rich(
-                        rich(t::settings_keys::no_shortcut())
-                            .italics()
-                            .color(DIM_TEXT),
-                    );
+                    ui.label_rich(rich(t::settings_keys::no_shortcut()).italics().color(DIM));
                 }
                 for t in &now {
                     chip(ui, t, remove);
@@ -706,15 +703,15 @@ fn chip(ui: &mut egui::Ui, canonical: &str, remove: &mut Option<String>) {
         colors.text,
     );
     if x_resp.hovered() {
-        p.circle_filled(x_rect.center(), X_W / 2.0 - 1.0, crate::app::BUTTON_HOVER);
+        p.circle_filled(x_rect.center(), X_W / 2.0 - 1.0, crate::view::ui::BTN_HOVER);
     }
     // The × as two lines: exactly centred, independent of the font.
     let c = x_rect.center();
     let d = 3.5;
     let color = if x_resp.hovered() {
-        crate::app::STRONG_TEXT.c()
+        crate::view::ui::STRONG.c()
     } else {
-        DIM_TEXT.c()
+        DIM.c()
     };
     let stroke = egui::Stroke::new(1.3, color);
     p.line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], stroke);

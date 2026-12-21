@@ -2,15 +2,16 @@
 //! thread of its own (the file may be on a network drive that does not answer), never on the UI thread. The result
 //! comes back to the block that asked: the form closes, or it shows what a colleague changed meanwhile.
 
+use crate::blockstate::ConnHost;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui;
 use tangram_config::{
-    Connections, TeamChange, TeamEntry, TeamKind, TeamRefusal, TeamWriteError, TeamWriteReport,
+    Connections, OwnRdp, OwnSsh, TeamChange, TeamEntry, TeamKind, TeamRefusal, TeamWriteError,
+    TeamWriteReport,
 };
 use tangram_i18n::{Text, t};
-use tangram_layout::BlockId;
 
 use crate::app::TangramApp;
 use crate::connview::team_file::{self, CopyDest, FileWhat, SameName};
@@ -33,13 +34,21 @@ pub(crate) enum JobKind {
     Create { path: String, name: String },
 }
 
+/// A copy that moves: the own connections it was made from, and which of them the file got (filled by the write).
+#[derive(Debug, Clone)]
+pub(crate) struct MoveJob {
+    own: team_file::MoveOwn,
+    written: std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+}
+
 /// A write of a linked file that runs on its own thread.
 pub(crate) struct TeamJob {
-    block: Option<BlockId>,
+    block: Option<ConnHost>,
     /// The file's id (empty for a new file) and the name of its block.
     file: String,
     file_name: String,
     kind: JobKind,
+    moved: Option<MoveJob>,
     rx: Receiver<Result<TeamWriteReport, TeamWriteError>>,
 }
 
@@ -96,14 +105,26 @@ fn spawn(
 }
 
 /// The copy into the file at `path`: the file is read right before (names it has), then written.
+#[cfg(test)]
 pub(crate) fn run_copy(
     path: &std::path::Path,
     entries: &[TeamEntry],
     same: SameName,
 ) -> Result<TeamWriteReport, TeamWriteError> {
+    run_copy_mapped(path, entries, same).map(|(report, _)| report)
+}
+
+/// Like [`run_copy`], and for every entry the name it has in the file now (`None`: it was not written).
+pub(crate) fn run_copy_mapped(
+    path: &std::path::Path,
+    entries: &[TeamEntry],
+    same: SameName,
+) -> Result<(TeamWriteReport, Vec<Option<String>>), TeamWriteError> {
     let now = tangram_config::probe_team_file(path).ok();
     let changes = team_file::copy_changes(now.as_ref(), entries, same);
-    tangram_config::write_team_file(path, &changes)
+    let report = tangram_config::write_team_file(path, &changes)?;
+    let written = team_file::copy_written(&changes, &report);
+    Ok((report, written))
 }
 
 /// The message after a write that went through (`refused` may hold what was not written).
@@ -142,6 +163,114 @@ fn report_text(kind: &JobKind, file_name: &str, report: &TeamWriteReport) -> (Te
         .reduce(|a, b| t::conn::concat(a, t::conn::concat(Text::data(" "), b)))
         .unwrap_or_else(|| Text::data(String::new()));
     (text, !changed.is_empty())
+}
+
+/// After a copy into linked file `file` that moves: removes the own connections `own` whose copy was written
+/// (`written`: the name every entry has in the file, SSH ones first, `None`: not written), keeps what the copy left
+/// out as the user's overrides of the connection of the file (the stored password stays bound to its target and
+/// usable; `move_secret(from, to)` moves a remembered RDP password), and returns how many own connections are
+/// gone. The override is written before the own connection is removed, so a failure loses nothing.
+pub(crate) fn move_own_config(
+    paths: &tangram_config::Paths,
+    connections: &Connections,
+    file: &str,
+    own: &team_file::MoveOwn,
+    written: &[Option<String>],
+    move_secret: &mut dyn FnMut(&str, &str) -> Result<(), Text>,
+) -> Result<usize, Text> {
+    let err = |e: tangram_config::ConfigIssue| t::conn::err_not_saved(e.text());
+    let mut removed = 0;
+    for (i, e) in own.ssh.iter().enumerate() {
+        let Some(Some(name)) = written.get(i) else {
+            continue;
+        };
+        let id = tangram_config::linked_id(file, name);
+        let dev = team_file::move_override_ssh(e, &id, own.with_user, own.with_key);
+        if !crate::connview::is_empty_override(&dev) {
+            // The target the password is for: the connection as it was (named like the one of the file).
+            let target = dev.password_secret.as_ref().and_then(|_| {
+                let mut c = connections.clone();
+                c.own.ssh.retain(|x| !x.name.eq_ignore_ascii_case(&e.name));
+                c.own.ssh.push(OwnSsh {
+                    name: name.clone(),
+                    ..e.clone()
+                });
+                c.resolve_ssh(name)
+                    .ok()
+                    .map(|h| tangram_config::ssh_binding_target(&h.user, &h.hostname, h.port))
+            });
+            let secret = dev.password_secret.is_some();
+            let dev = match connections.own.find_ssh(&id).cloned() {
+                Some(old) => overlay_ssh(old, dev),
+                None => dev,
+            };
+            tangram_config::upsert_ssh(paths, dev).map_err(err)?;
+            if secret {
+                tangram_config::bind_password(paths, TeamKind::Ssh, &id, target.as_deref())
+                    .map_err(err)?;
+            }
+        }
+        tangram_config::remove_ssh(paths, &e.name).map_err(err)?;
+        removed += 1;
+    }
+    for (j, e) in own.rdp.iter().enumerate() {
+        let Some(Some(name)) = written.get(own.ssh.len() + j) else {
+            continue;
+        };
+        let id = tangram_config::linked_id(file, name);
+        let dev = team_file::move_override_rdp(e, &id, own.with_user);
+        // The key of the remembered password: the connection's id with its target.
+        let target = tangram_config::rdp_binding_target(&OwnRdp {
+            name: name.clone(),
+            ..e.clone()
+        });
+        if !crate::connview::team_form::is_empty_rdp_override(&dev) {
+            let secret = dev.password_secret.is_some();
+            let dev = match connections
+                .own
+                .rdp
+                .iter()
+                .find(|r| r.name.eq_ignore_ascii_case(&id))
+                .cloned()
+            {
+                Some(old) => overlay_rdp(old, dev),
+                None => dev,
+            };
+            tangram_config::upsert_rdp(paths, dev).map_err(err)?;
+            if secret {
+                tangram_config::bind_password(paths, TeamKind::Rdp, &id, Some(&target))
+                    .map_err(err)?;
+            }
+        }
+        move_secret(&e.name, &format!("{id}#{target}")).map_err(t::teamwrite::not_moved)?;
+        tangram_config::remove_rdp(paths, &e.name).map_err(err)?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+/// `old` (overrides the user had already) with the fields `new` sets above it.
+fn overlay_ssh(old: OwnSsh, new: OwnSsh) -> OwnSsh {
+    OwnSsh {
+        user: new.user.or(old.user),
+        identity_file: new.identity_file.or(old.identity_file),
+        password_secret: new.password_secret.or(old.password_secret),
+        passphrase_secret: new.passphrase_secret.or(old.passphrase_secret),
+        helper: new.helper.or(old.helper),
+        helper_update: new.helper_update.or(old.helper_update),
+        durable: new.durable.or(old.durable),
+        durable_orphan: new.durable_orphan.or(old.durable_orphan),
+        ..old
+    }
+}
+
+/// Like [`overlay_ssh`] for RDP.
+fn overlay_rdp(old: OwnRdp, new: OwnRdp) -> OwnRdp {
+    OwnRdp {
+        user: new.user.or(old.user),
+        password_secret: new.password_secret.or(old.password_secret),
+        ..old
+    }
 }
 
 /// For the change of one connection of file `file` that gives it another name: its kind, old and new id.
@@ -219,6 +348,27 @@ impl TangramApp {
         Ok(())
     }
 
+    /// After a copy into linked file `file`: see [`move_own_config`]; the remembered RDP passwords move in the
+    /// secret store.
+    fn move_own_into(
+        &mut self,
+        file: &str,
+        own: &team_file::MoveOwn,
+        written: &[Option<String>],
+    ) -> Result<usize, Text> {
+        let store = self.remote.secrets.store();
+        let moved = move_own_config(
+            &self.config.paths,
+            &self.config.connections,
+            file,
+            own,
+            written,
+            &mut |from, to| crate::rdpcred::move_password(store.as_deref(), from, to),
+        );
+        self.remote.secrets.invalidate();
+        moved
+    }
+
     /// The path of linked file `id` if the program may change it; otherwise the message why not.
     fn writable_path(&self, id: &str) -> Result<(PathBuf, String), Text> {
         let c = &self.config.connections;
@@ -241,12 +391,14 @@ impl TangramApp {
         Ok((path, f.name.clone()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_job(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         file: String,
         file_name: String,
         kind: JobKind,
+        moved: Option<MoveJob>,
         work: impl FnOnce() -> Result<TeamWriteReport, TeamWriteError> + Send + 'static,
         ctx: &egui::Context,
     ) {
@@ -257,6 +409,7 @@ impl TangramApp {
             file,
             file_name,
             kind,
+            moved,
             rx,
         });
     }
@@ -264,7 +417,7 @@ impl TangramApp {
     /// Writes `changes` into linked file `file` on a thread of its own; `form`: the open form of the block waits.
     pub(super) fn write_team(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         file: &str,
         changes: Vec<TeamChange>,
         form: bool,
@@ -285,7 +438,7 @@ impl TangramApp {
     /// Writes `changes` into linked file `file` as `kind` (on a thread of its own).
     fn push_job_kind(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         file: &str,
         kind: JobKind,
         changes: Vec<TeamChange>,
@@ -308,6 +461,7 @@ impl TangramApp {
             file.to_owned(),
             name,
             kind,
+            None,
             move || tangram_config::write_team_file(&path, &changes),
             ctx,
         );
@@ -316,12 +470,17 @@ impl TangramApp {
     /// Copies `entries` into a linked file or a new one (on a thread of its own); the form waits.
     pub(super) fn copy_to_team(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         dest: CopyDest,
         entries: Vec<TeamEntry>,
         same: SameName,
+        remove_own: Option<team_file::MoveOwn>,
         ctx: &egui::Context,
     ) {
+        let moved = remove_own.map(|own| MoveJob {
+            own,
+            written: Default::default(),
+        });
         match dest {
             CopyDest::File(id) => {
                 let (path, name) = match self.writable_path(&id) {
@@ -331,12 +490,22 @@ impl TangramApp {
                         return;
                     }
                 };
+                let slot = moved.as_ref().map(|m| m.written.clone());
                 self.push_job(
                     block,
                     id,
                     name,
                     JobKind::Copy,
-                    move || run_copy(&path, &entries, same),
+                    moved,
+                    move || {
+                        let (report, written) = run_copy_mapped(&path, &entries, same)?;
+                        if let Some(slot) = slot
+                            && let Ok(mut w) = slot.lock()
+                        {
+                            *w = written;
+                        }
+                        Ok(report)
+                    },
                     ctx,
                 );
             }
@@ -352,13 +521,20 @@ impl TangramApp {
                     &self.config.paths.config_dir,
                     home.as_deref(),
                 );
+                let slot = moved.as_ref().map(|m| m.written.clone());
                 self.push_job(
                     block,
                     String::new(),
                     name.clone(),
                     JobKind::Create { path, name },
+                    moved,
                     move || {
                         tangram_config::create_team_file(&resolved, &entries)?;
+                        if let Some(slot) = slot
+                            && let Ok(mut w) = slot.lock()
+                        {
+                            *w = entries.iter().map(|e| Some(e.name().to_owned())).collect();
+                        }
                         Ok(TeamWriteReport {
                             done: entries
                                 .iter()
@@ -376,7 +552,7 @@ impl TangramApp {
     /// Deletes connections of linked files (multiple selection), one write per file.
     pub(super) fn delete_team_entries(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         entries: &[(String, TeamEntry)],
         ctx: &egui::Context,
     ) {
@@ -396,7 +572,7 @@ impl TangramApp {
     /// the form waits for all of them.
     pub(super) fn write_team_many(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         writes: Vec<(String, Vec<TeamChange>)>,
         ctx: &egui::Context,
     ) {
@@ -409,7 +585,7 @@ impl TangramApp {
 
     /// One write of a group is done (`text`: what it did, `problem`: something was not written). When it was
     /// the last one, the block shows all of it together (and the form of several connections closes).
-    fn group_part(&mut self, block: Option<BlockId>, group: u64, text: Text, problem: bool) {
+    fn group_part(&mut self, block: Option<ConnHost>, group: u64, text: Text, problem: bool) {
         let Some((texts, problem)) = self.linked.group_done(group, text, problem) else {
             return;
         };
@@ -417,7 +593,7 @@ impl TangramApp {
             .into_iter()
             .reduce(|a, b| t::conn::concat(a, t::conn::concat(Text::data(" "), b)))
             .unwrap_or_else(|| Text::data(String::new()));
-        if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+        if let Some(v) = block.and_then(|b| self.blocks.conn_mut(b)) {
             if v.form.as_ref().is_some_and(|f| f.multi.is_some()) {
                 v.form = None;
             }
@@ -425,8 +601,8 @@ impl TangramApp {
         }
     }
 
-    fn team_job_failed(&mut self, block: Option<BlockId>, form: bool, text: Text) {
-        let view = block.and_then(|b| self.conn_views.get_mut(&b));
+    fn team_job_failed(&mut self, block: Option<ConnHost>, form: bool, text: Text) {
+        let view = block.and_then(|b| self.blocks.conn_mut(b));
         match view {
             Some(v) if form && v.form.is_some() => {
                 if let Some(f) = v.form.as_mut() {
@@ -451,6 +627,7 @@ impl TangramApp {
                     j.file.clone(),
                     j.file_name.clone(),
                     j.kind.clone(),
+                    j.moved.clone(),
                     r,
                 ));
                 false
@@ -462,22 +639,25 @@ impl TangramApp {
                     j.file.clone(),
                     j.file_name.clone(),
                     j.kind.clone(),
+                    j.moved.clone(),
                     Err(TeamWriteError::Busy),
                 ));
                 false
             }
         });
-        for (block, file, file_name, kind, result) in done {
-            self.team_job_done(block, &file, &file_name, kind, result, ctx);
+        for (block, file, file_name, kind, moved, result) in done {
+            self.team_job_done(block, &file, &file_name, kind, moved, result, ctx);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn team_job_done(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         file: &str,
         file_name: &str,
         kind: JobKind,
+        moved: Option<MoveJob>,
         result: Result<TeamWriteReport, TeamWriteError>,
         ctx: &egui::Context,
     ) {
@@ -498,9 +678,14 @@ impl TangramApp {
             // The reading threads look at the file now (the lists show the new state at once).
             self.linked.check_now();
         }
+        // The id of the file the copies are in.
+        let mut file_id = file.to_owned();
         if let JobKind::Create { path, name } = &kind {
             match tangram_config::add_linked_file(&self.config.paths, name, path, true) {
-                Ok(_) => self.reload_connections(ctx),
+                Ok(f) => {
+                    file_id = f.id;
+                    self.reload_connections(ctx);
+                }
                 Err(e) => {
                     let text = t::linked::err_save(Self::issue_text(&e));
                     self.team_job_failed(block, true, text);
@@ -516,6 +701,37 @@ impl TangramApp {
         // A renamed connection takes the user's own overrides, password binding and remembered RDP password
         // along (only now that the file has the new name).
         let mut text = text;
+        let mut problem = problem;
+        // A copy that moves: now that the file has the connections, the own ones go.
+        let mut first_copy = None;
+        if let Some(m) = &moved {
+            let written = m.written.lock().map(|w| w.clone()).unwrap_or_default();
+            first_copy = written
+                .iter()
+                .flatten()
+                .next()
+                .map(|n| tangram_config::linked_id(&file_id, n));
+            match self.move_own_into(&file_id, &m.own, &written) {
+                Ok(0) => {}
+                Ok(n) => {
+                    text = t::conn::concat(
+                        text,
+                        t::conn::concat(Text::data(" "), t::teamwrite::info_own_removed(n)),
+                    );
+                    self.reload_connections(ctx);
+                }
+                Err(e) => {
+                    problem = true;
+                    text = t::conn::concat(text, t::conn::concat(Text::data(" "), e));
+                    self.reload_connections(ctx);
+                }
+            }
+        } else if matches!(kind, JobKind::Copy | JobKind::Create { .. }) {
+            first_copy = report
+                .done
+                .first()
+                .map(|(_, n)| tangram_config::linked_id(&file_id, n));
+        }
         if let JobKind::Form {
             rename: Some((k, old, new)),
         } = &kind
@@ -529,7 +745,7 @@ impl TangramApp {
             }
             self.reload_connections(ctx);
         }
-        let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) else {
+        let Some(v) = block.and_then(|b| self.blocks.conn_mut(b)) else {
             return;
         };
         match kind {
@@ -550,6 +766,10 @@ impl TangramApp {
             }
             JobKind::Copy | JobKind::Create { .. } => {
                 v.form = None;
+                // The copy is shown and chosen in the list.
+                if let Some(id) = first_copy {
+                    v.select_after_file_write(&id);
+                }
                 v.info = Some((text, problem));
             }
             JobKind::Delete { .. } | JobKind::Multi { .. } => {}

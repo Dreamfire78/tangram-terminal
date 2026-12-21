@@ -11,6 +11,7 @@ cannot-read = Datei kann nicht gelesen werden: {error}
 cannot-save = {what} kann nicht gespeichert werden: {error}
 what-settings = Einstellungen
 what-connections = Verbindungen
+what-key-paths = Freigegebene Schlüsseldateien
 syntax-error = Syntaxfehler: {detail}
 invalid-value = Ungültiger Wert: {detail}
 not-a-table = `{table}` ist in der Datei keine Tabelle

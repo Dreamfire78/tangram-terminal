@@ -165,6 +165,21 @@ impl DurableEnv for FakeEnv {
     fn install_declined(&self) -> bool {
         self.declined.load(Ordering::SeqCst) && self.no_helper.load(Ordering::SeqCst)
     }
+    fn list_sessions(&self, wait: Duration) -> Option<Vec<SessionInfo>> {
+        let c = self.session_link(wait).ok()?;
+        match c.request_timeout(&Request::SessionList, Duration::from_secs(5)) {
+            Ok(Reply::Sessions(l)) => Some(l),
+            _ => None,
+        }
+    }
+    fn end_session(&self, id: &str) {
+        if let Ok(c) = self.session_link(Duration::from_secs(1)) {
+            let _ = c.request_timeout(
+                &Request::SessionClose { id: id.to_owned() },
+                Duration::from_secs(5),
+            );
+        }
+    }
 }
 
 fn cfg(id: Option<String>) -> DurableConfig {
@@ -180,6 +195,8 @@ fn cfg(id: Option<String>) -> DurableConfig {
         command: None,
         plain_command: None,
         notes: Vec::new(),
+        lookup: false,
+        hint: None,
     }
 }
 
@@ -344,6 +361,33 @@ fn bar_texts() {
     // ... and one without a full stop stays as it is.
     let t = en(bar_text(&waits, now));
     assert!(!t.contains(".."), "{t}");
+    // The state word is not repeated as the reason ("Disconnected - Disconnected by you").
+    let by_you = |reason| {
+        bar_text(
+            &Phase::Disconnected {
+                reason,
+                retry_at: None,
+                needs_input: true,
+            },
+            now,
+        )
+    };
+    assert_eq!(
+        en(by_you(Why::DetachedByUser)),
+        "Disconnected by you. Enter: connect"
+    );
+    assert_eq!(
+        de(by_you(Why::DetachedByUser)),
+        "Von dir getrennt. Enter: verbinden"
+    );
+    assert_eq!(
+        en(by_you(Why::Disconnected)),
+        "Disconnected. Enter: connect"
+    );
+    assert_eq!(
+        en(by_you(Why::SshLost(DisconnectReason::ByUser))),
+        "Disconnected. Enter: connect"
+    );
     assert!(bar_text(&Phase::Attached, now).is_none());
     assert!(de(bar_text(&Phase::Lost, now)).contains("verloren"));
     assert!(en(bar_text(&Phase::Lost, now)).contains("lost"));
@@ -817,7 +861,7 @@ fn a_restored_block_never_falls_back_and_waits_for_enter_when_input_is_needed() 
 
 #[test]
 fn logind_warning_is_explained() {
-    let d = Durable::new(None, size(), Arc::new(|| {}));
+    let d = Durable::new(None, None, size(), Arc::new(|| {}));
     assert!(d.warning().is_none());
     lock(&d.st).warning = Some(tangram_proto::session::WARN_KILL_USER_PROCESSES.into());
     let w = d.warning().unwrap();
@@ -1200,4 +1244,91 @@ fn enter_after_a_helper_error_does_not_make_later_automatic_attempts_ask() {
     assert_eq!(env.connects.load(Ordering::SeqCst), 0, "SSH stood");
     drop_then_automatic_attempt_does_not_ask(&env, &b);
     b.backend.kill();
+}
+
+/// A block that looks for free sessions first (`lookup`), with a remembered one (`hint`).
+fn start_looking(env: &Arc<FakeEnv>, hint: Option<&str>) -> Block {
+    let mut c = cfg(None);
+    c.lookup = true;
+    c.hint = hint.map(Into::into);
+    start_with(env, c, StartMode::Durable)
+}
+
+/// A block that made a session, wrote `text` into it and let go (closed with "Keep running"): its session ID.
+fn left_running(env: &Arc<FakeEnv>, text: &str) -> String {
+    let b = start(env, None);
+    b.wait_phase(|p| *p == Phase::Attached);
+    b.backend.write(text.as_bytes()).unwrap();
+    b.wait_text(text);
+    let id = b.d().id().unwrap();
+    b.backend.kill();
+    b.wait_for("detached", |_| {
+        env.list_sessions(Duration::from_secs(1))
+            .is_some_and(|l| l.iter().any(|s| s.id == id && !s.attached))
+    });
+    id
+}
+
+fn wait_offer(b: &Block) -> crate::durable_pick::Offer {
+    b.wait_for("offer", |b| b.d().offer().is_some());
+    b.d().offer().unwrap()
+}
+
+#[test]
+fn a_free_session_is_offered_and_taken_up_with_its_output() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let id = left_running(&env, "before ");
+    let b = start_looking(&env, Some(&id));
+    let offer = wait_offer(&b);
+    assert_eq!(offer.hint.as_deref(), Some(id.as_str()));
+    assert!(b.d().awaits_hint());
+    assert_eq!(offer.list.len(), 1);
+    b.d().pick(Pick::Take(id.clone()));
+    b.wait_phase(|p| *p == Phase::Attached);
+    // The same session, its earlier output replayed; no new session was made.
+    assert_eq!(b.d().id().as_deref(), Some(id.as_str()));
+    b.wait_text("before ");
+    assert_eq!(env.daemon.spawner().made().len(), 1);
+    assert!(!b.d().awaits_hint());
+}
+
+#[test]
+fn without_free_sessions_nothing_is_offered() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let b = start_looking(&env, None);
+    b.wait_phase(|p| *p == Phase::Attached);
+    assert!(b.d().offer().is_none());
+    assert_eq!(env.daemon.spawner().made().len(), 1);
+}
+
+#[test]
+fn the_list_can_end_a_session_make_a_new_one_or_leave_the_block_unconnected() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let first = left_running(&env, "a ");
+    let _second = left_running(&env, "b ");
+    let b = start_looking(&env, None);
+    let offer = wait_offer(&b);
+    assert_eq!(offer.list.len(), 2);
+    b.d().show_choice();
+    assert_eq!(b.d().phase(), Phase::Choosing);
+    // "End session": asked again, the list stays (even with one left).
+    b.d().pick(Pick::Close(first.clone()));
+    b.wait_for("list again", |b| {
+        b.d().offer().is_some_and(|o| o.keep && o.list.len() == 1)
+    });
+    // "New session".
+    b.d().pick(Pick::New);
+    b.wait_phase(|p| *p == Phase::Attached);
+    assert_eq!(env.daemon.spawner().made().len(), 3);
+
+    // Esc: not connected, nothing started.
+    let c = start_looking(&env, None);
+    wait_offer(&c);
+    c.d().pick(Pick::Cancel);
+    c.wait_for("end", |c| c.ended.load(Ordering::SeqCst));
+    assert!(c.d().id().is_none());
+    assert_eq!(env.daemon.spawner().made().len(), 3);
 }

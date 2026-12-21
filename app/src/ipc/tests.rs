@@ -1,5 +1,5 @@
 use super::*;
-use tangram_i18n::{Lang, Text, with_language};
+use tangram_i18n::{Lang, Text, t, with_language};
 
 /// The text in German (tests fix their language, no shared state).
 fn de(t: &Text) -> String {
@@ -46,7 +46,9 @@ fn command_line() {
     assert!(usage_de(&parse_args_piped(&args(&["view"]), &|| false)).contains("Pfad fehlt"));
     assert_eq!(
         parse_args_piped(&args(&["view"]), &|| false),
-        Cli::Usage(Usage::MissingPath("view"))
+        Cli::Usage(Usage::MissingPath {
+            mode: tangram_proto::shell::OpenMode::View
+        })
     );
     assert!(matches!(parse_args(&args(&["edit", " "])), Cli::Usage(_)));
     assert!(usage_de(&parse_args(&args(&["view", "a", "b"]))).contains("genau ein"));
@@ -61,6 +63,50 @@ fn command_line() {
     // The program itself also knows the help.
     for h in ["help", "--help", "-h", "/?"] {
         assert_eq!(parse_args(&args(&[h])), Cli::Help, "{h}");
+    }
+}
+
+include!("../../../crates/tangram-proto/src/tt_cli/table_tests.rs");
+
+/// The neutral notation of the shared table (`table_tests.rs`).
+fn render(cli: &Cli) -> String {
+    match cli {
+        Cli::Help => "help".into(),
+        Cli::Version => "version".into(),
+        Cli::Send { op, path } if op.is_panel() => {
+            assert!(path.is_empty(), "{path}");
+            match op {
+                Op::System => "panel system".into(),
+                _ => "panel processes".into(),
+            }
+        }
+        Cli::Send { op, path } => format!("open {} {path}", op.name()),
+        Cli::Stream { command: None } => "stream pipe".into(),
+        Cli::Stream { command: Some(c) } => format!("stream cmd {}", c.join("|")),
+        Cli::Usage(u) => {
+            use tangram_proto::tt_cli::mode_name;
+            match u {
+                Usage::Hint => "usage hint".into(),
+                Usage::UnknownCommand { command } => format!("usage unknown {command}"),
+                Usage::MissingPath { mode } => format!("usage missing-path {}", mode_name(*mode)),
+                Usage::OnePath { mode } => format!("usage one-path {}", mode_name(*mode)),
+                Usage::MissingCommand => "usage missing-command".into(),
+                Usage::NoArguments { command } => format!("usage no-args {command}"),
+            }
+        }
+        Cli::Gui { open } => format!("gui {open:?}"),
+    }
+}
+
+/// The shared table, local column: `tt` is the program with `--tt` in front.
+#[test]
+fn the_shared_table_holds_for_the_local_tt() {
+    for (a, piped, want) in TT_TABLE {
+        let mut v = vec![TT_SWITCH];
+        v.extend_from_slice(a);
+        let piped = *piped;
+        let got = render(&parse_args_piped(&args(&v), &move || piped));
+        assert_eq!(got, *want, "tt {a:?} (piped: {piped})");
     }
 }
 
@@ -102,10 +148,12 @@ fn command_line_of_tt() {
         Cli::Usage(u) => {
             let t = de(&u.text());
             assert!(t.contains("unbekannter Befehl „öffne“"), "{t}");
-            assert!(t.contains(&de(&help())));
+            assert!(t.contains(&de(&t::ipc::usage())), "{t}");
+            assert!(t.ends_with("Mehr: tt help"), "{t}");
             let e = en(&u.text());
             assert!(e.contains("unknown command “öffne”"), "{e}");
-            assert!(e.contains(&en(&help())));
+            assert!(e.contains(&en(&t::ipc::usage())), "{e}");
+            assert!(e.ends_with("More: tt help"), "{e}");
         }
         other => panic!("{other:?}"),
     }
@@ -292,7 +340,12 @@ fn output_streams_on_the_command_line() {
         parse_args_piped(&args(&v), &move || piped)
     };
     assert_eq!(tt(&["view"], true), Cli::Stream { command: None });
-    assert_eq!(tt(&["view"], false), Cli::Usage(Usage::MissingPath("view")));
+    assert_eq!(
+        tt(&["view"], false),
+        Cli::Usage(Usage::MissingPath {
+            mode: tangram_proto::shell::OpenMode::View
+        })
+    );
     // A path wins over the pipe.
     assert!(matches!(tt(&["view", "x.log"], true), Cli::Send { .. }));
     assert_eq!(
@@ -412,6 +465,11 @@ fn panel_commands_take_no_arguments() {
                 "{a:?}"
             );
         }
+        // The text names the command as typed, like the remote `tt`.
+        assert!(
+            usage_de(&parse_args(&args(&[TT_SWITCH, cmd, "x"])))
+                .starts_with(&format!("tt {cmd}: keine Argumente erwartet.\nAufruf:")),
+        );
         assert!(usage_de(&parse_args(&args(&[cmd, "x"]))).contains("keine Argumente"));
         assert!(usage_de(&parse_args(&args(&[cmd, "--help"]))).starts_with("Aufruf"));
     }

@@ -57,7 +57,7 @@ fn named_mutex() -> Option<HANDLE> {
 /// Manager loses updates and shows deleted entries when several processes change credentials at the same
 /// moment.
 fn write_lock() -> StoreLock {
-    let local = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let local = tangram_base::lock(&WRITE_LOCK);
     let named = named_mutex().and_then(|h| {
         // SAFETY: `h` is a valid mutex handle that lives for the whole process. A wait that fails or times
         // out (30 s) falls back to the in-process lock only; an abandoned mutex is owned by us as well.
@@ -106,7 +106,7 @@ impl WindowsStore {
     }
 
     fn read_raw(&self, key: &SecretKey) -> Result<Option<(Zeroizing<String>, String)>> {
-        let target = wide(&key.target_name(&self.prefix));
+        let target = wide(key.target_name(&self.prefix));
         let mut cred: *mut CREDENTIALW = ptr::null_mut();
         // SAFETY: `target` is a NUL-terminated UTF-16 buffer that outlives the call; `cred` is a
         // valid out-pointer. On success the returned buffer is released with `CredFree` below.
@@ -134,7 +134,7 @@ impl WindowsStore {
                 );
                 Zeroizing::new(String::from_utf16_lossy(&buf))
             };
-            let description = wide_ptr_to_string(c.UserName);
+            let description = from_wide_ptr(c.UserName);
             // Wipe the plaintext in the OS-allocated buffer before releasing it.
             if !c.CredentialBlob.is_null() {
                 ptr::write_bytes(c.CredentialBlob, 0, c.CredentialBlobSize as usize);
@@ -154,7 +154,7 @@ impl WindowsStore {
         if bytes > max {
             return Err(SecretError::ValueTooLarge { max_bytes: max });
         }
-        let mut target = wide(&key.target_name(&self.prefix));
+        let mut target = wide(key.target_name(&self.prefix));
         let desc: String = description
             .chars()
             .take((CRED_MAX_USERNAME_LENGTH as usize) / 2)
@@ -197,7 +197,7 @@ impl SecretStore for WindowsStore {
     }
 
     fn delete(&self, key: &SecretKey) -> Result<()> {
-        let target = wide(&key.target_name(&self.prefix));
+        let target = wide(key.target_name(&self.prefix));
         let _guard = write_lock();
         // The store sometimes reports a successful delete although the entry is still there
         // for a moment (seen with many quick writes): confirm by a read and repeat. The budget is time, not a
@@ -242,7 +242,7 @@ impl SecretStore for WindowsStore {
         // Enumeration must not overlap a write, and it can still show an entry whose delete
         // just returned (observed under concurrency): every candidate is confirmed by a read.
         let _guard = write_lock();
-        let filter = wide(&format!("{}*", self.prefix));
+        let filter = wide(format!("{}*", self.prefix));
         let mut count: u32 = 0;
         let mut creds: *mut *mut CREDENTIALW = ptr::null_mut();
         // SAFETY: `filter` is NUL-terminated and outlives the call; out-pointers are valid.
@@ -262,12 +262,8 @@ impl SecretStore for WindowsStore {
                 continue;
             }
             // SAFETY: TargetName/UserName are NUL-terminated or null.
-            let (target, description) = unsafe {
-                (
-                    wide_ptr_to_string(c.TargetName),
-                    wide_ptr_to_string(c.UserName),
-                )
-            };
+            let (target, description) =
+                unsafe { (from_wide_ptr(c.TargetName), from_wide_ptr(c.UserName)) };
             if let Some(key) = SecretKey::parse_target(&self.prefix, &target)
                 && matches!(self.read_raw(&key), Ok(Some(_)))
             {
@@ -290,9 +286,7 @@ fn last_error() -> u32 {
     unsafe { GetLastError() }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use tangram_base::wide::{from_wide_ptr, wide};
 
 /// Truncates to at most `max_units` UTF-16 units without splitting a character.
 fn truncate_units(s: &str, max_units: usize) -> String {
@@ -306,22 +300,6 @@ fn truncate_units(s: &str, max_units: usize) -> String {
         out.push(ch);
     }
     out
-}
-
-/// # Safety
-/// `p` must be null or point to a NUL-terminated UTF-16 string.
-unsafe fn wide_ptr_to_string(p: *const u16) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    let mut len = 0;
-    // SAFETY: guaranteed by the caller; we stop at the terminator.
-    unsafe {
-        while *p.add(len) != 0 {
-            len += 1;
-        }
-        String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
-    }
 }
 
 fn filetime_to_system(ft: &FILETIME) -> Option<SystemTime> {

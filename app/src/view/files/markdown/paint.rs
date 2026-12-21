@@ -18,6 +18,7 @@ use tangram_i18n_egui::{PainterText, ResponseText};
 use super::super::find::{BAR_H, FindBar};
 use super::super::picture;
 use super::{Align, Block, Doc, Inline, Target, slug};
+use crate::view::scrollbar::{self, BarDrag, ScrollBar};
 use crate::view::ui;
 
 /// Padding around the document.
@@ -130,7 +131,6 @@ pub(crate) struct Preview {
     hit: usize,
     reveal_hit: bool,
     view_h: f32,
-    bar_grab: Option<f32>,
 }
 
 impl Preview {
@@ -146,7 +146,6 @@ impl Preview {
             hit: 0,
             reveal_hit: false,
             view_h: 400.0,
-            bar_grab: None,
         }
     }
 
@@ -382,32 +381,19 @@ impl Preview {
         if d != 0.0 {
             self.scroll -= d;
         }
-        let track = Rect::from_min_max(pos2(view.max.x - bar_w, view.min.y), view.max);
+        let strip = Rect::from_min_max(pos2(view.max.x - bar_w, view.min.y), view.max);
         if max_scroll > 0.0 {
-            let frac = view.height() / content_h;
-            let th = (track.height() * frac).max(24.0);
-            let free = (track.height() - th).max(1.0);
-            let ty = track.min.y + free * (self.scroll.clamp(0.0, max_scroll) / max_scroll);
-            let thumb = Rect::from_min_size(pos2(track.min.x + 2.0, ty), vec2(bar_w - 4.0, th));
-            let br = ui.interact(track, id.with("md-bar"), Sense::click_and_drag());
-            if br.drag_started()
-                && let Some(pos) = br.interact_pointer_pos()
-            {
-                self.bar_grab = Some(if thumb.contains(pos) {
-                    pos.y - thumb.min.y
-                } else {
-                    th / 2.0
-                });
+            let bar = ScrollBar::new(
+                scrollbar::track_column(strip),
+                view.height(),
+                content_h,
+                self.scroll,
+                max_scroll,
+            )
+            .hit(strip);
+            if let Some(pos) = bar.show(ui, &p, id.with("md-bar"), BarDrag::Grab) {
+                self.scroll = pos * max_scroll;
             }
-            if br.dragged()
-                && let (Some(g), Some(pos)) = (self.bar_grab, br.interact_pointer_pos())
-            {
-                self.scroll = (pos.y - g - track.min.y) / free * max_scroll;
-            }
-            if br.drag_stopped() {
-                self.bar_grab = None;
-            }
-            p.rect_filled(thumb, 3.0, ui::SCROLLBAR.c());
         }
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         let origin = pos2(x0, view.min.y + PAD - self.scroll);

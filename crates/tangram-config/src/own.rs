@@ -26,8 +26,11 @@ pub struct OwnSsh {
     pub name: String,
     /// Host name or address (`HostName`).
     pub host: Option<String>,
+    /// Login user; not set = the one of `~/.ssh/config`, else the local user name.
     pub user: Option<String>,
+    /// TCP port; not set = the one of `~/.ssh/config`, else 22.
     pub port: Option<u16>,
+    /// Path of the private key file.
     pub identity_file: Option<String>,
     /// `ProxyJump` syntax: `jump1,user@jump2:2222`.
     pub proxy_jump: Option<String>,
@@ -36,8 +39,11 @@ pub struct OwnSsh {
     pub shell: Option<String>,
     /// Commands to run after login (kept for later use).
     pub init_script: Option<String>,
+    /// Font of the terminal of this connection; not set = as in the settings.
     pub font_family: Option<String>,
+    /// Font size of the terminal of this connection; not set = as in the settings.
     pub font_size: Option<f64>,
+    /// Name of the colour scheme of this connection; not set = as in the settings.
     pub theme: Option<String>,
     /// Durable sessions: not set = ask at every new SSH shell whether it runs as a
     /// durable session (when the helper can run one), `true` = always durable, `false` = always normal shells.
@@ -68,19 +74,23 @@ pub struct OwnSsh {
 /// `durable_orphan` of an SSH connection: how long a detached durable session lives on the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 pub enum DurableOrphan {
+    /// Such a session is never ended automatically.
     #[serde(rename = "never")]
     Never,
     /// One day (the default).
     #[default]
     #[serde(rename = "1d")]
     Day,
+    /// Seven days.
     #[serde(rename = "7d")]
     Week,
+    /// Thirty days.
     #[serde(rename = "30d")]
     Month,
 }
 
 impl DurableOrphan {
+    /// The value as written in `connections.toml`.
     pub fn as_str(self) -> &'static str {
         match self {
             DurableOrphan::Never => "never",
@@ -112,6 +122,7 @@ pub enum HelperUpdate {
 }
 
 impl HelperUpdate {
+    /// The value as written in `connections.toml`.
     pub fn as_str(self) -> &'static str {
         match self {
             HelperUpdate::Auto => "auto",
@@ -132,6 +143,7 @@ pub enum OpenInTab {
 }
 
 impl OpenInTab {
+    /// The value as written in `connections.toml`.
     pub fn as_str(self) -> &'static str {
         match self {
             OpenInTab::Tab => "tab",
@@ -149,10 +161,15 @@ impl OpenInTab {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OwnRdp {
+    /// Name shown in the connection list; also the key of the connection.
     pub name: String,
+    /// Host name or address of the server.
     pub host: Option<String>,
+    /// TCP port; not set = 3389.
     pub port: Option<u16>,
+    /// Login user.
     pub user: Option<String>,
+    /// Windows domain of the user.
     pub domain: Option<String>,
     /// Name of a named secret with the password (like `password_secret` of `[[ssh]]`).
     pub password_secret: Option<String>,
@@ -375,8 +392,11 @@ impl OwnRdp {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OwnConnections {
+    /// The `[[ssh]]` entries.
     pub ssh: Vec<OwnSsh>,
+    /// The `[[rdp]]` entries.
     pub rdp: Vec<OwnRdp>,
+    /// The `[[wsl]]` entries.
     pub wsl: Vec<OwnWsl>,
 }
 
@@ -385,6 +405,7 @@ pub struct OwnConnections {
 pub struct ConnectionFieldDef {
     /// `ssh`, `rdp` or `wsl`.
     pub table: &'static str,
+    /// Name of the field in the table.
     pub key: &'static str,
     /// Example value as TOML text.
     pub example: &'static str,
@@ -728,10 +749,7 @@ pub fn ensure_connections_file(paths: &Paths) -> std::io::Result<bool> {
     if file.exists() {
         return Ok(false);
     }
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(&file, example_connections_file())?;
+    crate::edit::write_atomic(&file, &example_connections_file())?;
     Ok(true)
 }
 
@@ -1054,12 +1072,23 @@ pub fn remember_rdp(paths: &Paths, entry: &OwnRdp) -> Result<bool, ConfigIssue> 
 
 /// Appends imported connections (MobaXterm) in one write. Entries are only ever added: one whose name is
 /// taken by now (case-insensitive, SSH and RDP) is left out, existing entries and comments stay as they are.
-/// Returns how many were added.
+/// The key files of the added entries are remembered as imported (`key_paths.toml`): on another computer they are
+/// only opened after a question. Returns how many were added.
 pub fn import_entries(
     paths: &Paths,
     entries: &[crate::mobaxterm::ImportEntry],
 ) -> Result<usize, ConfigIssue> {
     use crate::mobaxterm::ImportEntry;
+    // Recorded first: written without the record, an entry's key file would count as entered by the user. A value
+    // of an entry that is left out below does no harm.
+    let keys: Vec<String> = entries
+        .iter()
+        .filter_map(|e| match e {
+            ImportEntry::Ssh(s) => s.identity_file.clone(),
+            ImportEntry::Rdp(_) => None,
+        })
+        .collect();
+    crate::key_paths::record_imported_key_paths(paths, &keys)?;
     let mut added = 0;
     edit(paths, |doc| {
         let mut taken: Vec<String> = ["ssh", "rdp"]

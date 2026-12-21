@@ -60,6 +60,7 @@ pub struct Activity {
 }
 
 impl Activity {
+    /// A counter that has seen nothing yet.
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             base: Instant::now(),
@@ -86,6 +87,7 @@ pub struct Counting<R> {
 }
 
 impl<R> Counting<R> {
+    /// Wraps `inner`; every read that returns bytes counts as activity in `activity`.
     pub fn new(inner: R, activity: Arc<Activity>) -> Self {
         Self { inner, activity }
     }
@@ -122,6 +124,7 @@ pub struct Watch {
 }
 
 impl Watch {
+    /// A watch that looks every `period` and gives up after `limit` of silence; `now` is the start.
     pub fn new(period: Duration, limit: Duration, now: Instant) -> Self {
         Self {
             period,

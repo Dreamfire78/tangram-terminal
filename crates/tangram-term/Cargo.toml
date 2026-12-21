@@ -8,9 +8,20 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Poison-tolerant locks, the waker type.
+tangram-base = { workspace = true }
 tangram-i18n = { workspace = true }
 tangram-pty = { workspace = true }
 alacritty_terminal = { workspace = true }
+
+[features]
+# `TestBackend` (in-memory backend) for tests of this and other crates.
+test-support = []
+
+[dev-dependencies]
+tangram-config = { workspace = true }
+tangram-testutil = { workspace = true }
+tangram-term = { path = ".", features = ["test-support"] }
 
 [lints]
 workspace = true

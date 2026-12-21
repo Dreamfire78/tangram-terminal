@@ -34,6 +34,17 @@ hostkey-fingerprint = Fingerprint ({key_type})
 hostkey-details = “Trust and save” remembers the key permanently, “Only this time” connects without saving, “Cancel” ends the connection attempt.
 hostkey-saved-in = \nIt is saved in {file}.
 
+# Key file of a linked connection file or an import on another computer. The path stands in its own
+# line below the text; {target} is a text of blocks.txt (target-server, target-drive) or keyfile-target-unknown.
+keyfile-title = Key file on another computer – {host}
+keyfile-text = The key file of this connection is not on this computer. Opening it makes Windows connect to {target} and sign in there with your Windows account. The path comes from {origin}, not from you.\n“Open” remembers the answer for this path. “Do not open” connects without this key file.
+keyfile-path = Key file
+keyfile-origin-team = a linked connection file
+keyfile-origin-import = an import
+keyfile-target-unknown = the computer the path leads to
+btn-open-key = Open
+btn-skip-key = Do not open
+
 # Password, passphrase, keyboard-interactive.
 password-title = Password – {host}
 password-text = Password for {host}:\n(Cancel ends the connection attempt.)

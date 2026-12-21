@@ -17,13 +17,14 @@
 
 mod common;
 
-use std::path::PathBuf;
+use common::{connect_with, input, settle, sid};
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use tangram_proto::session::{AttachSession, CreateSession, DEFAULT_RING};
+use tangram_proto::session::{CreateSession, DEFAULT_RING};
 use tangram_proto::{
     ClientOptions, Connection, Item, KeepaliveOptions, RemoteError, Reply, Request, StreamHandle,
     StreamMsg, caps,
@@ -33,59 +34,19 @@ use tangram_remote::script::HelperDir;
 use tangram_remote::{
     Catalog, HelperPolicy, HelperState, Helpers, InstallPolicy, Options, SessionLinks, UpdatePolicy,
 };
-use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, DisconnectReason, HostParams, IdentityAgent,
-    PromptPolicy, SshManager, StrictHostKeyChecking,
-};
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
+use tangram_ssh::{ConnState, ConnectionKey, DisconnectReason, HostParams, SshManager};
 
 fn params() -> HostParams {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-keepalive-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-keepalive-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    p
+    common::params("tangram-keepalive-wsl-")
 }
 
-/// A new manager with one connection (a second manager = a second, independent SSH connection).
-fn connect(p: &HostParams) -> (Arc<SshManager>, ConnectionKey) {
-    let m = Arc::new(SshManager::new(Arc::new(|| {})).unwrap());
-    let key = m.connect(p, PromptPolicy::NoPrompts);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while m.state(&key) != Some(ConnState::Connected) {
-        assert!(Instant::now() < deadline, "{:?}", m.state(&key));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    (m, key)
+/// Runs `line` with `HOME` = [`test_home`].
+fn sh(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> String {
+    common::sh_home(m, key, line, &test_home())
+}
+
+fn attach(c: &Connection, n: u8) -> (StreamHandle, mpsc::Receiver<StreamMsg>) {
+    common::attach(c, n, None)
 }
 
 fn test_home() -> String {
@@ -110,24 +71,6 @@ impl Exec for HomeExec {
         }
         self.ssh
             .exec(key, &format!("env HOME={} {command}", test_home()))
-    }
-}
-
-fn sh(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> String {
-    let line = format!("HOME={}; export HOME; {line}", test_home());
-    let ch = SshExec(Arc::clone(m)).exec(key, &line);
-    let out = exec::run(&ch, None, Duration::from_secs(20)).unwrap();
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn settle(h: &Helpers, key: &ConnectionKey) -> HelperState {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let s = h.state(key);
-        if !s.is_busy() || Instant::now() > deadline {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -163,7 +106,7 @@ struct Cleanup {
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let (m, key) = connect(&self.p);
+        let (m, key) = connect_with(&self.p);
         let frozen: Vec<String> = self
             .frozen
             .lock()
@@ -192,22 +135,6 @@ fn cleanup(p: &HostParams) -> Cleanup {
     }
 }
 
-fn sid(n: u8) -> String {
-    format!("{n:x}").repeat(32)
-}
-
-fn attach(c: &Connection, n: u8) -> (StreamHandle, mpsc::Receiver<StreamMsg>) {
-    c.stream_channel(&Request::SessionAttach(AttachSession {
-        id: sid(n),
-        from: None,
-        cols: 100,
-        rows: 30,
-        window: 8,
-        orphan_timeout_s: Some(600),
-    }))
-    .unwrap()
-}
-
 fn read_until(h: &StreamHandle, rx: &mpsc::Receiver<StreamMsg>, want: &str) -> String {
     let mut got = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -227,14 +154,6 @@ fn read_until(h: &StreamHandle, rx: &mpsc::Receiver<StreamMsg>, want: &str) -> S
         }
     }
     String::from_utf8_lossy(&got).into_owned()
-}
-
-fn input(c: &Connection, n: u8, text: &str) {
-    c.request(&Request::SessionInput {
-        id: sid(n),
-        bytes: text.as_bytes().to_vec(),
-    })
-    .unwrap();
 }
 
 /// `true` once `pid` is gone or a zombie (its parent may be frozen and cannot reap it).
@@ -283,7 +202,7 @@ fn handshake_time_limit_on_a_real_channel() {
     embedded_present();
     let p = params();
     let _clean = cleanup(&p);
-    let (m, key) = connect(&p);
+    let (m, key) = connect_with(&p);
     sh(&m, &key, "mkdir -p -m 700 \"$HOME\"");
     let (h, silent) = helpers(
         &m,
@@ -324,7 +243,7 @@ fn process_list_has_no_helper_threads_and_knows_own_processes() {
     embedded_present();
     let p = params();
     let _clean = cleanup(&p);
-    let (m, key) = connect(&p);
+    let (m, key) = connect_with(&p);
     sh(&m, &key, "mkdir -p -m 700 \"$HOME\"");
     let (h, _) = helpers(&m, &key, Options::default());
     let links = SessionLinks::new(h.clone());
@@ -401,12 +320,12 @@ fn silent_network_ends_the_helpers_and_the_session_survives() {
     let p = params();
     let clean = cleanup(&p);
     // The observer: a second, independent connection.
-    let (m2, key2) = connect(&p);
+    let (m2, key2) = connect_with(&p);
     sh(&m2, &key2, "mkdir -p -m 700 \"$HOME\"");
     // The program's connection: SSH keepalive off, so only the helper keepalive and the check can notice.
     let mut p1 = p.clone();
     p1.keepalive_interval = Duration::ZERO;
-    let (m1, key1) = connect(&p1);
+    let (m1, key1) = connect_with(&p1);
     let ka = KeepaliveOptions {
         interval: Duration::from_secs(1),
         dead_after: Duration::from_secs(5),
@@ -574,7 +493,7 @@ fn old_and_new_helpers_and_programs_get_along() {
     embedded_present();
     let p = params();
     let _clean = cleanup(&p);
-    let (m, key) = connect(&p);
+    let (m, key) = connect_with(&p);
     sh(&m, &key, "mkdir -p -m 700 \"$HOME\"");
     let fast = KeepaliveOptions {
         interval: Duration::from_millis(500),

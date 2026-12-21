@@ -47,10 +47,12 @@
 //!
 //! Dropping the [`Pty`] kills the child (if still running).
 
+#![warn(missing_docs)]
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, native_pty_system};
@@ -59,6 +61,8 @@ mod cmdline;
 #[cfg(unix)]
 mod login;
 mod procs;
+#[cfg(windows)]
+mod resolve;
 pub use cmdline::{RunningProgram, on_process_exit, running_program};
 #[cfg(unix)]
 pub use login::{login_shell, passwd_shell};
@@ -231,10 +235,7 @@ struct Shared {
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A poisoned lock only means another thread panicked; the data is still usable.
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use tangram_base::lock;
 
 /// A running program in a pseudo-terminal.
 ///
@@ -254,11 +255,27 @@ pub struct Pty {
 /// `TERM=xterm-256color` and `COLORTERM=truecolor` are set unless `spec.env`
 /// overrides them.
 pub fn spawn(spec: &CommandSpec, size: PtySize) -> Result<Pty, PtyError> {
+    // Windows: resolve the program here, never against this process's current folder (SA-04).
+    #[cfg(windows)]
+    let program = resolve::resolve(
+        &spec.program,
+        resolve::env_value(&spec.env, "PATH").as_deref(),
+        resolve::env_value(&spec.env, "PATHEXT").as_deref(),
+        resolve::system_dir().as_deref(),
+        &|p: &std::path::Path| p.is_file(),
+    )
+    .ok_or_else(|| PtyError::Spawn {
+        program: spec.program.to_string_lossy().into_owned(),
+        // ERROR_FILE_NOT_FOUND: the system's own text, as when `CreateProcessW` finds nothing.
+        reason: std::io::Error::from_raw_os_error(2).to_string(),
+    })?;
+    #[cfg(not(windows))]
+    let program = &spec.program;
     let pair = native_pty_system()
         .openpty(size.to_native())
         .map_err(|e| PtyError::Open(e.to_string()))?;
 
-    let mut cmd = CommandBuilder::new(&spec.program);
+    let mut cmd = CommandBuilder::new(program);
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.cwd(cwd);

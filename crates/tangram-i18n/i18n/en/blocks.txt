@@ -4,10 +4,12 @@ conn-tooltip = Connections: overview and management
 
 # Chips of the waiting and unavailable blocks.
 
-# Network question (netask.rs).
+# Network question (netask.rs): -question for a path from the shell or a widget, -question-saved for
+# a block restored from the saved state.
 target-server = the server “{server}”
 target-drive = the server of this network drive
 netask-question = Open network path?\n\n{path}\n\nWindows will connect to {target}. The path comes from the shell's report or from a widget.
+netask-question-saved = Open network path?\n\n{path}\n\nWindows will connect to {target}. The path comes from the saved state.
 netask-open = Open
 netask-cancel = Cancel
 

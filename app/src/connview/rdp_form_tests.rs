@@ -1,4 +1,6 @@
 use super::*;
+use eframe::egui;
+use tangram_config::ConnectionKind;
 use tangram_secrets::MemoryStore;
 
 fn connections() -> Connections {

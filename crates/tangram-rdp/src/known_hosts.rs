@@ -19,7 +19,7 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,6 +34,7 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 /// Errors reading or writing the pin file.
 #[derive(Debug)]
 pub enum KnownHostsError {
+    /// The file could not be read or written.
     Io(io::Error),
     /// The file is not valid (TOML syntax or an entry without a valid fingerprint).
     Invalid(String),
@@ -77,10 +78,13 @@ const KIND_RSA_KEY: &str = "rdp-rsa";
 pub struct KnownHost {
     /// Normalised host (see the module docs).
     pub host: String,
+    /// TCP port.
     pub port: u16,
+    /// SHA-256 of the pinned certificate or key.
     pub fingerprint: Fingerprint,
     /// Date the pin was stored (`YYYY-MM-DD`, UTC), empty if unknown.
     pub added: String,
+    /// Whether a certificate or a legacy RSA key is pinned.
     pub kind: PinKind,
 }
 
@@ -92,7 +96,10 @@ pub enum PinStatus {
     /// No pin for this host and port.
     Unknown,
     /// Pinned, but the server shows a different certificate.
-    Changed { previous: Fingerprint },
+    Changed {
+        /// The pinned fingerprint.
+        previous: Fingerprint,
+    },
 }
 
 /// Result of comparing a server key of a given [`PinKind`] with the pin file.
@@ -105,7 +112,9 @@ pub enum KeyPinStatus {
     /// Pinned, but with another fingerprint or another kind (e.g. a TLS certificate where the server now offers
     /// only the legacy mode).
     Changed {
+        /// The pinned fingerprint.
         previous: Fingerprint,
+        /// What the pin is of.
         previous_kind: PinKind,
     },
 }
@@ -125,6 +134,7 @@ impl KnownHosts {
         Self { path: path.into() }
     }
 
+    /// Path of the file.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -227,7 +237,7 @@ impl KnownHosts {
         kind: PinKind,
         fingerprint: &Fingerprint,
     ) -> Result<(), KnownHostsError> {
-        let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = tangram_base::lock(&WRITE_LOCK);
         let mut doc = self.read()?;
         // Validate the existing entries before touching anything.
         self.list()?;
@@ -253,7 +263,7 @@ impl KnownHosts {
 
     /// Removes the pin for `host:port`; `false` if there was none.
     pub fn remove(&self, host: &str, port: u16) -> Result<bool, KnownHostsError> {
-        let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = tangram_base::lock(&WRITE_LOCK);
         let mut doc = self.read()?;
         self.list()?;
         let key = host_key(host, port);
@@ -312,25 +322,11 @@ fn split_key(key: &str) -> Option<(String, u16)> {
     Some((host.to_owned(), port))
 }
 
-/// Writes `data` to a temporary file next to `file`, flushes it and renames it over `file`.
+/// Replaces a file of the program's own (host list, licences) atomically ([`tangram_base::replace_file`],
+/// private: missing folders created; on Unix the file is 0600 and new folders 0700, on Windows an existing file
+/// keeps its access rights).
 pub(crate) fn write_atomically(file: &Path, data: &[u8]) -> io::Result<()> {
-    let dir = file.parent().unwrap_or_else(|| Path::new("."));
-    if !dir.as_os_str().is_empty() {
-        fs::create_dir_all(dir)?;
-    }
-    let base = file
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "tangram-rdp".to_owned());
-    let tmp = dir.join(format!(".{base}.tangram-tmp-{}", std::process::id()));
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-    }
-    fs::rename(&tmp, file).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    tangram_base::replace_file(file, data, tangram_base::ReplaceOptions::private()).map(|_| ())
 }
 
 /// Today's date (UTC) as `YYYY-MM-DD`.

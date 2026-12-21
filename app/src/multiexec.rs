@@ -31,16 +31,12 @@ use crate::app::TangramApp;
 use crate::block::LinkState;
 use crate::palette::{self, AppColor, Tok};
 use crate::style::{self, ChipColors, Tone};
+use crate::view::ui::{BTN, BTN_HOVER, LINE, STRONG, TEXT};
 
 /// Colour of the frame around participants, the chip "Multi" and the tab mark.
 pub(crate) const COLOR: Tok = Tok(AppColor::Multiexec);
 /// Symbol of the widget and the tab mark (Font Awesome).
 pub(crate) const ICON: &str = "code-fork";
-const STATUS_TEXT: Tok = Tok(AppColor::Text);
-const STRONG: Tok = Tok(AppColor::TextStrong);
-const BUTTON_BG: Tok = Tok(AppColor::ButtonBg);
-const BUTTON_HOVER: Tok = Tok(AppColor::ButtonHover);
-const BUTTON_BORDER: Tok = Tok(AppColor::Border);
 /// Width of the frame around participants (the focus frame lies inside it).
 pub(crate) const FRAME_WIDTH: f32 = 2.0;
 
@@ -303,7 +299,7 @@ impl TangramApp {
         ];
         let mut clicked = None;
         for (label, tip, what) in buttons {
-            let galley = p.layout_no_wrap_t(&label, font.clone(), STATUS_TEXT.c());
+            let galley = p.layout_no_wrap_t(&label, font.clone(), TEXT.c());
             let r = Rect::from_min_size(
                 pos2(x, bar.min.y + 3.0),
                 vec2(galley.size().x + 16.0, bar.height() - 6.0),
@@ -315,13 +311,13 @@ impl TangramApp {
             p.rect_filled(
                 r,
                 style::round(style::RADIUS_SM),
-                if hovered { BUTTON_HOVER } else { BUTTON_BG },
+                if hovered { BTN_HOVER } else { BTN },
             );
             // A thin outline: in light designs the button colour is close to the bar's.
             p.rect_stroke(
                 r,
                 style::round(style::RADIUS_SM),
-                Stroke::new(1.0, BUTTON_BORDER),
+                Stroke::new(1.0, LINE),
                 egui::StrokeKind::Inside,
             );
             p.text_t(
@@ -329,7 +325,7 @@ impl TangramApp {
                 Align2::LEFT_CENTER,
                 &label,
                 font.clone(),
-                if hovered { STRONG } else { STATUS_TEXT }.c(),
+                if hovered { STRONG } else { TEXT }.c(),
             );
             if hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -350,7 +346,7 @@ impl TangramApp {
     /// Whether block `id` may take part: a terminal block (no view) or an RDP block that is not in a
     /// detached window.
     pub(crate) fn multiexec_member(&self, id: BlockId) -> bool {
-        ((self.blocks.contains_key(&id) && !self.is_view_block(id))
+        ((self.blocks.has_term(&id) && !self.is_view_block(id))
             || self.rdp.blocks.contains_key(&id))
             && self
                 .session
@@ -372,7 +368,7 @@ impl TangramApp {
             }
             return rdp_wait(r.live().map(|l| &l.state));
         }
-        let Some(b) = self.blocks.get(&id) else {
+        let Some(b) = self.blocks.term(&id) else {
             return Some(Wait::Ended);
         };
         if b.net_ask.is_some() || b.waiting_for_enter {
@@ -391,7 +387,7 @@ impl TangramApp {
         if !b.is_running() {
             return Some(Wait::Ended);
         }
-        if self.dialog_of(id).is_some() || self.durable_asking(id) {
+        if self.dialog_of(id).is_some() || self.durable_asking(id) || self.durable_choosing(id) {
             return Some(Wait::Question);
         }
         let waiting = b
@@ -566,7 +562,7 @@ impl TangramApp {
     /// connected RDP session as Unicode key events).
     pub(crate) fn send_text_to(&self, targets: &[BlockId], text: &str, alt: bool) {
         for id in targets {
-            if let Some(t) = self.blocks.get(id).and_then(|b| b.term.as_ref()) {
+            if let Some(t) = self.blocks.term(id).and_then(|b| b.term.as_ref()) {
                 if t.is_running() {
                     t.send_text(text, alt);
                 }
@@ -617,7 +613,7 @@ impl TangramApp {
                 }
                 continue;
             }
-            let Some(b) = self.blocks.get_mut(id) else {
+            let Some(b) = self.blocks.term_mut(id) else {
                 continue;
             };
             let took = b.term.as_ref().is_some_and(|t| t.send_key(key, mods));

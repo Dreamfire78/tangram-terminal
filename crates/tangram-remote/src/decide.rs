@@ -6,6 +6,7 @@ use crate::issue::Unsupported;
 use crate::script::Probe;
 use crate::state::{HelperPolicy, InstallPolicy, UpdatePolicy};
 
+/// What to do about the helper on a connection after checking the target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     /// "Never" for this connection.
@@ -15,9 +16,15 @@ pub enum Decision {
     /// The installed helper is current (or cannot be compared): use it, start on demand.
     Use,
     /// Ask the user first. `update`: a different version is installed.
-    Ask { update: bool },
+    Ask {
+        /// `true`: a different version is installed; `false`: none is.
+        update: bool,
+    },
     /// Install (`update == false`) or replace (`update == true`) without asking, with a short message.
-    Auto { update: bool },
+    Auto {
+        /// `true`: replace a different version; `false`: install the first one.
+        update: bool,
+    },
     /// A different version is installed, but a session daemon of another protocol generation runs: keep
     /// using the installed helper (its sessions stay reachable) and tell the user once; ask or update at a later
     /// connect when that daemon has ended.

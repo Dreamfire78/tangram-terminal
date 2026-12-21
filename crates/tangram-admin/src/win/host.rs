@@ -56,7 +56,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// Opens the pipe as a client, with an identification token only (a server cannot act as the elevated helper).
 fn connect(id: &PipeId) -> Option<Pipe> {
-    let name = wide(&id.pipe_name());
+    let name = wide(id.pipe_name());
     let deadline = Instant::now() + CONNECT_LIMIT;
     loop {
         // SAFETY: NUL-terminated name.

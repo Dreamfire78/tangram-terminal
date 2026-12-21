@@ -415,7 +415,7 @@ mod tests {
         assert!(s.is_valid());
 
         // A settings tab in a detached window is dropped.
-        let (mut s, nw, b) = setup();
+        let (mut s, _, b) = setup();
         let d = s.detach_block(b).unwrap();
         let t = s.alloc_tab_id();
         s.window_mut(d.window)
@@ -427,6 +427,5 @@ mod tests {
         assert!(s.window(d.window).unwrap().is_detached());
         assert_eq!(s.window(d.window).unwrap().tabs.len(), 1);
         assert!(s.is_valid());
-        let _ = nw;
     }
 }

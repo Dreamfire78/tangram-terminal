@@ -19,7 +19,7 @@ use crate::own::{OwnRdp, OwnSsh};
 
 /// Positions in the file, all in one place: they come from an unofficial description and are still to be checked
 /// against a real export.
-pub mod fields {
+pub(crate) mod fields {
     /// Parts of a session value, separated by `#`.
     pub mod part {
         /// The first group of settings (`%`-separated); part 0 is a flag, part 1 the icon number.
@@ -89,7 +89,9 @@ const CURRENT_DRIVE: &str = "_CurrentDrive_";
 /// The kind of a session in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MxKind {
+    /// An SSH session.
     Ssh,
+    /// An RDP session.
     Rdp,
     /// Another session type (its number in the file).
     Other(String),
@@ -98,8 +100,11 @@ pub enum MxKind {
 /// One gateway (jump host) of a session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MxGateway {
+    /// Host name or address of the gateway.
     pub host: String,
+    /// Port as written in the file (decimal text; may be empty).
     pub port: String,
+    /// Login user on the gateway; may be empty.
     pub user: String,
 }
 
@@ -112,9 +117,13 @@ pub struct MxSession {
     pub folder: Vec<String>,
     /// `None`: the line could not be read as a session.
     pub kind: Option<MxKind>,
+    /// Host name or address of the server.
     pub host: String,
+    /// Port as written in the file (decimal text; may be empty).
     pub port: String,
+    /// Login user; may be empty.
     pub user: String,
+    /// Command run after login instead of the shell; may be empty.
     pub start_command: String,
     /// SSH gateways in connection order (SSH: jump hosts; RDP: an SSH tunnel).
     pub gateways: Vec<MxGateway>,
@@ -137,6 +146,7 @@ pub struct MxSession {
 /// The content of an import file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MxFile {
+    /// The sessions in the order of the file.
     pub sessions: Vec<MxSession>,
 }
 
@@ -345,10 +355,13 @@ fn gateways(lists: [&str; 3], drive: &str) -> Vec<MxGateway> {
 /// A connection that exists already (own entry or a host of `~/.ssh/config`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExistingTarget {
+    /// Name of the connection.
     pub name: String,
     /// `true` RDP, `false` SSH.
     pub rdp: bool,
+    /// Host name or address.
     pub host: String,
+    /// TCP port.
     pub port: u16,
     /// `None`: not set (matches every user).
     pub user: Option<String>,
@@ -388,6 +401,7 @@ pub enum ImportNote {
 }
 
 impl ImportNote {
+    /// Explanation for the user.
     pub fn text(&self) -> Text {
         match self {
             Self::Renamed(n) => m::note_renamed(Text::data(n.clone())),
@@ -412,7 +426,9 @@ impl ImportNote {
 /// What the caller found out about a key file (the import itself never touches files).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyState {
+    /// The file exists.
     Present,
+    /// The file does not exist.
     Missing,
     /// On another computer: not looked at, so that showing the preview never opens a network connection.
     Network,
@@ -438,13 +454,16 @@ pub enum Unusable {
     Unreadable,
     /// Another session type (its number in the file).
     OtherType(String),
+    /// The session has no host.
     NoHost,
     /// The host has spaces or control characters.
     BadHost(String),
+    /// The port is not a valid port number; the text is what the file has.
     BadPort(String),
 }
 
 impl Unusable {
+    /// Explanation for the user.
     pub fn text(&self) -> Text {
         match self {
             Self::Unreadable => m::why_unreadable(),
@@ -459,22 +478,27 @@ impl Unusable {
 /// What the preview says about a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportStatus {
+    /// There is no such connection yet.
     New,
     /// A connection with the same target exists (its name).
     Exists(String),
     /// New, with notes.
     WithNotes,
+    /// The session cannot be taken over; see [`Unusable`].
     Unusable(Unusable),
 }
 
 /// The entry a session becomes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImportEntry {
+    /// An SSH connection.
     Ssh(OwnSsh),
+    /// An RDP connection.
     Rdp(OwnRdp),
 }
 
 impl ImportEntry {
+    /// Name of the connection.
     pub fn name(&self) -> &str {
         match self {
             Self::Ssh(e) => &e.name,
@@ -482,6 +506,7 @@ impl ImportEntry {
         }
     }
 
+    /// Whether it is an RDP connection.
     pub fn is_rdp(&self) -> bool {
         matches!(self, Self::Rdp(_))
     }
@@ -496,7 +521,9 @@ pub struct ImportItem {
     pub folder: String,
     /// What is written when the line is checked; `None`: cannot be taken over.
     pub entry: Option<ImportEntry>,
+    /// What becomes of the session.
     pub status: ImportStatus,
+    /// Things the user should know about this line.
     pub notes: Vec<ImportNote>,
 }
 
@@ -553,7 +580,7 @@ fn target_text(user: Option<&str>, host: &str, port: Option<u16>) -> String {
 }
 
 /// The tag of a MobaXterm folder: its path joined with `/`; spaces and commas (which separate tags) become `-`.
-pub fn folder_tag(folder: &[String]) -> Option<String> {
+pub(crate) fn folder_tag(folder: &[String]) -> Option<String> {
     let tag: String = folder
         .join("/")
         .chars()
@@ -695,12 +722,12 @@ fn map_session(
 }
 
 /// The entry session `s` becomes (without notes, without looking at its key file); `None`: it cannot be taken over.
-pub fn session_entry(s: &MxSession) -> Option<ImportEntry> {
+pub(crate) fn session_entry(s: &MxSession) -> Option<ImportEntry> {
     map_session(s, &|_| KeyState::Present).ok().map(|(e, _)| e)
 }
 
 /// Whether `entry` points where `e` points (kind, host ignoring case, port; the user only if both have one).
-pub fn same_target(entry: &ImportEntry, e: &ExistingTarget) -> bool {
+pub(crate) fn same_target(entry: &ImportEntry, e: &ExistingTarget) -> bool {
     let (rdp, host, port, user) = match entry {
         ImportEntry::Ssh(s) => (
             false,

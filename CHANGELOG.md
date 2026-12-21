@@ -8,6 +8,87 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-20
+
+### Added
+
+- Copying own connections into a connection file: "remove own afterwards" moves them. They are removed only after the
+  file was written; your user name, key and remembered password stay with you as overrides.
+- Durable sessions that are still running are resumed when you connect: one free session at once, several through a
+  list with "Resume", "New session", "Open all" and "End session".
+
+### Changed
+
+- Scrollbars in the connection lists, the picker, the Markdown preview and the table view now have the same thumb size as in the directory view.
+- The menus, sign-in and other form dialogs and the disk list of the System block use the same scrollbar as the directory view; the menu's scrollbar no longer has a visible track or lights up under the pointer, and the disk list's scrollbar grows with the block's zoom.
+- The question before a terminal starts in a network folder grows with the global zoom, like the same question in a directory block.
+- A directory block that shows a network path asks before it opens the path again after a restart; nothing touches the path before the answer. A network path typed into the block still opens at once.
+- After a restart, file, log and file-tab blocks with a network path ask first as well, like directory blocks (one question per network path of the block); nothing touches the path before the answer, and a log block no longer retries. The question names the saved state as the origin of the path.
+- "Cancel" on the network question of a restored file block that also has local tabs removes only the tabs of that network path; the block stays open with the other tabs. A block with network tabs only closes as before.
+- A network question left unanswered when the program ends keeps the path: the block asks again at the next start instead of showing the home folder.
+- Settings: the language choice "Automatic (system language)" follows the display language of the system and no longer names Windows.
+- Editing a connection of a connection file starts with "only for me"; "for everyone" is chosen in the same form.
+- Connection forms: Esc asks before discarding changes; an unchanged form closes at once.
+- After copying into a connection file the copy is selected in the list.
+- Connections block: the buttons below "Manage" keep their order and place for every selection; buttons that do not
+  apply are disabled instead of hidden. "Connect" comes first and is highlighted, and buttons that do not fit move into a
+  "⋯" menu. "Edit" and "Only for me ..." are one entry now; switching "Applies to" in the form keeps what was typed.
+- Settings: the navigation no longer flickers between icons and names at the threshold width and scrolls in low
+  windows.
+- `tt /?` shows the help everywhere, also in SSH sessions.
+- Settings, state and saved files are written to disk completely before they replace the old file.
+- `tt` behaves the same locally and in SSH sessions: `/?` after a subcommand shows the short usage (in an SSH session `tt view /?` used to open a file named `/?`), error messages name the command as typed, and an unknown command shows the short usage with a pointer to `tt help` instead of the full help.
+- Windows: pressing a block header or a tab in a window that is in the background no longer brings that window to the front at once, so a block or tab can be dragged onto a window that overlaps it; a click brings the window to the front when the button is released.
+- The hint in the list of running durable sessions says that they run on the remote host.
+- Manage: in the search field, `Ctrl+A` marks the search text first; a second `Ctrl+A` selects the connections found. `Del` in the search field only edits the text and no longer asks to delete connections.
+
+### Fixed
+
+- The scrollbar of sign-in and other form dialogs can be dragged with the mouse.
+- Context menus (tabs, connections, sidebar, text fields) scroll instead of being cut off in a low window.
+- The question about a different helper version no longer overlaps its buttons in a small block.
+- The bar over a block you disconnected no longer says “Disconnected” twice.
+- Connection picker (Alt+G): with long names the details (user@host · source) no longer cover the name; they are shortened with "…" or left out, and tag chips stay visible as long as there is room.
+- The read-only notice of an editor block wraps in a narrow block instead of being cut off.
+- A saved tab or workspace remembers the durable session of each block. Loading it attaches every block to its
+  session again; before, new sessions were started and the old ones kept running unseen.
+- Colours with a sign inside, such as `#+1+2+3`, are refused instead of being read as `#010203`.
+- A failing background job of a system block no longer stops all later jobs of that block.
+- Closing a block now also drops a few entries that were kept for it until the program ended.
+
+### Security
+
+- Temporary files written next to settings, state and saved files have unpredictable names.
+- On Windows, a file keeps its access rights when Tangram Terminal saves it or replaces it in a transfer.
+- On Linux, the program's own files are readable only by the user (0600, new folders 0700); a new `known_hosts` file is created with 0600.
+- Downloads: a file or folder name from the server that is not a valid name on this computer (with `\` or `:`, a
+  device name such as `CON`, `..`) is skipped and reported. Before, such a name could place a file outside the chosen
+  folder. Folders nested deeper than 256 levels end with an error.
+- RDP: a server that announces a desktop larger than 8192 pixels per side only loses its connection; before, the
+  whole program could be terminated.
+- RDP with standard RDP encryption: unencrypted data from the server is refused after the key exchange.
+- Windows: program libraries are loaded only from the program folder and the system folder, never from the current
+  folder or `PATH`.
+- SSH: a key file that comes from a linked connection file or an import and is not on this computer (network
+  share, mapped drive) is opened only after a question that shows the path. The answer "Open" is remembered for
+  that path.
+- RDP: the local clipboard is offered only to the session whose block has the keyboard focus, no longer to every
+  connected server. A block that gets the focus is offered the current text.
+- Remote helper: a connection may hold at most 1024 unfinished messages; another user of the server can no longer
+  block helper updates with a similarly named socket.
+- SSH: host names that would mean a list or a pattern in `known_hosts` are not stored.
+- A shell program is looked up only in the absolute folders of `PATH` and in the system folder, never in the
+  current folder. Paths that depend on the current drive (`\x.exe`, `C:x.exe`) are no longer started.
+- RDP: only the session whose block has the keyboard focus can set the local clipboard; text copied in a session
+  without the focus is neither fetched nor taken over later.
+- Pasting a text with deeply nested bracketed-paste markers no longer takes quadratic time.
+
+### Removed
+
+- The names the built-in app designs had before the program was renamed are no longer recognised; a file that
+  still uses one is treated like any unknown design name.
+- The development variable `TANGRAM_SPIKE_TIMING` (start-time log in the temp folder).
+
 ## [0.4.4] - 2026-12-18
 
 ### Added

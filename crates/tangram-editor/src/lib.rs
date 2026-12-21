@@ -8,6 +8,8 @@
 //! The editor does not read or write files: the caller loads text ([`PreparedText`]), takes
 //! [`TextSnapshot`]s to save, and reacts to [`EditorEvent::SaveRequested`] (Ctrl+S).
 
+#![warn(missing_docs)]
+
 pub mod altgr;
 mod bars;
 mod buffer;

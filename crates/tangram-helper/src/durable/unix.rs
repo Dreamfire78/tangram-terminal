@@ -86,6 +86,7 @@ pub fn ensure_private_dir(p: &Path) -> Result<(), SessionError> {
     Ok(())
 }
 
+/// Host name of this machine as a folder name (see [`super::paths::sanitize_host`]); `localhost` if it is unknown.
 pub fn hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: `buf` is valid for `buf.len()` bytes.

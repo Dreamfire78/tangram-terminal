@@ -41,17 +41,13 @@ pub(crate) fn open_with_default(path: &str) -> Result<(), Text> {
 pub(crate) fn trash_available(path: &str) -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
         /// `DRIVE_FIXED` (WindowsProgramming; not worth another feature of windows-sys).
         const DRIVE_FIXED: u32 = 3;
         let Some(root) = drive_root(path) else {
             return false;
         };
-        let wide: Vec<u16> = std::ffi::OsStr::new(&root)
-            .encode_wide()
-            .chain([0])
-            .collect();
+        let wide = tangram_base::wide::wide(&root);
         // SAFETY: `wide` is a NUL-terminated string that outlives the call.
         let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
         kind == DRIVE_FIXED

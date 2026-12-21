@@ -14,10 +14,10 @@ mod linux;
 #[cfg(windows)]
 mod windows;
 
-use crate::{DiskIo, DiskUsage, Result};
+use crate::{DiskIo, DiskUsage, Result, lock};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// Default time limit for one usage query (all mounts are probed in parallel against one deadline).
@@ -30,10 +30,6 @@ const MAX_HUNG: usize = 64;
 
 /// How often the list of physical disks for the I/O counters is read again (hot-plugged disks).
 const DEVICE_RESCAN: Duration = Duration::from_secs(10);
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
-}
 
 /// One probe for [`Prober::run`]: a key (mount point, drive) and the blocking query.
 pub(crate) type Job<R> = Box<dyn FnOnce() -> R + Send + 'static>;

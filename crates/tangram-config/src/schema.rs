@@ -14,9 +14,19 @@ pub enum Kind {
     /// `true` / `false`.
     Bool,
     /// Integer in `min..=max`.
-    Int { min: i64, max: i64 },
+    Int {
+        /// Smallest allowed value.
+        min: i64,
+        /// Largest allowed value.
+        max: i64,
+    },
     /// Number in `min..=max` (integers are accepted too).
-    Float { min: f64, max: f64 },
+    Float {
+        /// Smallest allowed value.
+        min: f64,
+        /// Largest allowed value.
+        max: f64,
+    },
     /// Free text.
     Text,
     /// One of the listed strings.
@@ -28,9 +38,13 @@ pub enum Kind {
 /// Default value of a setting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DefaultValue {
+    /// A truth value.
     Bool(bool),
+    /// An integer.
     Int(i64),
+    /// A number.
     Float(f64),
+    /// A text.
     Text(&'static str),
 }
 
@@ -56,7 +70,9 @@ pub struct SettingDef {
     pub key: &'static str,
     /// Short label for settings dialogs.
     label: fn() -> Text,
+    /// Type and allowed values.
     pub kind: Kind,
+    /// Value used when the file does not set the key.
     pub default: DefaultValue,
     /// Short description for users (also the comment in the example file).
     description: fn() -> Text,

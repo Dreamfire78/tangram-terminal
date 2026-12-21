@@ -140,11 +140,7 @@ fn question_before_saving_an_unencodable_character() {
 
 #[test]
 fn messages_for_reopen_and_old_helpers() {
-    let old = tangram_fs::FsError::new(
-        tangram_fs::ErrorKind::Unsupported,
-        "/x",
-        tangram_proto::HELPER_NO_ENCODINGS,
-    );
+    let old = tangram_fs::FsError::helper_too_old("/x", "fs.encodings", "too old");
     assert!(doc::is_helper_without_encodings(&old));
     assert!(matches!(
         doc::save_outcome(Err(old.clone())),
@@ -198,8 +194,8 @@ mod old_helper_fs {
     use std::time::SystemTime;
 
     use tangram_fs::{
-        Appended, Chunk, Entry, ErrorKind, FileContent, FileInfo, FileSystem, FollowEvent,
-        FollowHandle, FollowOptions, FsError, FsEvent, PathStyle, Result, TextFormat, WatchHandle,
+        Appended, Chunk, Entry, FileContent, FileInfo, FileSystem, FollowEvent, FollowHandle,
+        FollowOptions, FsError, FsEvent, PathStyle, Result, TextFormat, WatchHandle,
     };
 
     use super::OldHelperFs;
@@ -251,11 +247,7 @@ mod old_helper_fs {
             _encoding: tangram_fs::Encoding,
             _raw: bool,
         ) -> Result<FileContent> {
-            Err(FsError::new(
-                ErrorKind::Unsupported,
-                path,
-                tangram_proto::HELPER_NO_ENCODINGS,
-            ))
+            Err(FsError::helper_too_old(path, "fs.encodings", "too old"))
         }
         fn write_file(
             &self,

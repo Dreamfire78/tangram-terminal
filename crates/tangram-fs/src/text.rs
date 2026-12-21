@@ -10,7 +10,14 @@ const BINARY_SNIFF: usize = 8192;
 /// Result of `decode`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decoded {
-    Text { text: String, format: TextFormat },
+    /// Valid text.
+    Text {
+        /// The decoded text, line endings normalized to `\n`.
+        text: String,
+        /// Encoding and line ending to write it back with.
+        format: TextFormat,
+    },
+    /// The file is not text.
     Binary,
 }
 
@@ -259,6 +266,7 @@ fn finish(raw: String, encoding: Encoding) -> Decoded {
 /// The first character of a text that an encoding cannot represent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unencodable {
+    /// The character that cannot be written.
     pub ch: char,
     /// Line of the character, counted from 1 (lines end with `\n`).
     pub line: usize,

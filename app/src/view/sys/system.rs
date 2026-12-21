@@ -507,7 +507,7 @@ impl BlockContent for SystemView {
             .unwrap_or_default();
         // A source without disk data shows neither the list nor the I/O graph.
         let disks_ok = !matches!(disk_data, DiskData::Unsupported);
-        let sys_cfg = host.app.config.settings.system.clone();
+        let sys_cfg = host.config().settings.system.clone();
         self.body = body;
         self.disks_ok = disks_ok;
         // Sizes are scaled by hand here (no `zscale::Scope`): global zoom times block zoom.

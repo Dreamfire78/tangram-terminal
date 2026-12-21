@@ -738,7 +738,7 @@ impl crate::app::TangramApp {
                 Some(l) => spread
                     .peers
                     .push((b, std::sync::Arc::downgrade(&l.session))),
-                None => spread.terminals |= self.blocks.get(&b).is_some_and(|x| x.term.is_some()),
+                None => spread.terminals |= self.blocks.term(&b).is_some_and(|x| x.term.is_some()),
             }
         }
         if spread.terminals {

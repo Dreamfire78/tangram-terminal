@@ -17,6 +17,7 @@ use super::{BlockContent, Host, KeyPress, Painted, ViewAction};
 use crate::menu::{MenuCmd, MenuRow};
 use crate::style;
 use crate::tiles::BlockGeom;
+use crate::view::ui::ButtonLook;
 
 /// Entries of the block menu.
 const ITEM_OPEN: u32 = 1;
@@ -195,9 +196,7 @@ impl BlockContent for FileInfoView {
                 r,
                 Id::unique(("fileinfo-text", g.id)),
                 &label,
-                false,
-                false,
-                true,
+                ButtonLook::PLAIN,
             ) {
                 self.open_as_text_clicked = true;
             }
@@ -221,9 +220,7 @@ impl BlockContent for FileInfoView {
                 r,
                 Id::unique(("fileinfo-open", g.id)),
                 &label,
-                false,
-                false,
-                true,
+                ButtonLook::PLAIN,
             ) {
                 self.open();
             }

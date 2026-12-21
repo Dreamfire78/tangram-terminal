@@ -1,5 +1,5 @@
 use super::*;
-use crate::connview::{Section, ValidateCtx, filter_manage, manage_items};
+use crate::connview::{BtnAct, Section, ValidateCtx, filter_manage, manage_items};
 use eframe::egui::{Key, Modifiers};
 use tangram_config::{ConnectionEntry, Connections, OwnConnections, SshConfig, WslDistribution};
 use tangram_i18n::Lang;
@@ -296,6 +296,59 @@ fn keys_extend_move_switch_and_clear() {
 }
 
 #[test]
+fn ctrl_a_and_delete_leave_the_list_alone_while_the_search_has_text() {
+    let fx = Fx::new("");
+    let cx = fx.cx();
+    let mut v = view();
+    v.key(Key::Home, Modifiers::NONE, &cx);
+    v.search = "a".into();
+    v.key(Key::A, CTRL, &cx);
+    assert!(v.picked.is_empty(), "Ctrl+A is for the text of the search");
+    assert!(v.confirm.is_none());
+    v.key(Key::Delete, Modifiers::NONE, &cx);
+    assert!(
+        v.confirm.is_none(),
+        "Delete asks nothing while the search has text"
+    );
+    assert_eq!(v.search, "a");
+    // The list has the keys again once the search is empty.
+    v.search.clear();
+    v.key(Key::A, CTRL, &cx);
+    assert_eq!(v.picked.len(), cx.visible.len());
+}
+
+#[test]
+fn second_ctrl_a_in_the_search_chooses_the_connections_found() {
+    let fx = Fx::new("");
+    let cx = fx.cx();
+    let mut v = view();
+    v.search = "a".into();
+    // The first Ctrl+A marks the text only (the field reports it at the next drawing): nothing is chosen.
+    v.key(Key::A, CTRL, &cx);
+    assert!(!v.select_found_from_search(&cx), "text not marked yet");
+    assert!(v.picked.is_empty());
+    // The text is all marked now: the second one chooses all shown.
+    v.search_all_marked = true;
+    assert!(v.select_found_from_search(&cx));
+    assert_eq!(v.picked.len(), cx.visible.len());
+    // Delete only edits the text; it asks nothing.
+    v.key(Key::Delete, Modifiers::NONE, &cx);
+    assert!(v.confirm.is_none());
+    // A key or click in between unmarks the text (the field reports it): no effect.
+    v.picked.clear();
+    v.search_all_marked = false;
+    assert!(!v.select_found_from_search(&cx));
+    assert!(v.picked.is_empty());
+    // An empty search has no text to mark: one Ctrl+A in the field chooses all shown
+    // (Delete never reaches the view from the field: `conn_key` leaves it to the text).
+    v.picked.clear();
+    v.search.clear();
+    v.search_all_marked = false;
+    assert!(v.select_found_from_search(&cx));
+    assert_eq!(v.picked.len(), cx.visible.len());
+}
+
+#[test]
 fn ctrl_arrow_from_one_keeps_it_chosen_for_the_buttons() {
     let fx = Fx::new("");
     let cx = fx.cx();
@@ -309,7 +362,7 @@ fn ctrl_arrow_from_one_keeps_it_chosen_for_the_buttons() {
 }
 
 #[test]
-fn buttons_name_the_count_and_leave_out_what_is_for_one() {
+fn buttons_name_the_count_and_keep_what_is_for_one_disabled() {
     let fx = Fx::new("");
     let cx = fx.cx();
     let mut v = view();
@@ -321,14 +374,11 @@ fn buttons_name_the_count_and_leave_out_what_is_for_one() {
     assert!(acts.contains(&BtnAct::EditMany));
     assert!(acts.contains(&BtnAct::DeleteMany));
     assert!(acts.contains(&BtnAct::ClearSelection));
-    for one in [
-        BtnAct::Edit,
-        BtnAct::Connect,
-        BtnAct::Delete,
-        BtnAct::ForgetPassword,
-    ] {
+    // The place of "Edit" and "Delete" is taken by the buttons for the selection; connecting is for one.
+    for one in [BtnAct::Edit, BtnAct::Delete, BtnAct::ForgetPassword] {
         assert!(!acts.contains(&one));
     }
+    assert!(b.iter().any(|b| b.act == BtnAct::Connect && !b.enabled));
     let edit = b.iter().find(|b| b.act == BtnAct::EditMany).unwrap();
     assert_eq!(edit.label.resolve_in(Lang::De), "3 bearbeiten …");
     assert_eq!(edit.label.resolve_in(Lang::En), "Edit 3 …");
@@ -621,4 +671,99 @@ fn a_single_connection_keeps_its_buttons() {
     let acts: Vec<BtnAct> = v.buttons(&cx).iter().map(|b| b.act).collect();
     assert!(acts.contains(&BtnAct::Edit) && acts.contains(&BtnAct::Delete));
     assert!(!acts.contains(&BtnAct::EditMany));
+}
+
+/// The kind of place a button of the row of "Verwalten" has: the same eight places whatever is chosen.
+fn place(act: BtnAct) -> usize {
+    match act {
+        BtnAct::Connect | BtnAct::OpenAll => 0,
+        BtnAct::Edit | BtnAct::EditMany | BtnAct::Adopt => 1,
+        BtnAct::Delete | BtnAct::DeleteMany | BtnAct::RemoveOverrides => 2,
+        BtnAct::New => 3,
+        BtnAct::NewRdp => 4,
+        BtnAct::CopyToFile => 5,
+        BtnAct::Import => 6,
+        BtnAct::LinkFile => 7,
+        other => panic!("{other:?} is not a fixed place"),
+    }
+}
+
+#[test]
+fn the_button_row_keeps_its_places_for_every_choice() {
+    let fx = Fx::new("");
+    let cx = fx.cx();
+    let check = |v: &ConnView, what: &str| {
+        let b = v.buttons(&cx);
+        let places: Vec<usize> = b.iter().take(8).map(|b| place(b.act)).collect();
+        assert_eq!(places, (0..8).collect::<Vec<_>>(), "{what}");
+        // The main button leads and is the only one.
+        assert!(
+            b[0].primary && b.iter().skip(1).all(|b| !b.primary),
+            "{what}"
+        );
+        // What comes after the fixed places is a choice-bound extra, never one of the eight.
+        assert!(
+            b.iter().skip(8).all(|b| !matches!(
+                b.act,
+                BtnAct::Connect | BtnAct::Edit | BtnAct::New | BtnAct::Import
+            )),
+            "{what}"
+        );
+    };
+    for name in ["web1", "alpha", "beta", "pc1", "Ubuntu", "PowerShell"] {
+        let mut v = view();
+        v.click_manage(row_of(&v, &cx, name), false, false, &cx);
+        check(&v, name);
+    }
+    // A tag row, and the last one (a file or nothing at the end).
+    let mut v = view();
+    let tag = rows(&v, &cx)
+        .iter()
+        .position(|r| r.starts_with('#'))
+        .unwrap();
+    v.click_manage(tag, false, false, &cx);
+    check(&v, "tag");
+    let b = v.buttons(&cx);
+    assert_eq!(b[0].act, BtnAct::OpenAll);
+    // Several.
+    let mut v = view();
+    v.click_manage(row_of(&v, &cx, "web1"), false, false, &cx);
+    v.click_manage(row_of(&v, &cx, "pc1"), true, false, &cx);
+    check(&v, "several");
+    // Nothing found: everything for a choice is there and disabled, the general ones work.
+    let fx = Fx::new("no such connection");
+    let cx = fx.cx();
+    let v = view();
+    let b = v.buttons(&cx);
+    let places: Vec<usize> = b.iter().map(|b| place(b.act)).collect();
+    assert_eq!(places, (0..8).collect::<Vec<_>>());
+    for b in &b {
+        let general = matches!(
+            b.act,
+            BtnAct::New | BtnAct::NewRdp | BtnAct::Import | BtnAct::LinkFile
+        );
+        assert_eq!(b.enabled, general, "{:?}", b.act);
+    }
+}
+
+#[test]
+fn what_does_not_apply_is_disabled_not_removed() {
+    let fx = Fx::new("");
+    let cx = fx.cx();
+    let mut v = view();
+    // A host of ~/.ssh/config without deviations: no delete, no copy; connecting and editing work.
+    v.click_manage(row_of(&v, &cx, "alpha"), false, false, &cx);
+    let b = v.buttons(&cx);
+    let state = |act: BtnAct| b.iter().find(|b| b.act == act).map(|b| b.enabled);
+    assert_eq!(state(BtnAct::Connect), Some(true));
+    assert_eq!(state(BtnAct::Edit), Some(true));
+    assert_eq!(state(BtnAct::Delete), Some(false));
+    assert_eq!(state(BtnAct::CopyToFile), Some(false));
+    // An own connection: all of them work.
+    let mut v = view();
+    v.click_manage(row_of(&v, &cx, "web1"), false, false, &cx);
+    let b = v.buttons(&cx);
+    let state = |act: BtnAct| b.iter().find(|b| b.act == act).map(|b| b.enabled);
+    assert_eq!(state(BtnAct::Delete), Some(true));
+    assert_eq!(state(BtnAct::CopyToFile), Some(true));
 }

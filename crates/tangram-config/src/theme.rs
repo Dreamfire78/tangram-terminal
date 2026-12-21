@@ -25,9 +25,20 @@ use crate::paths::Paths;
 /// An RGB colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb {
+    /// Red, 0..=255.
     pub r: u8,
+    /// Green, 0..=255.
     pub g: u8,
+    /// Blue, 0..=255.
     pub b: u8,
+}
+
+/// The value of exactly `n` ASCII hex digits (`n` <= 8). Unlike `from_str_radix`, a sign (`+`) is not accepted.
+pub(crate) fn hex_digits(h: &str, n: usize) -> Option<u32> {
+    if h.len() != n || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(h, 16).ok()
 }
 
 impl Rgb {
@@ -43,22 +54,18 @@ impl Rgb {
     /// Parses `#rrggbb` (also `#rgb`).
     pub fn from_hex(s: &str) -> Option<Self> {
         let h = s.trim().strip_prefix('#')?;
-        if !h.is_ascii() {
-            return None;
-        }
-        let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
         match h.len() {
-            6 => Some(Self {
-                r: byte(0)?,
-                g: byte(2)?,
-                b: byte(4)?,
-            }),
+            6 => {
+                let v = hex_digits(h, 6)?;
+                Some(Self::from_u32(v))
+            }
             3 => {
-                let d = |i: usize| u8::from_str_radix(&h[i..=i], 16).ok().map(|v| v * 17);
+                let v = hex_digits(h, 3)?;
+                let d = |shift: u32| (((v >> shift) & 0xF) * 17) as u8;
                 Some(Self {
-                    r: d(0)?,
-                    g: d(1)?,
-                    b: d(2)?,
+                    r: d(8),
+                    g: d(4),
+                    b: d(0),
                 })
             }
             _ => None,
@@ -84,10 +91,15 @@ impl Rgb {
 /// A colour scheme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
+    /// Name of the scheme.
     pub name: String,
+    /// Default text colour.
     pub foreground: Rgb,
+    /// Default background colour.
     pub background: Rgb,
+    /// Colour of the cursor.
     pub cursor: Rgb,
+    /// Background of selected text.
     pub selection_background: Rgb,
     /// Colours 0-7 (normal) and 8-15 (bright).
     pub ansi: [Rgb; 16],
@@ -491,6 +503,9 @@ mod tests {
         assert_eq!(Rgb::from_hex("#12345"), None);
         assert_eq!(Rgb::from_hex("#gg0000"), None);
         assert_eq!(Rgb::from_hex("#äää"), None);
+        assert_eq!(Rgb::from_hex("#+1+2+3"), None);
+        assert_eq!(Rgb::from_hex("#+12345"), None);
+        assert_eq!(Rgb::from_hex("#ggg"), None);
         assert_eq!(Rgb::from_u32(0x12ab9f).to_hex(), "#12ab9f");
     }
 

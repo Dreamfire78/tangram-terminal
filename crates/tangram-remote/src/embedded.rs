@@ -1,6 +1,5 @@
 //! The helper binaries this program carries (embedded by `build.rs`) and their identity (SHA-256).
 
-use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
@@ -14,6 +13,7 @@ mod generated {
 pub struct HelperBinary {
     /// Architecture as `uname -m` prints it (`x86_64`, `aarch64`).
     pub arch: &'static str,
+    /// The executable file, as embedded in this program.
     pub bytes: &'static [u8],
     /// Session protocol generation of this helper: the embedded ones are built from this
     /// workspace, so [`tangram_proto::session::SESSION_GENERATION`]; tests set another one.
@@ -22,6 +22,7 @@ pub struct HelperBinary {
 }
 
 impl HelperBinary {
+    /// A binary for `arch` with the session protocol generation of this build.
     pub const fn new(arch: &'static str, bytes: &'static [u8]) -> Self {
         Self {
             arch,
@@ -43,10 +44,12 @@ impl HelperBinary {
         self.sha.get_or_init(|| sha256_hex(self.bytes))
     }
 
+    /// Size in bytes.
     pub fn len(&self) -> u64 {
         self.bytes.len() as u64
     }
 
+    /// Whether the binary has no byte.
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
     }
@@ -54,12 +57,7 @@ impl HelperBinary {
 
 /// SHA-256 of `bytes` as lower-case hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let d = Sha256::digest(bytes);
-    let mut s = String::with_capacity(64);
-    for b in d.iter() {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
+    tangram_base::hex::encode(&Sha256::digest(bytes))
 }
 
 /// The binaries a hub can install. The program uses [`Catalog::embedded`]; tests make their own.
@@ -80,6 +78,7 @@ impl Catalog {
         })
     }
 
+    /// A set of the given binaries, one per architecture.
     pub fn new(items: Vec<HelperBinary>) -> Self {
         Self { items }
     }

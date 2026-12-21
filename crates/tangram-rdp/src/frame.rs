@@ -9,9 +9,13 @@ use crate::Waker;
 /// A rectangle in desktop pixels; `x + width` and `y + height` are exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rect {
+    /// Left edge in desktop pixels.
     pub x: u16,
+    /// Top edge in desktop pixels.
     pub y: u16,
+    /// Width in pixels.
     pub width: u16,
+    /// Height in pixels.
     pub height: u16,
 }
 
@@ -41,6 +45,7 @@ impl Rect {
         u64::from(self.width) * u64::from(self.height)
     }
 
+    /// Whether the rectangle covers no pixel.
     pub fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0
     }
@@ -157,6 +162,7 @@ impl DirtyRegion {
         }
     }
 
+    /// Whether nothing changed.
     pub fn is_empty(&self) -> bool {
         !self.full && self.rects.is_empty()
     }
@@ -198,10 +204,15 @@ fn cheap_merge(a: &Rect, b: &Rect) -> bool {
 /// The server's mouse pointer shape: RGBA, **not** premultiplied, `width * height * 4` bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PointerBitmap {
+    /// Width in pixels.
     pub width: u16,
+    /// Height in pixels.
     pub height: u16,
+    /// Horizontal position of the hotspot (the pixel that points) from the left edge, in pixels.
     pub hotspot_x: u16,
+    /// Vertical position of the hotspot from the top edge, in pixels.
     pub hotspot_y: u16,
+    /// The pixels, 4 bytes (R, G, B, A) each, row by row.
     pub rgba: Vec<u8>,
 }
 
@@ -216,7 +227,12 @@ pub enum PointerUpdate {
     /// A custom shape.
     Bitmap(Arc<PointerBitmap>),
     /// The server moved the pointer (e.g. an application warped it), in desktop pixels.
-    Position { x: u16, y: u16 },
+    Position {
+        /// Horizontal position in desktop pixels.
+        x: u16,
+        /// Vertical position in desktop pixels.
+        y: u16,
+    },
 }
 
 /// A read-only view of the decoded desktop: RGBA, 4 bytes per pixel, rows `stride` bytes apart. The alpha
@@ -224,18 +240,27 @@ pub enum PointerUpdate {
 /// forces it to 0xFF).
 #[derive(Debug, Clone, Copy)]
 pub struct FrameView<'a> {
+    /// The pixels, RGBA, 4 bytes each.
     pub data: &'a [u8],
+    /// Width in pixels.
     pub width: u16,
+    /// Height in pixels.
     pub height: u16,
+    /// Distance between the starts of two rows, in bytes.
     pub stride: usize,
 }
+
+/// [`FrameSink::resize`] could not allocate the picture; the session ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameAllocError;
 
 /// Receives the desktop image. Called on the session's runtime thread: implementations must return quickly
 /// (copy and wake the UI, never wait for it).
 pub trait FrameSink: Send + Sync + 'static {
     /// The desktop has (now) this size; the next [`FrameSink::update`] covers the whole image. Called once
-    /// after connecting and after every server-side size change (Display Control resize, reactivation).
-    fn resize(&self, width: u16, height: u16);
+    /// after connecting and after every server-side size change (Display Control resize, reactivation); the size
+    /// is within [`crate::MAX_DESKTOP_SIDE`]. Allocate fallibly: an error ends only this session.
+    fn resize(&self, width: u16, height: u16) -> Result<(), FrameAllocError>;
 
     /// `rects` of `frame` changed (as decoded from one server PDU, not merged).
     fn update(&self, frame: FrameView<'_>, rects: &[Rect]);
@@ -247,9 +272,12 @@ pub trait FrameSink: Send + Sync + 'static {
 /// Current pointer, as kept by [`SharedFrame`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum PointerShape {
+    /// The system's default arrow.
     #[default]
     Default,
+    /// No pointer.
     Hidden,
+    /// A custom shape.
     Bitmap(Arc<PointerBitmap>),
 }
 
@@ -351,17 +379,20 @@ impl SharedFrame {
 
     /// Locks the state (keep the lock short: the session thread waits for it while copying).
     pub fn lock(&self) -> MutexGuard<'_, FrameState> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.state)
     }
 }
 
 impl FrameSink for SharedFrame {
-    fn resize(&self, width: u16, height: u16) {
+    fn resize(&self, width: u16, height: u16) -> Result<(), FrameAllocError> {
         {
             let mut s = self.lock();
             // Keep the old picture (top left) until the first bitmaps of the new size arrive, so a resize does
-            // not flash black; the rest is opaque black.
-            let mut pixels = vec![0; usize::from(width) * usize::from(height) * 4];
+            // not flash black; the rest is opaque black. Allocated fallibly (`vec!` would abort the program).
+            let len = usize::from(width) * usize::from(height) * 4;
+            let mut pixels: Vec<u8> = Vec::new();
+            pixels.try_reserve_exact(len).map_err(|_| FrameAllocError)?;
+            pixels.resize(len, 0);
             for px in pixels.as_chunks_mut::<4>().0 {
                 px[3] = 0xFF;
             }
@@ -385,6 +416,7 @@ impl FrameSink for SharedFrame {
             s.size_generation += 1;
         }
         (self.waker)();
+        Ok(())
     }
 
     fn update(&self, frame: FrameView<'_>, rects: &[Rect]) {
@@ -544,7 +576,7 @@ mod tests {
     #[test]
     fn resize_keeps_the_old_picture_top_left() {
         let frame = SharedFrame::new(Arc::new(|| {}));
-        frame.resize(4, 2);
+        frame.resize(4, 2).expect("small");
         let src = [9u8, 8, 7, 255].repeat(8);
         frame.update(
             FrameView {
@@ -556,7 +588,7 @@ mod tests {
             &[Rect::new(0, 0, 4, 2)],
         );
         // Larger: old content top left, the rest opaque black.
-        frame.resize(6, 3);
+        frame.resize(6, 3).expect("small");
         let mut s = frame.lock();
         assert_eq!(s.copy_rect(Rect::new(3, 1, 1, 1)), vec![9, 8, 7, 255]);
         assert_eq!(s.copy_rect(Rect::new(4, 0, 1, 1)), vec![0, 0, 0, 255]);
@@ -564,7 +596,7 @@ mod tests {
         assert_eq!(s.take_dirty(), vec![Rect::new(0, 0, 6, 3)]);
         drop(s);
         // Smaller: cropped.
-        frame.resize(2, 1);
+        frame.resize(2, 1).expect("small");
         let s = frame.lock();
         assert_eq!(s.pixels().len(), 8);
         assert_eq!(s.copy_rect(Rect::new(1, 0, 1, 1)), vec![9, 8, 7, 255]);
@@ -577,7 +609,7 @@ mod tests {
         let frame = SharedFrame::new(Arc::new(move || {
             w.fetch_add(1, Ordering::SeqCst);
         }));
-        frame.resize(4, 2);
+        frame.resize(4, 2).expect("small");
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
         assert_eq!(frame.lock().take_dirty(), vec![Rect::new(0, 0, 4, 2)]);
         // Source image with stride 20 (padding), pixel (1,1) = 1,2,3,255.

@@ -13,8 +13,9 @@ use crate::motion::{self, line_col, line_text};
 use crate::text::{Encoding, LineEnding, PreparedText, TextSnapshot};
 use crate::wrap::Wrap;
 
-/// Smallest and largest zoom factor.
+/// Smallest zoom factor (font size multiplier); [`Editor::set_zoom`](crate::Editor::set_zoom) clamps to it.
 pub const MIN_ZOOM: f32 = 0.5;
+/// Largest zoom factor (font size multiplier); [`Editor::set_zoom`](crate::Editor::set_zoom) clamps to it.
 pub const MAX_ZOOM: f32 = 3.0;
 const ZOOM_STEP: f32 = 1.1;
 
@@ -270,6 +271,7 @@ impl Editor {
             }
     }
 
+    /// Whether edits are refused (view-only document).
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
@@ -283,6 +285,7 @@ impl Editor {
         }
     }
 
+    /// Line ending the document is written with.
     pub fn line_ending(&self) -> LineEnding {
         self.line_ending
     }
@@ -301,6 +304,7 @@ impl Editor {
         }
     }
 
+    /// Encoding the document is written with.
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }
@@ -313,6 +317,7 @@ impl Editor {
         }
     }
 
+    /// Whether soft line wrapping is on.
     pub fn wrap(&self) -> bool {
         self.wrap_enabled
     }
@@ -328,6 +333,7 @@ impl Editor {
         }
     }
 
+    /// Current zoom factor, between [`MIN_ZOOM`] and [`MAX_ZOOM`]; 1.0 is the style's font size.
     pub fn zoom(&self) -> f32 {
         self.zoom
     }
@@ -338,18 +344,22 @@ impl Editor {
         self.zoom = z.clamp(MIN_ZOOM, MAX_ZOOM);
     }
 
+    /// Zooms in by one step (10 %), up to [`MAX_ZOOM`].
     pub fn zoom_in(&mut self) {
         self.set_zoom(self.zoom * ZOOM_STEP);
     }
 
+    /// Zooms out by one step (10 %), down to [`MIN_ZOOM`].
     pub fn zoom_out(&mut self) {
         self.set_zoom(self.zoom / ZOOM_STEP);
     }
 
+    /// The indentation inserted by Tab and used for indenting lines.
     pub fn indent_unit(&self) -> IndentUnit {
         self.indent
     }
 
+    /// Sets the indentation inserted by Tab; the text itself is not changed.
     pub fn set_indent_unit(&mut self, unit: IndentUnit) {
         self.indent = unit;
     }
@@ -402,18 +412,22 @@ impl Editor {
         self.view.reveal = Reveal::Center;
     }
 
+    /// Number of lines; a trailing line break counts one more, empty line (as the rope reports it).
     pub fn len_lines(&self) -> usize {
         self.buf.rope.len_lines()
     }
 
+    /// Number of characters (Unicode scalar values, not bytes); a line break is one.
     pub fn len_chars(&self) -> usize {
         self.buf.rope.len_chars()
     }
 
+    /// Whether there is an edit to undo.
     pub fn can_undo(&self) -> bool {
         self.buf.can_undo()
     }
 
+    /// Whether there is an undone edit to redo.
     pub fn can_redo(&self) -> bool {
         self.buf.can_redo()
     }
@@ -538,6 +552,7 @@ impl Editor {
         self.edit(vec![(r, text.to_owned())], after, kind);
     }
 
+    /// Undoes the last edit; does nothing in a read-only document.
     pub fn undo(&mut self) {
         if self.read_only {
             return;
@@ -546,6 +561,7 @@ impl Editor {
         self.after_change(change);
     }
 
+    /// Redoes the last undone edit; does nothing in a read-only document.
     pub fn redo(&mut self) {
         if self.read_only {
             return;
@@ -554,6 +570,7 @@ impl Editor {
         self.after_change(change);
     }
 
+    /// Selects the whole text.
     pub fn select_all(&mut self) {
         self.sel = Selection::new(0, self.buf.rope.len_chars());
         self.want_col = None;

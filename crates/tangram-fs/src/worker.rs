@@ -2,93 +2,46 @@
 //!
 //! `FsWorker::run` queues a closure that gets the file system; the result is picked up later with
 //! `Pending::try_take` (non-blocking, call it each frame) or `Pending::wait`. An optional waker is called after
-//! every finished job, e.g. to request a repaint.
+//! every finished job, e.g. to request a repaint. The threads are a [`tangram_base::worker::JobWorker`]: a panicking
+//! job yields nothing, the thread lives on.
 
 use crate::FileSystem;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use tangram_base::worker::JobWorker;
 
-type Job = Box<dyn FnOnce(&dyn FileSystem) + Send>;
-type Waker = Arc<dyn Fn() + Send + Sync>;
-
-/// Result of a queued job.
-pub struct Pending<T> {
-    rx: Receiver<T>,
-}
-
-impl<T> Pending<T> {
-    /// Non-blocking: `Some` once the job is done (only once; later calls return `None`).
-    pub fn try_take(&self) -> Option<T> {
-        self.rx.try_recv().ok()
-    }
-
-    /// Blocking wait (tests, shutdown); `None` if the worker was dropped before running the job.
-    pub fn wait(self) -> Option<T> {
-        self.rx.recv().ok()
-    }
-}
+pub use tangram_base::worker::Pending;
 
 /// A small pool of threads executing file-system jobs.
+///
+/// Dropping it closes the queue; threads finish their current job and exit. They are not joined: a thread stuck on
+/// a dead network drive must not block the shutdown of the UI.
 pub struct FsWorker {
-    fs: Arc<dyn FileSystem>,
-    tx: Option<Sender<Job>>,
-    waker: Arc<Mutex<Option<Waker>>>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    inner: JobWorker<dyn FileSystem>,
 }
 
 impl FsWorker {
     /// `threads` is clamped to 1..=16. Slow jobs (network drives) do not block others when `threads > 1`.
     pub fn new(fs: Arc<dyn FileSystem>, threads: usize) -> Self {
-        let (tx, rx) = mpsc::channel::<Job>();
-        let rx = Arc::new(Mutex::new(rx));
-        let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
-        let mut handles = Vec::new();
-        for i in 0..threads.clamp(1, 16) {
-            let rx = rx.clone();
-            let fs = fs.clone();
-            let waker = waker.clone();
-            let spawned = std::thread::Builder::new()
-                .name(format!("tangram-fs-worker-{i}"))
-                .spawn(move || {
-                    loop {
-                        let job = {
-                            let Ok(guard) = rx.lock() else { return };
-                            match guard.recv() {
-                                Ok(j) => j,
-                                Err(_) => return,
-                            }
-                        };
-                        // A panicking job must not kill the worker.
-                        let _ =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&*fs)));
-                        let w = waker.lock().ok().and_then(|g| g.clone());
-                        if let Some(w) = w {
-                            w();
-                        }
-                    }
-                });
-            if let Ok(h) = spawned {
-                handles.push(h);
-            }
-        }
         Self {
-            fs,
-            tx: Some(tx),
-            waker,
-            threads: handles,
+            inner: JobWorker::new(fs, threads.clamp(1, 16), |i| {
+                format!("tangram-fs-worker-{i}")
+            }),
         }
     }
 
     /// Function called after every finished job (from the worker thread).
     pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
-        if let Ok(mut g) = self.waker.lock() {
-            *g = Some(Arc::new(waker));
-        }
+        self.inner.set_waker(Some(Arc::new(waker)));
     }
 
     /// The underlying file system (for non-blocking, short calls such as `normalize`).
     pub fn fs(&self) -> &Arc<dyn FileSystem> {
-        &self.fs
+        self.inner.context()
+    }
+
+    /// How many worker threads were started (0 if none could be; jobs then yield nothing).
+    pub fn threads(&self) -> usize {
+        self.inner.threads()
     }
 
     /// Queue `job`; returns immediately.
@@ -96,21 +49,8 @@ impl FsWorker {
         &self,
         job: impl FnOnce(&dyn FileSystem) -> T + Send + 'static,
     ) -> Pending<T> {
-        let (rtx, rrx) = mpsc::channel();
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(Box::new(move |fs: &dyn FileSystem| {
-                let _ = rtx.send(job(fs));
-            }));
-        }
-        Pending { rx: rrx }
-    }
-}
-
-impl Drop for FsWorker {
-    fn drop(&mut self) {
-        // Closes the queue; threads finish their current job and exit. Not joined: a thread stuck on a dead
-        // network drive must not block the shutdown of the UI.
-        self.tx = None;
-        self.threads.clear();
+        // `&dyn FileSystem` in the signature is `&'a (dyn FileSystem + 'a)`; the context is `+ 'static`.
+        self.inner
+            .run(move |fs: &(dyn FileSystem + 'static)| job(fs))
     }
 }

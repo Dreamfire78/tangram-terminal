@@ -8,15 +8,12 @@
 //! - Tangram already elevated: the block starts its shell directly (no helper, no prompt), [`needs_uac`].
 //! - Other systems have no admin shells yet: the block says so and starts nothing ([`supported`]).
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use tangram_i18n::{Text, t};
 
 use crate::style::Tone;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use crate::sync::lock;
 
 /// Where an admin block stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

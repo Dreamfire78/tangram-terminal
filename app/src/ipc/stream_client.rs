@@ -52,7 +52,7 @@ pub(crate) fn run(command: Option<Vec<String>>) -> i32 {
     // otherwise match the pipe opened here.
     super::client::prepare_console();
     if command.as_ref().is_some_and(Vec::is_empty) {
-        say(&super::Usage::MissingCommand.text().resolve());
+        say(&super::UsageText::text(&super::Usage::MissingCommand).resolve());
         return EXIT_USAGE;
     }
     let title = command

@@ -33,9 +33,10 @@ use tangram_layout::{BlockId, Direction, DropZone, TabId, WindowId, drop_zone_at
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
 
-use crate::app::{ACCENT, GAP, TangramApp, from_layout, to_layout};
+use crate::app::{GAP, TangramApp, from_layout, to_layout};
 use crate::palette::{AppColor, Tok};
 use crate::style;
+use crate::view::ui::ACCENT;
 use crate::window::WinState;
 
 /// How far above/below the tab bar a dragged tab still counts as "over the bar".
@@ -127,6 +128,10 @@ pub(crate) struct Drag {
     /// pointer, so this happens only after the release, often in the same frame: a block or
     /// tab released outside its window drops there.
     pub entered: Option<(WindowId, Pos2)>,
+    /// The press brought the source window to the front (it had or got the keyboard focus). On
+    /// Windows a press on a block header or tab of an inactive window leaves it behind the
+    /// others (dragsource.rs): it is then only as high as its last focus says.
+    pub source_raised: bool,
 }
 
 /// A detached window following the pointer (physical screen pixels).
@@ -556,6 +561,21 @@ fn as_tab_color() -> egui::Color32 {
     Tok(AppColor::ChipOk).c()
 }
 
+/// Sort key of a window for the drag pointer (smaller = higher in the assumed stacking order): the
+/// source window first if the press raised it (`source_first`), then the most recently focused;
+/// never focused windows last.
+fn stack_key(
+    id: WindowId,
+    focus_time: Option<Instant>,
+    source: WindowId,
+    source_first: bool,
+) -> (bool, std::cmp::Reverse<Option<Instant>>) {
+    (
+        !(source_first && id == source),
+        std::cmp::Reverse(focus_time),
+    )
+}
+
 impl TangramApp {
     /// Width of the dock edge strips in percent (setting, clamped).
     pub(crate) fn dock_edge_percent(&self) -> u32 {
@@ -610,6 +630,7 @@ impl TangramApp {
             moved: false,
             outside_since: None,
             entered: None,
+            source_raised: crate::dragsource::press_raises(self.win.focused),
         });
     }
 
@@ -668,7 +689,7 @@ impl TangramApp {
     /// e.g. over its sidebar, the drop counts as outside all windows).
     fn entered_window(&self, d: &Drag) -> Option<(WindowId, Pos2)> {
         let (wid, pos) = d.entered?;
-        let w = self.windows.get(&wid)?;
+        let w = self.win_state(wid)?;
         (!w.minimized && w.hit.area.union(w.hit.bar).contains(pos)).then_some((wid, pos))
     }
 
@@ -691,7 +712,11 @@ impl TangramApp {
         if crate::winsys::has_positions() {
             return false;
         }
-        let windows = &self.windows;
+        let source_content = self
+            .drag
+            .as_ref()
+            .and_then(|d| self.win_state(d.source))
+            .map(|w| w.content);
         let Some(d) = self.drag.as_mut() else {
             return false;
         };
@@ -708,9 +733,8 @@ impl TangramApp {
         {
             return false;
         }
-        let outside = windows
-            .get(&d.source)
-            .is_some_and(|w| crate::undock::outside_window(w.content, d.local));
+        let outside =
+            source_content.is_some_and(|content| crate::undock::outside_window(content, d.local));
         if !outside {
             return false;
         }
@@ -801,19 +825,15 @@ impl TangramApp {
     /// [`TangramApp::window_under`]: the source window of the drag first, then the most recently
     /// focused; a source window that moves with the pointer does not count.
     fn covered_by_other_window(&self, d: &Drag, screen: Pos2) -> bool {
-        let source_first = d.window_move.is_none();
-        if source_first && self.win.id == d.source {
-            return false;
-        }
-        self.windows.values().any(|w| {
-            let above = if w.id == d.source {
-                source_first
-            } else {
-                w.focus_time > self.win.focus_time
-            };
+        let source_first = d.window_move.is_none() && d.source_raised;
+        let key = |w: &WinState| stack_key(w.id, w.focus_time, d.source, source_first);
+        let here = key(&self.win);
+        self.other_wins().any(|w| {
+            let moving = w.id == d.source && d.window_move.is_some();
             w.id != self.win.id
+                && !moving
                 && !w.minimized
-                && above
+                && key(w) < here
                 && w.screen_to_local(screen)
                     .is_some_and(|p| w.hit.area.union(w.hit.bar).contains(p))
         })
@@ -1076,9 +1096,9 @@ impl TangramApp {
     }
 
     /// The window under the drag pointer and the pointer in its coordinates. The source window
-    /// wins where windows overlap (the press brought it to the front), then the most recently
-    /// focused one; the real stacking order is not known to egui. A window moved by the drag
-    /// is under the pointer itself and does not count.
+    /// wins where windows overlap if the press brought it to the front ([`Drag::source_raised`]),
+    /// then the most recently focused one; the real stacking order is not known to egui. A window
+    /// moved by the drag is under the pointer itself and does not count.
     ///
     /// Without window positions (Wayland) only the source window is known: the pointer is over
     /// it or outside it.
@@ -1086,24 +1106,21 @@ impl TangramApp {
         let Some(screen) = d.screen else {
             if !crate::winsys::has_positions()
                 && self
-                    .windows
-                    .get(&d.source)
+                    .win_state(d.source)
                     .is_some_and(|w| crate::undock::outside_window(w.content, d.local))
             {
                 return None;
             }
             return Some((d.source, d.local));
         };
-        let source = self
-            .windows
-            .get(&d.source)
-            .filter(|_| d.window_move.is_none())
-            .into_iter();
-        // Then the others, most recently focused first (probably higher in the stacking order).
-        let mut others: Vec<&WinState> =
-            self.windows.values().filter(|w| w.id != d.source).collect();
-        others.sort_by_key(|w| std::cmp::Reverse(w.focus_time));
-        for w in source.chain(others) {
+        let source_first = d.window_move.is_none() && d.source_raised;
+        // Most recently focused first (probably higher in the stacking order).
+        let mut wins: Vec<&WinState> = self
+            .wins()
+            .filter(|w| w.id != d.source || d.window_move.is_none())
+            .collect();
+        wins.sort_by_key(|w| stack_key(w.id, w.focus_time, d.source, source_first));
+        for w in wins {
             if w.minimized {
                 continue;
             }
@@ -1116,7 +1133,7 @@ impl TangramApp {
         None
     }
 
-    /// Applies a released drag (end of the frame, all windows are in `self.windows`).
+    /// Applies a released drag (end of the frame, all windows are in `other_windows`).
     pub(crate) fn finish_drag(&mut self, ctx: &egui::Context) {
         let Some(d) = &self.drag else {
             return;
@@ -1133,6 +1150,12 @@ impl TangramApp {
             }
             if let Some(d) = self.drag.take() {
                 self.end_window_move(ctx, &d, true);
+                // Cancelled (Esc): the source window stays where it is at the release, and the
+                // held press does not start the drag again.
+                if let Some(w) = self.win_state_mut(d.source) {
+                    w.activate_on_release = false;
+                    w.drag_cancelled = d.cancelled;
+                }
             }
             ctx.request_repaint_of(ViewportId::ROOT);
             return;
@@ -1169,7 +1192,7 @@ impl TangramApp {
             self.drop_outside(ctx, &d);
             return;
         };
-        let Some(ws) = self.windows.get(&wid) else {
+        let Some(ws) = self.win_state(wid) else {
             self.end_window_move(ctx, &d, false);
             return;
         };
@@ -1186,7 +1209,7 @@ impl TangramApp {
                 let to = final_index(gap, from);
                 if let Ok(emptied) = self.session.move_tab_to_window(tab, wid, to) {
                     if let Some(e) = emptied {
-                        self.windows.remove(&e);
+                        self.remove_window(e);
                     }
                     if let Some(w) = self.session.window_mut(wid) {
                         let _ = w.activate(tab);
@@ -1213,10 +1236,12 @@ impl TangramApp {
         }
         // Docked out of a detached window: it is gone (else it is shown again).
         self.end_window_move(ctx, &d, false);
-        if wid != d.source {
+        // The window that took the block gets the focus; the source too if the press left it
+        // inactive (dragsource.rs).
+        if wid != d.source || !d.source_raised {
             ctx.send_viewport_cmd_to(viewport, ViewportCommand::Focus);
         }
-        if let Some(w) = self.windows.get_mut(&wid) {
+        if let Some(w) = self.win_state_mut(wid) {
             w.scroll_to_active = true;
         }
     }
@@ -1238,9 +1263,9 @@ impl TangramApp {
             return false;
         };
         if let Some(e) = emptied {
-            self.windows.remove(&e);
+            self.remove_window(e);
         }
-        if let Some(w) = self.windows.get_mut(&wid) {
+        if let Some(w) = self.win_state_mut(wid) {
             w.scroll_to_active = true;
         }
         if wid == self.win.id {
@@ -1280,7 +1305,7 @@ impl TangramApp {
         let Some((wid, pos)) = self.window_under(d).or_else(|| self.entered_window(d)) else {
             return;
         };
-        let Some(ws) = self.windows.get(&wid) else {
+        let Some(ws) = self.win_state(wid) else {
             return;
         };
         let (area, viewport) = (ws.hit.area, ws.viewport);
@@ -1304,7 +1329,7 @@ impl TangramApp {
         if wid != d.source {
             ctx.send_viewport_cmd_to(viewport, ViewportCommand::Focus);
         }
-        if let Some(w) = self.windows.get_mut(&wid) {
+        if let Some(w) = self.win_state_mut(wid) {
             w.scroll_to_active = true;
         }
     }
@@ -1408,7 +1433,7 @@ impl TangramApp {
         let Some((wid, pos)) = self.window_under(d) else {
             return; // outside all windows: nothing (no detaching)
         };
-        let Some(ws) = self.windows.get(&wid) else {
+        let Some(ws) = self.win_state(wid) else {
             return;
         };
         let viewport = ws.viewport;
@@ -1436,7 +1461,11 @@ impl TangramApp {
         if block == from {
             return;
         }
-        let Some(target) = self.views.get(&block).and_then(|v| v.top().file_drop(pos)) else {
+        let Some(target) = self
+            .blocks
+            .view(&block)
+            .and_then(|v| v.top().file_drop(pos))
+        else {
             return;
         };
         self.start_copy(block, Some(from), files, target);
@@ -1496,6 +1525,34 @@ impl TangramApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows sorted for the drag pointer.
+    fn stacked(wins: &[(u64, Option<Instant>)], source: u64, source_first: bool) -> Vec<u64> {
+        let mut v = wins.to_vec();
+        v.sort_by_key(|(id, t)| stack_key(WindowId(*id), *t, WindowId(source), source_first));
+        v.into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn a_raised_source_window_wins_over_more_recently_focused_ones() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        let wins = [(1, Some(t0)), (2, Some(t1)), (3, None)];
+        assert_eq!(stacked(&wins, 1, true), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn a_source_left_behind_by_the_press_keeps_its_place() {
+        // Window 2 was in front; the press on a header of window 1 did not raise it: a block
+        // dragged over both goes to window 2.
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        let wins = [(1, Some(t0)), (2, Some(t1)), (3, None)];
+        assert_eq!(stacked(&wins, 1, false), vec![2, 1, 3]);
+        // Was window 1 in front anyway, it stays first.
+        let wins = [(1, Some(t1)), (2, Some(t0))];
+        assert_eq!(stacked(&wins, 1, false), vec![1, 2]);
+    }
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::from_min_size(pos2(x, y), vec2(w, h))

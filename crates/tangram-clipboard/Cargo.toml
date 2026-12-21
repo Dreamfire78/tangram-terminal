@@ -11,6 +11,8 @@ publish.workspace = true
 arboard = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
+# Poison-tolerant locks (Wayland clipboard).
+tangram-base = { workspace = true }
 # Wayland clipboard over the connection the window already has (what egui-winit does with its `clipboard`
 # feature): without Xwayland arboard has no clipboard on Wayland. Same smithay stack as winit.
 # 0.7.2 uses the same smithay-client-toolkit (0.19) as winit 0.30; 0.7.3 would add a second copy.

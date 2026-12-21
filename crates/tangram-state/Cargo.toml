@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 tangram-layout = { workspace = true }
+# Atomic, private file writes and folders; poison-tolerant locks.
+tangram-base = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

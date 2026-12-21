@@ -383,6 +383,7 @@ fn append_line(
     key: &PublicKey,
     hashed: bool,
 ) -> Result<(), KnownHostsError> {
+    check_writable_name(name)?;
     let host_field = if hashed {
         hash_host_name(name)?
     } else {
@@ -397,7 +398,8 @@ fn append_line(
     if let Some(dir) = file.parent()
         && !dir.as_os_str().is_empty()
     {
-        fs::create_dir_all(dir)?;
+        // A new `~/.ssh` is only for the user (Unix 0700), as OpenSSH wants it.
+        tangram_base::create_private_dirs(dir)?;
     }
     if needs_leading_newline(file)? {
         line.push('\n');
@@ -410,13 +412,43 @@ fn append_line(
     line.push(' ');
     line.push_str(key_text.trim());
     line.push('\n');
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)?;
+    let mut oo = fs::OpenOptions::new();
+    oo.create(true).append(true);
+    // A new file is only for the user (Unix 0600); an existing one keeps its mode.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut oo, 0o600);
+    let mut f = oo.open(file)?;
     // One write call for the whole line keeps concurrent appends (e.g. by OpenSSH) intact.
     f.write_all(line.as_bytes())?;
     f.sync_all()?;
+    Ok(())
+}
+
+/// Refuses host names that would mean something else in a known_hosts host field: a list (`,`), patterns (`*`,
+/// `?`, `!`), a comment (`#`), a hashed name (`|`), a marker (`@`), brackets outside the `[host]:port` form, white
+/// space (field separator) and control characters (line ends). Written unchecked, `*,web` would make the key
+/// valid for every host, also for OpenSSH sharing the file. Other characters (IDN names, `%` of IPv6 zones) stay
+/// allowed, as OpenSSH writes them too. `name` is the [`lookup_name`] form.
+fn check_writable_name(name: &str) -> Result<(), KnownHostsError> {
+    let host = match name.strip_prefix('[') {
+        Some(rest) => match rest.rsplit_once("]:") {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                host
+            }
+            _ => "",
+        },
+        None => name,
+    };
+    let bad = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, ',' | '*' | '?' | '!' | '#' | '|' | '@' | '[' | ']')
+    };
+    if host.is_empty() || host.contains(bad) {
+        return Err(KnownHostsError::Encode(format!(
+            "host name {name:?} cannot be stored in known_hosts"
+        )));
+    }
     Ok(())
 }
 
@@ -503,23 +535,14 @@ pub fn remove_changed_entry(m: &crate::HostKeyMismatch) -> Result<(), KnownHosts
     remove_entry(&m.file, m.line, &m.lookup_name, &old)
 }
 
-/// Writes `data` to a temporary file next to `file` and renames it over `file`.
+/// Replaces `file` with `data` atomically ([`tangram_base::replace_file`]). The file belongs to OpenSSH as much as
+/// to us: it keeps its access rights (Unix: group and mode; Windows: its access list), it is not made private.
 fn write_atomically(file: &Path, data: &[u8]) -> io::Result<()> {
-    let dir = file.parent().unwrap_or_else(|| Path::new("."));
-    let base = file
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "known_hosts".to_owned());
-    let tmp = dir.join(format!(".{base}.tangram-tmp-{}", std::process::id()));
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-    }
-    // std::fs::rename replaces an existing target on Windows and Unix.
-    fs::rename(&tmp, file).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    let opts = tangram_base::ReplaceOptions {
+        private: false,
+        ..tangram_base::ReplaceOptions::private()
+    };
+    tangram_base::replace_file(file, data, opts).map(|_| ())
 }
 
 fn hash_host_name(name: &str) -> Result<String, KnownHostsError> {
@@ -841,6 +864,73 @@ mod tests {
         assert_eq!(lines[0], format!("h1 {}", text(&KEY_A)));
         assert_eq!(lines[1], "# no newline");
         assert_eq!(lines[2], format!("[h2]:2222 {}", text(&KEY_B)));
+    }
+
+    #[test]
+    fn host_names_with_pattern_or_line_characters_are_not_written() {
+        // SB-05: `*,web` would make the key valid for every host.
+        let d = tmp_dir("badname");
+        let f = d.join("known_hosts");
+        for name in [
+            "*,web",
+            "web,other",
+            "w?b",
+            "!web",
+            "web #x",
+            "web host",
+            "web\tx",
+            "web\nother ssh-ed25519 AAAA",
+            "web\r",
+            "|1|abc|def",
+            "@revoked",
+            "[*]:2222",
+            "[web]:22x",
+            "[web]",
+            "",
+        ] {
+            for hashed in [false, true] {
+                let e = append(&f, name, &KEY_A, hashed).unwrap_err();
+                assert!(matches!(e, KnownHostsError::Encode(_)), "{name:?}: {e:?}");
+                let e = record_replaced(&f, name, &KEY_A, hashed).unwrap_err();
+                assert!(matches!(e, KnownHostsError::Encode(_)), "{name:?}: {e:?}");
+            }
+        }
+        assert!(!f.exists(), "nothing written");
+        assert!(matches!(
+            check(std::slice::from_ref(&f), "other", &KEY_A),
+            HostKeyStatus::Unknown { .. }
+        ));
+        // Ordinary names still work: IPv4/IPv6 (zone too), ports, IDN.
+        for name in [
+            "web-1.example.org",
+            "10.0.0.5",
+            "::1",
+            "[fe80::1%eth0]:2222",
+            "[h2]:2222",
+            "münchen.example",
+        ] {
+            append(&f, name, &KEY_A, false).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&f).unwrap().lines().count(), 6);
+    }
+
+    /// Linux: a new known_hosts file is 0600 and a new `.ssh` folder 0700; removing an entry keeps the mode of an
+    /// existing file (it is OpenSSH's file as much as ours).
+    #[cfg(unix)]
+    #[test]
+    fn new_files_are_private_and_existing_ones_keep_their_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let d = tmp_dir("modes");
+        let f = d.join(".ssh").join("known_hosts");
+        append(&f, "h1", &KEY_A, false).unwrap();
+        append(&f, "h2", &KEY_B, false).unwrap();
+        assert_eq!(mode(&f), 0o600);
+        assert_eq!(mode(&d.join(".ssh")), 0o700);
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
+        remove_entry(&f, 1, "h1", &KEY_A).unwrap();
+        assert_eq!(mode(&f), 0o644);
+        assert_eq!(fs::read_dir(d.join(".ssh")).unwrap().count(), 1);
     }
 
     #[test]

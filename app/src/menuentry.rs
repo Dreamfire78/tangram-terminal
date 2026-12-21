@@ -194,17 +194,14 @@ pub(crate) fn status(data_home: &Path, program: &Path) -> Result<Status, Error> 
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // Next to the target, then renamed: a desktop environment reading the folder never sees half a file.
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    // Through a temporary file next to the target: a desktop environment reading the folder never sees half a file.
+    // Not private: desktop files and icons must stay readable, and the shared folders (`~/.local/share/...`) keep
+    // the usual rights.
+    let opts = tangram_base::ReplaceOptions {
+        private: false,
+        ..tangram_base::ReplaceOptions::private()
+    };
+    tangram_base::replace_file(path, bytes, opts).map(|_| ())
 }
 
 /// Writes the desktop file (starting `program`) and the icons below `data_home`; existing files
@@ -407,7 +404,11 @@ mod tests {
         for f in files(&home) {
             assert!(f.is_file(), "{}", f.display());
         }
-        assert!(!tree(&home).iter().any(|f| f.ends_with(".tmp")));
+        assert!(
+            !tree(&home)
+                .iter()
+                .any(|f| f.ends_with(".tmp") || f.ends_with(".tangram-tmp"))
+        );
 
         // Another program path: outdated, with the Exec of the file.
         assert_eq!(

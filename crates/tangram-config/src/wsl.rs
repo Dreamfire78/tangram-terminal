@@ -13,6 +13,7 @@ pub struct WslDistribution {
 }
 
 impl WslDistribution {
+    /// A distribution called `name`; `is_default` marks the default of `wsl.exe`.
     pub fn new(name: impl Into<String>, is_default: bool) -> Self {
         Self {
             name: name.into(),

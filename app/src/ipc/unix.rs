@@ -212,11 +212,6 @@ fn note_refused(e: &io::Error) {
 
 // ----- server ------------------------------------------------------------------------------
 
-/// No network drives are detected on Unix.
-pub(super) fn is_remote_drive(_path: &str) -> bool {
-    false
-}
-
 fn path_error(path: &Path, e: &std::io::Error) -> IpcError {
     IpcError::PathDetail {
         path: path.display().to_string(),

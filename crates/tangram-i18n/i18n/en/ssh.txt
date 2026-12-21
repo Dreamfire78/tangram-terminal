@@ -13,6 +13,7 @@ needs-host-key = The host key must be confirmed
 needs-password = A password is needed
 needs-passphrase = The passphrase for the key {path} is needed
 needs-kbd = Input for the sign-in is needed
+needs-key-file = Opening the key file {path} must be confirmed
 
 # Why a connection ended.
 reason-by-user = Disconnected

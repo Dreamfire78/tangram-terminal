@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use common::*;
 use russh::MethodKind;
 use russh::keys::Algorithm;
-use tangram_ssh::tangram_secrets::{MemoryStore, SecretKey, SecretStore};
+use tangram_secrets::{MemoryStore, SecretKey, SecretStore};
 use tangram_ssh::*;
 
 fn store() -> Arc<MemoryStore> {
@@ -404,8 +404,7 @@ impl SecretStore for HangingStore {
     fn get(
         &self,
         key: &SecretKey,
-    ) -> tangram_ssh::tangram_secrets::Result<Option<tangram_ssh::tangram_secrets::Zeroizing<String>>>
-    {
+    ) -> tangram_secrets::Result<Option<tangram_secrets::Zeroizing<String>>> {
         if let SecretKey::SshPassword { port, .. } = key
             && self.hold_ports.contains(port)
         {
@@ -418,23 +417,16 @@ impl SecretStore for HangingStore {
         }
         self.inner.get(key)
     }
-    fn set(
-        &self,
-        key: &SecretKey,
-        value: &str,
-        description: &str,
-    ) -> tangram_ssh::tangram_secrets::Result<()> {
+    fn set(&self, key: &SecretKey, value: &str, description: &str) -> tangram_secrets::Result<()> {
         self.inner.set(key, value, description)
     }
-    fn delete(&self, key: &SecretKey) -> tangram_ssh::tangram_secrets::Result<()> {
+    fn delete(&self, key: &SecretKey) -> tangram_secrets::Result<()> {
         self.inner.delete(key)
     }
-    fn rename(&self, from: &str, to: &str) -> tangram_ssh::tangram_secrets::Result<()> {
+    fn rename(&self, from: &str, to: &str) -> tangram_secrets::Result<()> {
         self.inner.rename(from, to)
     }
-    fn list(
-        &self,
-    ) -> tangram_ssh::tangram_secrets::Result<Vec<tangram_ssh::tangram_secrets::SecretEntry>> {
+    fn list(&self) -> tangram_secrets::Result<Vec<tangram_secrets::SecretEntry>> {
         self.inner.list()
     }
 }

@@ -13,9 +13,11 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText};
 use tangram_layout::TabId;
 
-use crate::app::{ACCENT, BUTTON_HOVER, DIM_TEXT, HEADER_TEXT, STRONG_TEXT, TangramApp};
+use crate::app::TangramApp;
 use crate::palette::{AppColor, Tok};
 use crate::tiles::{Icon, paint_icon};
+use crate::view::ui::SELECTED;
+use crate::view::ui::{ACCENT, BTN_HOVER, DIM, STRONG, TEXT};
 
 pub(crate) const TABBAR_H: f32 = 30.0;
 const TAB_MAX_W: f32 = 200.0;
@@ -43,9 +45,6 @@ const TAB_BG: Tok = Tok(AppColor::TabBg);
 const TAB_HOVER: Tok = Tok(AppColor::TabHover);
 /// Active tab: a tint of the accent by default.
 const TAB_ACTIVE: Tok = Tok(AppColor::TabActiveBg);
-/// Tabs picked with Ctrl+click (besides the active tab): the selection colour, with an accent line on top
-/// of every selected tab.
-const TAB_SELECTED: Tok = Tok(AppColor::SelectionBg);
 /// Window buttons: hover and press backgrounds; the close button turns red like the system's.
 const CAPTION_HOVER: Tok = Tok(AppColor::CaptionHover);
 const CAPTION_PRESS: Tok = Tok(AppColor::CaptionPress);
@@ -238,7 +237,7 @@ pub(crate) fn next_tab_name(names: &[&str]) -> String {
 fn paint_more(p: &egui::Painter, r: Rect, left: bool) {
     p.rect_filled(r, 0.0, crate::glass::bg(BAR_BG.c()));
     let c = r.center();
-    let (dx, s) = (if left { 3.0 } else { -3.0 }, Stroke::new(1.5, HEADER_TEXT));
+    let (dx, s) = (if left { 3.0 } else { -3.0 }, Stroke::new(1.5, TEXT));
     p.line_segment([c + vec2(dx, -5.0), c + vec2(-dx, 0.0)], s);
     p.line_segment([c + vec2(-dx, 0.0), c + vec2(dx, 5.0)], s);
 }
@@ -393,7 +392,7 @@ impl TangramApp {
             let mut bg = if is_active {
                 TAB_ACTIVE
             } else if is_selected {
-                TAB_SELECTED
+                SELECTED
             } else if hovered {
                 TAB_HOVER
             } else {
@@ -448,10 +447,10 @@ impl TangramApp {
                 && !renaming
             {
                 let c = match (tab_color, is_active) {
-                    (Some(c), true) => crate::style::mix(c, STRONG_TEXT.c(), 0.35),
+                    (Some(c), true) => crate::style::mix(c, STRONG.c(), 0.35),
                     (Some(c), false) => c,
-                    (None, true) => STRONG_TEXT.c(),
-                    (None, false) => HEADER_TEXT.c(),
+                    (None, true) => STRONG.c(),
+                    (None, false) => TEXT.c(),
                 };
                 let at = pos2(rect.min.x + 18.0, rect.center().y);
                 crate::icons::paint(&painter.with_clip_rect(clip), name, at, 13.0, c);
@@ -470,7 +469,9 @@ impl TangramApp {
                         .and_then(|r| r.1.clone()),
                     keys: crate::tabstyle::TabKeys::from_keymap(&self.config.keymap),
                 };
-                resp.context_menu(|ui| crate::tabstyle::context_menu(ui, *tab, &menu, &mut cmds));
+                crate::menu::context_menu(&resp, |ui| {
+                    crate::tabstyle::context_menu(ui, *tab, &menu, &mut cmds)
+                });
             }
 
             // Close button (hover or active tab).
@@ -485,9 +486,9 @@ impl TangramApp {
                     .interact(close, Id::unique(("tab-close", wid.0, tab.0)), Sense::CLICK)
                     .on_hover_t(self.with_shortcut(t::tabs::close_tab(), "tab:close"));
                 if c.hovered() && !blocked {
-                    painter.rect_filled(close, 3.0, BUTTON_HOVER);
+                    painter.rect_filled(close, 3.0, BTN_HOVER);
                 }
-                paint_icon(&painter, close.shrink(4.5), Icon::Close, HEADER_TEXT.c());
+                paint_icon(&painter, close.shrink(4.5), Icon::Close, TEXT.c());
                 close_clicked = c.clicked() && !blocked;
             }
 
@@ -504,7 +505,7 @@ impl TangramApp {
                     pos2(text_right, rect.max.y),
                 )
                 .intersect(clip);
-                let color = if is_active { STRONG_TEXT } else { HEADER_TEXT };
+                let color = if is_active { STRONG } else { TEXT };
                 // The tab's name is data (given by the user, or "Tab N").
                 let name = Text::data(name);
                 painter.with_clip_rect(text_clip).text_t(
@@ -553,13 +554,13 @@ impl TangramApp {
             .interact(mb, Id::unique(("app-menu", wid.0)), Sense::CLICK)
             .on_hover_t(t::tabs::menu());
         if (mr.hovered() || menu_open) && !blocked {
-            ui.painter().rect_filled(mb, 4.0, BUTTON_HOVER);
+            ui.painter().rect_filled(mb, 4.0, BTN_HOVER);
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         let mc = if mr.hovered() || menu_open {
-            STRONG_TEXT
+            STRONG
         } else {
-            DIM_TEXT
+            DIM
         };
         for dy in [-4.5, 0.0, 4.5] {
             let c = mb.center() + vec2(0.0, dy);
@@ -581,11 +582,11 @@ impl TangramApp {
             .interact(plus, Id::unique(("tab-new", wid.0)), Sense::CLICK)
             .on_hover_t(self.with_shortcut(t::tabs::new_tab(), "tab:new"));
         if p.hovered() && !blocked {
-            ui.painter().rect_filled(plus, 4.0, BUTTON_HOVER);
+            ui.painter().rect_filled(plus, 4.0, BTN_HOVER);
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         let c = plus.center();
-        let s = Stroke::new(1.5, if p.hovered() { STRONG_TEXT } else { DIM_TEXT });
+        let s = Stroke::new(1.5, if p.hovered() { STRONG } else { DIM });
         ui.painter()
             .line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], s);
         ui.painter()
@@ -634,7 +635,7 @@ impl TangramApp {
             }
             let color = match bg {
                 Some(bg) if close => crate::style::text_on(bg.c()),
-                _ => HEADER_TEXT.c(),
+                _ => TEXT.c(),
             };
             paint_caption_icon(ui.painter(), r, b, maximized || fullscreen, color);
             if !resp.clicked() || blocked {

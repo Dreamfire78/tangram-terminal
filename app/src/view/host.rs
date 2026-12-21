@@ -13,8 +13,9 @@ use super::conn::ConnContent;
 use super::dir::DirView;
 use super::log::LogView;
 use super::source::SourceHandle;
-use super::{BlockContent, HeaderInfo, Host, KeyPress, ViewAction, ViewStack};
+use super::{BlockContent, HeaderInfo, KeyPress, ViewAction, ViewStack};
 use crate::app::{NoticeSource, TangramApp};
+use crate::blockstate::ConnHost;
 use crate::menu::{BlockOp, DisabledReason, Menu, MenuCmd, MenuRow};
 use crate::render::Metrics;
 use crate::tiles::BlockGeom;
@@ -56,7 +57,7 @@ impl TangramApp {
     /// The working directory an SSH block `from` reported (OSC 7), if it is an absolute path
     /// there (POSIX: the helper runs on Linux only).
     fn remote_cwd(&self, from: Option<BlockId>) -> Option<String> {
-        let ssh = self.blocks.get(&from?)?.ssh.as_ref()?;
+        let ssh = self.blocks.term(&from?)?.ssh.as_ref()?;
         let cwd = ssh.cwd.as_deref()?;
         tangram_fs::PathStyle::Posix
             .normalize(cwd, None, None)
@@ -90,7 +91,7 @@ impl TangramApp {
 
     /// Whether block `id` shows a view instead of a terminal.
     pub(crate) fn is_view_block(&self, id: BlockId) -> bool {
-        self.views.contains_key(&id)
+        self.blocks.has_view(&id)
     }
 
     /// Creates the views of block `id` from its spec. Returns `false` for terminals.
@@ -98,7 +99,7 @@ impl TangramApp {
         let Some(spec) = self.session.spec(id).cloned() else {
             return false;
         };
-        if self.views.contains_key(&id) {
+        if self.blocks.has_view(&id) {
             return true;
         }
         if matches!(spec, BlockSpec::Terminal { .. } | BlockSpec::Unknown) {
@@ -115,7 +116,7 @@ impl TangramApp {
             ViewStack::new(Box::new(super::unavailable::Unavailable::new(spec.clone())))
         });
         let actions = std::mem::take(&mut host.actions);
-        self.views.insert(id, stack);
+        self.blocks.set_view(id, stack);
         self.pending_views
             .extend(actions.into_iter().map(|a| (id, a)));
         true
@@ -128,7 +129,7 @@ impl TangramApp {
         id: BlockId,
         f: impl FnOnce(&mut ViewStack, &mut Host) -> R,
     ) -> Option<R> {
-        let mut stack = self.views.remove(&id)?;
+        let mut stack = self.blocks.take_view(&id)?;
         let mut host = Host {
             app: self,
             block: id,
@@ -143,7 +144,7 @@ impl TangramApp {
             *s = spec;
         }
         if self.session.spec(id).is_some() {
-            self.views.insert(id, stack);
+            self.blocks.set_view(id, stack);
             self.pending_views
                 .extend(actions.into_iter().map(|a| (id, a)));
         } else {
@@ -154,7 +155,7 @@ impl TangramApp {
 
     /// The block is gone: its views clean up.
     pub(crate) fn drop_view(&mut self, id: BlockId) {
-        if let Some(stack) = self.views.remove(&id) {
+        if let Some(stack) = self.blocks.take_view(&id) {
             self.close_views(id, stack);
         }
         self.pending_views.retain(|(b, _)| *b != id);
@@ -183,8 +184,8 @@ impl TangramApp {
         let painted = self.with_view(g.id, |st, h| st.top_mut().paint(h, ui, g, active, now))?;
         // The "back" side button of the mouse over a file view: like the back button in the title.
         if self
-            .views
-            .get(&g.id)
+            .blocks
+            .view(&g.id)
             .is_some_and(|st| st.top().mouse_back())
             && side_back_pressed(ui, g)
         {
@@ -192,8 +193,8 @@ impl TangramApp {
         }
         // A remote block that lost its helper: a strip with the state over the views.
         let strip = self
-            .views
-            .get(&g.id)
+            .blocks
+            .view(&g.id)
             .filter(|st| !st.waiting())
             .and_then(|st| st.remote())
             .map(|src| super::remote_ui::paint_strip(ui, g.body, g.id, src));
@@ -219,21 +220,21 @@ impl TangramApp {
         self.sources.poll();
         self.poll_run_as_ui();
         let again: Vec<BlockId> = self
-            .views
-            .iter()
+            .blocks
+            .views()
             .filter(|(_, st)| st.reconnected())
             .map(|(id, _)| *id)
             .collect();
         for id in again {
             // Unsaved changes and output streams (whose lines exist only in the view) stay as
             // they are.
-            let unsaved = self.views.get(&id).is_some_and(|st| {
+            let unsaved = self.blocks.view(&id).is_some_and(|st| {
                 st.views().any(|v| {
                     v.unsaved().is_some() || v.file_tabs().is_some_and(|ft| ft.has_streams())
                 })
             });
             if unsaved {
-                if let Some(st) = self.views.get_mut(&id) {
+                if let Some(st) = self.blocks.view_mut(&id) {
                     st.keep_after_reconnect();
                 }
                 continue;
@@ -302,7 +303,7 @@ impl TangramApp {
     /// Header data of a view block: title, tooltip, status chip, whether "back" does something,
     /// and where it works (kind and connection name, as the location chip shows it).
     pub(crate) fn view_header(&self, id: BlockId) -> Option<HeaderInfo> {
-        let st = self.views.get(&id)?;
+        let st = self.blocks.view(&id)?;
         let top = st.top();
         let (mut title, mut tip) = (top.title(), top.tooltip());
         // A remote block names its machine: `web: notes.md`, tooltip `web:/home/u/…`.
@@ -329,7 +330,7 @@ impl TangramApp {
 
     /// The switch in the block title of a view block.
     pub(crate) fn view_toggle(&self, id: BlockId) -> Option<super::HeaderToggle> {
-        self.views.get(&id)?.top().header_toggle()
+        self.blocks.view(&id)?.top().header_toggle()
     }
 
     /// Whether views may take keys now: no window menu, question or dialog over the window.
@@ -351,12 +352,12 @@ impl TangramApp {
 
     /// Own zoom of the view of block `id` (`None`: not a view block or no own zoom).
     pub(crate) fn view_zoom_percent(&self, id: BlockId) -> Option<u16> {
-        self.views.get(&id)?.top().zoom_percent()
+        self.blocks.view(&id)?.top().zoom_percent()
     }
 
     /// Block zoom for a view block; returns `false` for terminals.
     pub(crate) fn view_set_zoom(&mut self, id: BlockId, f: impl FnOnce(u16) -> u16) -> bool {
-        if !self.views.contains_key(&id) {
+        if !self.blocks.has_view(&id) {
             return false;
         }
         let old = self.view_zoom_percent(id).unwrap_or(DEFAULT_ZOOM_PERCENT);
@@ -372,7 +373,7 @@ impl TangramApp {
         blocks
             .iter()
             .filter_map(|b| {
-                let st = self.views.get(b)?;
+                let st = self.blocks.view(b)?;
                 st.views()
                     .find_map(|v| v.running_command())
                     .map(|p| (*b, p))
@@ -383,7 +384,7 @@ impl TangramApp {
     pub(crate) fn unsaved_files(&self, blocks: &[BlockId]) -> Vec<(BlockId, String)> {
         let mut out = Vec::new();
         for b in blocks {
-            if let Some(st) = self.views.get(b) {
+            if let Some(st) = self.blocks.view(b) {
                 out.extend(st.views().flat_map(|v| v.unsaved_all()).map(|n| (*b, n)));
             }
         }
@@ -414,7 +415,7 @@ impl TangramApp {
         }
         let mut ok = true;
         for b in blocks {
-            if let Some(st) = self.views.get(b) {
+            if let Some(st) = self.blocks.view(b) {
                 for v in st.views() {
                     if v.saving() {
                         return None;
@@ -433,7 +434,7 @@ impl TangramApp {
     /// WSL has nothing else (its folder is not local).
     pub(crate) fn block_menu_rows(&self, id: BlockId) -> Vec<MenuRow> {
         let mut rows = self.block_own_menu_rows(id);
-        if self.views.contains_key(&id) || self.blocks.contains_key(&id) {
+        if self.blocks.has_view(&id) || self.blocks.has_term(&id) {
             if !rows.is_empty() {
                 rows.push(MenuRow::sep());
             }
@@ -447,7 +448,7 @@ impl TangramApp {
     /// type knows the command.
     fn block_command_rows(&self, id: BlockId) -> Vec<MenuRow> {
         let magnified = self.tab().is_some_and(|t| t.magnified == Some(id));
-        let terminal = self.blocks.get(&id).is_some_and(|b| b.term.is_some());
+        let terminal = self.blocks.term(&id).is_some_and(|b| b.term.is_some());
         // Alt+W closes only the shown tab of a file block with several tabs: no key then.
         let only_tab = self.has_several_file_tabs(id);
         let new_tab = self.session.can_move_block_to_new_tab(id, self.win.id);
@@ -469,7 +470,7 @@ impl TangramApp {
 
     /// The entries of the block menu that belong to the block type (before the common commands).
     fn block_own_menu_rows(&self, id: BlockId) -> Vec<MenuRow> {
-        if let Some(st) = self.views.get(&id) {
+        if let Some(st) = self.blocks.view(&id) {
             let mut rows = st.top().menu(id);
             // A file block: "Als Tab zu" with the other file blocks of its connection.
             if st.file_tabs().is_some() {
@@ -481,7 +482,7 @@ impl TangramApp {
             rows.extend(run_as.into_iter().skip(usize::from(rows.is_empty())));
             return rows;
         }
-        if !self.blocks.contains_key(&id) {
+        if !self.blocks.has_term(&id) {
             return Vec::new();
         }
         let row = |label: Text, icon, cmd| MenuRow {
@@ -599,7 +600,7 @@ impl TangramApp {
     /// Whether "Trennen" does something for block `id`: its session is attached (durable) or its
     /// program runs.
     pub(crate) fn can_disconnect_block(&self, id: BlockId) -> bool {
-        self.blocks.get(&id).is_some_and(|b| match b.durable() {
+        self.blocks.term(&id).is_some_and(|b| match b.durable() {
             Some(d) if d.is_live() => d.is_attached(),
             _ => b.is_running(),
         })
@@ -650,12 +651,12 @@ impl TangramApp {
         for (id, action) in std::mem::take(&mut self.pending_views) {
             match action {
                 ViewAction::Open(v) => {
-                    if let Some(st) = self.views.get_mut(&id) {
+                    if let Some(st) = self.blocks.view_mut(&id) {
                         st.push(v);
                     }
                 }
                 ViewAction::Close => {
-                    let popped = self.views.get_mut(&id).and_then(ViewStack::pop);
+                    let popped = self.blocks.view_mut(&id).and_then(ViewStack::pop);
                     if let Some(mut v) = popped {
                         let mut host = Host {
                             app: self,
@@ -666,6 +667,10 @@ impl TangramApp {
                     }
                 }
                 ViewAction::CloseBlock => self.close_block(id),
+                ViewAction::Recreate => {
+                    self.drop_view(id);
+                    self.create_view(id);
+                }
                 // Taken by the tabs of a file block; a view elsewhere has no tab to close.
                 ViewAction::CloseFileTab => {}
                 ViewAction::RunAs(act) => self.run_as_act(id, act),
@@ -749,17 +754,9 @@ impl TangramApp {
         else {
             return;
         };
-        let spec = BlockSpec::Terminal {
-            profile: profile.clone(),
-            connection: Connection::Local,
-            cwd: cwd.clone(),
-            zoom_percent: DEFAULT_ZOOM_PERCENT,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as: None,
-            admin: true,
-        };
+        let spec = BlockSpec::terminal(profile.clone())
+            .with_cwd(cwd.clone())
+            .with_admin(true);
         self.add_view_block(spec, area, m, ppp);
     }
 
@@ -770,18 +767,314 @@ impl TangramApp {
             .default_shell()
             .map(|p| p.id.clone())
             .unwrap_or_default();
-        let spec = BlockSpec::Terminal {
-            profile,
-            connection: Connection::Local,
-            cwd: Some(cwd.to_owned()),
-            zoom_percent: DEFAULT_ZOOM_PERCENT,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as: None,
-            admin: false,
-        };
+        let spec = BlockSpec::terminal(profile).with_cwd(Some(cwd.to_owned()));
         self.add_view_block(spec, area, m, ppp);
+    }
+}
+
+/// What a view gets in every call: the block it belongs to and a narrow way into the app
+/// (everything but the views of this block). Actions are collected and run later.
+///
+/// The app itself stays private to this module (AA-12): views read and change it only through
+/// the small methods below, grouped like the parts of the app they reach.
+pub(crate) struct Host<'a> {
+    app: &'a mut TangramApp,
+    pub block: BlockId,
+    /// Queued by [`Host::act`]; the tabs of a file block take theirs out (`files::tabs`).
+    pub(super) actions: Vec<ViewAction>,
+}
+
+impl Host<'_> {
+    /// Queues `a` for the end of the frame.
+    pub fn act(&mut self, a: ViewAction) {
+        self.actions.push(a);
+    }
+
+    /// The whole app, for tests that check how the views live inside it.
+    #[cfg(test)]
+    pub(crate) fn app_for_tests(&mut self) -> &mut TangramApp {
+        self.app
+    }
+
+    // ----- configuration and waking -----------------------------------------------------------
+
+    /// The configuration in force (read only).
+    pub fn config(&self) -> &tangram_config::Config {
+        &self.app.config
+    }
+
+    /// The function that wakes the window from another thread (for worker threads and jobs).
+    pub fn waker(&self) -> tangram_term::Waker {
+        self.app.waker.clone()
+    }
+
+    // ----- clipboard --------------------------------------------------------------------------
+
+    /// Puts `text` on the clipboard (nothing happens without a clipboard or when it fails, as
+    /// with a copy in the terminal).
+    pub fn clipboard_set(&mut self, text: String) {
+        if let Some(cb) = self.app.clipboard.as_mut() {
+            let _ = cb.set_text(text);
+        }
+    }
+
+    /// The text on the clipboard (`None`: no clipboard, no text or reading failed).
+    pub fn clipboard_get(&mut self) -> Option<String> {
+        self.app
+            .clipboard
+            .as_mut()
+            .and_then(|cb| cb.get_text().ok())
+    }
+
+    // ----- transfers --------------------------------------------------------------------------
+
+    /// Starts a transfer shown in this block (`conns`: the SSH connections of its source and
+    /// target); the window wakes as it progresses. `Err`: the text for the banner.
+    pub fn start_transfer(
+        &mut self,
+        verb: crate::transfers::Verb,
+        spec: tangram_fs::transfer::TransferSpec,
+        into_block: bool,
+        conns: Vec<tangram_ssh::ConnectionKey>,
+    ) -> Result<(), Text> {
+        let waker = self.waker();
+        self.app.transfers.start(
+            self.block,
+            None,
+            verb,
+            spec,
+            into_block,
+            conns,
+            Arc::new(move || waker()),
+        )
+    }
+
+    /// The running transfers of this block (oldest first).
+    pub fn transfers(&mut self) -> impl Iterator<Item = &mut crate::transfers::Job> {
+        self.app.transfers.of_block(self.block)
+    }
+
+    /// The results of the finished transfers of this block (each only once).
+    pub fn take_transfers_done(&mut self) -> Vec<crate::transfers::Outcome> {
+        self.app.transfers.take_done(self.block)
+    }
+
+    // ----- dragging ---------------------------------------------------------------------------
+
+    /// Whether something is being dragged (a tab, a block, entries, a file tab).
+    pub fn dragging(&self) -> bool {
+        self.app.drag.is_some()
+    }
+
+    /// What is being dragged (`None`: nothing).
+    pub fn drag_kind(&self) -> Option<crate::dnd::DragKind> {
+        self.app.drag.as_ref().map(|d| d.kind)
+    }
+
+    /// Starts dragging entries of this (directory) block at `pos`.
+    pub fn start_file_drag(&mut self, files: crate::dnd::FileDrag, pos: egui::Pos2) {
+        self.app.start_file_drag(self.block, files, pos);
+    }
+
+    /// The pointer in this window while dragged entries move (see
+    /// [`TangramApp::file_drag_pos`]).
+    pub fn file_drag_pos(&self) -> Option<egui::Pos2> {
+        self.app.file_drag_pos()
+    }
+
+    /// Starts dragging the inner tab `uid` (file `name`) of this file block at `pos`.
+    pub fn start_file_tab_drag(&mut self, uid: u64, name: String, pos: egui::Pos2) {
+        self.app.start_file_tab_drag(self.block, uid, name, pos);
+    }
+
+    /// The pointer in this window while an inner tab of this block is dragged and has moved.
+    pub fn file_tab_drag_pos(&self) -> Option<egui::Pos2> {
+        let d = self.app.drag.as_ref()?;
+        if !matches!(d.kind, crate::dnd::DragKind::FileTab(b, _) if b == self.block) || !d.moved {
+            return None;
+        }
+        self.app.drag_pos_here()
+    }
+
+    // ----- RDP (`rdp.rs`; every call acts on this block) --------------------------------------
+
+    /// Ties this block to the RDP session state of `connection` (when the view is made).
+    pub fn rdp_attach(&mut self, connection: &str) {
+        self.app.rdp_attach(self.block, connection);
+    }
+
+    /// The RDP state of this block, if it has one.
+    pub fn rdp_block(&self) -> Option<&crate::rdp::RdpBlock> {
+        self.app.rdp.blocks.get(&self.block)
+    }
+
+    /// The RDP state of this block to change (size, connect request).
+    pub fn rdp_block_mut(&mut self) -> Option<&mut crate::rdp::RdpBlock> {
+        self.app.rdp.blocks.get_mut(&self.block)
+    }
+
+    /// Whether the program draws with a software adapter (WARP; see `RdpBlocks::software`).
+    pub fn rdp_software(&self) -> bool {
+        self.app.rdp.software
+    }
+
+    /// "Verbinden".
+    pub fn rdp_connect(&mut self) {
+        self.app.rdp_connect(self.block);
+    }
+
+    /// "Trennen".
+    pub fn rdp_disconnect(&mut self) {
+        self.app.rdp_disconnect(self.block);
+    }
+
+    /// "Neu verbinden".
+    pub fn rdp_reconnect(&mut self) {
+        self.app.rdp_reconnect(self.block);
+    }
+
+    /// "Strg+Alt+Entf senden".
+    pub fn rdp_ctrl_alt_del(&self) {
+        self.app.rdp_ctrl_alt_del(self.block);
+    }
+
+    /// Full screen of this block on, or off if it is on.
+    pub fn rdp_full_toggle(&mut self) {
+        self.app.rdp_full_toggle(self.block);
+    }
+
+    /// The view closes: the session of this block ends.
+    pub fn rdp_close(&mut self) {
+        self.app.rdp_close(self.block);
+    }
+
+    // ----- window -----------------------------------------------------------------------------
+
+    /// Whether views may take keys now (see [`TangramApp::views_have_keyboard`]).
+    pub fn views_have_keyboard(&self) -> bool {
+        self.app.views_have_keyboard()
+    }
+
+    /// Whether the pointer may reach the blocks (see [`TangramApp::views_have_pointer`]).
+    pub fn views_have_pointer(&self) -> bool {
+        self.app.views_have_pointer()
+    }
+
+    /// Whether a dialog of this block (password, question) is open over it.
+    pub fn has_dialog(&self) -> bool {
+        self.app.dialog_of(self.block).is_some()
+    }
+
+    /// Areas drawn over the blocks last frame (notices); clicks there do not reach a block.
+    pub fn overlays(&self) -> Vec<Rect> {
+        self.app.win.overlays.clone()
+    }
+
+    /// Whether an egui input field or drop-down has the keyboard in this frame (it gets the
+    /// typed text itself).
+    pub fn field_focus(&self) -> bool {
+        self.app.win.field_focus
+    }
+
+    /// `text` with the first keyboard shortcut of `action` in parentheses (tooltips).
+    pub fn with_shortcut(&self, text: Text, action: &str) -> Text {
+        self.app.with_shortcut(text, action)
+    }
+
+    /// Opens the settings (at `section`).
+    pub fn open_settings(&mut self, section: Option<crate::settings::SectionId>) {
+        self.app.open_settings(section);
+    }
+
+    // ----- connections block (state with the block, `ConnHost::Block`) -----------------------
+
+    /// Makes sure the connections state of this block exists.
+    pub fn conn_open(&mut self) {
+        self.app
+            .blocks
+            .conn_or_insert_with(ConnHost::Block(self.block), Default::default);
+    }
+
+    /// Draws the connections list of this block (see [`TangramApp::conn_body`]).
+    pub fn conn_paint(
+        &mut self,
+        ui: &egui::Ui,
+        g: &BlockGeom,
+        active: bool,
+        now: Instant,
+    ) -> Option<Duration> {
+        self.app.conn_body(ui, g, active, now)
+    }
+
+    /// A key for the connections list of this block with block zoom `zoom`. Returns whether it
+    /// was used and the zoom afterwards (a `block:zoom-*` shortcut run from there changes it).
+    pub fn conn_key(&mut self, k: &KeyPress, zoom: u16) -> (bool, u16) {
+        // While the view is taken out of the block's views, the zoom shortcuts change
+        // `taken_view_zoom` instead.
+        self.app.taken_view_zoom = Some((self.block, zoom));
+        let used = self.app.conn_key(
+            ConnHost::Block(self.block),
+            k.key,
+            k.physical,
+            k.mods,
+            k.area,
+            &k.m,
+            k.ppp,
+            k.now,
+        );
+        let zoom = self.app.taken_view_zoom.take().map_or(zoom, |(_, z)| z);
+        (used, zoom)
+    }
+
+    /// Typed text for the connections list of this block.
+    pub fn conn_text(&mut self, text: &str) {
+        if let Some(v) = self.app.blocks.conn_mut(ConnHost::Block(self.block)) {
+            v.text(text);
+        }
+    }
+
+    /// The block closes: its connections state goes.
+    pub fn conn_close(&mut self) {
+        self.app.blocks.take_conn(ConnHost::Block(self.block));
+    }
+
+    // ----- file tabs (`filetabs.rs`) ----------------------------------------------------------
+
+    /// Whether this block is in a normal window, so that a tab of it can go into a block of
+    /// its own.
+    pub fn file_tab_room_beside(&self) -> bool {
+        self.app.file_tab_room_beside(self.block)
+    }
+
+    /// The other file blocks in this block's window that a tab with file `path` on `source`
+    /// can move into, with their titles (see [`TangramApp::file_tab_targets`]).
+    pub fn file_tab_targets(&self, source: &Source, path: &str) -> Vec<(BlockId, String)> {
+        self.app.file_tab_targets(self.block, source, path)
+    }
+
+    /// The action whose keys close a file tab (see [`TangramApp::tab_close_action`]).
+    pub fn tab_close_action(&self, shown: bool) -> &'static str {
+        self.app.tab_close_action(shown)
+    }
+
+    // ----- sources and streams ----------------------------------------------------------------
+
+    /// The handle of `source`, shared by all views of it (see [`TangramApp::source`]).
+    pub fn source(&mut self, source: &Source) -> Option<Arc<SourceHandle>> {
+        self.app.source(source)
+    }
+
+    /// The feed of a stream (output of `tt view`) being shown; `None`: gone (see
+    /// [`TangramApp::take_stream_feed`]).
+    pub fn take_stream_feed(&mut self, live: u64) -> Option<Arc<super::log::stream::Feed>> {
+        self.app.take_stream_feed(live)
+    }
+
+    /// The network question of this block was answered with "Öffnen" for all its paths: its
+    /// views are made as usual from now on (`netask.rs`).
+    pub fn net_question_answered(&mut self) {
+        self.app.blocks.clear_net_ask(&self.block);
+        self.act(ViewAction::Recreate);
     }
 }
 
@@ -805,16 +1098,19 @@ pub(crate) fn source_from(spec: Option<&BlockSpec>) -> Source {
 
 /// The views for `spec` (not a terminal). `None`: a source in it is not available.
 fn make_stack(host: &mut Host, spec: &BlockSpec) -> Option<ViewStack> {
+    if let Some(ask) = net_question(host, spec) {
+        return Some(ViewStack::new(Box::new(ask)));
+    }
     // All sources first: nothing starts unless the whole block can show.
     let src = match spec.source() {
-        Some(s) => Some(host.app.source(s)?),
+        Some(s) => Some(host.source(s)?),
         None => None,
     };
     // A log or file opened from a directory: the directory below.
     let below = match spec {
         BlockSpec::Log { below: Some(b), .. } | BlockSpec::File { below: Some(b), .. } => {
             match b.as_ref() {
-                d @ BlockSpec::Directory { source, .. } => Some((d, host.app.source(source)?)),
+                d @ BlockSpec::Directory { source, .. } => Some((d, host.source(source)?)),
                 _ => None,
             }
         }
@@ -847,6 +1143,31 @@ fn make_stack(host: &mut Host, spec: &BlockSpec) -> Option<ViewStack> {
     make_views(host, spec, src, below)
 }
 
+/// The question instead of the views if the block must ask before it touches its network paths
+/// of this machine: a directory opened from the shell's report or a widget (`net_questions`), a
+/// block restored from the saved state (`opening.rs`). The block keeps asking until "Öffnen",
+/// also when its views are made again; then they are made as usual (`ViewAction::Recreate`).
+fn net_question(host: &mut Host, spec: &BlockSpec) -> Option<super::netask::NetAsk> {
+    use super::netask::{NetAsk, NetAskFrom};
+    let block = host.block;
+    if let BlockSpec::Directory {
+        path,
+        source: tangram_layout::Source::Local,
+        ..
+    } = spec
+        && host.app.take_net_question(path)
+    {
+        host.app.blocks.set_net_ask(block, NetAskFrom::Shell);
+    }
+    let from = host.app.blocks.net_ask(&block)?;
+    let paths = crate::opening::network_paths(spec, &crate::ipc::is_network_path);
+    if paths.is_empty() {
+        host.app.blocks.clear_net_ask(&block);
+        return None;
+    }
+    Some(NetAsk::new(spec.clone(), paths, from))
+}
+
 /// The views of a block whose sources are there.
 fn make_views(
     host: &mut Host,
@@ -859,13 +1180,6 @@ fn make_views(
             Box::new(ConnContent::new(host, *zoom_percent))
         }
         (BlockSpec::Rdp { connection }, _) => Box::new(super::rdp::RdpView::new(host, connection)),
-        // A network path that needs the user's answer first; never for a remote
-        // machine (`//x/y` is an ordinary POSIX path there).
-        (BlockSpec::Directory { path, .. }, Some(src))
-            if src.link().is_none() && host.app.take_net_question(path) =>
-        {
-            Box::new(super::netask::NetAsk::new(spec.clone(), src))
-        }
         (BlockSpec::Directory { .. }, Some(src)) => Box::new(DirView::new(src, spec)),
         (BlockSpec::System { .. }, Some(src)) => Box::new(super::sys::SystemView::new(src, spec)),
         (BlockSpec::Processes { .. }, Some(src)) => Box::new(super::sys::ProcView::new(src, spec)),
@@ -873,8 +1187,8 @@ fn make_views(
         // The output of `tt view`: lines from its feed; filtering runs on this computer's
         // worker threads.
         (BlockSpec::Stream { live, .. }, None) => {
-            let local = host.app.source(&tangram_layout::Source::Local)?;
-            let feed = host.app.take_stream_feed(*live);
+            let local = host.source(&tangram_layout::Source::Local)?;
+            let feed = host.take_stream_feed(*live);
             Box::new(LogView::stream(host, local, spec, feed))
         }
         // A file opened in a directory block: that file on top of the directory.

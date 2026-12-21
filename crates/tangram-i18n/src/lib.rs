@@ -10,6 +10,8 @@
 //! - The language of the UI is process-wide ([`set_language`]); tests set theirs per thread
 //!   ([`with_language`]) and never touch the process-wide one.
 
+#![warn(missing_docs)]
+
 mod detect;
 
 #[cfg(test)]
@@ -31,7 +33,9 @@ pub mod t {
 /// A language of the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lang {
+    /// English.
     En = 0,
+    /// German.
     De = 1,
     /// Hidden test language: every catalog text in `[[` `]]`, so text that does not come from the catalogs
     /// stands out on a screenshot.
@@ -67,9 +71,12 @@ impl Lang {
 /// The language setting (`window.language`): automatic (system language) or fixed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LangPref {
+    /// The language of the system (`auto`).
     #[default]
     Auto,
+    /// Always German.
     De,
+    /// Always English.
     En,
 }
 

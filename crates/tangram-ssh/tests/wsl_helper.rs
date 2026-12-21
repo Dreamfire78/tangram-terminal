@@ -17,53 +17,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use common::{is_settled, manager, temp_dir, wait_state};
-use russh::keys::PublicKey;
+use common::connect;
 use tangram_fs::{ChangeKind, EntryKind, ErrorKind, FileContent, FileSystem, FsEvent, TextFormat};
 use tangram_proto::{
     ClientOptions, Connection, PathStyle, RemoteFs, RemoteSystem, TransportControl, TransportExit,
 };
-use tangram_ssh::known_hosts;
 use tangram_ssh::*;
 use tangram_sys::SystemSource;
 
 const HOME: &str = "/home/tangramtest";
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
-
-fn port() -> u16 {
-    let p = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("test sshd not set up: run scripts\\test-sshd-wsl.ps1 -Action Start");
-    p.trim().parse().unwrap()
-}
-
-fn trust_all(dir: &Path) {
-    let lookup = known_hosts::lookup_name("127.0.0.1", port());
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let text = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let key = PublicKey::from_openssh(text.trim()).unwrap();
-        known_hosts::append(&dir.join("known_hosts"), &lookup, &key, false).unwrap();
-    }
-}
-
-/// A connected manager (key login, private known_hosts, no agent, no default keys).
-fn connect(tag: &str) -> (SshManager, ConnectionKey) {
-    let dir = temp_dir(tag);
-    trust_all(&dir);
-    let mut p = common::params(port(), &dir);
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    let m = manager();
-    let key = m.connect(&p, PromptPolicy::Interactive);
-    assert_eq!(wait_state(&m, &key, is_settled), ConnState::Connected);
-    (m, key)
-}
 
 /// The helper's transport control on an exec channel (what the M5 glue will do).
 struct ExecCtl<'a>(&'a ExecHandle);
@@ -169,6 +131,8 @@ fn linux_helper_serves_files_and_system_data() {
     let (bin_path, sha256) = helper_binary();
     let bin = std::fs::read(&bin_path).unwrap();
     let (m, key) = connect("wsl-helper");
+    let (_, running) = run(&m, &key, "pgrep -u tangramtest -a -x tangram-helper", b"");
+    common::stale_helper_check("tangramtest", &running);
     let tag = format!("tangram-helper-{}", std::process::id());
     let bin_dir = format!("{HOME}/.{tag}");
     let tmp = format!("/tmp/{tag}");

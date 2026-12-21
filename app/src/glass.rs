@@ -424,11 +424,11 @@ mod imp {
     /// what the manifest allows, not the real version).
     fn build() -> Option<u32> {
         use std::ptr::null_mut;
+        use tangram_base::wide::{from_wide, wide};
         use windows_sys::Win32::Foundation::ERROR_SUCCESS;
         use windows_sys::Win32::System::Registry::{
             HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
         };
-        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let sub = wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
         let name = wide("CurrentBuildNumber");
         let mut buf = [0u16; 32];
@@ -448,8 +448,7 @@ mod imp {
         if rc != ERROR_SUCCESS {
             return None;
         }
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        String::from_utf16_lossy(&buf[..end]).trim().parse().ok()
+        from_wide(&buf).trim().parse().ok()
     }
 
     #[cfg(test)]

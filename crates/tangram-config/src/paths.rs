@@ -158,6 +158,12 @@ impl Paths {
         self.config_dir.join("rdp_known_hosts.toml")
     }
 
+    /// `key_paths.toml`: key files on other computers the user agreed to open, and the key files written by an
+    /// import (configuration folder: decisions of the user, like `rdp_known_hosts.toml`).
+    pub fn key_paths_file(&self) -> PathBuf {
+        self.config_dir.join("key_paths.toml")
+    }
+
     /// `known_hosts`: the program's own SSH host keys in portable mode (OpenSSH format). It sits
     /// in the configuration folder next to `rdp_known_hosts.toml`: trusted keys are decisions of
     /// the user that belong with the configuration (copied and backed up with it), not state
@@ -176,10 +182,11 @@ impl Paths {
         self.state_dir.join(name)
     }
 
-    /// Creates both folders (and `themes/`) if missing.
+    /// Creates both folders (and `themes/`) if missing; on Unix the folders created here are only for the user
+    /// (0700; existing folders are left as they are).
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(self.themes_dir())?;
-        std::fs::create_dir_all(&self.state_dir)
+        tangram_base::create_private_dirs(&self.themes_dir())?;
+        tangram_base::create_private_dirs(&self.state_dir)
     }
 }
 

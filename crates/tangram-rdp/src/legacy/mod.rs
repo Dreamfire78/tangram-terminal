@@ -18,6 +18,10 @@ pub(crate) mod crypto;
 pub(crate) mod frames;
 pub(crate) mod server;
 #[cfg(test)]
+mod session_tests;
+#[cfg(test)]
+mod test_server;
+#[cfg(test)]
 mod vectors;
 
 use crate::cert::Fingerprint;
@@ -35,6 +39,7 @@ pub enum KeyStrength {
 }
 
 impl KeyStrength {
+    /// Key length in bits.
     pub fn bits(self) -> u16 {
         match self {
             Self::Bits40 => 40,
@@ -74,6 +79,7 @@ pub enum ServerKeySource {
 /// The pin that was stored for this host before (see [`LegacyPrompt::previous`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviousPin {
+    /// SHA-256 over the RSA key that was pinned.
     pub fingerprint: Fingerprint,
     /// [`PinKind::Certificate`]: the host used TLS before and now offers only the legacy mode – a downgrade, possibly
     /// by an attacker in the network.
@@ -87,16 +93,20 @@ pub struct PreviousPin {
 /// [`crate::DisconnectReason::LegacyWeakEncryption`] without a prompt); the prompt reports the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyPrompt {
+    /// Host name or IP address as the user entered it.
     pub host: String,
+    /// TCP port.
     pub port: u16,
     /// SHA-256 over the server's RSA public key (PKCS#1 `RSAPublicKey` DER of modulus and exponent; the same for
     /// proprietary and X.509 certificates).
     pub fingerprint: Fingerprint,
     /// Size of the server's RSA modulus in bits (512 is common and weak).
     pub key_bits: u32,
+    /// Kind of certificate the server's key came in.
     pub source: ServerKeySource,
     /// RC4 key strength the server selected.
     pub strength: KeyStrength,
+    /// Encryption level the server selected.
     pub level: LegacyLevel,
     /// The key equals the pinned RSA key of this host (an earlier "always"). The prompt still comes: whether a
     /// pinned key with this strength and level may continue without asking is the app's decision.

@@ -21,6 +21,7 @@ pub struct ShellProfile {
     pub name: String,
     /// Program (name in PATH or full path).
     pub program: String,
+    /// Arguments of the program.
     pub args: Vec<String>,
     /// Start folder; `None` means the user's home folder.
     pub cwd: Option<PathBuf>,

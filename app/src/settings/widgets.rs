@@ -9,10 +9,12 @@ use tangram_config::{Kind, SettingDef, SettingValue};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{ResponseText, UiText, rich};
 
-use super::{Cx, ERROR_TEXT, LINE, ROW_BG, WARN_TEXT};
-use crate::app::{DIM_TEXT, HEADER_TEXT};
+use super::{Cx, ROW_BG};
+
 use crate::icons;
 use crate::style::{self, Tone};
+use crate::view::ui::{DIM, TEXT};
+use crate::view::ui::{ERROR, LINE, WARN};
 
 /// Width of number and text fields.
 pub(crate) const FIELD_W: f32 = 120.0;
@@ -22,7 +24,7 @@ pub(crate) const WIDE_W: f32 = 240.0;
 /// The title above the options of a section.
 pub(crate) fn section_title(ui: &mut egui::Ui, title: &Text) {
     ui.add_space(4.0);
-    ui.label_rich(rich(title).size(20.0).color(HEADER_TEXT));
+    ui.label_rich(rich(title).size(20.0).color(TEXT));
     ui.add_space(8.0);
 }
 
@@ -39,7 +41,7 @@ pub(crate) fn section_heading(ui: &mut egui::Ui, section: super::SectionId) {
         );
         ui.add(
             tangram_i18n_egui::label_styled(section.title(), |r| {
-                r.size(if narrow { 16.0 } else { 20.0 }).color(HEADER_TEXT)
+                r.size(if narrow { 16.0 } else { 20.0 }).color(TEXT)
             })
             .truncate(),
         );
@@ -54,13 +56,13 @@ pub(crate) fn item_title(text: &Text) -> RichText {
             15.0,
             egui::FontFamily::Name(crate::fonts::UI_BOLD.into()),
         ))
-        .color(HEADER_TEXT)
+        .color(TEXT)
 }
 
 /// A sub-heading inside a section.
 pub(crate) fn sub_title(ui: &mut egui::Ui, title: &Text) {
     ui.add_space(10.0);
-    ui.label_rich(rich(title).size(15.0).strong().color(HEADER_TEXT));
+    ui.label_rich(rich(title).size(15.0).strong().color(TEXT));
     ui.add_space(4.0);
 }
 
@@ -238,7 +240,7 @@ pub(crate) fn icon_only_button(ui: &egui::Ui, icon: &str) -> egui::Button<'stati
 
 /// The short description below a label: same colour as the title, not bold, a little smaller.
 pub(crate) fn description(ui: &mut egui::Ui, text: &Text) {
-    ui.label_rich(rich(text).size(13.0).color(HEADER_TEXT));
+    ui.label_rich(rich(text).size(13.0).color(TEXT));
 }
 
 /// A hint with a button that leads to another section (`cx.goto`).
@@ -261,7 +263,7 @@ pub(crate) fn hint_with_link(
 
 /// Metadata (default value, TOML key, file names): grey and monospaced.
 pub(crate) fn detail_text(text: &Text) -> RichText {
-    rich(text).monospace().size(11.5).color(DIM_TEXT)
+    rich(text).monospace().size(11.5).color(DIM)
 }
 
 /// Metadata line, see [`detail_text`].
@@ -276,13 +278,38 @@ pub(crate) fn error_line(ui: &mut egui::Ui, text: &Text) {
     ui.label_rich(
         rich(t::settings::problem_line(text))
             .size(12.5)
-            .color(ERROR_TEXT),
+            .color(ERROR),
     );
 }
 
 /// A warning (saved, but probably not what was meant).
 pub(crate) fn warn_line(ui: &mut egui::Ui, text: &Text) {
-    ui.label_rich(rich(text).size(12.5).color(WARN_TEXT));
+    ui.label_rich(rich(text).size(12.5).color(WARN));
+}
+
+/// Name field with OK / Cancel (copy and rename in the scheme and design lists); returns `(confirmed, cancelled)`.
+pub(crate) fn name_input(ui: &mut egui::Ui, name: &mut String, ok_label: &Text) -> (bool, bool) {
+    let mut ok = false;
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        let r = ui.add(crate::inputs::Field::auto(
+            egui::TextEdit::singleline(name).desired_width(fit(ui, WIDE_W)),
+        ));
+        if r.lost_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                ok = true;
+            } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+        }
+        if ui.button_t(ok_label).clicked() {
+            ok = true;
+        }
+        if ui.button_t(t::settings::cancel()).clicked() {
+            cancel = true;
+        }
+    });
+    (ok, cancel)
 }
 
 /// A one-line edit field that commits on Enter or when it loses the focus (Esc restores the

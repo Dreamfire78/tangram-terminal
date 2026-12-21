@@ -45,6 +45,8 @@ pub enum NeedsInput {
     Password,
     /// The passphrase of a key file is needed.
     Passphrase(PathBuf),
+    /// A key file of a team file or an import on another computer must be confirmed before it is opened.
+    ForeignKeyFile(PathBuf),
     /// The server asks questions (keyboard-interactive, e.g. one-time code).
     KeyboardInteractive,
 }
@@ -58,6 +60,9 @@ impl fmt::Display for NeedsInput {
                 write!(f, "The passphrase for the key {} is needed", p.display())
             }
             NeedsInput::KeyboardInteractive => f.write_str("Input for the sign-in is needed"),
+            NeedsInput::ForeignKeyFile(p) => {
+                write!(f, "Opening the key file {} must be confirmed", p.display())
+            }
         }
     }
 }

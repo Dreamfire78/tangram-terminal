@@ -25,11 +25,13 @@ use super::super::source::SourceHandle;
 use super::super::{
     BlockContent, Chip, HeaderToggle, Host, KeyPress, Painted, ViewAction, ViewStack,
 };
-use crate::app::{BUTTON_HOVER, HEADER_TEXT, STRONG_TEXT};
+
 use crate::filetabs::FileTabOp;
 use crate::menu::{MenuCmd, MenuRow};
 use crate::palette::{AppColor, Tok};
 use crate::tiles::{BlockGeom, Icon, paint_icon};
+use crate::view::ui::ButtonLook;
+use crate::view::ui::{BTN_HOVER, STRONG, TEXT};
 
 /// Height of the tab bar.
 pub(crate) const BAR_H: f32 = 28.0;
@@ -39,27 +41,6 @@ const PAD: f32 = 4.0;
 const CLOSE_SIZE: f32 = 16.0;
 /// Width of the "all files" button at the right of a bar whose tabs do not fit.
 const LIST_W: f32 = 24.0;
-
-/// `text` shortened with "…" so that it is at most `max_w` wide (`width` measures a string);
-/// unchanged when it fits. Cuts at character boundaries.
-fn fit_text(text: &str, max_w: f32, width: impl Fn(&str) -> f32) -> String {
-    if width(text) <= max_w {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let cut = |n: usize| -> String { chars[..n].iter().collect::<String>() + "\u{2026}" };
-    // Longest prefix that fits with the ellipsis (binary search; widths grow with length).
-    let (mut lo, mut hi) = (0usize, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if width(&cut(mid)) <= max_w {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    cut(lo)
-}
 
 /// Whether the tabs (`n` of width `tab_w`) do not fit in `avail`.
 fn overflows(n: usize, tab_w: f32, avail: f32) -> bool {
@@ -146,7 +127,7 @@ fn close_key_hints() -> Vec<crate::dialog_keys::KeyHint> {
 fn asks_running(host: &Host, view: &dyn BlockContent) -> bool {
     view.running_command().is_some_and(|p| {
         crate::closing::asks(
-            host.app.config.settings.window.confirm_close_terminal,
+            host.config().settings.window.confirm_close_terminal,
             &crate::closing::TermActivity::Running(p),
         )
     })
@@ -518,9 +499,7 @@ impl FileTabs {
                 r,
                 Id::unique(("file-tab-ask", block.0, i)),
                 label,
-                *close,
-                i == 0,
-                true,
+                ButtonLook::PLAIN.danger(*close).focus(i == 0),
             ) {
                 chosen = Some(*close);
             }
@@ -651,7 +630,7 @@ impl FileTabs {
             cmd: Some(MenuCmd::FileTab(block, uid, op)),
         };
         let mut rows = Vec::new();
-        if self.tabs.len() > 1 && host.app.file_tab_room_beside(block) {
+        if self.tabs.len() > 1 && host.file_tab_room_beside() {
             rows.push(row(
                 t::files::tab_menu_own_block(),
                 "up-right-from-square",
@@ -660,9 +639,7 @@ impl FileTabs {
             ));
         }
         let targets = match self.file_of(uid) {
-            Some(f) if self.tabs.len() > 1 => {
-                host.app.file_tab_targets(block, self.src.source(), &f.path)
-            }
+            Some(f) if self.tabs.len() > 1 => host.file_tab_targets(self.src.source(), &f.path),
             _ => Vec::new(),
         };
         if !targets.is_empty() {
@@ -687,10 +664,9 @@ impl FileTabs {
         }
         let shown = self.index_of(uid) == Some(self.active);
         let close_keys = host
-            .app
-            .config
+            .config()
             .keymap
-            .bindings_for(host.app.tab_close_action(shown))
+            .bindings_for(host.tab_close_action(shown))
             .first()
             .map(ToString::to_string)
             .unwrap_or_default();
@@ -758,10 +734,7 @@ impl FileTabs {
         );
         // A tab of this block dragged over its bar: the gap where it would go gets a mark.
         self.drop_slot = None;
-        if let Some(d) = host.app.drag.as_ref()
-            && matches!(d.kind, crate::dnd::DragKind::FileTab(b, _) if b == block)
-            && d.moved
-            && let Some(q) = host.app.drag_pos_here()
+        if let Some(q) = host.file_tab_drag_pos()
             && bar.contains(q)
         {
             let slot =
@@ -770,7 +743,7 @@ impl FileTabs {
             let x = (clip.min.x + slot as f32 * tab_w - self.scroll).clamp(clip.min.x, clip.max.x);
             p.line_segment(
                 [pos2(x, bar.min.y + 3.0), pos2(x, bar.max.y - 3.0)],
-                egui::Stroke::new(3.0, crate::app::ACCENT),
+                egui::Stroke::new(3.0, crate::view::ui::ACCENT),
             );
         }
         let font = FontId::new(12.5, FontFamily::Proportional);
@@ -783,7 +756,7 @@ impl FileTabs {
                 .interact(r, Id::unique(("file-tab-list", block.0)), Sense::CLICK)
                 .on_hover_t(t::files::tab_list_tip());
             if resp.hovered() {
-                p.rect_filled(r, 3.0, BUTTON_HOVER);
+                p.rect_filled(r, 3.0, BTN_HOVER);
             }
             let c = r.center() + vec2(0.0, 1.0);
             p.add(egui::Shape::convex_polygon(
@@ -792,7 +765,7 @@ impl FileTabs {
                     pos2(c.x + 4.5, c.y - 2.5),
                     pos2(c.x, c.y + 3.0),
                 ],
-                HEADER_TEXT.c(),
+                TEXT.c(),
                 egui::Stroke::NONE,
             ));
             if resp.clicked() {
@@ -854,9 +827,8 @@ impl FileTabs {
             let show_close = (resp.hovered() || active) && clip.contains_rect(close);
             let mut close_clicked = false;
             if show_close {
-                let tipc = host
-                    .app
-                    .with_shortcut(t::files::tab_close_tip(), host.app.tab_close_action(active));
+                let tipc =
+                    host.with_shortcut(t::files::tab_close_tip(), host.tab_close_action(active));
                 let c = ui
                     .interact(
                         close,
@@ -865,9 +837,9 @@ impl FileTabs {
                     )
                     .on_hover_t(tipc);
                 if c.hovered() {
-                    pc.rect_filled(close, 3.0, BUTTON_HOVER);
+                    pc.rect_filled(close, 3.0, BTN_HOVER);
                 }
-                paint_icon(&pc, close.shrink(4.5), Icon::Close, HEADER_TEXT.c());
+                paint_icon(&pc, close.shrink(4.5), Icon::Close, TEXT.c());
                 close_clicked = c.clicked();
             }
             let text_right = if show_close {
@@ -881,13 +853,17 @@ impl FileTabs {
             )
             .intersect(clip);
             // The title of a file view is data: its name, "● " in front with unsaved changes.
-            let color = if active { STRONG_TEXT } else { HEADER_TEXT };
-            let title = fit_text(&tab.view.title(), text_clip.width(), |t| {
-                ui.painter()
-                    .layout_no_wrap_t(Text::data(t.to_owned()), font.clone(), color.c())
-                    .size()
-                    .x
-            });
+            let color = if active { STRONG } else { TEXT };
+            let title = crate::view::status::ellipsize_keep_spaces(
+                &tab.view.title(),
+                text_clip.width(),
+                &|t| {
+                    ui.painter()
+                        .layout_no_wrap_t(Text::data(t.to_owned()), font.clone(), color.c())
+                        .size()
+                        .x
+                },
+            );
             p.with_clip_rect(text_clip).text_t(
                 pos2(rect.min.x + 8.0, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -934,7 +910,7 @@ impl FileTabs {
                 BarCmd::Drag(uid, pos) => {
                     if self.tabs.len() > 1 {
                         let name = self.name_of(uid).unwrap_or_default();
-                        host.app.start_file_tab_drag(host.block, uid, name, pos);
+                        host.start_file_tab_drag(uid, name, pos);
                     }
                 }
             }

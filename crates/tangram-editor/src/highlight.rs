@@ -38,7 +38,12 @@ pub enum SyntaxChoice {
     /// No highlighting.
     Plain,
     /// Detect from the file name / extension, then from the first line (shebang, modeline).
-    Detect { path: PathBuf, first_line: String },
+    Detect {
+        /// File name or path; its extension is looked at first.
+        path: PathBuf,
+        /// First line of the text, for shebang and modeline detection.
+        first_line: String,
+    },
     /// By syntax name (e.g. "Rust"), as listed by [`syntax_names`].
     Name(String),
 }
@@ -135,8 +140,11 @@ fn detect_in<'a>(set: &'a SyntaxSet, path: &Path, first_line: &str) -> Option<&'
 /// A coloured byte range of one line of a [`highlight_snippet`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetSpan {
+    /// Byte range inside the line text.
     pub range: Range<usize>,
+    /// Text colour of the range.
     pub color: Color32,
+    /// Whether the range is shown in italics.
     pub italic: bool,
 }
 

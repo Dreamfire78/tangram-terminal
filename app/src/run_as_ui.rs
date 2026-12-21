@@ -18,12 +18,14 @@ use tangram_i18n_egui::PainterText;
 
 use tangram_layout::{BlockId, BlockSpec, RunAs, Source, Via};
 use tangram_remote::{HelperKey, RunAsState, SubmitError};
+use tangram_state::JsonFile;
 
 use crate::app::{NoticeSource, TangramApp};
 use crate::menu::{MenuCmd, MenuRow};
 use crate::prompt::{Dialog, DialogKind, Form, FormAction};
 use crate::style::Tone;
 use crate::view::RunAsAct;
+use crate::view::ui::ButtonLook;
 
 /// The entry of the block menu / the click on the chip: view item number of `MenuCmd::View`.
 pub(crate) const ITEM_RUN_AS: u32 = 0x5241;
@@ -155,11 +157,13 @@ pub(crate) fn push_recent(list: &mut Vec<String>, user: &str) {
     list.truncate(MAX_RECENT);
 }
 
+/// The file of recently used users in the state folder: connection name → users, the latest first.
+fn recent_file(dir: &Path) -> JsonFile<BTreeMap<String, Vec<String>>> {
+    JsonFile::in_dir(dir, RECENT_FILE)
+}
+
 fn read_recent(dir: &Path) -> BTreeMap<String, Vec<String>> {
-    std::fs::read_to_string(dir.join(RECENT_FILE))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    recent_file(dir).load()
 }
 
 /// The recently used users of connection `conn` (names only), the latest first.
@@ -171,13 +175,8 @@ pub(crate) fn recent_users(dir: &Path, conn: &str) -> Vec<String> {
 pub(crate) fn note_recent_user(dir: &Path, conn: &str, user: &str) {
     let mut all = read_recent(dir);
     push_recent(all.entry(conn.to_owned()).or_default(), user);
-    let path = dir.join(RECENT_FILE);
-    if let Ok(text) = serde_json::to_string(&all) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
-    }
+    // Best effort.
+    let _ = recent_file(dir).save(&all);
 }
 
 // ----- the password question ------------------------------------------------------------------
@@ -262,7 +261,7 @@ impl TangramApp {
                 None => HelperKey::login(conn),
             });
         }
-        self.views.get(&id)?.remote()?.link()?.helper_key()
+        self.blocks.view(&id)?.remote()?.link()?.helper_key()
     }
 
     /// The connection of SSH terminal `id` (`None`: not such a block, or a command block).
@@ -272,7 +271,7 @@ impl TangramApp {
                 connection: tangram_layout::Connection::Ssh { .. },
                 run: None,
                 ..
-            } => Some(self.blocks.get(&id)?.ssh.as_ref()?.slot.key()),
+            } => Some(self.blocks.term(&id)?.ssh.as_ref()?.slot.key()),
             _ => None,
         }
     }
@@ -288,8 +287,8 @@ impl TangramApp {
         if let Some(key) = self.block_link_key(id) {
             return tangram_ssh::alias_with_host(&key.conn.name, &key.conn.host);
         }
-        self.views
-            .get(&id)
+        self.blocks
+            .view(&id)
             .and_then(|st| st.remote())
             .and_then(|s| s.host())
             .unwrap_or_default()
@@ -668,7 +667,7 @@ impl TangramApp {
                 continue;
             };
             // The durable question or a durable bar has the place (one bar at a time).
-            if let Some(d) = self.blocks.get(&g.id).and_then(|b| b.durable())
+            if let Some(d) = self.blocks.term(&g.id).and_then(|b| b.durable())
                 && (d.is_asking() || crate::durable::bar_text(&d.phase(), now).is_some())
             {
                 continue;
@@ -770,9 +769,7 @@ fn paint_term_bar(
                 br,
                 Id::unique(("run-as-bar", g.id, i)),
                 &act.label(),
-                false,
-                i == 0,
-                true,
+                ButtonLook::PLAIN.focus(i == 0),
             );
             if resp {
                 hit = Some(act);
@@ -959,6 +956,25 @@ mod tests {
         let text = std::fs::read_to_string(dir.join(RECENT_FILE)).unwrap();
         assert!(!text.to_lowercase().contains("password"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file of an earlier version (same name and format) is read; a broken one counts as empty and is replaced
+    /// by the next use.
+    #[test]
+    fn recent_users_read_old_files_and_survive_broken_ones() {
+        let dir = tangram_testutil::TestDir::new("runas-recent-old");
+        let path = dir.join("run-as-users.json");
+        std::fs::write(&path, r#"{"web":["alice","root"],"db":["bob"]}"#).unwrap();
+        assert_eq!(recent_users(&dir, "web"), ["alice", "root"]);
+        assert_eq!(recent_users(&dir, "db"), ["bob"]);
+
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(recent_users(&dir, "web").is_empty());
+        note_recent_user(&dir, "web", "carol");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"web":["carol"]}"#
+        );
     }
 
     #[test]

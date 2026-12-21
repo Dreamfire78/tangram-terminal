@@ -215,7 +215,7 @@ impl TangramApp {
 
     /// Header title of a block (also for view blocks such as connections or directories).
     pub(crate) fn block_title(&self, id: BlockId) -> String {
-        match self.blocks.get(&id) {
+        match self.blocks.term(&id) {
             Some(v) => v.header_title().to_owned(),
             None => self.view_header(id).map(|h| h.title).unwrap_or_default(),
         }
@@ -229,7 +229,7 @@ impl TangramApp {
         };
         let mut ws = WinState::new(nw.window, detached_size(block_size), pos);
         ws.scroll_to_active = false;
-        self.windows.insert(nw.window, ws);
+        self.insert_window(ws);
     }
 
     /// Header button "detach" in a normal window: the slim window takes the place of the block.
@@ -256,8 +256,7 @@ impl TangramApp {
     /// tab is gone docks).
     pub(crate) fn fallback_tab(&self) -> Option<TabId> {
         let mut wins: Vec<&WinState> = self
-            .windows
-            .values()
+            .other_wins()
             .filter(|w| !self.window_is_detached(w.id))
             .collect();
         wins.sort_by_key(|w| std::cmp::Reverse(w.focus_time));
@@ -362,7 +361,7 @@ impl TangramApp {
         if d.cancelled || d.released {
             return; // finish_drag ends it
         }
-        let Some(viewport) = self.windows.get(&d.source).map(|w| w.viewport) else {
+        let Some(viewport) = self.win_state(d.source).map(|w| w.viewport) else {
             return;
         };
         let mut d2 = d.clone();
@@ -376,7 +375,7 @@ impl TangramApp {
         // Before the pointer really moved, the press may still become a click on a button.
         let over_target = d2.moved
             && self.window_under(&d2).is_some_and(|(wid, pos)| {
-                self.windows.get(&wid).is_some_and(|w| {
+                self.win_state(wid).is_some_and(|w| {
                     crate::dnd::hides_moving_window(
                         d2.kind,
                         &w.hit,
@@ -416,8 +415,7 @@ impl TangramApp {
             return;
         };
         let Some(viewport) = self
-            .windows
-            .get(&d.source)
+            .win_state(d.source)
             .filter(|_| self.session.window(d.source).is_some())
             .map(|w| w.viewport)
         else {
@@ -455,12 +453,12 @@ impl TangramApp {
             }
             return;
         };
-        let ppp = self.windows.get(&d.source).map_or(1.0, |w| w.ppp);
+        let ppp = self.win_state(d.source).map_or(1.0, |w| w.ppp);
         match d.kind {
             DragKind::Block(b) if self.session.detached_window_of(b).is_some() => {
                 if d.window_move.is_some() {
                     self.end_window_move(ctx, d, false);
-                } else if let Some(w) = self.windows.get(&d.source) {
+                } else if let Some(w) = self.win_state(d.source) {
                     // Without a system pointer the window moves on release.
                     let pos = place_at_pointer(screen, d.grab + vec2(GAP, GAP), ppp);
                     ctx.send_viewport_cmd_to(w.viewport, ViewportCommand::OuterPosition(pos));
@@ -496,7 +494,7 @@ impl TangramApp {
         let tabs = self.session.window(src).map_or(0, |w| w.tabs.len());
         match tab_drop_outside(tabs, pos.is_some()) {
             TabOutside::MoveWindow => {
-                if let (Some(pos), Some(w)) = (pos, self.windows.get(&src)) {
+                if let (Some(pos), Some(w)) = (pos, self.win_state(src)) {
                     ctx.send_viewport_cmd_to(w.viewport, ViewportCommand::OuterPosition(pos));
                 }
                 return;
@@ -507,7 +505,7 @@ impl TangramApp {
         let Ok((wid, _)) = self.session.move_tab_to_new_window(tab) else {
             return;
         };
-        self.windows.insert(wid, WinState::new(wid, size, pos));
+        self.insert_window(WinState::new(wid, size, pos));
     }
 }
 

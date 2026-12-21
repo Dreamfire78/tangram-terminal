@@ -18,7 +18,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use common::{
-    Output, is_settled, manager, temp_dir, wait_exit, wait_prompt, wait_state, wait_state_event,
+    Output, is_settled, manager, port, temp_dir, test_dir, wait_exit, wait_prompt, wait_state,
+    wait_state_event,
 };
 use russh::keys::PublicKey;
 use tangram_ssh::known_hosts;
@@ -27,20 +28,8 @@ use tangram_ssh::*;
 const TEST_USER: &str = "tangramtest";
 const PASSPHRASE: &str = "tangram-test-passphrase";
 
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
-
 fn distro() -> String {
     std::env::var("TANGRAM_SSHD_DISTRO").unwrap_or_else(|_| "kali-linux".into())
-}
-
-fn port() -> u16 {
-    let p = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("test sshd not set up: run scripts\\test-sshd-wsl.ps1 -Action Start");
-    p.trim().parse().unwrap()
 }
 
 fn password() -> String {
@@ -559,7 +548,7 @@ fn keepalive_keeps_healthy_connection() {
 #[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start"]
 fn stored_password_and_passphrase_with_windows_store() {
     use std::sync::Arc;
-    use tangram_ssh::tangram_secrets::{SecretKey, SecretStore, WindowsStore};
+    use tangram_secrets::{SecretKey, SecretStore, WindowsStore};
 
     struct Cleanup(Arc<WindowsStore>);
     impl Drop for Cleanup {

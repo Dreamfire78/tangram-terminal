@@ -4,6 +4,8 @@
 //! Values are handled as [`zeroize::Zeroizing`] strings; no `Debug` output or error message
 //! ever contains a value.
 
+#![warn(missing_docs)]
+
 mod error;
 mod key;
 mod memory;

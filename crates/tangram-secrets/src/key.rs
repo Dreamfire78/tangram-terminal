@@ -18,11 +18,17 @@ const VIA: &str = ":via:";
 /// What a secret is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretKind {
+    /// A user-managed named secret ([`SecretKey::Named`]).
     Named,
+    /// The remembered SSH password of a connection.
     SshPassword,
+    /// The remembered passphrase of a key file.
     KeyPassphrase,
+    /// The remembered sudo password of a login user.
     SudoPassword,
+    /// The remembered su password of a target user.
     SuPassword,
+    /// The remembered password of an RDP connection.
     RdpPassword,
 }
 
@@ -33,34 +39,51 @@ pub enum SecretKey {
     Named(String),
     /// Remembered SSH password of a connection.
     SshPassword {
+        /// Login name on the remote host.
         user: String,
+        /// Host name or address of the SSH server, as typed in the connection.
         host: String,
+        /// TCP port of the SSH server.
         port: u16,
     },
     /// Remembered passphrase of a key file (absolute path).
-    KeyPassphrase { path: String },
+    KeyPassphrase {
+        /// Absolute path of the private key file.
+        path: String,
+    },
     /// Remembered sudo password: the password of the login user
     /// `login` on `host:port`, the same for every target user. Never shared with
     /// [`SecretKey::SshPassword`], even if both are the same password.
     SudoPassword {
+        /// Login user whose password this is.
         login: String,
+        /// Host name or address of the SSH server.
         host: String,
+        /// TCP port of the SSH server.
         port: u16,
     },
     /// Remembered su password: the password of the target user `target` on
     /// `host:port`, used only when logged in as `login` there.
     SuPassword {
+        /// User that `su` switches to; the password is theirs.
         target: String,
+        /// Host name or address of the SSH server.
         host: String,
+        /// TCP port of the SSH server.
         port: u16,
+        /// Login user under which `su` is used.
         login: String,
     },
     /// Remembered password of the RDP connection called `name` in `connections.toml` (the
     /// name is the key, so renaming or deleting the connection moves or removes the secret).
-    RdpPassword { name: String },
+    RdpPassword {
+        /// Name of the connection in `connections.toml`.
+        name: String,
+    },
 }
 
 impl SecretKey {
+    /// The [`SecretKind`] that matches this key's variant.
     pub fn kind(&self) -> SecretKind {
         match self {
             Self::Named(_) => SecretKind::Named,

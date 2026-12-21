@@ -60,4 +60,4 @@ The keyboard shortcuts in this manual are the defaults; to change them, see
 ## Privacy
 
 Tangram Terminal has no telemetry and no update check. It connects only to the SSH and RDP targets you open, so it
-works in isolated networks without waiting for time-outs.
+works in isolated networks without waiting for timeouts.

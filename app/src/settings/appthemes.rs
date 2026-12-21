@@ -16,9 +16,10 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText, rich};
 
 use super::{Cx, SearchItem, SectionId, widgets};
-use crate::app::HEADER_TEXT;
+
 use crate::palette::to_color32;
 use crate::style::{self, Tone};
+use crate::view::ui::TEXT;
 
 /// Pause after the last change of a colour before it is written (pickers change the value on
 /// every frame while dragging).
@@ -386,7 +387,7 @@ fn dialog_ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, def: &'stati
         }
         Dialog::Copy { source, name } => {
             ui.label_t(t::settings_appthemes::copy_question(shown_name(source)));
-            let (ok, cancel) = name_input(ui, name, &t::settings_appthemes::create_copy());
+            let (ok, cancel) = widgets::name_input(ui, name, &t::settings_appthemes::create_copy());
             if ok {
                 let name = name.trim().to_owned();
                 match check_new_name(cx, &name) {
@@ -421,7 +422,7 @@ fn dialog_ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, def: &'stati
         }
         Dialog::Rename { old, name } => {
             ui.label_t(t::settings_appthemes::rename_question(shown_name(old)));
-            let (ok, cancel) = name_input(ui, name, &t::settings_appthemes::rename());
+            let (ok, cancel) = widgets::name_input(ui, name, &t::settings_appthemes::rename());
             if ok {
                 let new = name.trim().to_owned();
                 let same_name = new.eq_ignore_ascii_case(old);
@@ -464,31 +465,6 @@ fn dialog_ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, def: &'stati
     }
 }
 
-/// Name field with OK / Cancel; returns `(confirmed, cancelled)`.
-fn name_input(ui: &mut egui::Ui, name: &mut String, ok_label: &Text) -> (bool, bool) {
-    let mut ok = false;
-    let mut cancel = false;
-    ui.horizontal(|ui| {
-        let r = ui.add(crate::inputs::Field::auto(
-            egui::TextEdit::singleline(name).desired_width(widgets::fit(ui, widgets::WIDE_W)),
-        ));
-        if r.lost_focus() {
-            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                ok = true;
-            } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                cancel = true;
-            }
-        }
-        if ui.button_t(ok_label).clicked() {
-            ok = true;
-        }
-        if ui.button_t(t::settings::cancel()).clicked() {
-            cancel = true;
-        }
-    });
-    (ok, cancel)
-}
-
 /// Is `name` usable for a new design (valid file name, not taken)?
 fn check_new_name(cx: &Cx<'_>, name: &str) -> Result<(), Text> {
     validate_app_theme_name(name)?;
@@ -521,7 +497,7 @@ fn editor_ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                 })
                 .size(15.0)
                 .strong()
-                .color(HEADER_TEXT),
+                .color(TEXT),
             );
         },
         |ui| {
@@ -560,7 +536,7 @@ fn editor_ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                         15.0,
                         egui::FontFamily::Name(crate::fonts::UI_BOLD.into()),
                     ))
-                    .color(HEADER_TEXT)
+                    .color(TEXT)
                 },
             )
             .default_open(false)

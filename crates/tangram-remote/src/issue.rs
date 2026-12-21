@@ -10,11 +10,20 @@ use crate::exec::ChannelEnd;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsupported {
     /// Not Linux. `os` is empty if the target did not say.
-    NotLinux { os: String },
+    NotLinux {
+        /// Name the target gave (`uname -s`).
+        os: String,
+    },
     /// An architecture without a helper build anywhere.
-    UnknownArch { arch: String },
+    UnknownArch {
+        /// Architecture the target gave (`uname -m`).
+        arch: String,
+    },
     /// A known architecture, but this program carries no helper for it.
-    NotBuilt { arch: String },
+    NotBuilt {
+        /// Architecture the target gave (`uname -m`).
+        arch: String,
+    },
 }
 
 impl fmt::Display for Unsupported {
@@ -43,9 +52,17 @@ impl fmt::Display for Unsupported {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptEnd {
     /// Exit 0 without the confirmation line; `output` is the shortened stdout.
-    NoConfirmation { output: String },
+    NoConfirmation {
+        /// The end of the script's stdout.
+        output: String,
+    },
     /// An unexpected exit code; `stderr` is shortened and may be empty.
-    Code { code: u32, stderr: String },
+    Code {
+        /// Exit code of the script.
+        code: u32,
+        /// The end of the script's stderr; may be empty.
+        stderr: String,
+    },
     /// Killed, closed or the connection ended.
     Ended(ChannelEnd),
     /// Ended without any exit status.
@@ -85,17 +102,32 @@ pub enum RemoveKind {
     /// The script did not end in time.
     Timeout,
     /// The folder is no valid absolute path (`$HOME` unset?); nothing was removed.
-    BadDir { dir: String },
+    BadDir {
+        /// The folder as given to the script.
+        dir: String,
+    },
     /// The folder is a symbolic link; nothing was removed.
-    Symlink { dir: String },
+    Symlink {
+        /// The folder as given to the script.
+        dir: String,
+    },
     /// The folder is no directory or belongs to someone else; nothing was removed.
-    NotOwn { dir: String },
+    NotOwn {
+        /// The folder as given to the script.
+        dir: String,
+    },
     /// The folder could not be removed completely.
-    Left { dir: String },
+    Left {
+        /// The folder as given to the script.
+        dir: String,
+    },
     /// Another end of the script.
     Other(ScriptEnd),
     /// Durable sessions still run on the target (this many); nothing was removed.
-    Busy { sessions: usize },
+    Busy {
+        /// Number of durable sessions that still run.
+        sessions: usize,
+    },
     /// Whether durable sessions run could not be asked; nothing was removed.
     SessionsUnknown,
 }
@@ -103,7 +135,9 @@ pub enum RemoveKind {
 /// A failed removal of the helper from `host`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoveError {
+    /// Host name as shown to the user.
     pub host: String,
+    /// What went wrong.
     pub kind: RemoveKind,
 }
 
@@ -139,20 +173,39 @@ impl std::error::Error for RemoveError {}
 pub enum HelperFailure {
     /// The installation failed; `dir` is the folder as shown.
     Install {
+        /// Host name as shown to the user.
         host: String,
+        /// Folder on the target the helper goes to, as shown.
         dir: String,
+        /// What went wrong.
         error: crate::script::InstallError,
     },
     /// Looking at the target failed.
-    Probe { host: String, fault: ProbeFault },
+    Probe {
+        /// Host name as shown to the user.
+        host: String,
+        /// What went wrong.
+        fault: ProbeFault,
+    },
     /// The helper ended several times in a row.
-    CrashLoop { host: String },
+    CrashLoop {
+        /// Host name as shown to the user.
+        host: String,
+    },
     /// No worker thread (`detail`: the operating system's message).
-    NoThread { detail: String },
+    NoThread {
+        /// The operating system's message.
+        detail: String,
+    },
     /// The helper's channel could not be used.
     NotStarted,
     /// The handshake failed (as data, worded by the program).
-    Handshake { host: String, fault: HandshakeFault },
+    Handshake {
+        /// Host name as shown to the user.
+        host: String,
+        /// What went wrong.
+        fault: HandshakeFault,
+    },
 }
 
 impl fmt::Display for HelperFailure {
@@ -184,18 +237,28 @@ impl fmt::Display for HelperFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoticeKind {
     /// An update waits for running durable sessions.
-    Deferred { host: String },
+    Deferred {
+        /// Host name as shown to the user.
+        host: String,
+    },
     /// The helper was installed (`update == false`) or replaced (`update == true`; `auto`: without asking).
     Installed {
+        /// Host name as shown to the user.
         host: String,
+        /// Folder on the target the helper went to, as shown.
         dir: String,
+        /// A different version was replaced.
         update: bool,
+        /// It was done without asking.
         auto: bool,
     },
     /// The installation failed.
     Failed(HelperFailure),
     /// A password that worked could not be stored.
-    PasswordNotStored { error: tangram_secrets::SecretError },
+    PasswordNotStored {
+        /// Why storing failed.
+        error: tangram_secrets::SecretError,
+    },
 }
 
 /// Why [`crate::Helpers::forget_password`] failed.

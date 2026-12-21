@@ -636,3 +636,93 @@ fn a_file_may_be_changed_only_if_allowed_and_not_write_protected() {
     assert!(!c.linked.may_change("locked") && !c.linked.may_change("ro"));
     assert!(c.linked.is_write_protected("LOCKED"));
 }
+
+/// A key file of a linked file is marked as such (on another computer `tangram-ssh` asks before it
+/// opens it); one the user's override names is his own. Nothing here touches a path.
+#[test]
+fn key_files_of_a_linked_file_are_marked_as_foreign() {
+    use crate::resolve::{ForeignKeyFile, KeyOrigin};
+    use std::path::PathBuf;
+    let e = setup("linked-keys", "", "");
+    let ops = e.link("Ops");
+    let team = r#"
+[[ssh]]
+name = "unc"
+host = "a.ops.test"
+identity_file = '\\srv\share\k'
+[[ssh]]
+name = "slashes"
+host = "b.ops.test"
+identity_file = "//srv/share/k"
+[[ssh]]
+name = "long"
+host = "c.ops.test"
+identity_file = '\\?\UNC\srv\share\k'
+[[ssh]]
+name = "webdav"
+host = "d.ops.test"
+identity_file = '\\srv@SSL\x\k'
+[[ssh]]
+name = "drive"
+host = "e.ops.test"
+identity_file = 'Z:\keys\k'
+[[ssh]]
+name = "local"
+host = "f.ops.test"
+identity_file = 'C:\Keys\k'
+[[ssh]]
+name = "none"
+host = "g.ops.test"
+"#;
+    let c = e.conns(&[(&ops, team)]);
+    let id = |n: &str| crate::linked::linked_id(&ops.id, n);
+    for (name, path) in [
+        ("unc", r"\\srv\share\k"),
+        ("slashes", "//srv/share/k"),
+        ("long", r"\\?\UNC\srv\share\k"),
+        ("webdav", r"\\srv@SSL\x\k"),
+        ("drive", r"Z:\keys\k"),
+        ("local", r"C:\Keys\k"),
+    ] {
+        let h = c.resolve_ssh(&id(name)).unwrap();
+        assert_eq!(h.identity_files, [PathBuf::from(path)], "{name}");
+        assert_eq!(
+            h.foreign_identity_files,
+            [ForeignKeyFile {
+                path: PathBuf::from(path),
+                origin: KeyOrigin::TeamFile
+            }],
+            "{name}"
+        );
+    }
+    assert!(
+        c.resolve_ssh(&id("none"))
+            .unwrap()
+            .foreign_identity_files
+            .is_empty()
+    );
+
+    // An override of the user with a key file of its own: his key, no question.
+    std::fs::write(
+        e.paths.connections_file(),
+        format!(
+            "[[ssh]]\nname = \"{}\"\nidentity_file = '\\\\mine\\share\\k'\n",
+            id("unc")
+        ),
+    )
+    .unwrap();
+    let c = e.conns(&[(&ops, team)]);
+    let h = c.resolve_ssh(&id("unc")).unwrap();
+    assert_eq!(h.identity_files, [PathBuf::from(r"\\mine\share\k")]);
+    assert!(h.foreign_identity_files.is_empty());
+    // An override that changes something else keeps the key file of the linked file foreign.
+    std::fs::write(
+        e.paths.connections_file(),
+        format!("[[ssh]]\nname = \"{}\"\nuser = \"me\"\n", id("slashes")),
+    )
+    .unwrap();
+    let c = e.conns(&[(&ops, team)]);
+    let h = c.resolve_ssh(&id("slashes")).unwrap();
+    assert_eq!(h.user, "me");
+    assert_eq!(h.foreign_identity_files.len(), 1);
+}

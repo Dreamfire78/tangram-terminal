@@ -22,17 +22,17 @@ use tangram_i18n::t::putty as m;
 use crate::mobaxterm::{self, ImportNote, MxFile, MxKind, MxSession};
 
 /// Start of the id of a PuTTY session in the connection lists (and in saved blocks): `putty:<name>`.
-pub const PUTTY_PREFIX: &str = "putty:";
+pub(crate) const PUTTY_PREFIX: &str = "putty:";
 /// Start of the id of a SuperPuTTY session: `superputty:<SessionId>`.
-pub const SUPERPUTTY_PREFIX: &str = "superputty:";
+pub(crate) const SUPERPUTTY_PREFIX: &str = "superputty:";
 /// PuTTY's defaults for new sessions: not a session to show.
-pub const DEFAULT_SETTINGS: &str = "Default Settings";
+pub(crate) const DEFAULT_SETTINGS: &str = "Default Settings";
 /// The file of SuperPuTTY's sessions in its settings folder.
-pub const SESSIONS_FILE: &str = "Sessions.XML";
+pub(crate) const SESSIONS_FILE: &str = "Sessions.XML";
 /// The largest `Sessions.XML` or `user.config` that is read.
-pub const MAX_FILE_SIZE: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_FILE_SIZE: u64 = 32 * 1024 * 1024;
 /// The most sessions taken from one source (protects against a broken registry or file).
-pub const MAX_SESSIONS: usize = 20_000;
+pub(crate) const MAX_SESSIONS: usize = 20_000;
 /// Tests only: where the PuTTY sessions are read instead of PuTTY's own place. On Windows a key below
 /// `HKEY_CURRENT_USER` (`Software\TangramTest\…\Sessions`), on Unix a folder.
 pub const SESSIONS_ENV: &str = "TANGRAM_PUTTY_SESSIONS";
@@ -40,7 +40,7 @@ pub const SESSIONS_ENV: &str = "TANGRAM_PUTTY_SESSIONS";
 pub const PUTTY_SESSIONS_KEY: &str = r"Software\SimonTatham\PuTTY\Sessions";
 
 /// The values of a PuTTY session that are read. All others are never looked at (among them `ProxyPassword`).
-pub const PUTTY_VALUES: [&str; 8] = [
+pub(crate) const PUTTY_VALUES: [&str; 8] = [
     "HostName",
     "PortNumber",
     "UserName",
@@ -52,12 +52,14 @@ pub const PUTTY_VALUES: [&str; 8] = [
 ];
 
 /// The values of [`PUTTY_VALUES`] that a session has (numbers as decimal text).
-pub type PuttyValues = BTreeMap<String, String>;
+pub(crate) type PuttyValues = BTreeMap<String, String>;
 
 /// One PuTTY session as stored: its decoded name and its values.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PuttyRaw {
+    /// Name of the session, decoded from the registry key name.
     pub name: String,
+    /// The stored values of the session.
     pub values: PuttyValues,
 }
 
@@ -70,7 +72,9 @@ impl PuttyRaw {
 /// Where a session comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForeignSource {
+    /// PuTTY (registry or session files).
     Putty,
+    /// SuperPuTTY (`Sessions.XML`).
     SuperPutty,
 }
 
@@ -87,6 +91,7 @@ impl ForeignSource {
 /// A session of PuTTY or SuperPuTTY.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignSession {
+    /// The program the session comes from.
     pub source: ForeignSource,
     /// `putty:<name>` or `superputty:<SessionId>`: unique, also after a restart.
     pub id: String,
@@ -95,6 +100,7 @@ pub struct ForeignSession {
 }
 
 impl ForeignSession {
+    /// Name of the session.
     pub fn name(&self) -> &str {
         &self.session.name
     }
@@ -126,8 +132,11 @@ impl ForeignSession {
 /// A setting of a PuTTY or SuperPuTTY session that connecting to it directly leaves out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unused {
+    /// A proxy is configured.
     Proxy,
+    /// Port forwardings are configured.
     PortForwarding,
+    /// A command to run after login is configured.
     StartCommand,
 }
 
@@ -163,7 +172,9 @@ pub fn is_foreign_id(id: &str) -> bool {
 /// Why SuperPuTTY's sessions could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForeignProblem {
+    /// The file could not be read; the text is the OS message.
     Read(String),
+    /// The file is larger than allowed; the number is its size in bytes.
     TooLarge(u64),
     /// The file is not well-formed XML (or ends early).
     Broken,
@@ -172,6 +183,7 @@ pub enum ForeignProblem {
 }
 
 impl ForeignProblem {
+    /// Explanation for the user; `path` is the file that failed.
     pub fn text(&self, path: &Path) -> Text {
         let p = Text::data(path.display().to_string());
         match self {
@@ -188,11 +200,13 @@ impl ForeignProblem {
 pub struct ForeignSessions {
     /// Every PuTTY session but "Default Settings", also those of other protocols.
     pub putty: Vec<ForeignSession>,
+    /// Sessions of SuperPuTTY.
     pub superputty: Vec<ForeignSession>,
     /// PuTTY's sessions exist (the key or folder is there).
     pub putty_found: bool,
     /// The `Sessions.XML` read (or that could not be read).
     pub superputty_file: Option<PathBuf>,
+    /// Why the file could not be read; `None` if it was read or there is none.
     pub superputty_problem: Option<ForeignProblem>,
 }
 
@@ -213,6 +227,7 @@ impl ForeignSessions {
         }
     }
 
+    /// Whether there is no session.
     pub fn is_empty(&self) -> bool {
         self.putty.is_empty() && self.superputty.is_empty()
     }
@@ -234,7 +249,7 @@ impl ForeignSessions {
 
 /// The name of a session from PuTTY's `%`-encoding (`Web%20Server` → `Web Server`): the bytes are UTF-8 if they
 /// are valid UTF-8, else Windows-1252 (what an older PuTTY writes).
-pub fn decode_session_name(raw: &str) -> String {
+pub(crate) fn decode_session_name(raw: &str) -> String {
     let b = raw.as_bytes();
     let mut bytes = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -255,7 +270,8 @@ pub fn decode_session_name(raw: &str) -> String {
 }
 
 /// The values of a session file of PuTTY on Unix (`Key=Value` per line); only [`PUTTY_VALUES`] are kept.
-pub fn parse_putty_file(text: &str) -> PuttyValues {
+#[cfg(any(unix, test))]
+pub(crate) fn parse_putty_file(text: &str) -> PuttyValues {
     text.lines()
         .filter_map(|l| l.split_once('='))
         .filter(|(k, _)| PUTTY_VALUES.contains(k))
@@ -292,7 +308,7 @@ fn putty_extras(raw: &PuttyRaw, s: &mut MxSession) {
 }
 
 /// One PuTTY session as the import and the lists see it.
-pub fn putty_session(raw: &PuttyRaw) -> MxSession {
+pub(crate) fn putty_session(raw: &PuttyRaw) -> MxSession {
     let (host_user, host) = split_user(raw.value("HostName"));
     let user = host_user.unwrap_or(raw.value("UserName")).to_owned();
     let mut s = MxSession {
@@ -329,13 +345,17 @@ pub fn putty_list(raws: &[PuttyRaw]) -> Vec<ForeignSession> {
 pub struct SpSession {
     /// `Folder/Sub/Name`.
     pub id: String,
+    /// Name of the session.
     pub name: String,
+    /// Host name or address.
     pub host: String,
+    /// Port as written in the file (decimal text; may be empty).
     pub port: String,
     /// `SSH`, `RDP`, `Telnet` …
     pub proto: String,
     /// The PuTTY session that gives the other settings.
     pub putty_session: String,
+    /// Login user; may be empty.
     pub user: String,
     /// The extra arguments hold `-pw` (a password).
     pub password_arg: bool,
@@ -390,7 +410,7 @@ fn look_at_args(args: &str) -> (bool, bool) {
 
 /// Text of a file that may start with a byte order mark (UTF-8, UTF-16 LE or BE); without one UTF-8, else
 /// Windows-1252.
-pub fn decode_xml_bytes(bytes: &[u8]) -> String {
+pub(crate) fn decode_xml_bytes(bytes: &[u8]) -> String {
     let utf16 = |rest: &[u8], le: bool| {
         let units: Vec<u16> = rest
             .as_chunks::<2>()
@@ -652,7 +672,7 @@ pub fn superputty_list(sessions: &[SpSession], putty: &[PuttyRaw]) -> Vec<Foreig
 }
 
 /// The settings folder SuperPuTTY's own `user.config` names (`SettingsFolder`), if any.
-pub fn superputty_settings_folder(user_config: &str) -> Option<String> {
+pub(crate) fn superputty_settings_folder(user_config: &str) -> Option<String> {
     let at = user_config.find("name=\"SettingsFolder\"")?;
     let rest = &user_config[at..];
     let end_setting = rest.find("</setting>").unwrap_or(rest.len());
@@ -667,7 +687,7 @@ pub fn superputty_settings_folder(user_config: &str) -> Option<String> {
 // Reading
 
 /// Reads a file of at most [`MAX_FILE_SIZE`] bytes.
-pub fn read_limited(path: &Path) -> Result<Vec<u8>, ForeignProblem> {
+pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, ForeignProblem> {
     let size = std::fs::metadata(path)
         .map_err(|e| ForeignProblem::Read(e.to_string()))?
         .len();
@@ -678,12 +698,12 @@ pub fn read_limited(path: &Path) -> Result<Vec<u8>, ForeignProblem> {
 }
 
 /// Reads and parses SuperPuTTY's `Sessions.XML`.
-pub fn read_superputty(file: &Path) -> Result<Vec<SpSession>, ForeignProblem> {
+pub(crate) fn read_superputty(file: &Path) -> Result<Vec<SpSession>, ForeignProblem> {
     parse_superputty(&decode_xml_bytes(&read_limited(file)?))
 }
 
 /// The `Sessions.XML` of a folder set by the user (or the file itself, if it names one).
-pub fn sessions_file_in(folder: &Path) -> PathBuf {
+pub(crate) fn sessions_file_in(folder: &Path) -> PathBuf {
     let is_xml = folder
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("xml"));
@@ -697,7 +717,7 @@ pub fn sessions_file_in(folder: &Path) -> PathBuf {
 /// SuperPuTTY's own `user.config` files below `local_app_data` (`<company>\SuperPutty*\<version>\user.config`),
 /// the newest first. Only two folder levels are listed. Links (symbolic links, junctions) are skipped on every level
 /// without following them, so a link to a network share is never touched.
-pub fn superputty_user_configs(local_app_data: &Path) -> Vec<PathBuf> {
+pub(crate) fn superputty_user_configs(local_app_data: &Path) -> Vec<PathBuf> {
     let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for company in real_dirs(local_app_data, 5_000) {
         for app in real_dirs(&company, 5_000) {
@@ -739,7 +759,7 @@ fn real_dirs(dir: &Path, limit: usize) -> Vec<PathBuf> {
 }
 
 /// Reads PuTTY's sessions (or those of [`SESSIONS_ENV`]); `None`: PuTTY has none stored here.
-pub fn read_putty() -> Option<Vec<PuttyRaw>> {
+pub(crate) fn read_putty() -> Option<Vec<PuttyRaw>> {
     let over = std::env::var(SESSIONS_ENV)
         .ok()
         .filter(|v| !v.trim().is_empty());
@@ -761,7 +781,7 @@ pub fn read_putty() -> Option<Vec<PuttyRaw>> {
 
 /// The sessions below registry key `path` of `HKEY_CURRENT_USER` (only [`PUTTY_VALUES`]).
 #[cfg(windows)]
-pub fn read_putty_key(path: &str) -> Option<Vec<PuttyRaw>> {
+pub(crate) fn read_putty_key(path: &str) -> Option<Vec<PuttyRaw>> {
     let key = crate::registry::Key::open_current_user(path)?;
     let mut out = Vec::new();
     for sub in key.subkeys().into_iter().take(MAX_SESSIONS + 1) {
@@ -783,7 +803,8 @@ pub fn read_putty_key(path: &str) -> Option<Vec<PuttyRaw>> {
 }
 
 /// The sessions of PuTTY's folder on Unix (one file per session, at most 1 MiB each).
-pub fn read_putty_dir(dir: &Path) -> Option<Vec<PuttyRaw>> {
+#[cfg(any(unix, test))]
+pub(crate) fn read_putty_dir(dir: &Path) -> Option<Vec<PuttyRaw>> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut out = Vec::new();
     for e in entries.flatten().take(MAX_SESSIONS + 1) {
@@ -817,7 +838,7 @@ pub struct SuperPuttyPlaces {
 /// The `Sessions.XML` to read: the folder of the setting (also on a network share: the user chose it), else
 /// the one SuperPuTTY's `user.config` names, else `Documents\SuperPuTTY`. A folder that was not set by the user
 /// and is on another computer (`network`) is never touched. `None`: there is none.
-pub fn find_superputty(
+pub(crate) fn find_superputty(
     places: &SuperPuttyPlaces,
     network: &dyn Fn(&Path) -> bool,
 ) -> Option<PathBuf> {

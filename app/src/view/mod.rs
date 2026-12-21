@@ -5,7 +5,9 @@
 //!
 //! A block whose [`BlockSpec`] is not a terminal gets a [`ViewStack`] instead of a
 //! [`BlockView`](crate::block::BlockView) (`TangramApp::views`, keyed by block id; created in
-//! `spawn_block_with` through [`TangramApp::create_view`]). Its views implement [`BlockContent`]:
+//! `spawn_block_with` through
+//! [`TangramApp::create_view`](crate::app::TangramApp::create_view)). Its views implement
+//! [`BlockContent`]:
 //!
 //! - **Header**: [`BlockContent::title`], [`BlockContent::tooltip`] and the kind chip
 //!   ([`BlockContent::chip`]) are shown in the block title like the chips of terminals.
@@ -31,7 +33,10 @@
 //!
 //! Views never block: file access goes through `tangram_fs::FsWorker`, the results are
 //! picked up while painting. Everything that changes the layout or other blocks is queued as a
-//! [`ViewAction`] and run by the app at the end of the window's frame.
+//! [`ViewAction`] and run by the app at the end of the window's frame. What a view reads or
+//! does in the app right away (configuration, waker, clipboard, transfers, drags, RDP session,
+//! window state) goes through the small methods of [`Host`]; the app itself is private to
+//! `view::host`.
 //!
 //! # The view stack
 //!
@@ -48,6 +53,7 @@ pub(crate) mod dir;
 pub(crate) mod fileinfo;
 pub(crate) mod files;
 mod host;
+pub(crate) use host::Host;
 pub(crate) mod lineedit;
 pub(crate) mod log;
 pub(crate) mod netask;
@@ -56,6 +62,7 @@ pub(crate) mod remote;
 pub(crate) mod remote_app;
 mod remote_ui;
 mod run_as_app;
+pub(crate) mod scrollbar;
 pub(crate) use run_as_app::RunAsAct;
 pub(crate) mod colresize;
 pub(crate) mod source;
@@ -72,7 +79,6 @@ use eframe::egui::{self, Rect};
 use tangram_i18n::Text;
 use tangram_layout::{BlockId, BlockSpec};
 
-use crate::app::TangramApp;
 use crate::menu::MenuRow;
 use crate::render::Metrics;
 use crate::style::Tone;
@@ -120,6 +126,8 @@ pub(crate) enum ViewAction {
     Close,
     /// Close the whole block ("Abbrechen" of the network question).
     CloseBlock,
+    /// Make the views of the block again from its spec ("Öffnen" of the network question).
+    Recreate,
     /// Close this tab of a file block (after the question about unsaved changes). Taken by
     /// the tabs of the block (`files::tabs`); elsewhere it does nothing.
     CloseFileTab,
@@ -137,20 +145,6 @@ pub(crate) enum ViewAction {
     /// Open the window menu with these rows below `at` (context menu). The rows' commands
     /// are usually [`MenuCmd::View`](crate::menu::MenuCmd::View) of this block.
     Menu { rows: Vec<MenuRow>, at: Rect },
-}
-
-/// What a view gets in every call: the app (everything but the views of this block) and the
-/// block it belongs to. Actions are collected and run later.
-pub(crate) struct Host<'a> {
-    pub app: &'a mut TangramApp,
-    pub block: BlockId,
-    actions: Vec<ViewAction>,
-}
-
-impl Host<'_> {
-    pub fn act(&mut self, a: ViewAction) {
-        self.actions.push(a);
-    }
 }
 
 /// A switch in the block title (e.g. "Bearbeiten" of the Markdown preview); a click
@@ -194,6 +188,11 @@ pub(crate) trait BlockContent {
     /// Name of what the view shows, for the question when closing (`None`: from the block's spec).
     fn kind_label(&self) -> Option<Text> {
         None
+    }
+    /// The view is the network question (`netask.rs`), for the tests of the app (Windows paths).
+    #[cfg(all(test, windows))]
+    fn is_net_question(&self) -> bool {
+        false
     }
     /// Title in the block header (e.g. the folder name).
     fn title(&self) -> String;

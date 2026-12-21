@@ -10,6 +10,8 @@ publish.workspace = true
 # IronRDP's picky/sspi/winscard are patched in the workspace (vendor/): their exact pin on
 # rsa =0.10.0-rc.18 would otherwise conflict with the final rsa 0.10 of russh 0.66.
 [dependencies]
+# Atomic, private file writes (host list, licences), hex, locks, the waker type.
+tangram-base = { workspace = true }
 ironrdp-connector = "0.12"
 ironrdp-session = "0.14"
 ironrdp-graphics = "0.11"

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BlockSpec {
+    /// A shell on this machine, in WSL or over SSH.
     Terminal {
         /// Name of the local shell profile (empty = default). Used for
         /// [`Connection::Local`]; kept for the other kinds too (switching back).
@@ -36,6 +37,11 @@ pub enum BlockSpec {
         /// attaches to it instead of starting a new shell. The connection is the block's `connection`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         durable: Option<DurableRef>,
+        /// The durable session the block showed when its tab or workspace was saved: when the block connects,
+        /// it takes that session up again if it is free (shown by no other block, attached by nobody); else it
+        /// starts like a new block. Never used to attach without that check (a saved part can be loaded twice).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume: Option<DurableRef>,
         /// The block's own choice "durable on/off" (menu); `None`: the connection's setting.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         durable_mode: Option<bool>,
@@ -165,6 +171,7 @@ pub enum BlockSpec {
     /// least that file. Use [`BlockSpec::file_tabs`] and [`BlockSpec::file_block`] instead of the
     /// fields: they keep the list non-empty and the index in range.
     File {
+        /// The shown file and the state of its view.
         #[serde(flatten)]
         file: OpenFile,
         /// Where the file is. Missing in older files: this machine.
@@ -291,6 +298,7 @@ pub enum DeviceChoice {
 impl DeviceChoice {
     const ALL_MARK: &'static str = "*";
 
+    /// Whether it is the sum of all devices.
     pub fn is_total(&self) -> bool {
         *self == DeviceChoice::Total
     }
@@ -354,13 +362,21 @@ impl DiskSort {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcSort {
+    /// By process ID.
     Pid,
+    /// By CPU load.
     Cpu,
+    /// By memory use.
     Memory,
+    /// By owner.
     User,
+    /// By command line.
     Command,
+    /// By start time.
     Started,
+    /// By number of threads.
     Threads,
+    /// By parent process ID.
     Parent,
     /// By name. Also what an unknown value of a newer version loads as (`serde(other)` must
     /// be the last variant).
@@ -410,10 +426,13 @@ impl LogFilter {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LogPattern {
+    /// The text to look for; empty matches everything.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// `text` is a regular expression instead of plain text.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub regex: bool,
+    /// Upper and lower case differ.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub case_sensitive: bool,
 }
@@ -445,7 +464,9 @@ fn is_zero(n: &u8) -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DirSort {
+    /// By size.
     Size,
+    /// By time of the last modification.
     Modified,
     /// By type (extension).
     Kind,
@@ -577,6 +598,7 @@ pub enum FileView {
 }
 
 impl FileView {
+    /// Whether the view is chosen by file type.
     pub fn is_auto(&self) -> bool {
         *self == FileView::Auto
     }
@@ -603,10 +625,16 @@ pub enum Connection {
     #[default]
     Local,
     /// A WSL distribution (`wsl.exe -d <distro>`).
-    Wsl { distro: String },
+    Wsl {
+        /// Name of the distribution as `wsl -l` lists it.
+        distro: String,
+    },
     /// An SSH host: alias from `~/.ssh/config` / `connections.toml` or a typed
     /// `user@host[:port]`.
-    Ssh { name: String },
+    Ssh {
+        /// Alias or target of the SSH connection.
+        name: String,
+    },
 }
 
 impl Connection {
@@ -632,10 +660,12 @@ pub enum Via {
 pub struct RunAs {
     /// Name of the target user (checked where it is used: `tangram_remote::run_as::valid_user`).
     pub user: String,
+    /// How the user is reached: with sudo or with su.
     pub via: Via,
 }
 
 impl RunAs {
+    /// A `RunAs` for `user`, switched to `via`.
     pub fn new(user: impl Into<String>, via: Via) -> Self {
         Self {
             user: user.into(),
@@ -685,7 +715,9 @@ pub enum Source {
     /// terminal block stores in [`Connection::Ssh`]; never a password). Resolved at run time.
     /// `run_as`: the user the block works as there (`None`: the login user).
     Remote {
+        /// Name of the SSH connection.
         connection: String,
+        /// The user to work as; `None`: the login user.
         run_as: Option<RunAs>,
     },
     /// A source this version cannot provide. Only loaded, never created by this version; keeps
@@ -972,7 +1004,7 @@ impl BlockSpec {
     }
 
     /// The same block on `source` (also the view below a file or log). No effect on blocks
-    /// without a source. M5: an SSH block hands its connection to the blocks opened from it here.
+    /// without a source. An SSH block hands its connection to the blocks opened from it here.
     pub fn with_source(mut self, new: Source) -> Self {
         if let Self::Log { below, .. } | Self::File { below, .. } = &mut self
             && let Some(b) = below.take()
@@ -1004,15 +1036,145 @@ impl BlockSpec {
             run: None,
             durable: None,
             durable_mode: None,
+            resume: None,
             run_as: None,
             admin: false,
         }
+    }
+
+    /// Sets the connection of a terminal (no effect on other kinds).
+    #[must_use]
+    pub fn with_connection(mut self, connection: Connection) -> Self {
+        if let Self::Terminal { connection: c, .. } = &mut self {
+            *c = connection;
+        }
+        self
+    }
+
+    /// Sets the working directory of a terminal (no effect on other kinds).
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: Option<String>) -> Self {
+        if let Self::Terminal { cwd: c, .. } = &mut self {
+            *c = cwd;
+        }
+        self
+    }
+
+    /// Sets the block zoom of a terminal in percent (no effect on other kinds).
+    #[must_use]
+    pub fn with_zoom(mut self, zoom_percent: u16) -> Self {
+        if let Self::Terminal {
+            zoom_percent: z, ..
+        } = &mut self
+        {
+            *z = zoom_percent;
+        }
+        self
+    }
+
+    /// Sets the command line a terminal runs instead of a shell (no effect on other kinds).
+    #[must_use]
+    pub fn with_run(mut self, run: Option<RunSpec>) -> Self {
+        if let Self::Terminal { run: r, .. } = &mut self {
+            *r = run;
+        }
+        self
+    }
+
+    /// Sets the durable session a terminal attaches to (no effect on other kinds).
+    #[must_use]
+    pub fn with_durable(mut self, durable: Option<DurableRef>) -> Self {
+        if let Self::Terminal { durable: d, .. } = &mut self {
+            *d = durable;
+        }
+        self
+    }
+
+    /// Sets the user an SSH terminal runs as (no effect on other kinds).
+    #[must_use]
+    pub fn with_run_as(mut self, run_as: Option<RunAs>) -> Self {
+        if let Self::Terminal { run_as: r, .. } = &mut self {
+            *r = run_as;
+        }
+        self
+    }
+
+    /// Makes a terminal one that runs as administrator (no effect on other kinds).
+    #[must_use]
+    pub fn with_admin(mut self, admin: bool) -> Self {
+        if let Self::Terminal { admin: a, .. } = &mut self {
+            *a = admin;
+        }
+        self
+    }
+
+    /// A terminal on an SSH connection (profile empty, no working directory).
+    pub fn ssh_terminal(name: impl Into<String>) -> Self {
+        Self::terminal("").with_connection(Connection::Ssh { name: name.into() })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_builders_set_exactly_their_field() {
+        let full = BlockSpec::terminal("pwsh")
+            .with_connection(Connection::Wsl { distro: "d".into() })
+            .with_cwd(Some("/x".into()))
+            .with_zoom(121)
+            .with_run(Some(RunSpec {
+                line: "make".into(),
+                title: String::new(),
+            }))
+            .with_durable(Some(DurableRef { id: "s".into() }))
+            .with_admin(true);
+        assert_eq!(
+            full,
+            BlockSpec::Terminal {
+                profile: "pwsh".into(),
+                connection: Connection::Wsl { distro: "d".into() },
+                cwd: Some("/x".into()),
+                zoom_percent: 121,
+                run: Some(RunSpec {
+                    line: "make".into(),
+                    title: String::new()
+                }),
+                durable: Some(DurableRef { id: "s".into() }),
+                durable_mode: None,
+                resume: None,
+                run_as: None,
+                admin: true,
+            }
+        );
+        // Without a call the defaults of `terminal` stay.
+        assert_eq!(
+            BlockSpec::terminal("").with_cwd(None).with_run_as(None),
+            BlockSpec::terminal("")
+        );
+        let ssh = BlockSpec::ssh_terminal("web");
+        assert!(matches!(
+            &ssh,
+            BlockSpec::Terminal { profile, connection: Connection::Ssh { name }, .. }
+                if profile.is_empty() && name == "web"
+        ));
+    }
+
+    #[test]
+    fn terminal_builders_ignore_other_kinds() {
+        let dir = BlockSpec::directory("C:\\");
+        let same = dir
+            .clone()
+            .with_connection(Connection::Local)
+            .with_cwd(Some("x".into()))
+            .with_zoom(150)
+            .with_admin(true)
+            .with_run_as(None)
+            .with_durable(None)
+            .with_run(None);
+        assert_eq!(same, dir);
+    }
 
     #[test]
     fn terminal_roundtrip() {
@@ -1024,6 +1186,7 @@ mod tests {
             run: None,
             durable: None,
             durable_mode: None,
+            resume: None,
             run_as: None,
             admin: false,
         };
@@ -1039,6 +1202,7 @@ mod tests {
             run: None,
             durable: None,
             durable_mode: None,
+            resume: None,
             run_as: None,
             admin: false,
         };
@@ -1060,6 +1224,7 @@ mod tests {
             run: None,
             durable: None,
             durable_mode: None,
+            resume: None,
             run_as: None,
             admin: false,
         };
@@ -1080,6 +1245,7 @@ mod tests {
             run: None,
             durable: None,
             durable_mode: None,
+            resume: None,
             run_as: None,
             admin: false,
         };
@@ -1121,6 +1287,7 @@ mod tests {
             }),
             durable: None,
             durable_mode: None,
+            resume: None,
             run_as: None,
             admin: false,
         };
@@ -1144,6 +1311,7 @@ mod tests {
                 id: "0123456789abcdef0123456789abcdef".into(),
             }),
             durable_mode: Some(false),
+            resume: None,
             run_as: None,
             admin: false,
         };
@@ -1163,9 +1331,25 @@ mod tests {
             BlockSpec::Terminal {
                 durable: None,
                 durable_mode: None,
+                resume: None,
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn the_session_to_take_up_again_roundtrips() {
+        let j = r#"{"type":"terminal","profile":"","connection":{"kind":"ssh","name":"web"},"resume":{"id":"ab"}}"#;
+        let s: BlockSpec = serde_json::from_str(j).unwrap();
+        assert!(matches!(
+            &s,
+            BlockSpec::Terminal {
+                durable: None,
+                resume: Some(r),
+                ..
+            } if r.id == "ab"
+        ));
+        assert_eq!(serde_json::to_string(&s).unwrap(), j);
     }
 
     #[test]
@@ -1885,6 +2069,7 @@ mod tests {
             run: None,
             durable: None,
             durable_mode: None,
+            resume: None,
             run_as: Some(RunAs::new("root", Via::Su)),
             admin: false,
         };

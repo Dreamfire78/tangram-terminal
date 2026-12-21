@@ -25,7 +25,7 @@ use tangram_proto::{Connection, HandshakeFault};
 use tangram_secrets::{SecretKey, SecretStore};
 use tangram_ssh::{ConnectionKey, Secret};
 
-use super::{Helpers, Inner, Link, Slot, lock};
+use super::{Helpers, Inner, Link, Slot, lock, note_start};
 use crate::exec::{Channel, ChannelCtl};
 use crate::issue::ForgetError;
 use crate::run_as::{Auth, Launch, LaunchError, LaunchOptions, Launcher, RunAsError};
@@ -46,11 +46,14 @@ pub enum Via {
 /// The user a helper runs as instead of the login user.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RunAs {
+    /// Name of the target user.
     pub user: String,
+    /// How the target user is reached.
     pub via: Via,
 }
 
 impl RunAs {
+    /// A target `user` reached `via` sudo or su.
     pub fn new(user: impl Into<String>, via: Via) -> Self {
         Self {
             user: user.into(),
@@ -62,7 +65,9 @@ impl RunAs {
 /// Identifies one helper: the connection's (`run_as == None`, the login user) or one as another user.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HelperKey {
+    /// The connection the helper runs on.
     pub conn: ConnectionKey,
+    /// The target user; `None`: the login user.
     pub run_as: Option<RunAs>,
 }
 
@@ -112,7 +117,10 @@ pub enum RunAsState {
     /// Logging in as the target user and starting its helper; further calls wait for it.
     Authenticating,
     /// Running. `generation` grows with every start (streams of an older one have ended).
-    Ready { generation: u64 },
+    Ready {
+        /// Number of the start; grows with every start.
+        generation: u64,
+    },
     /// A password is needed (sudo asked for one, su always) and none may be sent automatically: nothing was
     /// tried with a password. Waits for [`Helpers::submit_password`] (no popup).
     NeedsPassword,
@@ -125,16 +133,27 @@ pub enum RunAsState {
     /// or it refused without asking (`requiretty`, NOPASSWD for other commands, a locked account). The way out
     /// is su with the **target's** password (a source with [`Via::Su`]); the sudo password is never offered to
     /// su. `details`: end of stderr for a details area.
-    Refused { asked: bool, details: String },
+    Refused {
+        /// Whether sudo asked for a password before it refused.
+        asked: bool,
+        /// End of stderr, for a details area.
+        details: String,
+    },
     /// Any other failure ([`RunAsError`]); `details`: end of stderr or the system's message (shown as it is).
     /// Waits for [`Helpers::retry_run_as`].
-    Failed { error: RunAsError, details: String },
+    Failed {
+        /// The class of the failure.
+        error: RunAsError,
+        /// End of stderr or the system's message, shown as it is.
+        details: String,
+    },
     /// The helper as the target user started, but its handshake failed (as data, worded by the program).
     /// Waits for [`Helpers::retry_run_as`] like `Failed`.
     Handshake(HandshakeFault),
 }
 
 impl RunAsState {
+    /// Whether the helper runs.
     pub fn is_ready(&self) -> bool {
         matches!(self, RunAsState::Ready { .. })
     }
@@ -201,9 +220,15 @@ pub enum SubmitError {
 pub enum PasswordOutcome {
     /// It worked (sudo `-v` passed, or su logged in). `remember`: a typed password to store (replaces an older
     /// entry).
-    Accepted { remember: Option<Secret> },
+    Accepted {
+        /// The typed password to store; `None` if it was not typed or is not to be remembered.
+        remember: Option<Secret>,
+    },
     /// It was refused (a second prompt, su failed). `stored`: it was the remembered one (never sent again).
-    Rejected { stored: bool },
+    Rejected {
+        /// Whether it was the remembered password.
+        stored: bool,
+    },
     /// The attempt ended for a reason that does not put the password in doubt (sudo refused after it).
     NotInDoubt,
 }
@@ -756,15 +781,13 @@ impl Inner {
         if !matches!(a.state, RunAsState::Idle) {
             return;
         }
-        let now = Instant::now();
-        while a
-            .starts
-            .front()
-            .is_some_and(|t| now.duration_since(*t) > self.opts.crash_window)
-        {
-            a.starts.pop_front();
-        }
-        if a.starts.len() >= self.opts.crash_starts {
+        let window = self.opts.crash_window;
+        if !note_start(
+            &mut a.starts,
+            Instant::now(),
+            window,
+            self.opts.crash_starts,
+        ) {
             a.state = RunAsState::Failed {
                 error: RunAsError::CrashLoop,
                 details: String::new(),
@@ -772,7 +795,6 @@ impl Inner {
             self.changed.notify_all();
             return;
         }
-        a.starts.push_back(now);
         self.spawn_as(key, a, Attempt::Auto);
     }
 

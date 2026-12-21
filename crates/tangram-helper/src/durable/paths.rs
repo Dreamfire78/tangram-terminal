@@ -9,6 +9,7 @@
 
 use tangram_proto::session::SESSION_GENERATION;
 
+/// File name of the daemon's log.
 pub const LOG_NAME: &str = "session-daemon.log";
 /// `sun_path` holds 108 bytes on Linux and 104 on BSD/macOS (with the NUL); stay below both.
 pub const MAX_SOCKET_PATH: usize = 100;
@@ -18,6 +19,7 @@ pub fn socket_name() -> String {
     socket_name_for(SESSION_GENERATION)
 }
 
+/// File name of the daemon socket of `generation` (see `SESSION_GENERATION`).
 pub fn socket_name_for(generation: u16) -> String {
     format!("sessions-v{generation}.sock")
 }

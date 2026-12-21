@@ -4,8 +4,8 @@
 
 use super::*;
 use std::io::{PipeWriter, Write};
+use std::sync::Mutex;
 use std::sync::mpsc::Sender;
-use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use tangram_fs::{
@@ -16,12 +16,9 @@ use tangram_proto::{Connection, RemoteFs, RemoteSystem};
 use tangram_ssh::{DisconnectReason, NeedsInput};
 use tangram_sys::{LocalSystem, ProcessInfo, Signal, SysError, SystemSample, TreeReport};
 
+use crate::sync::lock;
 use crate::view::source::SourceHandle;
 use crate::view::source::tests::FakeFs;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 // ----- the state the views show -----------------------------------------------------------
 

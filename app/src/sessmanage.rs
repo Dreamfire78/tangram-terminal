@@ -16,7 +16,8 @@
 //!   entfernen"; if it cannot be told (the helper does not start) the question says so. The removal itself asks
 //!   the target again (`Helpers::remove_helper_when_idle`).
 
-use std::sync::{Arc, Mutex};
+use crate::blockstate::ConnHost;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use tangram_i18n::{Text, t};
@@ -29,6 +30,7 @@ use crate::app::{NoticeSource, TangramApp};
 use crate::connview::{Confirm, RemoveMode};
 use crate::sesslist::SessionsPanel;
 use crate::sesstree::Note;
+use crate::sync::lock;
 
 /// How long a survey waits for the connection and the helper before it gives up.
 const WAIT: Duration = Duration::from_secs(120);
@@ -38,10 +40,6 @@ const START: Duration = Duration::from_secs(5);
 const HELPER_WAIT: Duration = Duration::from_secs(30);
 /// How long a message after removing or ending stays.
 const BRIEF: Duration = Duration::from_secs(8);
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// What the menu entry wants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +55,7 @@ pub(crate) enum Purpose {
 /// A menu entry waiting for the connection and the helper.
 pub(crate) struct Survey {
     /// The connections view that asked (its line below the list shows the progress, its questions come there).
-    pub block: Option<BlockId>,
+    pub block: Option<ConnHost>,
     pub name: String,
     pub key: ConnectionKey,
     pub purpose: Purpose,
@@ -175,7 +173,7 @@ impl TangramApp {
     /// questions over `block` when it is a block of a tab), then [`TangramApp::poll_survey`] goes on.
     pub(crate) fn begin_survey(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         name: String,
         key: Option<ConnectionKey>,
         purpose: Purpose,
@@ -190,7 +188,9 @@ impl TangramApp {
         let key = key.unwrap_or_else(|| ConnectionKey::of(&params));
         let up = self.remote.states.get(&key).is_some_and(ConnState::is_live);
         if !up {
-            let prompts = block.is_some_and(|b| self.session.locate_block(b).is_some());
+            let prompts = block
+                .and_then(ConnHost::block)
+                .is_some_and(|b| self.session.locate_block(b).is_some());
             match self.remote.manager(&self.waker) {
                 Ok(m) => {
                     self.remote.helper_names.insert(key.clone(), name.clone());
@@ -233,11 +233,12 @@ impl TangramApp {
         (s.key == *key)
             .then_some(s.block)
             .flatten()
+            .and_then(ConnHost::block)
             .filter(|b| self.session.locate_block(*b).is_some())
     }
 
-    fn survey_info(&mut self, block: Option<BlockId>, text: Text, error: bool) {
-        match block.and_then(|b| self.conn_views.get_mut(&b)) {
+    fn survey_info(&mut self, block: Option<ConnHost>, text: Text, error: bool) {
+        match block.and_then(|b| self.blocks.conn_mut(b)) {
             Some(v) => v.info = Some((text, error)),
             None => self.notify(NoticeSource::Connection, error, text),
         }
@@ -309,9 +310,9 @@ impl TangramApp {
         }
     }
 
-    fn survey_confirm(&mut self, block: Option<BlockId>, c: Confirm) {
+    fn survey_confirm(&mut self, block: Option<ConnHost>, c: Confirm) {
         // When the view is gone, nothing is done.
-        if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+        if let Some(v) = block.and_then(|b| self.blocks.conn_mut(b)) {
             v.confirm = Some(c);
             v.info = None;
         }
@@ -322,7 +323,7 @@ impl TangramApp {
     fn ask_sessions(
         &mut self,
         helpers: tangram_remote::Helpers,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         name: String,
         key: ConnectionKey,
         purpose: Purpose,
@@ -359,7 +360,7 @@ impl TangramApp {
     /// The answer of [`TangramApp::ask_sessions`]: the list, a question or a message.
     pub(crate) fn sessions_listed(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         name: String,
         key: ConnectionKey,
         purpose: Purpose,
@@ -396,7 +397,7 @@ impl TangramApp {
             Answer::Message(text) => self.survey_info(block, text, false),
             Answer::Confirm(c) => self.survey_confirm(block, c),
             Answer::Panel(p) => {
-                if let Some(v) = block.and_then(|b| self.conn_views.get_mut(&b)) {
+                if let Some(v) = block.and_then(|b| self.blocks.conn_mut(b)) {
                     v.sessions = Some(p);
                     v.info = None;
                 }
@@ -419,7 +420,7 @@ impl TangramApp {
 
     /// Session `id` of `key` was ended: the open lists forget it.
     pub(crate) fn panels_forget(&mut self, key: &ConnectionKey, id: &str) {
-        for v in self.conn_views.values_mut() {
+        for v in self.blocks.conn_views_mut() {
             if let Some(p) = v.sessions.as_mut().filter(|p| p.key == *key) {
                 p.forget(id);
             }
@@ -429,7 +430,7 @@ impl TangramApp {
     /// The answer "Aktualisieren": installs the current helper (the user agreed), then the survey goes on.
     pub(crate) fn update_then(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         name: String,
         key: ConnectionKey,
         purpose: Purpose,
@@ -442,12 +443,17 @@ impl TangramApp {
 
     /// The answer "Alle beenden": the blocks of this program that show a session of `key` let go, then every
     /// session of the login user on the target ends (in the background).
-    pub(crate) fn run_end_all(&mut self, block: Option<BlockId>, name: String, key: ConnectionKey) {
+    pub(crate) fn run_end_all(
+        &mut self,
+        block: Option<ConnHost>,
+        name: String,
+        key: ConnectionKey,
+    ) {
         let Some(helpers) = self.remote.helpers_if_running().cloned() else {
             return;
         };
         self.let_go_of_sessions(&key);
-        for v in self.conn_views.values_mut() {
+        for v in self.blocks.conn_views_mut() {
             if v.sessions.as_ref().is_some_and(|p| p.key == key) {
                 v.sessions = None;
             }
@@ -481,7 +487,7 @@ impl TangramApp {
         let blocks: Vec<BlockId> = self
             .blocks_on(key)
             .into_iter()
-            .filter(|b| self.blocks.get(b).and_then(|v| v.durable()).is_some())
+            .filter(|b| self.blocks.term(b).and_then(|v| v.durable()).is_some())
             .collect();
         self.end_durable(&blocks);
     }
@@ -489,7 +495,7 @@ impl TangramApp {
     /// The result of "Alle beenden".
     pub(crate) fn ended_all(
         &mut self,
-        block: Option<BlockId>,
+        block: Option<ConnHost>,
         name: String,
         result: Result<(usize, Vec<String>), ManageError>,
     ) {
@@ -500,7 +506,7 @@ impl TangramApp {
                 true,
             ),
         };
-        match block.and_then(|b| self.conn_views.get_mut(&b)) {
+        match block.and_then(|b| self.blocks.conn_mut(b)) {
             Some(v) => v.info = Some((text, error)),
             None => self.notify_brief(NoticeSource::Connection, text, BRIEF),
         }
@@ -519,7 +525,7 @@ impl TangramApp {
         if mode != RemoveMode::IfIdle {
             self.let_go_of_sessions(&key);
         }
-        for v in self.conn_views.values_mut() {
+        for v in self.blocks.conn_views_mut() {
             if v.sessions.as_ref().is_some_and(|p| p.key == key) {
                 v.sessions = None;
             }

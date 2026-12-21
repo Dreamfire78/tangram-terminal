@@ -5,6 +5,7 @@
 //! resize requests – goes through a channel to a separate writer task that owns the write half, so nothing
 //! waits for a socket write and input (encoded on the app's thread) never waits for decoding.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ use crate::client::{RdpWarning, ResizeSupport, SessionStats, Waker};
 use crate::clipboard::{ClipboardState, ClipboardText};
 use crate::connect::{self, Established, Transport};
 use crate::error::DisconnectReason;
-use crate::frame::{FrameSink, FrameView, PointerBitmap, PointerUpdate, Rect};
+use crate::frame::{FrameAllocError, FrameSink, FrameView, PointerBitmap, PointerUpdate, Rect};
 use crate::legacy::LegacyPrompt;
 use crate::legacy::connect::{frame_error, protect_all};
 use crate::legacy::frames::{Incoming, Outgoing};
@@ -43,6 +44,8 @@ const DISCONNECT_WAIT: Duration = Duration::from_secs(2);
 pub(crate) enum Command {
     Resize(DesktopSize),
     OfferClipboard(ClipboardText),
+    /// Withdraws the offer, but only while the server still holds it (see [`ClipboardState::withdraw`]).
+    WithdrawClipboard,
     Disconnect,
 }
 
@@ -56,6 +59,9 @@ pub(crate) struct Shared {
     writer: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     /// Open legacy-security question.
     legacy_prompt: Mutex<Option<LegacyPrompt>>,
+    /// Whether the server's clipboard may be taken over (`RdpSession::set_clipboard_focus`); read by the
+    /// clipboard channel. Starts without.
+    clipboard_focus: Arc<AtomicBool>,
 }
 
 impl Shared {
@@ -67,27 +73,33 @@ impl Shared {
             stats: Mutex::new(SessionStats::default()),
             writer: Mutex::new(None),
             legacy_prompt: Mutex::new(None),
+            clipboard_focus: Arc::new(AtomicBool::new(false)),
         }
     }
 
+    pub(crate) fn clipboard_focus(&self) -> Arc<AtomicBool> {
+        self.clipboard_focus.clone()
+    }
+
+    pub(crate) fn set_clipboard_focus(&self, focused: bool) {
+        self.clipboard_focus.store(focused, Ordering::SeqCst);
+    }
+
     pub(crate) fn legacy_prompt(&self) -> Option<LegacyPrompt> {
-        self.legacy_prompt
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        tangram_base::lock(&self.legacy_prompt).clone()
     }
 
     pub(crate) fn set_legacy_prompt(&self, p: Option<LegacyPrompt>) {
-        *self.legacy_prompt.lock().unwrap_or_else(|p| p.into_inner()) = p;
+        *tangram_base::lock(&self.legacy_prompt) = p;
     }
 
     pub(crate) fn state(&self) -> SessionState {
-        self.state.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        tangram_base::lock(&self.state).clone()
     }
 
     pub(crate) fn set_state(&self, s: SessionState) {
         {
-            let mut cur = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let mut cur = tangram_base::lock(&self.state);
             if cur.is_finished() {
                 return;
             }
@@ -106,25 +118,20 @@ impl Shared {
     }
 
     pub(crate) fn stats(&self) -> SessionStats {
-        *self.stats.lock().unwrap_or_else(|p| p.into_inner())
+        *tangram_base::lock(&self.stats)
     }
 
     fn with_stats(&self, f: impl FnOnce(&mut SessionStats)) {
-        f(&mut self.stats.lock().unwrap_or_else(|p| p.into_inner()));
+        f(&mut tangram_base::lock(&self.stats));
     }
 
     fn set_writer(&self, w: Option<mpsc::UnboundedSender<Vec<u8>>>) {
-        *self.writer.lock().unwrap_or_else(|p| p.into_inner()) = w;
+        *tangram_base::lock(&self.writer) = w;
     }
 
     /// Queues a frame for the server; dropped unless the session is active.
     pub(crate) fn send_frame(&self, frame: Vec<u8>) {
-        if let Some(w) = self
-            .writer
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-        {
+        if let Some(w) = tangram_base::lock(&self.writer).as_ref() {
             let _ = w.send(frame);
         }
     }
@@ -151,10 +158,20 @@ pub(crate) async fn run(
                     None | Some(Command::Disconnect) => break Err(DisconnectReason::UserRequested),
                     Some(Command::Resize(s)) => pending_resize = Some(s),
                     Some(Command::OfferClipboard(t)) => pending_offer = Some(t),
+                    Some(Command::WithdrawClipboard) => pending_offer = None,
                 },
             }
         }
     };
+    // The sink's picture for the negotiated size (checked against the limit in `connect::finish`).
+    let established = established.and_then(|est| {
+        sink.resize(est.info.width, est.info.height)
+            .map_err(|FrameAllocError| DisconnectReason::DesktopOutOfMemory {
+                width: est.info.width,
+                height: est.info.height,
+            })?;
+        Ok(est)
+    });
     let reason = match established {
         Ok(est) => {
             let mut active = Active::start(est, &opts, &shared, sink, pending_resize);
@@ -210,7 +227,6 @@ impl<'a> Active<'a> {
         let (failed_tx, writer_failed) = oneshot::channel();
         let writer_task = tokio::spawn(write_loop(writer, outgoing, writer_rx, failed_tx));
         shared.set_writer(Some(writer_tx.clone()));
-        sink.resize(est.info.width, est.info.height);
         let mut current = opts.size;
         current.width = est.info.width;
         current.height = est.info.height;
@@ -256,6 +272,10 @@ impl<'a> Active<'a> {
                     Some(Command::Resize(s)) => self.request_resize(s),
                     Some(Command::OfferClipboard(t)) => {
                         self.offer_clipboard(t);
+                        self.pump_clipboard();
+                    }
+                    Some(Command::WithdrawClipboard) => {
+                        self.withdraw_clipboard();
                         self.pump_clipboard();
                     }
                 },
@@ -426,6 +446,13 @@ impl<'a> Active<'a> {
         }
     }
 
+    /// Withdraws the text offered to the server, if it still holds it.
+    fn withdraw_clipboard(&mut self) {
+        if let Some(clip) = &self.clipboard {
+            clip.withdraw();
+        }
+    }
+
     /// Lets the clipboard channel do what the backend recorded (announce, fetch, answer).
     fn pump_clipboard(&mut self) {
         let Some(clip) = self.clipboard.clone() else {
@@ -524,6 +551,7 @@ impl<'a> Active<'a> {
             match c {
                 Command::Resize(s) => self.request_resize(s),
                 Command::OfferClipboard(t) => self.offer_clipboard(t),
+                Command::WithdrawClipboard => self.withdraw_clipboard(),
                 Command::Disconnect => {}
             }
         }
@@ -553,11 +581,11 @@ impl<'a> Active<'a> {
                     static_channel_chunk_size,
                     ..
                 } => {
-                    self.image = DecodedImage::new(
+                    self.image = crate::connect::desktop_image(
                         self.image.pixel_format(),
                         desktop_size.width,
                         desktop_size.height,
-                    );
+                    )?;
                     if !self.stage.reactivate(
                         seq.io_channel_id(),
                         seq.user_channel_id(),
@@ -572,7 +600,12 @@ impl<'a> Active<'a> {
                     }
                     self.current.width = desktop_size.width;
                     self.current.height = desktop_size.height;
-                    self.sink.resize(desktop_size.width, desktop_size.height);
+                    self.sink
+                        .resize(desktop_size.width, desktop_size.height)
+                        .map_err(|FrameAllocError| DisconnectReason::DesktopOutOfMemory {
+                            width: desktop_size.width,
+                            height: desktop_size.height,
+                        })?;
                     self.shared.event(RdpEvent::Resized {
                         width: desktop_size.width,
                         height: desktop_size.height,

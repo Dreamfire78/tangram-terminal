@@ -28,8 +28,9 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
+use crate::sync::lock;
 use eframe::egui::{self, ClippedPrimitive, Rect, TextureId, epaint::Primitive};
 use eframe::egui_wgpu::{
     self, CallbackResources, CallbackTrait, RenderState, Renderer, RendererOptions,
@@ -239,10 +240,6 @@ pub(crate) struct Backdrop {
     font: Arc<Mutex<(Option<wgpu::Texture>, u64)>>,
 }
 
-fn lock(m: &Mutex<Option<Gpu>>) -> MutexGuard<'_, Option<Gpu>> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 impl Backdrop {
     pub(crate) fn new(render_state: Option<RenderState>) -> Self {
         Self {
@@ -255,7 +252,7 @@ impl Backdrop {
     /// The generation of egui's font texture `font`: the same as long as it is the same
     /// texture (the atlas only grows into unused space then; a new atlas is a new texture).
     fn font_generation(&self, font: &wgpu::Texture) -> u64 {
-        let mut seen = self.font.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = lock(&self.font);
         if seen.0.as_ref() != Some(font) {
             seen.0 = Some(font.clone());
             seen.1 = seen.1.wrapping_add(1);

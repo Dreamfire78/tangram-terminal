@@ -261,18 +261,27 @@ pub fn encode_text(text: &str, alt: bool) -> Vec<u8> {
 const PASTE_MARKERS: [&str; 4] = ["\x1b[200~", "\x1b[201~", "\u{9b}200~", "\u{9b}201~"];
 
 /// Removes embedded bracketed-paste markers (`ESC[200~`, `ESC[201~`, also with the 8-bit CSI
-/// `U+009B`) from `text`, repeatedly, so that no marker can be put together from the pieces
-/// left around a removed one (`ESC[20` + `ESC[201~` + `1~`). A text that ended the bracket early
-/// could run the rest as typed commands (clipboard smuggling).
+/// `U+009B`) from `text`, so that no marker can be put together from the pieces left around a
+/// removed one (`ESC[20` + `ESC[201~` + `1~`). A text that ended the bracket early could run the
+/// rest as typed commands (clipboard smuggling).
+///
+/// One pass with a stack (the output): after each character the end of the output is checked
+/// for a marker, which is then dropped. No marker starts with the end of another, so the result
+/// is the same as removing markers until none is left, but the time is linear in the length.
 pub fn strip_paste_markers(text: &str) -> Cow<'_, str> {
     if !PASTE_MARKERS.iter().any(|m| text.contains(m)) {
         return Cow::Borrowed(text);
     }
-    let mut s = text.to_owned();
-    while let Some(m) = PASTE_MARKERS.iter().find(|m| s.contains(*m)) {
-        s = s.replace(m, "");
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        out.push(c);
+        if c == '~'
+            && let Some(m) = PASTE_MARKERS.iter().find(|m| out.ends_with(*m))
+        {
+            out.truncate(out.len() - m.len());
+        }
     }
-    Cow::Owned(s)
+    Cow::Owned(out)
 }
 
 /// Encodes pasted text.
@@ -595,6 +604,21 @@ mod tests {
             "ab\tcä".as_bytes()
         );
         assert_eq!(encode_paste("", true), b"\x1b[200~\x1b[201~");
+    }
+
+    #[test]
+    fn paste_markers_nested_are_linear() {
+        // `ESC[20` x n + `ESC[201~` + `1~` x n: each removal completes the next marker.
+        let n = 200_000;
+        let text = format!("{}\x1b[201~{}", "\x1b[20".repeat(n), "1~".repeat(n));
+        let t = std::time::Instant::now();
+        assert_eq!(strip_paste_markers(&text), "");
+        assert_eq!(encode_paste(&text, true), b"\x1b[200~\x1b[201~");
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            t.elapsed()
+        );
     }
 
     #[test]

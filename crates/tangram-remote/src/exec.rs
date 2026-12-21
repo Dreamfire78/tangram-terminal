@@ -19,6 +19,7 @@ pub type Io = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 /// How a command ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Exit {
+    /// Ended with this exit code (0: success).
     Code(u32),
     /// Killed, closed without status, connection ended.
     Other(ChannelEnd),
@@ -75,6 +76,7 @@ pub trait Channel: Send + Sync {
 /// Starts commands on the connection `key` (no PTY). Must return at once; a failure shows up as an ended
 /// channel.
 pub trait Exec: Send + Sync {
+    /// Starts `command` on connection `key` and returns its channel.
     fn exec(&self, key: &ConnectionKey, command: &str) -> Arc<dyn Channel>;
 }
 
@@ -141,15 +143,18 @@ impl TransportControl for ChannelCtl {
 /// What a finished command produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
+    /// Everything the command wrote to stdout.
     pub stdout: Vec<u8>,
     /// `None`: the command did not end in time after its output ended, or ended without a code.
     pub exit: Option<Exit>,
+    /// The end of what the command wrote to stderr, as text.
     pub stderr: String,
     /// Writing stdin failed (the command ended early).
     pub input_failed: bool,
 }
 
 impl Output {
+    /// The exit code; `None` if the command ended without one.
     pub fn code(&self) -> Option<u32> {
         match self.exit {
             Some(Exit::Code(c)) => Some(c),
@@ -198,7 +203,7 @@ pub fn run(
                             .and_then(|()| writer.flush())
                             .is_err()
                         {
-                            *failed.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                            *tangram_base::lock(&failed) = true;
                             return;
                         }
                     }
@@ -240,7 +245,7 @@ pub fn run(
     if exit.is_none() {
         ch.close();
     }
-    let failed = *input_failed.lock().unwrap_or_else(|e| e.into_inner());
+    let failed = *tangram_base::lock(&input_failed);
     Ok(Output {
         stdout,
         exit,

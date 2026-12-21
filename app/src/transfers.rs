@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tangram_fs::transfer::{self, Answer, Snapshot, Summary, Transfer, TransferSpec};
-use tangram_fs::{ErrorKind, FsError, PathStyle};
+use tangram_fs::{Cause, FsError, PathStyle};
 use tangram_i18n::{Text, t};
 use tangram_layout::BlockId;
 use tangram_ssh::ConnectionKey;
@@ -265,11 +265,23 @@ pub(crate) fn transfer_error(e: &FsError, style: PathStyle) -> Text {
     let name = style
         .file_name(e.path())
         .unwrap_or_else(|| e.path().to_owned());
-    if e.kind() == ErrorKind::Unsupported && e.detail() == tangram_proto::HELPER_TOO_OLD {
+    if matches!(
+        e.cause(),
+        Some(Cause::HelperTooOld {
+            capability: "fs.write_stream"
+        })
+    ) {
         return t::dir::err_helper_old();
     }
     match transfer::problem(e) {
         Some(transfer::Problem::IntoItself) => t::dir::err_into_itself(t::dir::quoted(name)),
+        // The path of this error is the name as it came from the source (not a path of the target).
+        Some(transfer::Problem::InvalidName) => {
+            t::dir::err_invalid_name(t::dir::quoted(e.path().to_owned()))
+        }
+        Some(transfer::Problem::TooDeep) => {
+            t::dir::err_too_deep(transfer::MAX_DEPTH, t::dir::quoted(name))
+        }
         Some(transfer::Problem::DiskFull) => t::dir::err_disk_full(),
         Some(transfer::Problem::FolderInTheWay) => t::dir::err_folder_in_way(t::dir::quoted(name)),
         Some(transfer::Problem::FileInTheWay) => t::dir::err_file_in_way(t::dir::quoted(name)),
@@ -356,6 +368,7 @@ pub(crate) fn fraction(s: &Snapshot) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tangram_fs::ErrorKind;
     use tangram_fs::transfer::Phase;
     use tangram_i18n::Lang::{De, En};
 
@@ -494,11 +507,7 @@ mod tests {
         c.copied = 0;
         assert_eq!(texts(Verb::Upload, &c).0, "Hochladen abgebrochen.");
         let mut f = sum();
-        f.fatal = Some(FsError::new(
-            ErrorKind::Unsupported,
-            "/x",
-            tangram_proto::HELPER_TOO_OLD,
-        ));
+        f.fatal = Some(FsError::helper_too_old("/x", "fs.write_stream", "too old"));
         let (de, en, _) = texts(Verb::Upload, &f);
         assert!(de.contains("zu alt"));
         assert!(en.contains("too old"));
@@ -533,6 +542,44 @@ mod tests {
             transfer_error(&itself, style)
                 .resolve_in(De)
                 .starts_with("„a“: Ein Ordner kann nicht in sich")
+        );
+    }
+
+    #[test]
+    fn skipped_names_and_deep_trees_are_reported() {
+        // The name from a Linux server is shown whole, not cut at the `\` of the Windows target.
+        let style = PathStyle::Windows;
+        let bad = FsError::new(
+            ErrorKind::InvalidPath,
+            r"..\..\evil.txt",
+            transfer::INVALID_NAME,
+        );
+        assert_eq!(
+            transfer_error(&bad, style).resolve_in(En),
+            "“..\\..\\evil.txt”: Skipped, this name is not allowed at the destination."
+        );
+        assert_eq!(
+            transfer_error(&bad, style).resolve_in(De),
+            "„..\\..\\evil.txt“: Übersprungen, dieser Name ist im Ziel nicht erlaubt."
+        );
+        let deep = FsError::new(ErrorKind::Other, "/srv/d/d/d", transfer::TOO_DEEP);
+        assert_eq!(
+            transfer_error(&deep, PathStyle::Posix).resolve_in(En),
+            "“d”: Skipped, the folders are nested too deeply (more than 256 levels)."
+        );
+        // In the banner like other errors of single items.
+        let s = Summary {
+            copied: 3,
+            errors: vec![bad.clone(), bad],
+            ..Summary::default()
+        };
+        let (text, error) = outcome_text(Verb::Download, &s, style);
+        assert!(error);
+        assert!(
+            text.resolve_in(En)
+                .contains("2 errors, e.g. “..\\..\\evil.txt”: Skipped"),
+            "{}",
+            text.resolve_in(En)
         );
     }
 

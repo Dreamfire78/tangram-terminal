@@ -77,7 +77,7 @@ login shell. A few keys get you going:
 
 | Keys | Action |
 |---|---|
-| `Alt+N` | Open a terminal; in a tab with a terminal, the new one opens next to it, in the same folder |
+| `Alt+N` | Open a terminal; in a tab with a terminal, the new one opens next to it (in the same folder, if that terminal is local) |
 | `Alt+G` | Choose a shell or connection (local shells, WSL, SSH, and RDP) for a new block |
 | `Alt+T` | Open a new tab |
 | `Ctrl+,` | Open the settings |
@@ -112,7 +112,7 @@ every other case. On Linux it follows the language of your session (`LC_ALL`, `L
 To choose the language yourself:
 
 1. Press `Ctrl+,` to open the settings.
-2. Go to *Settings › Window* and pick **Language** (`window.language`): **Automatic (Windows)**, **Deutsch**, or
+2. Go to *Settings › Window* and pick **Language** (`window.language`): **Automatic (system language)**, **Deutsch**, or
    **English**.
 
 The change takes effect at once in all open windows; you do not need to restart.

@@ -11,6 +11,7 @@ mod app;
 mod autodisc;
 mod backdrop;
 mod block;
+mod blockstate;
 mod boxdraw;
 mod closing;
 mod conntext;
@@ -21,8 +22,10 @@ mod cursor_hold;
 mod dialog_keys;
 mod direct_wheel;
 mod dnd;
+mod dragsource;
 mod durable;
 mod durable_ask;
+mod durable_pick;
 mod durable_ui;
 mod editblock;
 mod errlog;
@@ -43,6 +46,7 @@ mod input;
 mod inputs;
 mod ipc;
 mod kbdlayout;
+mod keyapprove;
 mod keys;
 mod lang;
 mod linked;
@@ -95,14 +99,12 @@ mod sesstree;
 mod sessusers;
 mod settings;
 mod shellcmd;
-mod shellinit;
-#[cfg(unix)]
-mod shellrc;
 mod sidebar;
 mod state_text;
 mod statusbar;
 mod streams;
 mod style;
+mod sync;
 mod sysevents;
 mod syskeys;
 mod tabbar;
@@ -111,7 +113,6 @@ mod tabsel;
 mod tabstyle;
 mod termsig;
 mod tiles;
-mod timing;
 mod transfers;
 mod trustguard;
 mod uiwait;
@@ -196,6 +197,10 @@ fn window_event_hook(window: &winit::window::Window, event: &winit::event::Windo
 fn install_window_event_hook() {}
 
 fn main() {
+    // First of all, in every role of this process (admin helper, `tt` client, window): DLLs loaded
+    // by name only from the program folder and System32, never from the current folder or `PATH`
+    // (SC-02). Nothing has been loaded on demand yet at this point.
+    tangram_sys::harden_dll_search();
     // The admin helper: before anything else – no settings, no language, no window, no GPU, no files.
     #[cfg(windows)]
     {
@@ -252,7 +257,6 @@ fn main() {
         },
         None => None,
     };
-    timing::init();
     rdptrace::init();
     install_window_event_hook();
     let (config, notices) = load_config();

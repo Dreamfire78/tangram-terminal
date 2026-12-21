@@ -26,6 +26,7 @@ waiting-helper = Durable session waits for the helper: {state}
 bar-reconnecting = Disconnected – reconnecting … (next attempt in {seconds} s; {reason})
 bar-connecting = Disconnected – reconnecting … (attempt in progress; {reason})
 bar-disconnected = Disconnected – {reason}. Enter: connect
+bar-disconnected-alone = {reason}. Enter: connect
 bar-lost = Session lost: it no longer runs on the remote host (restarted?).
 bar-dropped = Input discarded: the session is not connected right now.
 bar-connect-now = Connect now
@@ -53,3 +54,12 @@ ask-normal = Normal
 ask-durable = Durable
 ask-remember = Don't ask again
 ask-not-saved = The answer about durable sessions for “{name}” was not saved: {error}
+
+# Taking up running durable sessions when connecting: the list over the block (durable_pick.rs).
+pick-title = Running durable sessions on {host}
+pick-hint = Durable sessions that no block shows are running on this remote host. Resume one, open all or start a new session. ↑/↓: select · Enter: resume · N: new session · A: open all · Del: end · Esc: don't connect
+pick-none = No free session left.
+pick-take = Resume
+pick-new = New session
+pick-all = Open all
+pick-not-connected = Not connected: no durable session chosen.

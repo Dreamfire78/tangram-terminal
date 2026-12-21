@@ -8,7 +8,9 @@ use std::fmt;
 /// Errors of window operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowError {
+    /// No tab with this id in the window.
     UnknownTab(TabId),
+    /// A tab with this id is already in the window.
     DuplicateTab(TabId),
     /// A tab index is out of range.
     InvalidIndex(usize),
@@ -31,8 +33,11 @@ impl std::error::Error for WindowError {}
 /// and tabs; nothing here depends on there being none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Window {
+    /// Identifier, unique in the whole session.
     pub id: WindowId,
+    /// The tabs, in the order of the tab bar.
     pub tabs: Vec<Tab>,
+    /// The tab that is shown; `None` only while there are no tabs.
     #[serde(default)]
     pub active_tab: Option<TabId>,
     /// Where the window was on the screen, for restoring it; `None` = not known (yet).
@@ -58,9 +63,11 @@ pub struct Detached {
 pub struct WindowBounds {
     /// Outer top-left corner (including the frame).
     pub x: f32,
+    /// Outer top edge.
     pub y: f32,
     /// Inner size (content area).
     pub width: f32,
+    /// Inner height.
     pub height: f32,
     /// Size of one point in physical pixels when the numbers were taken (0 = unknown).
     #[serde(default)]
@@ -71,6 +78,7 @@ pub struct WindowBounds {
 }
 
 impl Window {
+    /// A window without tabs.
     pub fn new(id: WindowId) -> Self {
         Self {
             id,
@@ -86,22 +94,27 @@ impl Window {
         self.detached.is_some()
     }
 
+    /// The tab with this id.
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
         self.tabs.iter().find(|t| t.id == id)
     }
 
+    /// The tab with this id, for changing.
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
 
+    /// Position of the tab in the tab bar.
     pub fn tab_index(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
 
+    /// The tab that is shown.
     pub fn active(&self) -> Option<&Tab> {
         self.tab(self.active_tab?)
     }
 
+    /// The tab that is shown, for changing.
     pub fn active_mut(&mut self) -> Option<&mut Tab> {
         let id = self.active_tab?;
         self.tab_mut(id)
@@ -155,6 +168,7 @@ impl Window {
         Ok(tab)
     }
 
+    /// Gives the tab a new name.
     pub fn rename_tab(&mut self, id: TabId, name: impl Into<String>) -> Result<(), WindowError> {
         self.tab_mut(id).ok_or(WindowError::UnknownTab(id))?.name = name.into();
         Ok(())
@@ -173,6 +187,7 @@ impl Window {
         Ok(())
     }
 
+    /// Makes the tab the shown one.
     pub fn activate(&mut self, id: TabId) -> Result<(), WindowError> {
         if self.tab(id).is_none() {
             return Err(WindowError::UnknownTab(id));

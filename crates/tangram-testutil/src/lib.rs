@@ -1,7 +1,13 @@
 //! Test-only helpers. Used as a dev-dependency by the other crates; never part of the product.
 //!
 //! [`TestDir`] is the one way tests create temporary folders: unique name below the system temp folder,
-//! deleted again on drop (also while unwinding after a failed assertion).
+//! deleted again on drop (also while unwinding after a failed assertion). [`entries`] lists what is in a folder
+//! (left-over temporary files); `acl` (Windows) gives a file its own access rights and reads them back.
+
+#![warn(missing_docs)]
+
+#[cfg(windows)]
+pub mod acl;
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -65,6 +71,23 @@ impl AsRef<std::ffi::OsStr> for TestDir {
     fn as_ref(&self) -> &std::ffi::OsStr {
         self.0.path().as_os_str()
     }
+}
+
+/// The names in `dir`, sorted (e.g. to check that no temporary file is left next to a written file).
+///
+/// # Panics
+/// If the folder cannot be read (tests only).
+#[must_use]
+pub fn entries(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = match std::fs::read_dir(dir) {
+        Ok(rd) => rd
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(e) => panic!("cannot read {}: {e}", dir.display()),
+    };
+    v.sort();
+    v
 }
 
 #[cfg(test)]

@@ -9,26 +9,27 @@
 //!   tree below the connection in the connections block (`sesstree.rs`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
 
 use eframe::egui::{self, Id, Rect, Stroke, StrokeKind, pos2, vec2};
-use tangram_layout::{BlockId, BlockSpec, Connection, DurableRef};
+use tangram_layout::{BlockId, BlockSpec, DurableRef};
 use tangram_proto::Request;
 use tangram_ssh::ConnectionKey;
+use tangram_state::JsonFile;
 
 use crate::app::TangramApp;
 use crate::durable::{Phase, bar_text};
 use crate::style;
+use crate::sync::lock;
 use crate::tiles::BlockGeom;
 use crate::view::ui;
+use crate::view::ui::ButtonLook;
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+/// The file of [`CloseLater`] in the state folder.
+const CLOSE_FILE: &str = "durable-close.json";
 
 /// Sessions to close at the next connect, per connection name (closed while offline). Kept in the state folder
 /// (`durable-close.json`), so a restart in between does not forget them.
@@ -38,7 +39,8 @@ pub(crate) struct CloseLater {
 }
 
 /// The file (once loaded) and its content: connection name → session IDs.
-type CloseFile = (Option<PathBuf>, BTreeMap<String, Vec<String>>);
+type CloseFile = (Option<JsonFile<CloseMap>>, CloseMap);
+type CloseMap = BTreeMap<String, Vec<String>>;
 
 impl CloseLater {
     fn load(&self, dir: &std::path::Path) {
@@ -46,25 +48,15 @@ impl CloseLater {
         if g.0.is_some() {
             return;
         }
-        let path = dir.join("durable-close.json");
-        g.1 = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        g.0 = Some(path);
+        let file = JsonFile::in_dir(dir, CLOSE_FILE);
+        g.1 = file.load();
+        g.0 = Some(file);
     }
 
     fn save(g: &CloseFile) {
-        let Some(path) = &g.0 else { return };
-        if g.1.is_empty() {
-            let _ = std::fs::remove_file(path);
-            return;
-        }
-        if let Ok(text) = serde_json::to_string(&g.1) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, path);
-            }
+        // Best effort; an empty list removes the file.
+        if let Some(file) = &g.0 {
+            let _ = file.save(&g.1);
         }
     }
 
@@ -123,17 +115,9 @@ pub(crate) fn attach_spec(
     id: String,
     run_as: Option<tangram_layout::RunAs>,
 ) -> BlockSpec {
-    BlockSpec::Terminal {
-        profile: String::new(),
-        connection: Connection::Ssh { name },
-        cwd: None,
-        zoom_percent: tangram_layout::DEFAULT_ZOOM_PERCENT,
-        run: None,
-        durable: Some(DurableRef { id }),
-        durable_mode: None,
-        run_as,
-        admin: false,
-    }
+    BlockSpec::ssh_terminal(name)
+        .with_durable(Some(DurableRef { id }))
+        .with_run_as(run_as)
 }
 
 /// Work for the frame (needs sizes).
@@ -141,7 +125,7 @@ pub(crate) enum DurableAction {
     /// Restart a block (switched durable ↔ normal, "Neue Shell").
     Restart(BlockId),
     /// A new block next to `from` ("Benutzer wechseln …" in an SSH terminal).
-    OpenBeside { from: BlockId, spec: BlockSpec },
+    OpenBeside { from: BlockId, spec: Box<BlockSpec> },
 }
 
 impl TangramApp {
@@ -153,7 +137,10 @@ impl TangramApp {
         let mut warnings: Vec<(ConnectionKey, Text)> = Vec::new();
         // Back from sleep or a new network: blocks waiting for their next attempt try now.
         let event = crate::sysevents::SystemEvents::start(Arc::clone(&self.waker)).take();
-        crate::durable::on_system_event(event, self.blocks.values().filter_map(|b| b.durable()));
+        crate::durable::on_system_event(
+            event,
+            self.blocks.term_views().filter_map(|b| b.durable()),
+        );
         // ... and the established SSH connections are checked at once: a connection that died silently meanwhile
         // ends within its check time (`HostParams::alive_check`), and its durable blocks reconnect.
         if event.is_some() {
@@ -163,7 +150,7 @@ impl TangramApp {
         // try at once instead of after their backoff.
         if let Some(h) = self.remote.helpers_if_running().cloned() {
             let mut keys: Vec<ConnectionKey> = Vec::new();
-            for b in self.blocks.values() {
+            for b in self.blocks.term_views() {
                 if let (Some(_), Some(k)) = (b.durable(), b.connection())
                     && !keys.contains(&k)
                 {
@@ -178,7 +165,7 @@ impl TangramApp {
                     tangram_remote::HelperState::Idle | tangram_remote::HelperState::Ready { .. }
                 );
                 if helper_became_usable(seen.insert(k.clone(), usable), usable) {
-                    for b in self.blocks.values() {
+                    for b in self.blocks.term_views() {
                         if let Some(d) = b.durable()
                             && b.connection().as_ref() == Some(&k)
                         {
@@ -188,7 +175,7 @@ impl TangramApp {
                 }
             }
         }
-        for (id, b) in &self.blocks {
+        for (id, b) in self.blocks.terms() {
             let Some(d) = b.durable() else { continue };
             ids.push((*id, d.id()));
             if let (Some(w), Some(k)) = (d.warning(), b.connection())
@@ -211,13 +198,22 @@ impl TangramApp {
             }
         }
         for (id, sid) in ids {
-            if let Some(BlockSpec::Terminal { durable, .. }) = self.session.spec_mut(id) {
+            if let Some(BlockSpec::Terminal {
+                durable, resume, ..
+            }) = self.session.spec_mut(id)
+            {
+                // A block that has its session no longer needs the one of its saved tab.
+                if sid.is_some() && resume.is_some() {
+                    *resume = None;
+                }
                 let want = sid.map(|id| DurableRef { id });
                 if *durable != want {
                     *durable = want;
                 }
             }
         }
+        // Blocks that wait to take up a session that runs on.
+        self.poll_resume();
         wake
     }
 
@@ -265,7 +261,7 @@ impl TangramApp {
             .copied()
             .filter(|b| {
                 self.blocks
-                    .get(b)
+                    .term(b)
                     .and_then(|v| v.durable())
                     .is_some_and(|d| d.is_live())
             })
@@ -276,7 +272,7 @@ impl TangramApp {
     pub(crate) fn end_durable(&mut self, blocks: &[BlockId]) {
         let dir = self.config.paths.state_dir.clone();
         for b in blocks {
-            let Some(v) = self.blocks.get(b) else {
+            let Some(v) = self.blocks.term(b) else {
                 continue;
             };
             let Some(d) = v.durable() else { continue };
@@ -301,7 +297,7 @@ impl TangramApp {
     /// Whether block `id` shows the chip "dauerhaft".
     pub(crate) fn durable_chip(&self, id: BlockId) -> bool {
         self.blocks
-            .get(&id)
+            .term(&id)
             .and_then(|b| b.durable())
             .is_some_and(|d| d.id().is_some() && !matches!(d.phase(), Phase::Plain(_)))
     }
@@ -310,7 +306,7 @@ impl TangramApp {
     /// blocks that run a normal shell only because there was no helper start again as durable sessions.
     pub(crate) fn enable_durable_after_install(&mut self, key: &ConnectionKey) {
         let name = self.helper_name(key);
-        for v in self.conn_views.values_mut() {
+        for v in self.blocks.conn_views_mut() {
             v.info = None;
         }
         if let Err(e) = tangram_config::set_ssh_durable(&self.config.paths, &name, Some(true)) {
@@ -322,7 +318,7 @@ impl TangramApp {
         }
         let blocks: Vec<BlockId> = self
             .blocks
-            .iter()
+            .terms()
             .filter(|(id, b)| {
                 b.connection().as_ref() == Some(key)
                     && b.durable().is_some_and(|d| {
@@ -360,7 +356,7 @@ impl TangramApp {
         };
         let on = crate::durable::durable_on(
             self.blocks
-                .get(&id)
+                .term(&id)
                 .and_then(|b| b.durable())
                 .map(|d| d.phase())
                 .as_ref(),
@@ -387,7 +383,7 @@ impl TangramApp {
     pub(crate) fn request_durable_toggle(&mut self, id: BlockId) {
         let on = crate::durable::durable_on(
             self.blocks
-                .get(&id)
+                .term(&id)
                 .and_then(|b| b.durable())
                 .map(|d| d.phase())
                 .as_ref(),
@@ -445,7 +441,7 @@ impl TangramApp {
                     if let Some(tab) = self.tab_mut() {
                         let _ = tab.focus(from);
                     }
-                    self.open_terminal_beside(from, spec, area, m, ppp);
+                    self.open_terminal_beside(from, *spec, area, m, ppp);
                 }
             }
         }
@@ -503,7 +499,7 @@ impl TangramApp {
                     }
                     ui.add(tangram_i18n_egui::label_styled(
                         t::durable::toggle_esc(),
-                        |r| r.size(12.0).color(crate::app::DIM_TEXT),
+                        |r| r.size(12.0).color(crate::view::ui::DIM),
                     ));
                 });
             });
@@ -539,7 +535,7 @@ impl TangramApp {
         let now = Instant::now();
         let mut actions: Vec<(BlockId, Phase)> = Vec::new();
         for g in geoms {
-            let Some(d) = self.blocks.get(&g.id).and_then(|b| b.durable()) else {
+            let Some(d) = self.blocks.term(&g.id).and_then(|b| b.durable()) else {
                 continue;
             };
             let phase = d.phase();
@@ -572,7 +568,7 @@ impl TangramApp {
                     seen: true,
                 }),
                 _ => {
-                    if let Some(d) = self.blocks.get(&id).and_then(|b| b.durable()) {
+                    if let Some(d) = self.blocks.term(&id).and_then(|b| b.durable()) {
                         d.retry_now(true);
                     }
                 }
@@ -624,9 +620,7 @@ fn paint_bar(
         br,
         Id::unique(("durable-bar", g.id)),
         label,
-        false,
-        true,
-        true,
+        ButtonLook::PLAIN.focus(true),
     ))
 }
 
@@ -650,6 +644,24 @@ mod tests {
             !dir.join("durable-close.json").exists(),
             "empty list: no file"
         );
+    }
+
+    /// A file written by an earlier version (same name and format) is read; a broken one counts as empty and is
+    /// replaced by the next change.
+    #[test]
+    fn close_later_reads_old_files_and_survives_broken_ones() {
+        let dir = tangram_testutil::TestDir::new("durable-close");
+        let path = dir.join("durable-close.json");
+        std::fs::write(&path, r#"{"web":["s1","s2"],"db":["s3"]}"#).unwrap();
+        let a = CloseLater::default();
+        assert_eq!(a.take(&dir, "web"), vec!["s1", "s2"]);
+        assert_eq!(a.take(&dir, "db"), vec!["s3"]);
+
+        std::fs::write(&path, "{not json").unwrap();
+        let b = CloseLater::default();
+        assert!(b.take(&dir, "web").is_empty());
+        b.add(&dir, "web", "s4".into());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"web":["s4"]}"#);
     }
 
     /// Waiting blocks try at once when their helper was installed or updated.

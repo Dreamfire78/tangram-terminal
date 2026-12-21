@@ -11,15 +11,12 @@ use tangram_config::Keymap;
 
 use crate::palette::{AppColor, Tok};
 use crate::style;
+use crate::view::scrollbar::{self, BarDrag, BarLook, ScrollBar};
+use crate::view::ui::{DIM, PANEL, PANEL_BORDER, SELECTED, TEXT};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText};
 
-const BG: Tok = Tok(AppColor::MenuBg);
-const BORDER: Tok = Tok(AppColor::MenuBorder);
-const SELECTED_BG: Tok = Tok(AppColor::SelectionBg);
-const TEXT: Tok = Tok(AppColor::Text);
-const DIM: Tok = Tok(AppColor::TextSecondary);
-const SEPARATOR: Tok = Tok(AppColor::MenuSeparator);
+const MENU_SEPARATOR: Tok = Tok(AppColor::MenuSeparator);
 const ROW_H: f32 = 26.0;
 const SEP_H: f32 = 9.0;
 const MENU_W: f32 = 320.0;
@@ -212,7 +209,6 @@ impl MenuRow {
 
 const HEADING_H: f32 = 22.0;
 
-/// Height of a row: entry, section heading or separator.
 /// Registers a widget over `rect` that takes presses and drags, so that widgets painted earlier on
 /// the same layer (the views below a menu or popup) get no pointer input there. Call it before the
 /// widgets of the menu itself, which then still win over it (later on the layer = on top).
@@ -224,6 +220,30 @@ pub(crate) fn shield_pointer(ui: &egui::Ui, rect: Rect) {
     );
 }
 
+/// The content of an egui context menu, scrolling when the window is too low for it (the menu would be cut
+/// off at the window's lower edge otherwise). Call it first in the closure of `context_menu`.
+pub(crate) fn scrolling<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let room = ui.ctx().content_rect().max.y - ui.cursor().min.y - 8.0;
+    // No line breaks: a scroll area would shrink the menu to its first entries and wrap the others.
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    egui::ScrollArea::vertical()
+        .max_height(room.max(MENU_MIN_H))
+        .show(ui, add)
+        .inner
+}
+
+/// `resp.context_menu` with [`scrolling`] content.
+pub(crate) fn context_menu(
+    resp: &egui::Response,
+    add: impl FnOnce(&mut egui::Ui),
+) -> Option<egui::InnerResponse<()>> {
+    resp.context_menu(|ui| scrolling(ui, add))
+}
+
+/// Least height of a scrolling context menu, however low the window.
+const MENU_MIN_H: f32 = 60.0;
+
+/// Height of a row: entry, section heading or separator.
 fn row_h(r: &MenuRow) -> f32 {
     match (&r.cmd, r.label.is_none()) {
         (Some(_), _) => ROW_H,
@@ -401,9 +421,6 @@ pub(crate) struct Menu {
     from: usize,
 }
 
-/// Width of the scroll bar of a menu that does not fit.
-const BAR_W: f32 = 8.0;
-
 /// The part of the menu that is visible: its height and the largest scroll offset.
 fn visible_height(content: f32, space: f32) -> (f32, f32) {
     let h = content.min(space.max(ROW_H * 3.0));
@@ -522,11 +539,11 @@ impl Menu {
         let rect = Rect::from_min_size(pos2(x, button.max.y + 2.0), vec2(width, shown_h));
         let p = ui.painter().with_clip_rect(rect);
         let p = &p;
-        p.rect_filled(rect, style::round(style::RADIUS), BG);
+        p.rect_filled(rect, style::round(style::RADIUS), PANEL);
         p.rect_stroke(
             rect,
             style::round(style::RADIUS),
-            Stroke::new(1.0, BORDER),
+            Stroke::new(1.0, PANEL_BORDER),
             StrokeKind::Inside,
         );
         let font = FontId::new(13.0, FontFamily::Proportional);
@@ -538,6 +555,7 @@ impl Menu {
         // over the whole menu, registered before the rows, takes press and drag first.
         shield_pointer(ui, rect);
         // Scrolling: mouse wheel over the menu, scroll bar, keyboard highlight kept in view.
+        let bar_track = scrollbar::track_in(rect, 1.0);
         if max_scroll > 0.0 {
             let hovered = ui.input(|i| i.pointer.hover_pos().is_some_and(|pos| rect.contains(pos)));
             if hovered {
@@ -558,31 +576,23 @@ impl Menu {
                     top += h;
                 }
             }
-            let track = Rect::from_min_max(
-                pos2(rect.max.x - BAR_W - 2.0, rect.min.y + 3.0),
-                pos2(rect.max.x - 2.0, rect.max.y - 3.0),
-            );
-            let thumb_h = (track.height() * shown_h / height).max(24.0);
-            let drag = ui.interact(track, Id::unique("app-menu-scroll"), Sense::drag());
-            if drag.dragged() {
-                let free = (track.height() - thumb_h).max(1.0);
-                self.scroll += drag.drag_delta().y * max_scroll / free;
-            }
             self.scroll = self.scroll.clamp(0.0, max_scroll);
-            let thumb_y = track.min.y + (track.height() - thumb_h) * self.scroll / max_scroll;
-            p.rect_filled(track, style::round(4.0), style::mix(BG.c(), TEXT.c(), 0.08));
-            let thumb = Rect::from_min_size(pos2(track.min.x, thumb_y), vec2(BAR_W, thumb_h));
-            let col = if drag.hovered() || drag.dragged() {
-                DIM.c()
-            } else {
-                style::mix(BG.c(), DIM.c(), 0.6)
-            };
-            p.rect_filled(thumb, style::round(4.0), col);
+            // The standard bar of the drawn views; the menu is not zoomed.
+            let bar = ScrollBar::new(bar_track, shown_h, height, self.scroll, max_scroll)
+                .look(BarLook::zoomed(1.0));
+            if let Some(pos) = bar.show(ui, p, Id::unique("app-menu-scroll"), BarDrag::Follow) {
+                self.scroll = pos * max_scroll;
+            }
         } else {
             self.scroll = 0.0;
             self.reveal = false;
         }
-        let bar_w = if max_scroll > 0.0 { BAR_W + 4.0 } else { 0.0 };
+        // The rows end a little before the bar.
+        let bar_w = if max_scroll > 0.0 {
+            rect.max.x - bar_track.min.x + 4.0
+        } else {
+            0.0
+        };
         let mut y = rect.min.y + 4.0 - self.scroll;
         for (i, row) in rows.iter().enumerate() {
             let Some(cmd) = row.cmd else {
@@ -604,7 +614,7 @@ impl Menu {
                         pos2(rect.min.x + 8.0, line),
                         pos2(rect.max.x - 8.0 - bar_w, line),
                     ],
-                    Stroke::new(1.0, SEPARATOR),
+                    Stroke::new(1.0, MENU_SEPARATOR),
                 );
                 y += SEP_H;
                 continue;
@@ -629,7 +639,7 @@ impl Menu {
             }
             let chosen = enabled && self.selected == i;
             if chosen {
-                p.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
+                p.rect_filled(r, style::round(style::RADIUS_SM), SELECTED);
             }
             // On the tinted selected row the secondary text would be too faint.
             let side = if chosen { TEXT } else { DIM };
@@ -740,12 +750,11 @@ fn first_item(rows: &[MenuRow]) -> Option<usize> {
 pub(crate) fn open_path(path: &Path) -> Result<(), Text> {
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
+        use tangram_base::wide::wide;
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain([0]).collect() };
-        let verb = wide(std::ffi::OsStr::new("open"));
-        let file = wide(path.as_os_str());
+        let verb = wide("open");
+        let file = wide(path);
         // SAFETY: both strings are NUL-terminated and outlive the call; the other arguments
         // may be null. A result above 32 means success.
         let result = unsafe {

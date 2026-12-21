@@ -82,14 +82,14 @@ pub(crate) mod item {
 /// Whether "Öffnen", "Bearbeiten" and "Als Log öffnen" put files into the file block of the
 /// connection (`window.files_in_new_block`) rather than on top of the folder.
 fn files_in_block(host: &Host) -> bool {
-    host.app.config.settings.window.files_in_new_block
+    host.config().settings.window.files_in_new_block
 }
 
 /// `e` as "Öffnen" shows it: in the log view if it matches the log patterns, else in the view
 /// chosen by its type.
 fn by_type(host: &Host, e: &Entry) -> OpenFile {
     let mut f = OpenFile::new(e.path.clone());
-    if crate::view::log::is_log_file(&e.name, e.size, &host.app.config.log_view) {
+    if crate::view::log::is_log_file(&e.name, e.size, &host.config().log_view) {
         f.view = FileView::Log;
     }
     f
@@ -533,7 +533,7 @@ impl DirView {
     /// A file in the same block, in the view chosen by its type (`view/files`);
     /// files that match the log patterns open as a log.
     fn open_file(&mut self, host: &mut Host, e: &Entry) {
-        if crate::view::log::is_log_file(&e.name, e.size, &host.app.config.log_view) {
+        if crate::view::log::is_log_file(&e.name, e.size, &host.config().log_view) {
             self.open_as_log(host, e);
             return;
         }
@@ -727,9 +727,7 @@ impl DirView {
     }
 
     fn copy_text(host: &mut Host, text: String) {
-        if let Some(cb) = host.app.clipboard.as_mut() {
-            let _ = cb.set_text(text);
-        }
+        host.clipboard_set(text);
     }
 
     /// Opens `path` with the program of the system on a worker thread (the shell call can
@@ -740,7 +738,7 @@ impl DirView {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        let waker = host.app.waker.clone();
+        let waker = host.waker();
         let spawned = std::thread::Builder::new()
             .name("tangram-open-default".into())
             .spawn(move || {
@@ -1118,11 +1116,7 @@ impl DirView {
         if !editing {
             return false;
         }
-        let text = host
-            .app
-            .clipboard
-            .as_mut()
-            .and_then(|cb| cb.get_text().ok());
+        let text = host.clipboard_get();
         if let Some(t) = text {
             self.insert_text(host, &t);
         }
@@ -1357,35 +1351,25 @@ fn file_label(style: PathStyle, e: &FsError) -> String {
 /// (stricter, names stay portable); on a remote POSIX machine (`posix_target`) only
 /// `/` and NUL are forbidden, as there.
 pub(crate) fn name_problem(name: &str, posix_target: bool) -> Option<Text> {
-    if name.is_empty() {
-        return Some(t::dir::name_empty());
+    let style = if posix_target {
+        PathStyle::Posix
+    } else {
+        PathStyle::Windows
+    };
+    style.name_problem(name).map(name_problem_text)
+}
+
+/// The message for a name that is not valid in a path style (`PathStyle::name_problem`).
+fn name_problem_text(problem: tangram_fs::NameProblem) -> Text {
+    use tangram_fs::NameProblem;
+    match problem {
+        NameProblem::Empty => t::dir::name_empty(),
+        NameProblem::Dots => t::dir::name_not_allowed(),
+        NameProblem::Separator => t::dir::name_slash(),
+        NameProblem::Chars => t::dir::name_chars(),
+        NameProblem::DotSpace => t::dir::name_dot_space(),
+        NameProblem::Reserved => t::dir::name_reserved(),
     }
-    if name == "." || name == ".." {
-        return Some(t::dir::name_not_allowed());
-    }
-    if posix_target {
-        if name.contains(['/', '\0']) {
-            return Some(t::dir::name_slash());
-        }
-        return None;
-    }
-    if name.chars().any(|c| {
-        matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
-    }) {
-        return Some(t::dir::name_chars());
-    }
-    if name.ends_with('.') || name.ends_with(' ') {
-        return Some(t::dir::name_dot_space());
-    }
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
-    if reserved {
-        return Some(t::dir::name_reserved());
-    }
-    None
 }
 
 impl BlockContent for DirView {

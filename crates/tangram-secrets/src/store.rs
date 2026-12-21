@@ -10,12 +10,16 @@ use crate::key::{SecretKey, SecretKind};
 /// Metadata of a stored secret. Never contains the value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretEntry {
+    /// Which secret this entry describes.
     pub key: SecretKey,
+    /// Free text stored next to the secret (never the value); may be empty.
     pub description: String,
+    /// Time of the last write as the store reports it; `None` if it does not say.
     pub modified: Option<SystemTime>,
 }
 
 impl SecretEntry {
+    /// The [`SecretKind`] of this entry's key.
     pub fn kind(&self) -> SecretKind {
         self.key.kind()
     }

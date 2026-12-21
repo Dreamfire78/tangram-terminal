@@ -14,8 +14,9 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{ResponseText, UiText, rich};
 
 use super::{Cx, Effect, SearchItem, SectionId, widgets};
-use crate::app::{DIM_TEXT, HEADER_TEXT};
+
 use crate::sidebar::paint_widget_icon;
+use crate::view::ui::{DIM, TEXT};
 
 const ROW: &str = "sidebar.widgets";
 /// How long a just saved list is shown before the reloaded one is trusted again.
@@ -165,7 +166,7 @@ fn widget_row(
                     let handle = ui
                         .add(
                             tangram_i18n_egui::label_styled(Text::data("☰"), |r| {
-                                r.size(16.0).color(DIM_TEXT)
+                                r.size(16.0).color(DIM)
                             })
                             .sense(Sense::drag()),
                         )
@@ -191,7 +192,7 @@ fn widget_row(
                         state.confirm_delete = None;
                     }
                     ui.label_rich(
-                        rich(t::settings_sidebar::delete_widget()).color(super::WARN_TEXT),
+                        rich(t::settings_sidebar::delete_widget()).color(crate::view::ui::WARN),
                     );
                     return;
                 }
@@ -315,13 +316,7 @@ fn summary(w: &WidgetDef) -> Text {
 
 fn icon_preview(ui: &mut egui::Ui, name: &str, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    paint_widget_icon(
-        ui.painter(),
-        name,
-        rect.center(),
-        size * 0.8,
-        HEADER_TEXT.c(),
-    );
+    paint_widget_icon(ui.painter(), name, rect.center(), size * 0.8, TEXT.c());
 }
 
 /// Symbols shown in the chooser before anything is typed.
@@ -404,7 +399,7 @@ fn icon_chooser(ui: &mut egui::Ui, current: &mut String, query: &mut String) {
     } else {
         t::settings_sidebar::icons_found(found.len())
     };
-    ui.label_rich(rich(hint).small().color(DIM_TEXT));
+    ui.label_rich(rich(hint).small().color(DIM));
     let selected = crate::icons::resolve(current);
     egui::ScrollArea::vertical()
         .id_salt("sidebar-icon-chooser")
@@ -715,7 +710,7 @@ fn footer(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, list: &[WidgetD
                         save(cx, state, default_widgets_for(has_rdp));
                     }
                     ui.label_rich(
-                        rich(t::settings_sidebar::widgets_lost()).color(super::WARN_TEXT),
+                        rich(t::settings_sidebar::widgets_lost()).color(crate::view::ui::WARN),
                     );
                 } else if ui
                     .add_enabled(

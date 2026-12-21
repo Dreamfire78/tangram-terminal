@@ -638,7 +638,7 @@ pub(crate) fn mouse(
 pub(crate) fn context_menu(resp: &egui::Response, edit: &mut LineEdit) -> bool {
     use crate::inputs::{EditAction, FieldInfo, enabled};
     let mut changed = false;
-    resp.context_menu(|ui| {
+    crate::menu::context_menu(resp, |ui| {
         let r = edit.selection();
         let info = FieldInfo {
             chars: edit.text.chars().count(),

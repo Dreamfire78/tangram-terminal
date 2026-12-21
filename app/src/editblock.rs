@@ -64,11 +64,11 @@ impl TangramApp {
     /// a focused window; cheap when nothing changed).
     pub(crate) fn note_focus(&mut self) {
         let Some(b) = self.focused() else { return };
-        if self.focus_ranks.get(&b) == Some(&self.focus_seq) {
+        if self.blocks.focus_rank(&b) == Some(self.focus_seq) {
             return;
         }
         self.focus_seq += 1;
-        self.focus_ranks.insert(b, self.focus_seq);
+        self.blocks.set_focus_rank(b, self.focus_seq);
     }
 
     /// Opens `spec`: a file as a tab of a file block (see the module docs), anything else
@@ -128,8 +128,8 @@ impl TangramApp {
                         .is_some_and(|t| t.window == main)
         };
         let candidates: Vec<BlockId> = self
-            .views
-            .iter()
+            .blocks
+            .views()
             .filter(|(b, st)| {
                 st.file_tabs()
                     .is_some_and(|ft| same_source(source, ft.source().source()))
@@ -140,9 +140,7 @@ impl TangramApp {
             })
             .map(|(b, _)| *b)
             .collect();
-        most_recent(&candidates, &|b| {
-            self.focus_ranks.get(&b).copied().unwrap_or(0)
-        })
+        most_recent(&candidates, &|b| self.blocks.focus_rank(&b).unwrap_or(0))
     }
 
     /// Focuses `block`, makes its tab the active one and brings its window to the front.
@@ -157,10 +155,10 @@ impl TangramApp {
             let _ = t.focus(block);
         }
         self.focus_seq += 1;
-        self.focus_ranks.insert(block, self.focus_seq);
+        self.blocks.set_focus_rank(block, self.focus_seq);
         if wid == self.win.id {
             self.win.scroll_to_active = true;
-        } else if let Some(ws) = self.windows.get_mut(&wid) {
+        } else if let Some(ws) = self.win_state_mut(wid) {
             ws.scroll_to_active = true;
             ws.bring_to_front = true;
         }

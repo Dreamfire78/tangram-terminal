@@ -62,6 +62,7 @@ pub struct SavedEntry {
 /// A file of a saved entry that could not be read (left as it is).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable {
+    /// The file that could not be read.
     pub file: PathBuf,
     /// The parser's or the system's description (English).
     pub why: String,
@@ -303,7 +304,8 @@ impl SavedStore {
         file: &Path,
     ) -> Result<(), SavedError> {
         let dir = self.dir(kind);
-        fs::create_dir_all(&dir).map_err(|e| StateError::io(IoAction::Create, &dir, e))?;
+        tangram_base::create_private_dirs(&dir)
+            .map_err(|e| StateError::io(IoAction::Create, &dir, e))?;
         let content = SavedFile {
             format: SAVED_FORMAT,
             kind: kind.tag().to_owned(),
@@ -447,8 +449,8 @@ pub fn file_stem(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::TempDir;
     use tangram_layout::{BlockSpec, Session};
+    use tangram_testutil::TestDir;
 
     fn part(name: &str) -> Session {
         let mut s = Session::new();
@@ -458,7 +460,7 @@ mod tests {
 
     #[test]
     fn save_list_load_rename_delete() {
-        let dir = TempDir::new();
+        let dir = TestDir::new("state");
         let mut store = SavedStore::open(dir.path());
         assert!(store.list(SavedKind::Workspace).is_empty());
         store
@@ -507,7 +509,7 @@ mod tests {
             store.load(SavedKind::Workspace, "alpha").unwrap().session,
             part("a")
         );
-        let files = |d: &TempDir| fs::read_dir(d.path().join("workspaces")).unwrap().count();
+        let files = |d: &TestDir| fs::read_dir(d.path().join("workspaces")).unwrap().count();
         assert_eq!(files(&dir), 1);
         // Only the case changes: still one file, on every file system.
         store
@@ -539,7 +541,7 @@ mod tests {
 
     #[test]
     fn names_differing_only_in_case_are_one_entry() {
-        let dir = TempDir::new();
+        let dir = TestDir::new("state");
         let files = || fs::read_dir(dir.path().join("tabs")).unwrap().count();
         let mut store = SavedStore::open(dir.path());
         store.save(SavedKind::Tab, "logs", &part("1")).unwrap();
@@ -574,7 +576,7 @@ mod tests {
 
     #[test]
     fn names_that_map_to_the_same_file_get_their_own() {
-        let dir = TempDir::new();
+        let dir = TestDir::new("state");
         let mut store = SavedStore::open(dir.path());
         store.save(SavedKind::Tab, "a/b", &part("1")).unwrap();
         store.save(SavedKind::Tab, "a:b", &part("2")).unwrap();
@@ -603,7 +605,7 @@ mod tests {
 
     #[test]
     fn old_and_odd_files_are_read_tolerantly() {
-        let dir = TempDir::new();
+        let dir = TestDir::new("state");
         let ws = dir.path().join("workspaces");
         fs::create_dir_all(&ws).unwrap();
         // Another version: unknown fields, newer format, unknown block kind.

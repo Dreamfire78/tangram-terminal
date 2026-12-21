@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tangram_fs::FileSystem;
@@ -39,7 +39,7 @@ pub const DAEMON_STATUS_TTL: Duration = Duration::from_secs(5);
 const MONITOR_LOOK: Duration = Duration::from_secs(5);
 
 /// Wakes the program's window (a state changed, an event is waiting).
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use tangram_base::Waker;
 
 /// Time limits.
 #[derive(Debug, Clone)]
@@ -54,6 +54,7 @@ pub struct Options {
     pub start_wait: Duration,
     /// Starts within [`Options::crash_window`] after which a helper that keeps ending counts as failed.
     pub crash_starts: usize,
+    /// Time span in which [`Options::crash_starts`] starts count as a crash loop.
     pub crash_window: Duration,
     /// Keepalive of every helper connection: notices a silently dropped connection on both ends.
     pub keepalive: Option<tangram_proto::KeepaliveOptions>,
@@ -180,17 +181,27 @@ struct DaemonEntry {
     link_pids: Vec<u32>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+pub(crate) use tangram_base::lock;
 
-/// Name of the target in texts.
-pub(crate) fn host_of(key: &ConnectionKey) -> String {
-    if key.name.is_empty() {
-        key.host.clone()
-    } else {
-        key.name.clone()
+/// Records an automatic start at `now` in `starts` (the starts within `window` before), unless `max` starts are
+/// already there: then `false`, the helper keeps ending and counts as failed.
+pub(crate) fn note_start(
+    starts: &mut VecDeque<Instant>,
+    now: Instant,
+    window: Duration,
+    max: usize,
+) -> bool {
+    while starts
+        .front()
+        .is_some_and(|t| now.duration_since(*t) > window)
+    {
+        starts.pop_front();
     }
+    if starts.len() >= max {
+        return false;
+    }
+    starts.push_back(now);
+    true
 }
 
 /// What a worker thread does.
@@ -680,7 +691,7 @@ impl Helpers {
         key: &ConnectionKey,
         extra: &[u32],
     ) -> Result<(), RemoveError> {
-        let host = host_of(key);
+        let host = key.display_name().to_owned();
         let mut pids = self.own_pids(key);
         pids.extend_from_slice(extra);
         pids.sort_unstable();
@@ -831,20 +842,19 @@ impl Inner {
         if !matches!(slot.state, HelperState::Idle) {
             return;
         }
-        let now = Instant::now();
-        while slot
-            .starts
-            .front()
-            .is_some_and(|t| now.duration_since(*t) > self.opts.crash_window)
-        {
-            slot.starts.pop_front();
-        }
-        if slot.starts.len() >= self.opts.crash_starts {
-            slot.state = HelperState::Failed(HelperFailure::CrashLoop { host: host_of(key) });
+        let window = self.opts.crash_window;
+        if !note_start(
+            &mut slot.starts,
+            Instant::now(),
+            window,
+            self.opts.crash_starts,
+        ) {
+            slot.state = HelperState::Failed(HelperFailure::CrashLoop {
+                host: key.display_name().to_owned(),
+            });
             self.changed.notify_all();
             return;
         }
-        slot.starts.push_back(now);
         self.spawn(key, slot, Task::Start);
     }
 
@@ -869,7 +879,6 @@ impl Inner {
         self.changed.notify_all();
     }
 
-    /// Sets the state if the slot is still at `epoch`; `false` if the result is stale.
     /// Whether the link `generation` of `key` is still stored but its connection ended (keepalive).
     fn link_given_up(&self, key: &ConnectionKey, generation: u64) -> bool {
         lock(&self.slots)
@@ -878,6 +887,7 @@ impl Inner {
             .is_some_and(|l| l.generation == generation && l.conn.is_closed())
     }
 
+    /// Sets the state if the slot is still at `epoch`; `false` if the result is stale.
     fn finish(&self, key: &ConnectionKey, epoch: u64, f: impl FnOnce(&mut Slot)) -> bool {
         let mut slots = lock(&self.slots);
         let ok = match slots.get_mut(key) {
@@ -941,14 +951,16 @@ impl Inner {
     fn notice_deferred(&self, key: &ConnectionKey) {
         self.push_event(HelperEvent::Notice {
             key: key.clone(),
-            kind: NoticeKind::Deferred { host: host_of(key) },
+            kind: NoticeKind::Deferred {
+                host: key.display_name().to_owned(),
+            },
             error: false,
         });
         self.wake();
     }
 
     fn probe(&self, key: &ConnectionKey) -> Result<Probe, HelperFailure> {
-        let host = host_of(key);
+        let host = key.display_name().to_owned();
         let ch = self.exec.exec(key, &script::probe_command(&self.dir));
         let failure = |fault| HelperFailure::Probe {
             host: host.clone(),
@@ -975,7 +987,7 @@ impl Inner {
         auto: bool,
         arch: &str,
     ) {
-        let host = host_of(key);
+        let host = key.display_name().to_owned();
         let Some(bin) = self.catalog.for_arch(arch) else {
             self.finish(key, epoch, |s| {
                 s.state = HelperState::Unsupported(Unsupported::NotBuilt {
@@ -1080,7 +1092,7 @@ impl Inner {
             ..self.opts.client_options()
         };
         let res = Connection::connect_with(reader, writer, opts, &ChannelCtl(Arc::clone(&ch)));
-        let host = host_of(key);
+        let host = key.display_name().to_owned();
         let conn = match res {
             Ok(c) => c,
             Err(e) => {
@@ -1139,5 +1151,59 @@ impl Inner {
                     }
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_start_counts_only_starts_within_the_window() {
+        let window = Duration::from_secs(60);
+        let t0 = Instant::now();
+        let mut starts = VecDeque::new();
+        assert!(note_start(&mut starts, t0, window, 3));
+        assert!(note_start(
+            &mut starts,
+            t0 + Duration::from_secs(10),
+            window,
+            3
+        ));
+        assert!(note_start(
+            &mut starts,
+            t0 + Duration::from_secs(20),
+            window,
+            3
+        ));
+        // A fourth start within the window: the helper keeps ending, nothing is recorded.
+        assert!(!note_start(
+            &mut starts,
+            t0 + Duration::from_secs(30),
+            window,
+            3
+        ));
+        assert_eq!(starts.len(), 3);
+        // Once the first start left the window there is room again.
+        assert!(note_start(
+            &mut starts,
+            t0 + Duration::from_secs(61),
+            window,
+            3
+        ));
+        assert_eq!(starts.len(), 3);
+        assert_eq!(starts.front(), Some(&(t0 + Duration::from_secs(10))));
+    }
+
+    #[test]
+    fn note_start_with_zero_starts_allowed_never_starts() {
+        let mut starts = VecDeque::new();
+        assert!(!note_start(
+            &mut starts,
+            Instant::now(),
+            Duration::from_secs(1),
+            0
+        ));
+        assert!(starts.is_empty());
     }
 }

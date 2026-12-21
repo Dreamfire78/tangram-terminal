@@ -297,3 +297,41 @@ fn run_as_user_names_arrive_unchanged_through_two_shells() {
         );
     }
 }
+
+/// One line of `/proc/net/unix` as the kernel writes it (`%pK: %08X %08X %08X %04X %02X %5lu`, one space, path).
+fn unix_line(path: &str) -> String {
+    format!("0000000000000000: 00000002 00000000 00010000 0001 01 12345 {path}\n")
+}
+
+#[test]
+fn only_this_users_bound_daemon_sockets_count() {
+    // SB-03: a socket of another user whose path merely contains ours must not count as a daemon of this user.
+    let Some((d, hd)) = setup("daemons") else {
+        return;
+    };
+    let home = format!("{}/home", d.path);
+    let run_dir = format!("{home}/.tangram/run/h");
+    let ours = format!("{run_dir}/sessions-v1.sock");
+    let stale = format!("{run_dir}/sessions-v5.sock");
+    let table = format!("{}/unix", d.path);
+    let mut lines = String::from("Num       RefCount Protocol Flags    Type St Inode Path\n");
+    lines += &unix_line(&ours);
+    // Not ours: elsewhere, but the path contains ours (prefix, after a space, after a leading space).
+    lines += &unix_line(&format!("/tmp/x{run_dir}/sessions-v99.sock"));
+    lines += &unix_line(&format!("/tmp/a {run_dir}/sessions-v98.sock"));
+    lines += &unix_line(&format!(" {run_dir}/sessions-v97.sock"));
+    lines += &unix_line(&format!("{run_dir}/sessions-v96.sock.x"));
+    // A generation whose file is ours but which nobody listens on (left behind) does not count either.
+    let out = run(
+        &d.sh,
+        &format!(
+            "mkdir -p \"{run_dir}\" && : > \"{ours}\" && : > \"{stale}\" && cat > \"{table}\""
+        ),
+        Some(lines.into_bytes()),
+    );
+    assert_eq!(out.exit, Some(Exit::Code(0)), "{out:?}");
+    let probe = script::probe_command_with_unix_table(&hd, &table);
+    let out = run(&d.sh, &format!("HOME=\"{home}\" {probe}"), None);
+    let p = script::parse_probe(&out.stdout).unwrap();
+    assert_eq!(p.daemons, vec![1], "{out:?}");
+}

@@ -10,9 +10,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::sync::lock;
 use tangram_config::{HostAppSettings, ResolvedHost};
 use tangram_i18n::{Text, t};
 use tangram_ssh::params::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_KEEPALIVE_INTERVAL, alive_check_for};
@@ -22,10 +23,6 @@ use tangram_ssh::{
     StrictHostKeyChecking,
 };
 use tangram_term::{Backend, ExitStatus, TermError, TermSize, Waker};
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Label of a connection in the block header and in texts: `ssh: web`, `wsl: Ubuntu`.
 pub(crate) fn ssh_label(name: &str) -> String {
@@ -53,6 +50,17 @@ pub(crate) fn host_params(r: &ResolvedHost, ssh_dir: Option<&PathBuf>) -> HostPa
     p.port = r.port;
     p.user = r.user.clone();
     p.identity_files = r.identity_files.clone();
+    p.foreign_identity_files = r
+        .foreign_identity_files
+        .iter()
+        .map(|f| tangram_ssh::ForeignKeyFile {
+            path: f.path.clone(),
+            origin: match f.origin {
+                tangram_config::KeyOrigin::TeamFile => tangram_ssh::KeyOrigin::TeamFile,
+                tangram_config::KeyOrigin::Import => tangram_ssh::KeyOrigin::Import,
+            },
+        })
+        .collect();
     p.default_identity_dir = ssh_dir.cloned();
     p.identities_only = r.identities_only;
     p.identity_agent = match r.identity_agent.as_deref().map(str::trim) {
@@ -437,9 +445,19 @@ pub(crate) struct Remote {
     pub tree: crate::sesstree::TreeState,
     /// Connections no block uses are closed.
     pub auto: crate::autodisc::AutoDisconnect,
+    /// Approved key files on other computers (`keyapprove.rs`), handed to the manager when it starts.
+    key_approvals: Option<Arc<dyn tangram_ssh::KeyApprovals>>,
 }
 
 impl Remote {
+    /// No connections yet; approved key files on other computers are looked up in `key_approvals`.
+    pub fn with_key_approvals(key_approvals: Arc<dyn tangram_ssh::KeyApprovals>) -> Self {
+        Self {
+            key_approvals: Some(key_approvals),
+            ..Self::default()
+        }
+    }
+
     /// The manager, started on first use.
     pub fn manager(&mut self, waker: &Waker) -> Result<Arc<SshManager>, String> {
         if let Some(m) = &self.mgr {
@@ -447,6 +465,7 @@ impl Remote {
         }
         let m = Arc::new(SshManager::new(Arc::clone(waker)).map_err(|e| e.to_string())?);
         m.set_secret_store(self.secrets.background_store());
+        m.set_key_approvals(self.key_approvals.clone());
         let helpers = tangram_remote::Helpers::new(Arc::clone(&m), Arc::clone(waker));
         // Remembered sudo/su passwords.
         helpers.set_secret_store(self.secrets.background_store());
@@ -549,6 +568,10 @@ mod tests {
             port: 2222,
             user: "alice".into(),
             identity_files: vec![PathBuf::from("k1")],
+            foreign_identity_files: vec![tangram_config::ForeignKeyFile {
+                path: PathBuf::from("k1"),
+                origin: tangram_config::KeyOrigin::TeamFile,
+            }],
             identities_only: true,
             identity_agent: Some("none".into()),
             proxy_jump: Vec::new(),
@@ -597,6 +620,14 @@ mod tests {
         assert_eq!(p.port, 2222);
         assert_eq!(p.user, "alice");
         assert_eq!(p.identity_files, vec![PathBuf::from("k1")]);
+        // Who wrote the key file goes along, so `tangram-ssh` can ask before it opens it.
+        assert_eq!(
+            p.foreign_identity_files,
+            [tangram_ssh::ForeignKeyFile {
+                path: PathBuf::from("k1"),
+                origin: tangram_ssh::KeyOrigin::TeamFile,
+            }]
+        );
         assert_eq!(p.default_identity_dir.as_ref(), Some(&dir));
         assert_eq!(p.user_known_hosts_files, vec![PathBuf::from("kh")]);
         assert_eq!(p.read_only_known_hosts_files, vec![PathBuf::from("shared")]);

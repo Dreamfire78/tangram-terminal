@@ -49,7 +49,7 @@ fn format_line(ms: f64, text: &str) -> String {
 pub fn line(args: std::fmt::Arguments<'_>) {
     if let Some((start, file)) = SINK.get() {
         let text = format_line(start.elapsed().as_secs_f64() * 1000.0, &args.to_string());
-        let mut f = file.lock().unwrap_or_else(|p| p.into_inner());
+        let mut f = crate::sync::lock(file);
         let _ = writeln!(f, "{text}");
     }
 }
@@ -69,7 +69,7 @@ pub fn changed(text: String) {
     if !on() {
         return;
     }
-    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    let mut last = crate::sync::lock(&LAST);
     if differs(&mut last, &text) {
         drop(last);
         line(format_args!("{text}"));

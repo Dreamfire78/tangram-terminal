@@ -26,6 +26,7 @@ use ironrdp_pdu::rdp::server_license::LicenseInformation;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::known_hosts::write_atomically;
+use tangram_base::hex::{decode as hex_decode, encode as hex_encode};
 
 /// At most this many licenses are kept (the oldest go first).
 const MAX_LICENSES: usize = 32;
@@ -58,10 +59,12 @@ impl LicenseStore {
     /// Recommended file name (in the state folder).
     pub const FILE_NAME: &'static str = "rdp_licenses.toml";
 
+    /// A store in the file `path`; the file is created when the first license is stored.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into() }
     }
 
+    /// Path of the file.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -69,7 +72,7 @@ impl LicenseStore {
     /// The client hardware id the licenses are bound to: read from the file, or created randomly and stored.
     /// All zero if the file cannot be read or written (the server then simply issues a new license).
     pub(crate) fn hardware_id(&self) -> [u32; 4] {
-        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _g = tangram_base::lock(&LOCK);
         let mut c = match self.read() {
             Ok(c) => c,
             Err(_) => return [0; 4],
@@ -93,7 +96,7 @@ impl LicenseStore {
     }
 
     fn get(&self, info: &LicenseInformation) -> Option<Vec<u8>> {
-        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _g = tangram_base::lock(&LOCK);
         let c = self.read().ok()?;
         c.licenses
             .into_iter()
@@ -102,7 +105,7 @@ impl LicenseStore {
     }
 
     fn store(&self, info: LicenseInformation) -> io::Result<()> {
-        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _g = tangram_base::lock(&LOCK);
         let mut c = self.read()?;
         c.licenses.retain(|e| !matches(e, &info));
         c.licenses.push(Entry {
@@ -150,7 +153,7 @@ impl LicenseStore {
                 else {
                     continue;
                 };
-                let Some(data) = from_hex(&data) else {
+                let Some(data) = hex_decode(&data) else {
                     continue;
                 };
                 c.licenses.push(Entry {
@@ -181,7 +184,7 @@ impl LicenseStore {
             t.insert("scope", value(e.scope.clone()));
             t.insert("company", value(e.company.clone()));
             t.insert("product_id", value(e.product_id.clone()));
-            t.insert("data", value(to_hex(&e.data)));
+            t.insert("data", value(hex_encode(&e.data)));
             arr.push(t);
         }
         if !arr.is_empty() {
@@ -207,20 +210,6 @@ fn parse_hardware_id(s: &str) -> Option<[u32; 4]> {
         *w = u32::from_str_radix(s.get(i * 8..i * 8 + 8)?, 16).ok()?;
     }
     Some(id)
-}
-
-fn to_hex(data: &[u8]) -> String {
-    data.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn from_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
-        .collect()
 }
 
 /// Adapter to IronRDP's `LicenseCache` (errors are swallowed: a failing cache must not fail the connection).
@@ -302,10 +291,28 @@ mod tests {
         assert_eq!(store.hardware_id(), [0; 4]);
     }
 
+    /// Linux: the licences (hardware id plus client licences, together reusable elsewhere) are only for the
+    /// user (SC-07); a folder created for them is 0700.
+    #[cfg(unix)]
+    #[test]
+    fn the_licence_file_is_only_for_the_user() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tangram_testutil::TestDir::new("rdp-lic-mode");
+        let file = dir.join("state").join(LicenseStore::FILE_NAME);
+        let store = LicenseStore::new(&file);
+        store.store(info("s", &[1])).unwrap();
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(mode(&dir.join("state")), 0o700);
+    }
+
     #[test]
     fn hex() {
-        assert_eq!(from_hex(&to_hex(&[0, 255, 16])), Some(vec![0, 255, 16]));
-        assert_eq!(from_hex("abc"), None);
+        assert_eq!(
+            hex_decode(&hex_encode(&[0, 255, 16])),
+            Some(vec![0, 255, 16])
+        );
+        assert_eq!(hex_decode("abc"), None);
         assert_eq!(parse_hardware_id(&"0".repeat(32)), Some([0; 4]));
         assert_eq!(parse_hardware_id("12"), None);
     }

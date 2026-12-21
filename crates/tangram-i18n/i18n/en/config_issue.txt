@@ -11,6 +11,7 @@ cannot-read = File cannot be read: {error}
 cannot-save = Cannot save {what}: {error}
 what-settings = settings
 what-connections = connections
+what-key-paths = approved key files
 syntax-error = Syntax error: {detail}
 invalid-value = Invalid value: {detail}
 not-a-table = `{table}` is not a table in the file

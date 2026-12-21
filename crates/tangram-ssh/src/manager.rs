@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
@@ -19,7 +19,8 @@ use tangram_secrets::SecretStore;
 
 /// Callback that wakes the UI (e.g. `ctx.request_repaint()`). Called from runtime threads after
 /// new events were queued or a shell changed its state.
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use tangram_base::Waker;
+use tangram_base::lock;
 
 /// Identifies a connection target. Shells with the same key share one SSH connection.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -47,6 +48,15 @@ impl ConnectionKey {
             user: user.into(),
             host: host.into(),
             port,
+        }
+    }
+
+    /// Name of the target in texts: the alias, or the host name when there is no alias.
+    pub fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.host
+        } else {
+            &self.name
         }
     }
 
@@ -174,10 +184,17 @@ pub(crate) struct Shared {
     pub(crate) waker: Waker,
     /// Store for named and remembered passwords/passphrases; `None`: none.
     secrets: Mutex<Option<Arc<dyn SecretStore>>>,
+    key_approvals: Mutex<Option<Arc<dyn KeyApprovals>>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+/// The key files on other computers the user agreed to open ([`crate::PromptKind::ForeignKeyFile`]). The app keeps
+/// them in its configuration; the paths are compared in one spelling (`tangram_base::netpath::compare_key`).
+pub trait KeyApprovals: Send + Sync {
+    /// Whether the user agreed to open `path`.
+    fn is_approved(&self, path: &std::path::Path) -> bool;
+    /// Remembers that the user agreed to open `path` (called on the runtime of the manager; a failure to save only
+    /// means the question comes again next time).
+    fn approve(&self, path: &std::path::Path);
 }
 
 impl Shared {
@@ -224,6 +241,8 @@ pub(crate) struct Prompter {
     pub(crate) cancel: Arc<watch::Sender<bool>>,
     /// Store for stored passwords/passphrases at the start of the attempt.
     pub(crate) secrets: Option<Arc<dyn SecretStore>>,
+    /// Approved key files on other computers at the start of the attempt.
+    pub(crate) key_approvals: Option<Arc<dyn KeyApprovals>>,
 }
 
 struct PromptGuard<'a> {
@@ -335,6 +354,7 @@ impl SshManager {
                 next_id: AtomicU64::new(0),
                 waker,
                 secrets: Mutex::new(None),
+                key_approvals: Mutex::new(None),
             }),
             runtime: Some(runtime),
         })
@@ -348,6 +368,13 @@ impl SshManager {
     /// `None` (default): nothing is read or stored, prompts say that storing is unavailable.
     pub fn set_secret_store(&self, store: Option<Arc<dyn SecretStore>>) {
         *lock(&self.shared.secrets) = store;
+    }
+
+    /// Sets where approved key files on other computers are looked up and remembered
+    /// ([`HostParams::foreign_identity_files`]). Applies to connection attempts started afterwards. `None`
+    /// (default): nothing counts as approved, every such key file is asked for, a "yes" holds for that attempt.
+    pub fn set_key_approvals(&self, approvals: Option<Arc<dyn KeyApprovals>>) {
+        *lock(&self.shared.key_approvals) = approvals;
     }
 
     /// Starts connecting to `params` unless a live connection to the same target exists.
@@ -399,6 +426,7 @@ impl SshManager {
             allow,
             cancel: Arc::new(watch::channel(false).0),
             secrets: lock(&self.shared.secrets).clone(),
+            key_approvals: lock(&self.shared.key_approvals).clone(),
         };
         if let Some(rt) = &self.runtime {
             rt.spawn(run_connection(prompter, params.clone(), cmd_rx));

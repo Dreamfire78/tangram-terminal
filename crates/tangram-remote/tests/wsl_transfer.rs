@@ -11,6 +11,8 @@
 
 mod common;
 
+use common::settle;
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,63 +20,18 @@ use std::time::{Duration, Instant};
 
 use tangram_fs::transfer::{Answer, Phase, Summary, Transfer, TransferSpec};
 use tangram_fs::{ErrorKind, FileSystem, LocalFs};
-use tangram_remote::exec::{self, Exec, SshExec};
+use tangram_remote::exec::SshExec;
 use tangram_remote::script::HelperDir;
 use tangram_remote::{Catalog, HelperPolicy, HelperState, Helpers, Options};
-use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, HostParams, IdentityAgent, PromptPolicy, SshManager,
-    StrictHostKeyChecking,
-};
+use tangram_ssh::{ConnectionKey, SshManager};
 
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
-
+/// A connected manager: key login, own known_hosts, no agent, no default keys.
 fn connect() -> (Arc<SshManager>, ConnectionKey) {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-transfer-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-transfer-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    let m = Arc::new(SshManager::new(Arc::new(|| {})).unwrap());
-    let key = m.connect(&p, PromptPolicy::NoPrompts);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while m.state(&key) != Some(ConnState::Connected) {
-        assert!(Instant::now() < deadline, "{:?}", m.state(&key));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    (m, key)
+    common::connect_with(&common::params("tangram-transfer-wsl-"))
 }
 
 fn sh(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> String {
-    let ch = SshExec(Arc::clone(m)).exec(key, line);
-    let out = exec::run(&ch, None, Duration::from_secs(60)).unwrap();
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    common::sh_text(m, key, line, 60)
 }
 
 struct Cleanup(Arc<SshManager>, ConnectionKey, Vec<String>, Vec<PathBuf>);
@@ -91,17 +48,6 @@ impl Drop for Cleanup {
         for d in &self.3 {
             let _ = std::fs::remove_dir_all(d);
         }
-    }
-}
-
-fn settle(h: &Helpers, key: &ConnectionKey) -> HelperState {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let s = h.state(key);
-        if !s.is_busy() || Instant::now() > deadline {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -399,4 +345,86 @@ fn transfers_through_the_helper() {
     );
     assert!(!local.join("down/root-only.txt").exists());
     h.disconnected(&key);
+}
+
+/// Names a Linux server may hold that are not valid on Windows (security review 0.4.5, SB-01): skipped and
+/// reported, nothing written outside the local target folder.
+#[cfg(windows)]
+#[test]
+#[ignore = "needs scripts/test-sshd-wsl.ps1 -Action Start and scripts/build-helper.ps1"]
+fn names_not_valid_on_windows_are_skipped() {
+    let catalog = Catalog::embedded();
+    assert!(
+        catalog.for_arch("x86_64").is_some(),
+        "no x86_64 helper embedded: run scripts\\build-helper.ps1 first"
+    );
+    let (m, key) = connect();
+    let pid = std::process::id();
+    let hdir = format!("/tmp/tangram-names-h-{pid}");
+    let rdir = format!("/tmp/tangram-names-d-{pid}");
+    let local = std::env::temp_dir().join(format!("tangram-names-local-{pid}"));
+    let _ = std::fs::remove_dir_all(&local);
+    let dst = local.join("a").join("b").join("dst");
+    std::fs::create_dir_all(&dst).unwrap();
+    let _clean = Cleanup(
+        Arc::clone(&m),
+        key.clone(),
+        vec![hdir.clone(), rdir.clone()],
+        vec![local.clone()],
+    );
+    // Single quotes: the shell takes `\` and `:` as they are.
+    sh(
+        &m,
+        &key,
+        &format!(
+            "mkdir -p '{rdir}/d/sub' '{rdir}/d/evil\\dir' && cd '{rdir}/d' && echo ok > ok.txt && \
+             echo in > sub/in.txt && echo e > '..\\..\\..\\evil.txt' && echo e > 'a:b' && echo e > CON && \
+             echo e > 'trail.' && echo e > 'evil\\dir/x.txt' && echo e > 'sub\\y.txt'"
+        ),
+    );
+    let h = Helpers::with(
+        Arc::new(SshExec(Arc::clone(&m))),
+        Arc::new(|| {}),
+        catalog,
+        HelperDir::absolute(&hdir).unwrap(),
+        Options::default(),
+    );
+    h.connected(&key, HelperPolicy::default());
+    let _ = settle(&h, &key);
+    h.install(&key);
+    assert_eq!(settle(&h, &key), HelperState::Idle);
+    let (sum, _) = run(
+        TransferSpec {
+            src: h.file_system(&key),
+            items: vec![format!("{rdir}/d")],
+            dst: Arc::new(LocalFs::new()),
+            dst_dir: s(&dst),
+            rename: None,
+            replace_without_asking: false,
+            same_fs: false,
+        },
+        &[],
+    );
+    eprintln!("{sum:?}");
+    assert_eq!(sum.copied, 2, "{sum:?}");
+    let mut skipped: Vec<&str> = sum.errors.iter().map(|e| e.path()).collect();
+    skipped.sort_unstable();
+    assert_eq!(
+        skipped,
+        [
+            r"..\..\..\evil.txt",
+            "CON",
+            "a:b",
+            r"evil\dir",
+            r"sub\y.txt",
+            "trail."
+        ]
+    );
+    assert!(sum.errors.iter().all(|e| {
+        tangram_fs::transfer::problem(e) == Some(tangram_fs::transfer::Problem::InvalidName)
+    }));
+    assert!(!local.join("a").join("evil.txt").exists());
+    assert!(dst.join("d").join("ok.txt").is_file());
+    assert!(dst.join("d").join("sub").join("in.txt").is_file());
+    assert!(!dst.join("d").join("sub").join("y.txt").exists());
 }

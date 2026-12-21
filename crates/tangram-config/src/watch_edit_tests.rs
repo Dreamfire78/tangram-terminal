@@ -5,7 +5,8 @@ use crate::paths::testutil::TempDir;
 use crate::settings_edit::{set_setting, upsert_shell_profile};
 use crate::widgets::{WidgetDef, WidgetKind, save_widgets};
 
-const WAIT: Duration = Duration::from_secs(5);
+// Upper bound only (the tests wait for the event, not for this time); generous so a loaded machine cannot fail them.
+const WAIT: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(250);
 
 fn start(paths: &Paths) -> ConfigWatcher {

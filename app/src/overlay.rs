@@ -8,15 +8,14 @@ use eframe::egui::{
     self, Align2, FontFamily, FontId, Id, Rect, Sense, Stroke, StrokeKind, ViewportId, pos2, vec2,
 };
 
-use crate::app::{
-    ACCENT, BUTTON_HOVER, DIM_TEXT, NOTICE_BG, NOTICE_ERROR_BG, STRONG_TEXT, TangramApp,
-};
+use crate::app::TangramApp;
 use crate::palette::{AppColor, Tok};
 use crate::picker::PickerOutcome;
 use crate::render::Metrics;
 use crate::search::BarClick;
 use crate::style;
 use crate::tiles::{BlockGeom, Icon, paint_icon};
+use crate::view::ui::{ACCENT, BTN_HOVER, DIM, NOTICE, NOTICE_ERROR, STRONG};
 use tangram_i18n::t;
 use tangram_i18n_egui::{PainterText, ResponseText};
 
@@ -66,14 +65,14 @@ impl TangramApp {
         let painter = ui.painter();
         for n in self.notices.iter().rev().take(5) {
             // Resolved now: a language switch also changes the notices already shown.
-            let galley = painter.layout_t(&n.text, font.clone(), STRONG_TEXT.c(), width - 40.0);
+            let galley = painter.layout_t(&n.text, font.clone(), STRONG.c(), width - 40.0);
             let h = galley.size().y + 12.0;
             let r = Rect::from_min_size(pos2(area.center().x - width / 2.0, y - h), vec2(width, h));
             y -= h + 6.0;
             painter.rect_filled(
                 r,
                 style::round(style::RADIUS),
-                if n.error { NOTICE_ERROR_BG } else { NOTICE_BG },
+                if n.error { NOTICE_ERROR } else { NOTICE },
             );
             painter.rect_stroke(
                 r,
@@ -81,7 +80,7 @@ impl TangramApp {
                 Stroke::new(1.0, Tok(AppColor::ToastBorder)),
                 StrokeKind::Inside,
             );
-            painter.galley(r.min + vec2(10.0, 6.0), galley, STRONG_TEXT.c());
+            painter.galley(r.min + vec2(10.0, 6.0), galley, STRONG.c());
             // The close button sits on the last line: when the notice below is closed and this one slides down, its button
             // is where the other one was, so a second click closes the next one instead of hitting what lies behind.
             let b = Rect::from_min_size(pos2(r.max.x - 26.0, r.max.y - 24.0), vec2(20.0, 20.0));
@@ -89,9 +88,9 @@ impl TangramApp {
                 .interact(b, Id::unique(("notice", n.id)), Sense::CLICK)
                 .on_hover_t(t::overlay::close_notice());
             if resp.hovered() {
-                painter.rect_filled(b, style::round(style::RADIUS_SM), BUTTON_HOVER);
+                painter.rect_filled(b, style::round(style::RADIUS_SM), BTN_HOVER);
             }
-            paint_icon(painter, b.shrink(5.0), Icon::Close, STRONG_TEXT.c());
+            paint_icon(painter, b.shrink(5.0), Icon::Close, STRONG.c());
             if resp.clicked() {
                 close.push(n.id);
             }
@@ -109,7 +108,7 @@ impl TangramApp {
         if !geoms.iter().any(|g| g.id == bar.block) {
             return None;
         }
-        let term = self.blocks.get(&bar.block).and_then(|b| b.term.as_ref())?;
+        let term = self.blocks.term(&bar.block).and_then(|b| b.term.as_ref())?;
         bar.update(term, now)
     }
 
@@ -129,7 +128,7 @@ impl TangramApp {
             return;
         };
         let active = focused == Some(g.id);
-        if let Some(term) = self.blocks.get(&g.id).and_then(|b| b.term.as_ref()) {
+        if let Some(term) = self.blocks.term(&g.id).and_then(|b| b.term.as_ref()) {
             bar.paint_highlights(&ui.painter_at(g.body), g.origin, &g.m, &term.viewport());
         }
         let (click, rect) = bar.paint(ui, g.body, area, active);
@@ -233,26 +232,16 @@ impl TangramApp {
             let resp = ui.interact(r, Id::unique(("empty-tab-start", id)), Sense::click());
             let p = ui.painter();
             if resp.hovered() {
-                p.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_HOVER);
+                p.rect_filled(r, style::round(style::RADIUS_SM), BTN_HOVER);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            crate::icons::paint(
-                p,
-                icon,
-                r.left_center() + vec2(18.0, 0.0),
-                15.0,
-                DIM_TEXT.c(),
-            );
+            crate::icons::paint(p, icon, r.left_center() + vec2(18.0, 0.0), 15.0, DIM.c());
             p.text_t(
                 r.left_center() + vec2(42.0, 0.0),
                 Align2::LEFT_CENTER,
                 &label,
                 font.clone(),
-                if resp.hovered() {
-                    STRONG_TEXT.c()
-                } else {
-                    DIM_TEXT.c()
-                },
+                if resp.hovered() { STRONG.c() } else { DIM.c() },
             );
             if let Some(key) = self.config.keymap.bindings_for(id).first() {
                 p.text_t(
@@ -260,7 +249,7 @@ impl TangramApp {
                     Align2::RIGHT_CENTER,
                     key.label(),
                     small.clone(),
-                    DIM_TEXT.c(),
+                    DIM.c(),
                 );
             }
             if resp.clicked() {

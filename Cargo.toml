@@ -1,13 +1,13 @@
-[workspace]
+﻿[workspace]
 resolver = "3"
 # Library crates live in crates/<name>/. Spikes (M0 prototypes) are added explicitly,
-# e.g. "spikes/editor" — a glob over a missing directory makes cargo fail.
+# e.g. "spikes/rdp-view" â€” a glob over a missing directory makes cargo fail.
 members = ["app", "crates/*"]
 # Modified copies of third-party crates: used via [patch.crates-io], not linted as ours.
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.4.4"
+version = "0.4.5"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -15,6 +15,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
+tangram-base = { path = "crates/tangram-base" }
 tangram-pty = { path = "crates/tangram-pty" }
 tangram-admin = { path = "crates/tangram-admin" }
 tangram-layout = { path = "crates/tangram-layout" }
@@ -111,11 +112,14 @@ unsafe_op_in_unsafe_fn = "deny"
 # Runtime paths must not panic; tests may (see clippy.toml).
 unwrap_used = "warn"
 expect_used = "warn"
+# No debugging leftovers or placeholders in committed code.
+dbg_macro = "deny"
+todo = "deny"
 
 # Release: optimise for speed (terminal throughput), keep size down with LTO + strip.
 # panic stays "unwind" so a panicking worker thread/task does not take down the whole app.
 # Debug builds: line tables only for our crates (backtraces keep file:line), no debug info for
-# dependencies. Keeps target/ (Windows, WSL, every agent worktree) small; see PROGRESS.md §6.
+# dependencies. Keeps target/ (Windows, WSL, every agent worktree) small; see PROGRESS.md Â§6.
 [profile.dev]
 debug = "line-tables-only"
 

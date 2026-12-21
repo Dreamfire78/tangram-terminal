@@ -51,7 +51,7 @@ shell-default-desc = The shell that new terminals start.
 
 # [window]
 window-language = Language
-window-language-desc = Language of the user interface, the error messages, and the output of the command line: auto follows the Windows display language (German → German, any other → English), de = German, en = English. Takes effect immediately.
+window-language-desc = Language of the user interface, the error messages, and the output of the command line: auto follows the display language of the system (German → German, any other → English), de = German, en = English. Takes effect immediately.
 window-zoom = Zoom
 window-zoom-desc = Global zoom factor of the user interface (1.0 = 100%).
 window-width = Window width

@@ -15,13 +15,34 @@ const GAP: f32 = 16.0;
 /// Shortest width worth showing for a shortened right text.
 const MIN_RIGHT_W: f32 = 60.0;
 
-/// `text` shortened with "…" so that it is at most `max_w` wide according to `measure`.
+/// `text` shortened with "…" so that it is at most `max_w` wide according to `measure` (unchanged if it fits;
+/// only "…" if not even one character fits). Spaces in front of the "…" are dropped.
 pub(crate) fn ellipsize(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
+    match fitting_prefix(text, max_w, measure) {
+        None => text.to_owned(),
+        Some(prefix) => format!("{}…", prefix.trim_end()),
+    }
+}
+
+/// Like [`ellipsize`], but keeps spaces in front of the "…".
+pub(crate) fn ellipsize_keep_spaces(
+    text: &str,
+    max_w: f32,
+    measure: &dyn Fn(&str) -> f32,
+) -> String {
+    match fitting_prefix(text, max_w, measure) {
+        None => text.to_owned(),
+        Some(prefix) => prefix + "…",
+    }
+}
+
+/// `None` if `text` fits in `max_w`; otherwise its longest prefix (whole characters) that fits together with
+/// "…" (widths grow with the length, so a binary search finds it).
+fn fitting_prefix(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> Option<String> {
     if measure(text) <= max_w {
-        return text.to_owned();
+        return None;
     }
     let chars: Vec<char> = text.chars().collect();
-    // Longest prefix that fits together with the ellipsis (widths grow with the length).
     let (mut lo, mut hi) = (0usize, chars.len());
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
@@ -32,8 +53,7 @@ pub(crate) fn ellipsize(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -
             hi = mid - 1;
         }
     }
-    let prefix: String = chars[..lo].iter().collect();
-    format!("{}…", prefix.trim_end())
+    Some(chars[..lo].iter().collect())
 }
 
 /// The segments joined by `sep`; trailing (least important) segments are dropped until the text
@@ -170,6 +190,24 @@ mod tests {
         assert_eq!(ellipsize("abcdef", 40.0, &m), "abc…");
         assert_eq!(ellipsize("abcdef", 5.0, &m), "…");
         assert_eq!(ellipsize("ab  cdef", 40.0, &m), "ab…");
+        assert_eq!(ellipsize("README.md", 50.0, &m), "READ…");
+        assert_eq!(ellipsize("ab cd", 40.0, &m), "ab…");
+    }
+
+    #[test]
+    fn ellipsize_keep_spaces_cuts_at_character_boundaries() {
+        assert_eq!(ellipsize_keep_spaces("a.md", 100.0, &m), "a.md");
+        assert_eq!(
+            ellipsize_keep_spaces("config.toml", 110.0, &m),
+            "config.toml"
+        );
+        assert_eq!(
+            ellipsize_keep_spaces("configuration.toml", 70.0, &m),
+            "config…"
+        );
+        assert_eq!(ellipsize_keep_spaces("abc", 5.0, &m), "…");
+        assert_eq!(ellipsize_keep_spaces("ä€😀xyz", 40.0, &m), "ä€😀…");
+        assert_eq!(ellipsize_keep_spaces("ab cd", 40.0, &m), "ab …");
     }
 
     #[test]

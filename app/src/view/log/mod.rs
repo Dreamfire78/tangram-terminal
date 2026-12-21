@@ -405,11 +405,8 @@ impl LogView {
                 connection: None,
                 live: 0,
             });
-        let feed = host.app.take_stream_feed(s.live);
-        let local = host
-            .app
-            .source(&tangram_layout::Source::Local)
-            .unwrap_or(src);
+        let feed = host.take_stream_feed(s.live);
+        let local = host.source(&tangram_layout::Source::Local).unwrap_or(src);
         let spec = BlockSpec::Stream {
             title: s.title,
             command: s.command,
@@ -449,10 +446,10 @@ impl LogView {
             ),
         };
         // Not decided yet (a file just opened): the setting.
-        let wrap = wrap.unwrap_or(host.app.config.settings.window.wrap_by_default);
+        let wrap = wrap.unwrap_or(host.config().settings.window.wrap_by_default);
         let name = src.style().file_name(&path).unwrap_or_else(|| path.clone());
-        let rule_defs = host.app.config.log_view.rules.clone();
-        let level_defs = host.app.config.log_view.levels.clone();
+        let rule_defs = host.config().log_view.rules.clone();
+        let level_defs = host.config().log_view.levels.clone();
         let rules = Arc::new(RuleSet::with_levels(&rule_defs, &level_defs));
         let mut hidden_levels = f.hidden_levels.clone();
         filter::prune_hidden(&mut hidden_levels, &rules);
@@ -554,7 +551,7 @@ impl LogView {
         let name = save::file_name(program.as_deref());
         self.lines.refresh();
         let text = self.lines.shown_text();
-        let waker = host.app.waker.clone();
+        let waker = host.waker();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waker());
         self.error = None;
         self.saving = Some(save::start(text, name, wake.clone()));
@@ -601,7 +598,7 @@ impl LogView {
         self.initial_done = false;
         let path = self.path.clone();
         let rules = self.shared_rules.clone();
-        let waker = host.app.waker.clone();
+        let waker = host.waker();
         self.queued = Arc::new(AtomicUsize::new(0));
         let queued = self.queued.clone();
         self.follow_job = Some(self.src.fs().run(move |fs: &dyn FileSystem| {
@@ -931,7 +928,7 @@ impl LogView {
 
     /// Picks up changed rules from the configuration (live).
     fn check_rules(&mut self, host: &mut Host) {
-        let cfg = &host.app.config.log_view;
+        let cfg = &host.config().log_view;
         if cfg.rules == self.rule_defs && cfg.levels == self.level_defs {
             return;
         }
@@ -1153,9 +1150,7 @@ impl LogView {
     // ----- selection and clipboard -----------------------------------------------------------
 
     fn copy_text(host: &mut Host, text: String) {
-        if let Some(cb) = host.app.clipboard.as_mut() {
-            let _ = cb.set_text(text);
-        }
+        host.clipboard_set(text);
     }
 
     fn copy_lines(&self, host: &mut Host) {
@@ -1303,11 +1298,7 @@ impl LogView {
                 return true;
             }
             Key::V if ctrl => {
-                let t = host
-                    .app
-                    .clipboard
-                    .as_mut()
-                    .and_then(|cb| cb.get_text().ok());
+                let t = host.clipboard_get();
                 if let Some(t) = t {
                     let one = t.lines().next().unwrap_or("").to_owned();
                     self.insert_text(&one);
@@ -1412,9 +1403,7 @@ impl LogView {
             item::COPY_LINES => self.copy_lines(host),
             item::SELECT_ALL => self.select_all(),
             item::TO_END => self.go_to_end(),
-            item::RULES => host
-                .app
-                .open_settings(Some(crate::settings::SectionId::LogView)),
+            item::RULES => host.open_settings(Some(crate::settings::SectionId::LogView)),
             item::AS_EDITOR => {
                 // Replaces the log in this block.
                 let src = self.src.clone();

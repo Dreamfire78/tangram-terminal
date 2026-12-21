@@ -9,6 +9,8 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+# Poison-tolerant locks, the waker type, hex.
+tangram-base = { workspace = true }
 tangram-ssh.workspace = true
 # Remembered sudo/su passwords; a workspace crate.
 tangram-secrets.workspace = true

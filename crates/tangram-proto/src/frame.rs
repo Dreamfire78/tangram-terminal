@@ -20,6 +20,12 @@ pub const HEADER_LEN: usize = 1 + 1 + 8;
 pub const MAX_FRAME: usize = 1 << 20;
 /// Payload size of one fragment the writer produces.
 pub const DEFAULT_FRAGMENT: usize = 64 * 1024;
+/// Most messages a receiver assembles at the same time (distinct IDs with outstanding fragments). An honest
+/// writer has at most one open message per ID with queued data: the helper serves at most `max_inflight` (256)
+/// requests at once, plus events; the program never runs that many fragmented requests. Four times that leaves
+/// ample room, while empty fragments with ever new IDs (which cost no payload bytes) can no longer grow memory
+/// without bound.
+pub const MAX_PARTIAL: usize = 1024;
 
 /// Flag: more fragments of this message follow.
 pub const FLAG_MORE: u8 = 0x01;
@@ -27,18 +33,28 @@ pub const FLAG_MORE: u8 = 0x01;
 /// Kind of a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
+    /// First message of the client: the protocol versions it speaks and its limits ([`crate::msg::Hello`]).
     Hello,
+    /// Answer of the helper to `HELLO`: the version chosen and the helper's capabilities.
     Welcome,
+    /// Answer of the helper to `HELLO` when no version is common.
     Reject,
+    /// A request of the client; its ID names the request.
     Request,
+    /// The client gives up request `id`.
     Cancel,
+    /// The client allows the helper to send that many more chunks of stream `id` ([`crate::msg::encode_credit`]).
     Credit,
+    /// The final answer to a request.
     Response,
+    /// One element of a stream.
     Item,
+    /// A message of the helper that belongs to no request.
     Event,
 }
 
 impl Kind {
+    /// The byte that stands for the kind in the frame header.
     pub fn code(self) -> u8 {
         match self {
             Kind::Hello => 1,
@@ -53,6 +69,7 @@ impl Kind {
         }
     }
 
+    /// The kind for a header byte; `None` if it is unknown.
     pub fn from_code(c: u8) -> Option<Kind> {
         Some(match c {
             1 => Kind::Hello,
@@ -72,21 +89,34 @@ impl Kind {
 /// Fatal stream error: the connection cannot continue.
 #[derive(Debug)]
 pub enum FrameError {
+    /// Reading or writing the stream failed.
     Io(io::Error),
     /// Clean end of input at a frame boundary.
     Eof,
     /// Length field larger than `MAX_FRAME` or smaller than the header.
     BadLength(u64),
+    /// The kind byte of the header is not known.
     UnknownKind(u8),
+    /// The flags byte of the header has bits that are not defined.
     UnknownFlags(u8),
     /// The reassembled message would exceed the receiver's limit.
     MessageTooLarge {
+        /// ID of the message.
         id: u64,
+        /// The limit in bytes.
         limit: usize,
     },
     /// A fragment of another kind arrived while a message with this ID was being assembled.
     KindMismatch {
+        /// ID of the message.
         id: u64,
+    },
+    /// A fragment would open more than `limit` half-assembled messages at once.
+    TooManyPartial {
+        /// ID of the message.
+        id: u64,
+        /// The limit.
+        limit: usize,
     },
     /// The magic bytes were not found.
     BadMagic,
@@ -104,6 +134,12 @@ impl fmt::Display for FrameError {
                 write!(f, "message {id} exceeds limit of {limit} bytes")
             }
             FrameError::KindMismatch { id } => write!(f, "fragment kind mismatch for message {id}"),
+            FrameError::TooManyPartial { id, limit } => {
+                write!(
+                    f,
+                    "message {id} exceeds limit of {limit} half-assembled messages"
+                )
+            }
             FrameError::BadMagic => f.write_str("protocol magic not found"),
         }
     }
@@ -120,17 +156,24 @@ impl From<io::Error> for FrameError {
 /// One frame as read from the stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
+    /// What the frame is.
     pub kind: Kind,
+    /// More fragments of the message follow.
     pub more: bool,
+    /// ID of the message.
     pub id: u64,
+    /// The bytes of this fragment.
     pub payload: Vec<u8>,
 }
 
 /// A complete (reassembled) message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
+    /// What the message is.
     pub kind: Kind,
+    /// ID of the message.
     pub id: u64,
+    /// All bytes, fragments joined.
     pub payload: Vec<u8>,
 }
 
@@ -275,8 +318,9 @@ pub fn read_magic_with(
     }
 }
 
-/// Reads frames and reassembles fragmented messages (per ID), enforcing `max_message` per message and twice
-/// that for all half-assembled messages together (a peer cannot make us buffer without bound).
+/// Reads frames and reassembles fragmented messages (per ID), enforcing `max_message` per message, twice that
+/// for all half-assembled messages together and at most [`MAX_PARTIAL`] of them (a peer cannot make us buffer
+/// without bound).
 pub struct MessageReader<R> {
     inner: R,
     max_message: usize,
@@ -286,6 +330,7 @@ pub struct MessageReader<R> {
 }
 
 impl<R: Read> MessageReader<R> {
+    /// A reader of messages from `inner` that accepts messages up to `max_message` bytes.
     pub fn new(inner: R, max_message: usize) -> Self {
         Self {
             inner,
@@ -295,6 +340,7 @@ impl<R: Read> MessageReader<R> {
         }
     }
 
+    /// Changes the limit for the size of a message, in bytes.
     pub fn set_max_message(&mut self, max: usize) {
         self.max_message = max;
     }
@@ -303,6 +349,7 @@ impl<R: Read> MessageReader<R> {
         self.max_message.saturating_mul(2)
     }
 
+    /// The stream that is read.
     pub fn get_mut(&mut self) -> &mut R {
         &mut self.inner
     }
@@ -341,6 +388,12 @@ impl<R: Read> MessageReader<R> {
                         return Err(FrameError::MessageTooLarge { id: f.id, limit });
                     }
                     if f.more {
+                        if self.partial.len() >= MAX_PARTIAL {
+                            return Err(FrameError::TooManyPartial {
+                                id: f.id,
+                                limit: MAX_PARTIAL,
+                            });
+                        }
                         self.buffered += f.payload.len();
                         self.partial.insert(f.id, (f.kind, f.payload));
                         None
@@ -563,6 +616,45 @@ mod tests {
         for id in 1..=5 {
             assert_eq!(r.read().unwrap().id, id);
         }
+    }
+
+    #[test]
+    fn empty_fragments_with_new_ids_are_bounded() {
+        // SB-02: empty `MORE` fragments cost no payload bytes, so only a count limit stops them.
+        let mut buf = Vec::new();
+        for id in 1..=10_000u64 {
+            write_frame(&mut buf, Kind::Response, true, id, &[]).unwrap();
+        }
+        let mut r = MessageReader::new(Cursor::new(buf), 4096);
+        match r.read() {
+            Err(FrameError::TooManyPartial { id, limit }) => {
+                assert_eq!(limit, MAX_PARTIAL);
+                assert_eq!(id, MAX_PARTIAL as u64 + 1);
+            }
+            other => panic!("expected TooManyPartial, got {other:?}"),
+        }
+        assert_eq!(r.partial.len(), MAX_PARTIAL);
+    }
+
+    #[test]
+    fn partial_limit_allows_exactly_max_and_frees_slots() {
+        // MAX_PARTIAL open messages are fine; completing one frees its slot for a new ID.
+        let mut buf = Vec::new();
+        for id in 1..=MAX_PARTIAL as u64 {
+            write_frame(&mut buf, Kind::Item, true, id, b"a").unwrap();
+        }
+        write_frame(&mut buf, Kind::Item, false, 1, b"b").unwrap();
+        write_frame(&mut buf, Kind::Item, true, 100_000, b"c").unwrap();
+        // Continuing an open message never counts as a new one.
+        write_frame(&mut buf, Kind::Item, true, 2, b"d").unwrap();
+        write_frame(&mut buf, Kind::Item, false, 100_000, b"e").unwrap();
+        let mut r = MessageReader::new(Cursor::new(buf), 4096);
+        let m = r.read().unwrap();
+        assert_eq!((m.id, m.payload), (1, b"ab".to_vec()));
+        let m = r.read().unwrap();
+        assert_eq!((m.id, m.payload), (100_000, b"ce".to_vec()));
+        assert!(matches!(r.read(), Err(FrameError::Eof)));
+        assert_eq!(r.partial.len(), MAX_PARTIAL - 1);
     }
 
     #[test]

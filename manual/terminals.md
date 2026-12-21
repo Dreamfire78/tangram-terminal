@@ -11,8 +11,9 @@ The keys named in this chapter are the defaults; to change them, see [Keyboard s
 
 You can open a terminal in several ways:
 
-- Press `Alt+N` to open a new terminal next to the active block. It starts in the same folder and on the same connection
-  as the active block.
+- Press `Alt+N` to open a new terminal next to the active block. It starts on the same connection as the active block.
+  Next to a local terminal it starts in the same folder; next to a terminal on an SSH host or in WSL it starts a new
+  shell on that connection in the home folder, because only local shells pass on their folder.
 - Press `Alt+G` or click **Terminal** in the [sidebar](interface.md#the-sidebar) to choose a shell or a connection from
   a list (see below).
 - Split the active block with `Alt+D` (new block on the right) or `Alt+Shift+D` (new block below). See
@@ -75,7 +76,7 @@ each profile you can:
 |---|---|
 | **ID** | A short name without spaces or quotation marks, for example `pwsh-admin`. A profile with the ID of a built-in profile replaces it. |
 | **Name** | The name shown in lists and block headers. Empty: the ID. |
-| **Program** | A program name that is found in `PATH`, or a full path. |
+| **Program** | A program name that is found in `PATH`, or a full path. On Windows, Tangram Terminal looks for a name only in the folders of `PATH` that are full paths and then in the Windows system folder (`System32`), never in the current folder. |
 | **Arguments** | One argument per line. |
 | **Folder** | The start folder. Empty: your user folder. |
 | **Environment** | Additional variables, one `NAME=value` per line. |
@@ -181,7 +182,7 @@ protection (confirm multi-line paste)** (`terminal.paste_protection`).
 
 Scroll with the mouse wheel or with the keys `Shift+PgUp` and `Shift+PgDn` (one page), `Shift+Home` (start of the
 history), and `Shift+End` (back to the bottom). The setting **Scrollback lines** (`terminal.scrollback_lines`) sets how
-many lines you can scroll back to (10000 by default).
+many lines you can scroll back to (10,000 by default).
 
 `Alt+K` clears the terminal.
 
@@ -224,8 +225,9 @@ Multiexec lasts only while the program runs; after a restart, it is off.
 
 When the program in a terminal ends, the block stays open so that you can read the output. It shows a line such as
 "[Process ended, code 0]" and a chip **ended**. Press `Enter` or click the **Restart** button in the header to start the
-shell again. If the program cannot be started at all, the block shows "[Could not start the shell: …]" and `Enter` tries
-again; you can correct the profile in the settings.
+shell again. If the program cannot be started at all, the block shows the chip **start failed** and a message such as
+"Error: “pwsh” could not be started (…)". `Enter` or **Restart** tries again. You can correct the profile in the
+settings; see [A shell does not start](troubleshooting.md#a-shell-does-not-start).
 
 For a terminal on a remote host, the block shows "[Session ended] – Enter: new session" or "[Connection lost] – Enter:
 reconnect". See [SSH](ssh.md).
@@ -256,7 +258,8 @@ with **Restore session** (`window.restore_session`); see
 
 If a terminal would start in a network folder (for example a `\\server\share` path from the saved state), Tangram
 Terminal first asks "Start in the network folder …?" because Windows has to connect to the server for this. Choose
-**Start there** or **Start in the home folder**.
+**Start there** or **Start in the home folder**. The question grows and shrinks with the global zoom (**Zoom in** and
+**Zoom out** in the app menu); see [Zoom](blocks-tabs-windows.md#zoom).
 
 ## Display
 

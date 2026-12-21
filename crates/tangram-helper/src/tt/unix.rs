@@ -3,8 +3,8 @@
 
 use super::stream::{StreamRequest, Streams, offer_stream};
 use super::{
-    Cli, IO_TIMEOUT, Limiter, PanelRequest, Reply, Request, TtError, decode_reply, encode_reply,
-    handle_request, help_text, parse_args_piped, read_message, resolve, version_text,
+    Cli, IO_TIMEOUT, Limiter, PanelRequest, Reply, Request, TtError, UsageText, decode_reply,
+    encode_reply, handle_request, help_text, parse_args_piped, read_message, resolve, version_text,
     write_message,
 };
 use std::ffi::{OsStr, OsString};
@@ -917,21 +917,12 @@ fn prepare_rc(dir: &Path, hook: RcHook) -> io::Result<PathBuf> {
         if std::fs::read(&path).is_ok_and(|old| old == content.as_bytes()) {
             continue;
         }
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            f.write_all(content.as_bytes())?;
-        }
-        if let Err(e) = std::fs::rename(&tmp, &path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
+        // Private (0600), through an unpredictable temporary name; the folders were checked above.
+        let opts = tangram_base::ReplaceOptions {
+            create_parents: false,
+            ..tangram_base::ReplaceOptions::private()
+        };
+        tangram_base::replace_file(&path, content.as_bytes(), opts)?;
     }
     Ok(rc)
 }

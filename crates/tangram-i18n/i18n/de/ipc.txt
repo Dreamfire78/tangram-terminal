@@ -10,7 +10,7 @@ help-exit = Exit-Codes:\n  0  geöffnet (bzw. Hilfe gezeigt)\n  1  Fehler (Pfad 
 version = Tangram Terminal {version}
 help = {intro}\n\n{commands}\n\n{examples}\n\n{notes}\n\n{exit}
 usage = Aufruf:\n  tt view <pfad>    Ordner oder Datei in Tangram Terminal öffnen\n  tt edit <datei>   Datei im Editor öffnen\n  tt monitor        System-Block öffnen (auch: tt mon)\n  tt procs          Prozesse-Block öffnen (auch: tt ps)\n  befehl | tt view  Ausgabe einer Pipe zeigen\n  tt view -- befehl Ausgabe eines Befehls zeigen\nMehr: tt help
-unknown-command = tt: unbekannter Befehl „{other}“.\n\n{help}
+unknown-command = tt: unbekannter Befehl „{other}“.\n{usage}
 missing-path = tt {op}: Pfad fehlt.\n{usage}
 one-path-only = tt {op}: genau ein Pfad erwartet (Pfade mit Leerzeichen in Anführungszeichen).\n{usage}
 

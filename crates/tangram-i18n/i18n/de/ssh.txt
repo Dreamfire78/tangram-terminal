@@ -13,6 +13,7 @@ needs-host-key = Host-Schlüssel muss bestätigt werden
 needs-password = Passwort nötig
 needs-passphrase = Passphrase für Schlüssel {path} nötig
 needs-kbd = Eingabe für die Anmeldung nötig
+needs-key-file = Öffnen der Schlüsseldatei {path} muss bestätigt werden
 
 # Warum eine Verbindung endete.
 reason-by-user = Verbindung getrennt

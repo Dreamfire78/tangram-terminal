@@ -20,7 +20,7 @@ use tangram_sys::{LocalSystem, Sampler, SamplerConfig, SysWorker, SystemSource};
 use super::remote::{HelperLink, LinkState};
 
 /// Wakes the window (a job is done, a new sample is there).
-pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
+pub(crate) use tangram_base::Waker;
 
 /// Worker threads for file access (a hanging network drive blocks only one of them).
 const FS_THREADS: usize = 4;

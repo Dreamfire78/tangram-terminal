@@ -13,11 +13,11 @@
 //!
 //! The registrations live as long as the program. [`SystemEvents::inject`] plays an event for tests.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 /// Wakes the program's window.
-pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
+pub(crate) use tangram_base::Waker;
 
 /// What happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +179,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_accepts_the_registrations() {
-        SystemEvents::start(Arc::new(|| {}));
+        SystemEvents::start(std::sync::Arc::new(|| {}));
         assert_eq!(platform::REGISTERED.get(), Some(&(0, 0)));
     }
 

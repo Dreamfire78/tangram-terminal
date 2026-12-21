@@ -14,8 +14,8 @@ use tangram_config::{BatchOp, ConnectionKind, ConnectionSource, OwnRdp, OwnSsh};
 use tangram_i18n::{Text, t};
 
 use super::{
-    Btn, BtnAct, Confirm, ConfirmKind, ConnCmd, ConnView, EditForm, FieldChoice, FieldId,
-    FormField, FormGroup, ListCtx, MRow, ManageItem, open_in_tab_of,
+    Confirm, ConfirmKind, ConnCmd, ConnView, EditForm, FieldChoice, FieldId, FormField, FormGroup,
+    ListCtx, MRow, ManageItem, open_in_tab_of,
 };
 
 // ----- the selection ----------------------------------------------------------------------------
@@ -348,58 +348,6 @@ impl ConnView {
         }
     }
 
-    /// The buttons of "Verwalten" while several connections are chosen: those that are about the selection
-    /// name how many; those that only work on one connection are left out.
-    pub(super) fn multi_buttons(&self, cx: &ListCtx) -> Vec<Btn> {
-        let items = self.picked_items(cx);
-        let n = items.len();
-        let btn = |label: Text, act, enabled: bool, tip: Option<Text>| Btn {
-            label,
-            act,
-            enabled,
-            danger: false,
-            tip: (!enabled).then_some(tip).flatten(),
-        };
-        let editable = items.iter().any(|it| editable(it));
-        let deletable = DeleteMany::plan_in(&items, cx.connections).0.any();
-        let copyable = items.iter().any(|it| {
-            it.entry.source == ConnectionSource::Own
-                && matches!(it.entry.kind, ConnectionKind::Ssh | ConnectionKind::Rdp)
-        });
-        vec![
-            btn(t::conn::btn_new_ssh(), BtnAct::New, true, None),
-            btn(t::conn::btn_new_rdp(), BtnAct::NewRdp, true, None),
-            btn(
-                t::connmulti::btn_edit(n),
-                BtnAct::EditMany,
-                editable,
-                Some(t::connmulti::tip_nothing_editable()),
-            ),
-            Btn {
-                danger: true,
-                ..btn(
-                    t::connmulti::btn_delete(n),
-                    BtnAct::DeleteMany,
-                    deletable,
-                    Some(t::connmulti::tip_nothing_deletable()),
-                )
-            },
-            btn(
-                t::teamwrite::btn_copy(),
-                BtnAct::CopyToFile,
-                copyable,
-                Some(t::teamwrite::err_nothing_to_copy()),
-            ),
-            btn(
-                t::connmulti::btn_clear(),
-                BtnAct::ClearSelection,
-                true,
-                None,
-            ),
-            btn(t::import::btn_import(), BtnAct::Import, true, None),
-        ]
-    }
-
     /// "n bearbeiten …": the form of the chosen connections that can be changed here.
     pub(super) fn edit_many(&mut self, cx: &ListCtx) {
         let items = self.picked_items(cx);
@@ -432,7 +380,7 @@ impl ConnView {
 
 /// Whether the form of several connections can change `it`: SSH and RDP connections (not those of PuTTY or
 /// SuperPuTTY) and WSL distributions.
-fn editable(it: &ManageItem) -> bool {
+pub(super) fn editable(it: &ManageItem) -> bool {
     !it.entry.source.is_foreign()
         && matches!(
             it.entry.kind,
@@ -931,6 +879,8 @@ impl EditForm {
             })),
             team: None,
             file: None,
+            pair: None,
+            baseline: None,
         }
         .arrange();
         // Nothing is written until a field is switched on: "Erweitert" starts closed.

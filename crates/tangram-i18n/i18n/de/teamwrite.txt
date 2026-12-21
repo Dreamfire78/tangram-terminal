@@ -26,13 +26,12 @@ applies-me-own = nur für mich
 applies-me-override = nur für mich (Abweichung)
 applies-file = für alle in „{name}“
 title-edit-file = {name} in „{file}“ bearbeiten (für alle)
-hint-file = Gilt für alle, die die Verbindungsdatei „{file}“ nutzen. Gespeicherte Passwörter werden dort nie abgelegt; wähle sie über „Nur für mich …“.
-hint-only-me = Nur für dich: Ausgefüllte Felder werden als eigene Abweichung in connections.toml gespeichert; die Verbindungsdatei bleibt unverändert. „Bearbeiten“ ändert die Verbindung für alle.
-err-no-secret = Gespeicherte Passwörter werden nie in eine Verbindungsdatei geschrieben. Lass das Feld leer und wähle das Passwort danach über „Nur für mich …“.
+hint-file = Gilt für alle, die die Verbindungsdatei „{file}“ nutzen. Gespeicherte Passwörter werden dort nie abgelegt; wähle bei „Gilt für“ „nur für mich“, um sie einzustellen.
+hint-only-me = Nur für dich: Ausgefüllte Felder werden als eigene Abweichung in connections.toml gespeichert; die Verbindungsdatei bleibt unverändert. Wähle bei „Gilt für“ die Datei, um die Verbindung für alle zu ändern.
+err-no-secret = Gespeicherte Passwörter werden nie in eine Verbindungsdatei geschrieben. Lass das Feld leer und wähle das Passwort danach mit „Bearbeiten“ nur für dich.
 saving = Wird in der Verbindungsdatei gespeichert …
 
 # Schaltflächen und Kontextmenü.
-btn-only-me = Nur für mich …
 btn-copy = In Verbindungsdatei kopieren …
 
 # Aus einer Verbindungsdatei löschen.
@@ -43,7 +42,7 @@ confirm-delete-many[other] = {n} Verbindungen werden für alle aus ihren Verbind
 # Eigene Verbindungen in eine Verbindungsdatei kopieren.
 title-copy[one] = {n} Verbindung in eine Verbindungsdatei kopieren
 title-copy[other] = {n} Verbindungen in eine Verbindungsdatei kopieren
-hint-copy = Die Verbindungen werden in die Verbindungsdatei kopiert und gelten für alle, die sie nutzen; deine eigenen bleiben. Nie mitkopiert: gespeicherte Passwörter und Antworten des Programms (Remote-Helfer, dauerhafte Sitzungen). Benutzername und Schlüsseldatei sind oft persönlich: bei Bedarf abschalten.
+hint-copy = Die Verbindungen werden in die Verbindungsdatei kopiert und gelten für alle, die sie nutzen; deine eigenen bleiben, solange „eigene danach entfernen“ aus ist. Nie mitkopiert: gespeicherte Passwörter und Antworten des Programms (Remote-Helfer, dauerhafte Sitzungen); beim Verschieben bleiben sie als deine Abweichungen erhalten. Benutzername und Schlüsseldatei sind oft persönlich: bei Bedarf abschalten.
 label-copy-file = Verbindungsdatei
 label-preview = Wird kopiert
 btn-browse = Durchsuchen …
@@ -55,7 +54,9 @@ label-new-name = Name des Blocks
 ph-new-name = aus dem Dateinamen
 switch-copy-user = Benutzernamen mitkopieren
 switch-copy-key = Schlüsseldatei mitkopieren
+switch-move = eigene danach entfernen
 label-same = Gleicher Name
+label-move = Verschieben
 same-skip = überspringen
 same-replace = ersetzen
 same-rename = umbenennen
@@ -73,11 +74,13 @@ info-copied[one] = {n} Verbindung nach „{file}“ kopiert.
 info-copied[other] = {n} Verbindungen nach „{file}“ kopiert.
 info-created[one] = Verbindungsdatei „{file}“ mit {n} Verbindung angelegt und eingebunden (Änderungen erlaubt).
 info-created[other] = Verbindungsdatei „{file}“ mit {n} Verbindungen angelegt und eingebunden (Änderungen erlaubt).
+info-own-removed[one] = {n} eigene Verbindung entfernt.
+info-own-removed[other] = {n} eigene Verbindungen entfernt.
 info-copy-skipped[one] = {n} übersprungen (Name vorhanden).
 info-copy-skipped[other] = {n} übersprungen (Namen vorhanden).
 
 # Tooltip des Quellen-Chips einer Verbindung aus einer Datei, die geändert werden darf.
-tip-chip = Aus der eingebundenen Verbindungsdatei „{name}“ (Änderungen erlaubt: „Bearbeiten“ ändert sie für alle; „Nur für mich …“ hält eigene Abweichungen in connections.toml)
+tip-chip = Aus der eingebundenen Verbindungsdatei „{name}“ (Änderungen erlaubt: „Bearbeiten“ mit „Gilt für“ ändert sie für alle, „nur für mich“ hält eigene Abweichungen in connections.toml)
 # Dasselbe, aber die Datei ist für den Nutzer schreibgeschützt, obwohl „Änderungen erlauben“ an ist.
 tip-chip-protected = Aus der eingebundenen Verbindungsdatei „{name}“ (für dich schreibgeschützt: nur gelesen; eigene Abweichungen stehen in connections.toml)
 

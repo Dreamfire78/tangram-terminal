@@ -479,16 +479,6 @@ fn gaps_map_to_the_new_index() {
 }
 
 #[test]
-fn long_titles_are_cut_with_an_ellipsis() {
-    let w = |s: &str| s.chars().count() as f32 * 10.0;
-    assert_eq!(fit_text("a.md", 100.0, w), "a.md");
-    assert_eq!(fit_text("config.toml", 110.0, w), "config.toml");
-    assert_eq!(fit_text("configuration.toml", 70.0, w), "config\u{2026}");
-    assert_eq!(fit_text("abc", 5.0, w), "\u{2026}");
-    assert_eq!(fit_text("ä€😀xyz", 40.0, w), "ä€😀\u{2026}");
-}
-
-#[test]
 fn the_list_button_appears_when_tabs_do_not_fit() {
     assert!(!overflows(3, 90.0, 270.0));
     assert!(overflows(3, 90.0, 269.0));

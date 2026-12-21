@@ -61,6 +61,17 @@ pub(crate) struct FileForm {
     pub busy: bool,
 }
 
+/// The own connections a copy is made from, when the copy moves them: they are removed after the file was
+/// written (what is not copied stays as the user's overrides of the connection of the file).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MoveOwn {
+    pub ssh: Vec<OwnSsh>,
+    pub rdp: Vec<OwnRdp>,
+    /// The copy took the user name / the key file along (they are overrides otherwise).
+    pub with_user: bool,
+    pub with_key: bool,
+}
+
 /// The linked files the program may change: (id, name).
 pub(crate) fn writable_files(connections: &Connections) -> Vec<(String, String)> {
     connections
@@ -145,7 +156,7 @@ fn note_field(id: FieldId, label: Text, value: String) -> FormField {
 }
 
 /// The field "Gilt für" with `choices` (the first one chosen unless `value` says otherwise).
-fn applies_field(choices: Vec<FieldChoice>, value: &str) -> FormField {
+pub(super) fn applies_field(choices: Vec<FieldChoice>, value: &str) -> FormField {
     FormField {
         id: FieldId::AppliesTo,
         label: t::teamwrite::label_applies_to(),
@@ -183,15 +194,6 @@ impl EditForm {
             what: FileWhat::New,
             busy: false,
         }));
-        self.cursor = 0;
-        self
-    }
-
-    /// The form of the overrides of a connection of a file that may be changed: "Gilt für" says "only me".
-    pub(super) fn with_applies_to_me(mut self) -> Self {
-        let choice = FieldChoice::keyed("", t::teamwrite::applies_me_override());
-        self.fields.push(applies_field(vec![choice], ""));
-        self.fields.sort_by_key(|f| f.id.slot());
         self.cursor = 0;
         self
     }
@@ -314,6 +316,16 @@ impl EditForm {
                 switch: Some(true),
             });
         }
+        fields.push(FormField {
+            id: FieldId::CopyMove,
+            label: t::teamwrite::label_move(),
+            value: String::new(),
+            placeholder: t::teamwrite::switch_move(),
+            error: None,
+            choices: None,
+            // Off: a copy leaves the own connections where they are.
+            switch: Some(false),
+        });
         fields.push(FormField {
             id: FieldId::CopySame,
             label: t::teamwrite::label_same(),
@@ -554,10 +566,21 @@ impl EditForm {
         } else {
             CopyDest::File(file)
         };
+        let remove_own = self
+            .fields
+            .iter()
+            .any(|f| f.id == FieldId::CopyMove && f.switch_on())
+            .then(|| MoveOwn {
+                ssh: ssh.to_vec(),
+                rdp: rdp.to_vec(),
+                with_user: self.switch_value(FieldId::CopyUser),
+                with_key: self.switch_value(FieldId::CopyKey),
+            });
         Some(ConnCmd::CopyToTeam {
             dest,
             entries: self.copy_entries(ssh, rdp),
             same: self.same_name(),
+            remove_own,
         })
     }
 
@@ -679,6 +702,58 @@ pub(crate) fn copy_changes(
             change
         })
         .collect()
+}
+
+/// For every entry of a copy (in order) the name it has in the file, if it was written (`done` of the report).
+pub(crate) fn copy_written(
+    changes: &[tangram_config::TeamChange],
+    report: &tangram_config::TeamWriteReport,
+) -> Vec<Option<String>> {
+    changes
+        .iter()
+        .map(|c| {
+            let name = change_name(c);
+            let kind = match c {
+                tangram_config::TeamChange::Add(e)
+                | tangram_config::TeamChange::Put(e)
+                | tangram_config::TeamChange::Remove(e) => e.kind(),
+                tangram_config::TeamChange::Change { entry, .. } => entry.kind(),
+            };
+            report
+                .done
+                .iter()
+                .any(|(k, n)| *k == kind && n.eq_ignore_ascii_case(name))
+                .then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// What stays of own SSH connection `own` as the user's overrides (`id`: the connection of the file) after it
+/// moved into a file: what the copy left out (answers of the program, stored passwords, user name and key file
+/// when they were not copied).
+pub(crate) fn move_override_ssh(own: &OwnSsh, id: &str, with_user: bool, with_key: bool) -> OwnSsh {
+    OwnSsh {
+        name: id.to_owned(),
+        user: own.user.clone().filter(|_| !with_user),
+        identity_file: own.identity_file.clone().filter(|_| !with_key),
+        password_secret: own.password_secret.clone(),
+        passphrase_secret: own.passphrase_secret.clone(),
+        helper: own.helper,
+        helper_update: own.helper_update,
+        durable: own.durable,
+        durable_orphan: own.durable_orphan,
+        ..OwnSsh::default()
+    }
+}
+
+/// Like [`move_override_ssh`] for an RDP connection.
+pub(crate) fn move_override_rdp(own: &OwnRdp, id: &str, with_user: bool) -> OwnRdp {
+    OwnRdp {
+        name: id.to_owned(),
+        user: own.user.clone().filter(|_| !with_user),
+        password_secret: own.password_secret.clone(),
+        ..OwnRdp::default()
+    }
 }
 
 fn change_name(c: &tangram_config::TeamChange) -> &str {

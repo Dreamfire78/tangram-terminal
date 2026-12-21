@@ -5,7 +5,6 @@
 //! answer ([`crate::durable::Phase::Asking`]). The answer also goes into the block's spec (`durable_mode`), so the
 //! block starts the same way after Enter or a restart of the program.
 
-use std::collections::HashMap;
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::PainterText;
 
@@ -16,6 +15,7 @@ use crate::app::{NoticeSource, TangramApp};
 use crate::style;
 use crate::tiles::BlockGeom;
 use crate::view::ui;
+use crate::view::ui::ButtonLook;
 
 /// The answer to the question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,14 +71,11 @@ pub(crate) fn ask_texts(host: &str) -> (Text, Text) {
     )
 }
 
-/// Questions of all blocks (kept by the app between frames).
-pub(crate) type Asks = HashMap<BlockId, DurableAsk>;
-
 impl TangramApp {
     /// Whether block `id` shows the question now.
     pub(crate) fn durable_asking(&self, id: BlockId) -> bool {
         self.blocks
-            .get(&id)
+            .term(&id)
             .and_then(|b| b.durable())
             .is_some_and(|d| d.is_asking())
     }
@@ -94,7 +91,7 @@ impl TangramApp {
             return false;
         }
         if !mods.any() || (mods.shift_only() && key == egui::Key::Tab) {
-            let answer = self.durable_asks.entry(id).or_default().key(key);
+            let answer = self.blocks.durable_ask_entry(id).and_then(|a| a.key(key));
             if let Some(a) = answer {
                 self.answer_durable(id, a);
             }
@@ -107,7 +104,7 @@ impl TangramApp {
     pub(crate) fn answer_durable(&mut self, id: BlockId, a: AskAnswer) {
         let Some(name) = self
             .blocks
-            .get(&id)
+            .term(&id)
             .and_then(|b| b.ssh.as_ref())
             .map(|s| s.name.clone())
         else {
@@ -117,7 +114,7 @@ impl TangramApp {
         if a.remember {
             blocks.extend(
                 self.blocks
-                    .iter()
+                    .terms()
                     .filter(|(b, v)| **b != id && v.ssh.as_ref().is_some_and(|s| s.name == name))
                     .map(|(b, _)| *b),
             );
@@ -125,21 +122,21 @@ impl TangramApp {
         for b in blocks {
             let Some(d) = self
                 .blocks
-                .get(&b)
+                .term(&b)
                 .and_then(|v| v.durable())
                 .filter(|d| d.is_asking())
             else {
                 continue;
             };
             d.answer(a.durable);
-            self.durable_asks.remove(&b);
+            self.blocks.drop_durable_ask(b);
             if let Some(BlockSpec::Terminal { durable_mode, .. }) = self.session.spec_mut(b) {
                 *durable_mode = Some(a.durable);
             }
         }
         if a.remember {
             // The entry changed outside the connections block: an old line below its list would be wrong now.
-            for v in self.conn_views.values_mut() {
+            for v in self.blocks.conn_views_mut() {
                 v.info = None;
             }
             if let Err(e) =
@@ -163,20 +160,22 @@ impl TangramApp {
     ) {
         let asking: Vec<BlockId> = self
             .blocks
-            .keys()
+            .term_ids()
             .copied()
             .filter(|b| self.durable_asking(*b))
             .collect();
-        self.durable_asks.retain(|b, _| asking.contains(b));
+        self.blocks.retain_durable_asks(|b| asking.contains(&b));
         let mut answers = Vec::new();
         for g in geoms.iter().filter(|g| asking.contains(&g.id)) {
             let host = self
                 .blocks
-                .get(&g.id)
+                .term(&g.id)
                 .and_then(|b| b.connection())
-                .map(|k| if k.name.is_empty() { k.host } else { k.name })
+                .map(|k| k.display_name().to_owned())
                 .unwrap_or_default();
-            let ask = self.durable_asks.entry(g.id).or_default();
+            let Some(ask) = self.blocks.durable_ask_entry(g.id) else {
+                continue;
+            };
             if let Some(a) = paint_ask(ui, g, &host, ask, overlays) {
                 answers.push((g.id, a));
             }
@@ -246,9 +245,7 @@ fn paint_ask(
             br,
             Id::unique(("durable-ask", g.id, i)),
             &label,
-            false,
-            ask.on_durable == durable,
-            true,
+            ButtonLook::PLAIN.focus(ask.on_durable == durable),
         ) {
             answer = Some(AskAnswer {
                 durable,

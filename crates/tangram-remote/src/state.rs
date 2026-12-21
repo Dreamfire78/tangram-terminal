@@ -19,7 +19,10 @@ pub enum HelperState {
     Unsupported(Unsupported),
     /// No helper (`update == false`) or a different version (`update == true`) is installed, and the user has to
     /// agree first ([`crate::Helpers::install`]).
-    NeedsInstall { update: bool },
+    NeedsInstall {
+        /// `true`: a different version is installed; `false`: none is.
+        update: bool,
+    },
     /// Copying the helper to the target.
     Installing,
     /// Installed and current; started on first use.
@@ -28,12 +31,16 @@ pub enum HelperState {
     Starting,
     /// Running. `generation` grows with every start: streams (watch, follow, subscribe) of an older generation
     /// have ended and must be opened again.
-    Ready { generation: u64 },
+    Ready {
+        /// Number of the start; grows with every start.
+        generation: u64,
+    },
     /// Checking, installing or starting failed. [`crate::Helpers::retry`] or a new connection tries again.
     Failed(HelperFailure),
 }
 
 impl HelperState {
+    /// Whether the helper runs.
     pub fn is_ready(&self) -> bool {
         matches!(self, HelperState::Ready { .. })
     }
@@ -106,7 +113,9 @@ pub enum UpdatePolicy {
 /// The settings of one connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HelperPolicy {
+    /// Whether the helper may be installed.
     pub install: InstallPolicy,
+    /// Whether a different installed version may be replaced.
     pub update: UpdatePolicy,
 }
 
@@ -124,17 +133,25 @@ pub struct Offer {
 pub enum HelperEvent {
     /// A short message, e.g. after an automatic update. `error`: show as error.
     Notice {
+        /// The connection the notice is about.
         key: tangram_ssh::ConnectionKey,
+        /// What happened.
         kind: NoticeKind,
+        /// Show it as an error.
         error: bool,
     },
     /// The user agreed (install/update from the question or a view) and the installation worked: store
     /// `helper = true` for the connection. A failed installation stores nothing (no automatic retries).
-    Consented { key: tangram_ssh::ConnectionKey },
+    Consented {
+        /// The connection the helper was installed on.
+        key: tangram_ssh::ConnectionKey,
+    },
     /// The user ran `tt view` / `tt edit` in a shell of this connection. The helper has checked the path
     /// (absolute, POSIX, exists); the program opens a view of the **connection's** files, nothing else.
     Shell {
+        /// The connection the shell belongs to.
         key: tangram_ssh::ConnectionKey,
+        /// What the user asked for.
         event: tangram_proto::shell::ShellEvent,
     },
 }

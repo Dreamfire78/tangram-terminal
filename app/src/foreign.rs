@@ -224,12 +224,12 @@ impl crate::app::TangramApp {
                 self.saved.held_restored.remove(&id);
                 continue;
             }
-            if let Some(b) = self.blocks.get_mut(&id) {
+            if let Some(b) = self.blocks.term_mut(&id) {
                 if b.connect_on_click && b.term.is_none() {
                     b.admin_start = true;
                     self.foreign.quiet.insert(id);
                 }
-            } else if self.views.contains_key(&id) {
+            } else if self.blocks.has_view(&id) {
                 self.drop_view(id);
                 self.create_view(id);
             }

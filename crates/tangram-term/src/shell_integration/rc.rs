@@ -1,4 +1,4 @@
-//! Start files of the shell integration for bash and zsh on Unix ([`crate::shellinit`]).
+//! Start files of the shell integration for bash and zsh on Unix ([`super`]).
 //!
 //! Distributions and users set `PROMPT_COMMAND` and the zsh hooks in their own start files, so an
 //! inherited variable alone gets lost. Instead the shell starts with files of the program that
@@ -192,12 +192,12 @@ fn quote(path: &Path) -> String {
 }
 
 /// The bash start file inside `dir`.
-pub fn bash_rc_file(dir: &Path) -> std::path::PathBuf {
+pub(super) fn bash_rc_file(dir: &Path) -> std::path::PathBuf {
     dir.join("bash").join("tangram.bashrc")
 }
 
 /// The folder zsh gets as `ZDOTDIR` inside `dir`.
-pub fn zsh_dir(dir: &Path) -> std::path::PathBuf {
+pub(super) fn zsh_dir(dir: &Path) -> std::path::PathBuf {
     dir.join("zsh")
 }
 
@@ -215,13 +215,13 @@ fn files(cli: &Path) -> [(&'static str, String); 5] {
 }
 
 /// Writes the start files of bash and zsh into `dir` (unchanged ones are left alone).
-pub fn write_files(dir: &Path, cli: &Path) -> std::io::Result<()> {
+pub(super) fn write_files(dir: &Path, cli: &Path) -> std::io::Result<()> {
     for (name, text) in files(cli) {
         let file = dir.join(name);
         let (Some(parent), Some(base)) = (file.parent(), file.file_name()) else {
             continue;
         };
-        crate::shellinit::write_if_changed(parent, &base.to_string_lossy(), &text, false)?;
+        super::write_if_changed(parent, &base.to_string_lossy(), &text, false)?;
     }
     Ok(())
 }
@@ -291,9 +291,9 @@ mod tests {
         assert!(!ZSH_LOGIN.contains("__tangram_ours"));
     }
 
-    use crate::shellinit::apply;
+    use crate::CommandSpec;
+    use crate::shell_integration::apply;
     use std::ffi::OsString;
-    use tangram_term::CommandSpec;
 
     fn env_of(s: &CommandSpec, key: &str) -> Option<String> {
         s.env
@@ -369,11 +369,9 @@ mod tests {
     /// own: the user's hooks stay, the folder is reported, `tt` is found, commands are marked.
     mod real {
         use super::*;
+        use crate::{Key, Modifiers, PromptState, TermEvent, TermOptions, TermSize, Terminal};
         use std::sync::Arc;
         use std::time::{Duration, Instant};
-        use tangram_term::{
-            Key, Modifiers, PromptState, TermEvent, TermOptions, TermSize, Terminal,
-        };
 
         const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -403,7 +401,7 @@ mod tests {
             }
             // `tt` calls a stand-in for the program that prints its arguments.
             let exe = dir.join("fake-tangram");
-            crate::shellinit::write_if_changed(
+            crate::shell_integration::write_if_changed(
                 &dir,
                 "fake-tangram",
                 "#!/bin/sh\necho \"fake-tangram:$*\"\n",
@@ -411,7 +409,13 @@ mod tests {
             )
             .unwrap();
             let cli = dir.join("cli");
-            crate::shellinit::write_if_changed(&cli, "tt", crate::shellinit::TT_SH, true).unwrap();
+            crate::shell_integration::write_if_changed(
+                &cli,
+                "tt",
+                crate::shell_integration::TT_SH,
+                true,
+            )
+            .unwrap();
             let shell_files = dir.join("shell");
             write_files(&shell_files, &cli).unwrap();
 
@@ -422,7 +426,7 @@ mod tests {
             spec.env.push(("TERM".into(), "xterm-256color".into()));
             let inherited = |k: &str| (k == "PATH").then(|| OsString::from("/usr/bin:/bin"));
             apply(&mut spec, &inherited, marks, Some(&shell_files));
-            crate::shellinit::add_cli(&mut spec, &exe, Some(&cli), &inherited);
+            crate::shell_integration::add_cli(&mut spec, &exe, Some(&cli), &inherited);
             let term = Terminal::spawn(
                 spec,
                 TermSize::new(30, 120),

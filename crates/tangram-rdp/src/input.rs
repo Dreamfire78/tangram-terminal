@@ -12,8 +12,11 @@ use ironrdp_pdu::input::mouse_x::{MouseXPdu, PointerXFlags};
 /// Mouse buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MouseButton {
+    /// The left button.
     Left,
+    /// The right button.
     Right,
+    /// The middle button (wheel).
     Middle,
     /// First extra button ("back").
     X1,
@@ -24,9 +27,13 @@ pub enum MouseButton {
 /// Lock key state for [`InputEvent::Sync`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LockKeys {
+    /// Caps Lock is on.
     pub caps_lock: bool,
+    /// Num Lock is on.
     pub num_lock: bool,
+    /// Scroll Lock is on.
     pub scroll_lock: bool,
+    /// Kana Lock is on.
     pub kana_lock: bool,
 }
 
@@ -36,32 +43,56 @@ pub struct LockKeys {
 pub enum InputEvent {
     /// A key by scancode (set 1, e.g. 0x1E = A); `extended` for the E0 prefix (right Ctrl/Alt, arrows, ...).
     Key {
+        /// Scancode (set 1) of the key.
         scancode: u8,
+        /// The E0 prefix applies.
         extended: bool,
+        /// `true`: pressed, `false`: released.
         pressed: bool,
     },
     /// A UTF-16 code unit as a key (text without a key, e.g. IME or pasted characters).
-    Unicode { code_unit: u16, pressed: bool },
+    Unicode {
+        /// The UTF-16 code unit.
+        code_unit: u16,
+        /// `true`: pressed, `false`: released.
+        pressed: bool,
+    },
     /// Pointer moved.
-    MouseMove { x: u16, y: u16 },
+    MouseMove {
+        /// Horizontal position in desktop pixels.
+        x: u16,
+        /// Vertical position in desktop pixels.
+        y: u16,
+    },
     /// Button pressed or released at a position.
     MouseButton {
+        /// The button.
         button: MouseButton,
+        /// `true`: pressed, `false`: released.
         pressed: bool,
+        /// Horizontal position in desktop pixels.
         x: u16,
+        /// Vertical position in desktop pixels.
         y: u16,
     },
     /// Wheel at a position; 120 per notch (WHEEL_DELTA), positive = up/right. Large values are split.
     Wheel {
+        /// Wheel movement, 120 per notch.
         delta: i32,
+        /// A horizontal wheel (positive = right) instead of a vertical one (positive = up).
         horizontal: bool,
+        /// Horizontal position in desktop pixels.
         x: u16,
+        /// Vertical position in desktop pixels.
         y: u16,
     },
     /// Lock key state (send on focus gain).
     Sync(LockKeys),
     /// The Pause key (scancode E1 1D 45 on the wire: `EXTENDED1` + 0x1D, then 0x45, as mstsc sends it).
-    Pause { pressed: bool },
+    Pause {
+        /// `true`: pressed, `false`: released.
+        pressed: bool,
+    },
 }
 
 /// Scancodes for Ctrl+Alt+Del (press in order, release in reverse).

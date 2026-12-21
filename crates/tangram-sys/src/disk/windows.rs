@@ -36,18 +36,11 @@ pub(crate) struct Device {
     model: String,
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn from_wide(buf: &[u16]) -> String {
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
-}
+use tangram_base::wide::{from_wide, wide};
 
 /// A `subst` drive points to a folder (`\??\C:\some\dir`); its space is the space of another drive.
 fn is_subst(letter: char) -> bool {
-    let name = wide(&format!("{letter}:"));
+    let name = wide(format!("{letter}:"));
     let mut buf = [0u16; 1024];
     // SAFETY: both buffers are valid for the given lengths.
     let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
@@ -179,7 +172,7 @@ struct Disk(HANDLE);
 impl Disk {
     /// Opens `\\.\PhysicalDriveN` without access rights (enough for the queries below, no elevation needed).
     fn open(index: u32) -> Option<Disk> {
-        let path = wide(&format!("\\\\.\\PhysicalDrive{index}"));
+        let path = wide(format!("\\\\.\\PhysicalDrive{index}"));
         // SAFETY: `path` is NUL-terminated; no security attributes, no template.
         let h = unsafe {
             CreateFileW(

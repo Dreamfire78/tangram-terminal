@@ -16,12 +16,14 @@ use crate::options::{ConnectOptions, DesktopSize};
 use crate::session::{Command, Shared};
 
 /// Wakes the UI (e.g. `ctx.request_repaint()`). Called from runtime threads.
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use tangram_base::Waker;
 
 /// Shown to the user when the server certificate is not (or no longer) pinned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertificatePrompt {
+    /// Host name or IP address as the user entered it.
     pub host: String,
+    /// TCP port.
     pub port: u16,
     /// SHA-256 of the certificate the server shows now.
     pub fingerprint: Fingerprint,
@@ -44,11 +46,13 @@ pub enum TrustDecision {
 /// What the connection setup learned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectedInfo {
+    /// SHA-256 of the certificate the server showed.
     pub fingerprint: Fingerprint,
     /// Selected security protocol as IronRDP names it (e.g. `SSL`, `HYBRID`, `HYBRID_EX`).
     pub protocol: String,
     /// Desktop size the server granted.
     pub width: u16,
+    /// Desktop height in pixels.
     pub height: u16,
     /// Setup time without the time the user needed for the certificate decision.
     pub setup_time: Duration,
@@ -90,6 +94,7 @@ impl std::fmt::Display for SessionState {
 }
 
 impl SessionState {
+    /// Whether the session has ended; it cannot be used again.
     pub fn is_finished(&self) -> bool {
         matches!(self, Self::Disconnected(_))
     }
@@ -161,17 +166,26 @@ pub enum RdpEvent {
     /// The state changed (also available as [`RdpSession::state`]).
     State(SessionState),
     /// The desktop got a new size (after a resize or a server-side change).
-    Resized { width: u16, height: u16 },
+    Resized {
+        /// New desktop width in pixels.
+        width: u16,
+        /// New desktop height in pixels.
+        height: u16,
+    },
     /// Whether [`RdpSession::resize`] can change the server's desktop.
     ResizeSupport(ResizeSupport),
     /// Something the user should know that does not end the session.
     Warning(RdpWarning),
-    /// The server's clipboard changed and holds text (only with [`ConnectOptions::clipboard`]). The text is
-    /// taken over at once; line endings are unchanged (Windows servers send CRLF).
+    /// The server's clipboard changed and holds text (only with [`ConnectOptions::clipboard`] and while the
+    /// session has the clipboard focus, [`RdpSession::set_clipboard_focus`]). The text is taken over at once;
+    /// line endings are unchanged (Windows servers send CRLF).
     ClipboardText(ClipboardText),
     /// The server's clipboard text exceeded the limit (16 MiB) and was dropped; `bytes` is the size of the data as the server sent it
     /// (UTF-16 for Unicode text).
-    ClipboardTooLarge { bytes: usize },
+    ClipboardTooLarge {
+        /// Size of the data as the server sent it, in bytes.
+        bytes: usize,
+    },
     /// The server only speaks the legacy Standard RDP Security (only with
     /// [`ConnectOptions::legacy_security`]). Nothing derived from the credentials has been sent; the session waits
     /// (state stays [`SessionState::Connecting`], no time limit) for [`RdpSession::answer_legacy_security`].
@@ -181,9 +195,13 @@ pub enum RdpEvent {
 /// Counters for measurements.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SessionStats {
+    /// Number of server PDUs processed.
     pub pdus: u64,
+    /// Bytes received from the server.
     pub bytes_in: u64,
+    /// Number of graphics updates decoded.
     pub graphics_updates: u64,
+    /// Number of pixels in those updates.
     pub updated_pixels: u64,
     /// Time spent in IronRDP's decoding.
     pub decode_time: Duration,
@@ -284,7 +302,7 @@ impl RdpSession {
 
     /// Takes all events that arrived since the last call.
     pub fn poll_events(&self) -> Vec<RdpEvent> {
-        let mut rx = self.events.lock().unwrap_or_else(|p| p.into_inner());
+        let mut rx = tangram_base::lock(&self.events);
         let mut out = Vec::new();
         while let Ok(e) = rx.try_recv() {
             out.push(e);
@@ -323,6 +341,22 @@ impl RdpSession {
         let _ = self
             .cmd
             .send(Command::OfferClipboard(ClipboardText::new(text)));
+    }
+
+    /// Takes back the text offered with [`Self::offer_clipboard_text`]: the server is told that the client's
+    /// clipboard is empty and its data requests are refused. Sends nothing if the server copied something itself
+    /// since (its own clipboard stays) or nothing was offered.
+    pub fn withdraw_clipboard_offer(&self) {
+        let _ = self.cmd.send(Command::WithdrawClipboard);
+    }
+
+    /// Whether the server's clipboard may be taken over: only with the focus is text the server announces
+    /// requested and reported as [`RdpEvent::ClipboardText`]. Without it announcements are ignored for good
+    /// (not fetched later when the focus comes back) and data still under way is discarded. A new session
+    /// starts without; takes effect at once (no round trip through the session task). Only with
+    /// [`ConnectOptions::clipboard`].
+    pub fn set_clipboard_focus(&self, focused: bool) {
+        self.shared.set_clipboard_focus(focused);
     }
 
     /// Answers [`SessionState::AwaitingTrust`].

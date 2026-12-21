@@ -71,13 +71,13 @@ impl TangramApp {
         if let Some(t) = self.term_run_as(id) {
             return Some(t.key.clone());
         }
-        let key = self.views.get(&id)?.remote()?.link()?.helper_key()?;
+        let key = self.blocks.view(&id)?.remote()?.link()?.helper_key()?;
         key.run_as.is_some().then_some(key)
     }
 
     /// The switch of SSH terminal `id` when it runs as another user.
     pub(crate) fn term_run_as(&self, id: BlockId) -> Option<Arc<TermAs>> {
-        self.blocks.get(&id)?.run_as()
+        self.blocks.term(&id)?.run_as()
     }
 
     /// Where block `id`'s start as another user stands (`None`: not such a block). Never blocks.
@@ -168,8 +168,8 @@ impl TangramApp {
         run_as: Option<RunAs>,
     ) -> Result<(), Text> {
         let current = self
-            .views
-            .get(&id)
+            .blocks
+            .view(&id)
             .and_then(|st| st.spec())
             .or_else(|| self.session.spec(id).cloned())
             .ok_or_else(t::run_as_ui::fail_gone)?;
@@ -178,8 +178,8 @@ impl TangramApp {
             return Ok(());
         }
         let unsaved = self
-            .views
-            .get(&id)
+            .blocks
+            .view(&id)
             .is_some_and(|st| st.views().any(|v| v.unsaved().is_some()));
         if unsaved {
             return Err(t::run_as_ui::fail_unsaved());
@@ -232,24 +232,21 @@ impl TangramApp {
                 profile,
                 connection: connection @ tangram_layout::Connection::Ssh { .. },
                 ..
-            }) => BlockSpec::Terminal {
-                profile: profile.clone(),
-                connection: connection.clone(),
-                cwd: None,
-                zoom_percent: tangram_layout::DEFAULT_ZOOM_PERCENT,
-                run: None,
-                durable: None,
+            }) => {
                 // Durable as for every new terminal: the connection's setting (ask/always/never), not this
-                // block's own choice.
-                durable_mode: None,
-                run_as,
-                admin: false,
-            },
+                // block's own choice (`durable_mode` stays unset).
+                BlockSpec::terminal(profile.clone())
+                    .with_connection(connection.clone())
+                    .with_run_as(run_as)
+            }
             _ => return Err(t::run_as_ui::fail_only_ssh_terminals()),
         };
         self.win
             .durable_pending
-            .push(crate::durable_ui::DurableAction::OpenBeside { from: id, spec });
+            .push(crate::durable_ui::DurableAction::OpenBeside {
+                from: id,
+                spec: Box::new(spec),
+            });
         Ok(())
     }
 }
@@ -271,24 +268,14 @@ fn with_run_as(spec: &BlockSpec, run_as: Option<RunAs>) -> Result<BlockSpec, Tex
 mod tests {
     use super::*;
     use crate::view::host::source_from;
-    use tangram_layout::{Connection, DEFAULT_ZOOM_PERCENT, OpenFile};
+    use tangram_layout::OpenFile;
 
     fn root() -> RunAs {
         RunAs::new("root", Via::Sudo)
     }
 
     fn ssh_terminal(run_as: Option<RunAs>) -> BlockSpec {
-        BlockSpec::Terminal {
-            profile: String::new(),
-            connection: Connection::Ssh { name: "web".into() },
-            cwd: None,
-            zoom_percent: DEFAULT_ZOOM_PERCENT,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as,
-            admin: false,
-        }
+        BlockSpec::ssh_terminal("web").with_run_as(run_as)
     }
 
     #[test]

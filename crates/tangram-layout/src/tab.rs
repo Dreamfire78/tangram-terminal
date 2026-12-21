@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 /// blocks, so focus and magnify stay valid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
+    /// Identifier, unique in the whole session.
     pub id: TabId,
+    /// Name shown on the tab.
     pub name: String,
     /// Accent colour chosen by the user (`[r, g, b]`); older files have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,9 +30,12 @@ pub struct Tab {
     /// What the tab shows; older files without the field hold block tabs.
     #[serde(default, skip_serializing_if = "TabKind::is_blocks")]
     pub kind: TabKind,
+    /// Split tree of the blocks.
     pub layout: Layout,
+    /// The block that has keyboard focus; `None` for none.
     #[serde(default)]
     pub focused: Option<BlockId>,
+    /// The block shown full size over the others; `None` for none.
     #[serde(default)]
     pub magnified: Option<BlockId>,
 }
@@ -88,6 +93,7 @@ impl Tab {
         self.kind == TabKind::Blocks
     }
 
+    /// Whether the tab has no block.
     pub fn is_empty(&self) -> bool {
         self.layout.is_empty()
     }
@@ -97,6 +103,7 @@ impl Tab {
         self.layout.leaves()
     }
 
+    /// Whether the block is in this tab.
     pub fn contains(&self, id: BlockId) -> bool {
         self.layout.contains(id)
     }

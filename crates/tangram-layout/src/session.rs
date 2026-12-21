@@ -25,10 +25,15 @@ fn first_id() -> u64 {
 /// Errors of session operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionError {
+    /// No window with this id.
     UnknownWindow(WindowId),
+    /// No tab with this id.
     UnknownTab(TabId),
+    /// No block with this id.
     UnknownBlock(BlockId),
+    /// A layout operation failed.
     Layout(LayoutError),
+    /// A window operation failed.
     Window(WindowError),
     /// Not possible in the slim window of a detached block (it holds exactly one block and no
     /// further tabs), or with a block or tab of such a window.
@@ -68,8 +73,11 @@ impl From<WindowError> for SessionError {
 /// Result of [`Session::new_window`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewWindow {
+    /// The new window.
     pub window: WindowId,
+    /// Its first tab.
     pub tab: TabId,
+    /// The block in that tab.
     pub block: BlockId,
 }
 
@@ -97,7 +105,9 @@ pub enum Problem {
     SpecWithoutBlock(BlockId),
     /// A block appears more than once (in one or several tabs); extra occurrences removed.
     DuplicateBlock(BlockId),
+    /// A tab id appears more than once; the extra ones were removed.
     DuplicateTab(TabId),
+    /// A window id appears more than once; the extra ones were removed.
     DuplicateWindow(WindowId),
     /// A window without tabs was removed. (Tabs without blocks are valid and kept.)
     EmptyWindow(WindowId),
@@ -126,10 +136,12 @@ pub enum Problem {
 /// [`Session::validate`] checks the invariants, [`Session::repair`] fixes a loaded session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
+    /// Format version of the stored session ([`SESSION_VERSION`] when written by this crate).
     #[serde(default = "current_version")]
     pub version: u32,
     #[serde(default = "first_id")]
     pub(crate) next_id: u64,
+    /// The windows, in the order they were opened.
     #[serde(default)]
     pub windows: Vec<Window>,
     /// What each block is. Serialised as a list of `{id, spec}` so that it works in every
@@ -189,32 +201,39 @@ impl Session {
         id
     }
 
+    /// A fresh block id; ids of blocks, tabs and windows come from one counter and are never reused.
     pub fn alloc_block_id(&mut self) -> BlockId {
         BlockId(self.alloc())
     }
 
+    /// A fresh tab id; see [`Session::alloc_block_id`].
     pub fn alloc_tab_id(&mut self) -> TabId {
         TabId(self.alloc())
     }
 
+    /// A fresh window id; see [`Session::alloc_block_id`].
     pub fn alloc_window_id(&mut self) -> WindowId {
         WindowId(self.alloc())
     }
 
     // ---- lookup -------------------------------------------------------------------------
 
+    /// The window with this id.
     pub fn window(&self, id: WindowId) -> Option<&Window> {
         self.windows.iter().find(|w| w.id == id)
     }
 
+    /// The window with this id, for changing.
     pub fn window_mut(&mut self, id: WindowId) -> Option<&mut Window> {
         self.windows.iter_mut().find(|w| w.id == id)
     }
 
+    /// The tab with this id in any window.
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
         self.windows.iter().find_map(|w| w.tab(id))
     }
 
+    /// The tab with this id in any window, for changing.
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.windows.iter_mut().find_map(|w| w.tab_mut(id))
     }
@@ -234,10 +253,12 @@ impl Session {
             .find_map(|w| w.tabs.iter().find(|t| t.contains(id)).map(|t| (w.id, t.id)))
     }
 
+    /// What the block is; `None` for an unknown id.
     pub fn spec(&self, id: BlockId) -> Option<&BlockSpec> {
         self.blocks.get(&id)
     }
 
+    /// What the block is, for changing; `None` for an unknown id.
     pub fn spec_mut(&mut self, id: BlockId) -> Option<&mut BlockSpec> {
         self.blocks.get_mut(&id)
     }
@@ -761,6 +782,7 @@ impl Session {
         self.clone().repair()
     }
 
+    /// Whether [`Session::validate`] finds nothing to repair.
     pub fn is_valid(&self) -> bool {
         self.validate().is_empty()
     }
@@ -991,17 +1013,7 @@ mod tests {
             .split_block(
                 nw.block,
                 Direction::Down,
-                BlockSpec::Terminal {
-                    profile: "cmd".into(),
-                    connection: crate::spec::Connection::Local,
-                    cwd: Some("C:\\".into()),
-                    zoom_percent: crate::spec::DEFAULT_ZOOM_PERCENT,
-                    run: None,
-                    durable: None,
-                    durable_mode: None,
-                    run_as: None,
-                    admin: false,
-                },
+                BlockSpec::terminal("cmd").with_cwd(Some("C:\\".into())),
             )
             .unwrap();
         assert_eq!(s.tab(nw.tab).and_then(|t| t.focused), Some(b));

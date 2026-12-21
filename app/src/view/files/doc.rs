@@ -5,7 +5,7 @@
 use std::time::SystemTime;
 
 use eframe::egui;
-use tangram_fs::{ErrorKind, FileInfo, FsError, TextFormat};
+use tangram_fs::{Cause, ErrorKind, FileInfo, FsError, TextFormat};
 use tangram_i18n::{Text, t};
 
 use crate::dialog_keys::KeyHint;
@@ -258,7 +258,12 @@ pub(crate) fn same_path(a: &str, b: &str) -> bool {
 
 /// An older remote helper that knows no single-byte encodings (`fs.encodings`).
 pub(crate) fn is_helper_without_encodings(e: &FsError) -> bool {
-    e.kind() == ErrorKind::Unsupported && e.detail() == tangram_proto::HELPER_NO_ENCODINGS
+    matches!(
+        e.cause(),
+        Some(Cause::HelperTooOld {
+            capability: "fs.encodings"
+        })
+    )
 }
 
 /// A character for a message: control and invisible characters as their code (`U+0080`), others as they are.

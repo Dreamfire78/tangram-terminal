@@ -27,6 +27,8 @@
 //!   the edge codes in a border of [`crate::frame::RESIZE_BORDER`] points inside the window
 //!   (winit's undecorated windows have no non-client area), and on creation DWM is asked for
 //!   rounded corners (Windows 11; Windows 10 ignores it);
+//! - `WM_MOUSEACTIVATE`: a left press on a block header or tab of an inactive window does not
+//!   activate it (`dragsource.rs`), so a block can be dragged onto a window in front of it;
 //! - `WM_SETCURSOR` in the client area shows the RDP server's pointer while the mouse is over an
 //!   RDP image (`rdpcursor.rs`), and its private refresh message re-applies the cursor;
 //! - translucent windows (glass.rs; only with `window.transparent` at start,
@@ -166,26 +168,27 @@ mod imp {
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{
         DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
         DwmEnableBlurBehindWindow, DwmSetWindowAttribute,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateRectRgn, CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, HDC,
-        InvalidateRect, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect,
+        ClientToScreen, CreateRectRgn, CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW,
+        HDC, InvalidateRect, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect,
     };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, CallWindowProcW, EnumThreadWindows, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC,
-        GetClassNameW, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-        HCBT_CREATEWND, HCBT_MINMAX, HTCLIENT, IsIconic, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS,
-        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, STYLESTRUCT, SetWindowLongPtrW, SetWindowsHookExW,
-        WH_CBT, WINDOWPOS, WM_CREATE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_GETMINMAXINFO,
-        WM_KILLFOCUS, WM_NCCALCSIZE, WM_NCHITTEST, WM_SETCURSOR, WM_STYLECHANGING,
-        WM_WINDOWPOSCHANGING, WNDPROC, WS_SIZEBOX,
+        GetClassNameW, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW,
+        GetWindowRect, HCBT_CREATEWND, HCBT_MINMAX, HTCLIENT, IsIconic, IsZoomed, MA_NOACTIVATE,
+        MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, STYLESTRUCT,
+        SetWindowLongPtrW, SetWindowsHookExW, WH_CBT, WINDOWPOS, WM_CREATE, WM_DISPLAYCHANGE,
+        WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEACTIVATE,
+        WM_NCCALCSIZE, WM_NCHITTEST, WM_SETCURSOR, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WNDPROC,
+        WS_SIZEBOX,
     };
 
     use super::{
@@ -486,6 +489,35 @@ mod imp {
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
     }
 
+    /// Whether the mouse is on a drag source of window `hwnd` (its client area and the pointer in
+    /// physical screen pixels; the process is per-monitor DPI aware).
+    fn press_on_drag_source(hwnd: HWND) -> bool {
+        let mut c = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let mut origin = POINT { x: 0, y: 0 };
+        let mut cursor = POINT { x: 0, y: 0 };
+        // SAFETY: plain queries on a live window of this thread into valid local structures.
+        let ok = unsafe {
+            GetClientRect(hwnd, &mut c) != 0
+                && ClientToScreen(hwnd, &mut origin) != 0
+                && GetCursorPos(&mut cursor) != 0
+        };
+        if !ok {
+            return false;
+        }
+        let (x, y) = (origin.x as f32, origin.y as f32);
+        let client = eframe::egui::Rect::from_min_max(
+            eframe::egui::pos2(x, y),
+            eframe::egui::pos2(x + c.right as f32, y + c.bottom as f32),
+        );
+        let at = eframe::egui::pos2(cursor.x as f32, cursor.y as f32);
+        crate::dragsource::no_activate_at(client, at)
+    }
+
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
         msg: u32,
@@ -581,6 +613,16 @@ mod imp {
                 // A frame of this window looks at it soon (an idle window would draw none).
                 unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
                 unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) }
+            }
+            // A left press on a block header or tab of an inactive window leaves it where it is,
+            // so that a block can be dragged onto a window in front of it (dragsource.rs).
+            WM_MOUSEACTIVATE
+                if !root
+                    && (lparam & 0xFFFF) as u32 == HTCLIENT
+                    && ((lparam >> 16) & 0xFFFF) as u32 == WM_LBUTTONDOWN
+                    && press_on_drag_source(hwnd) =>
+            {
+                MA_NOACTIVATE as LRESULT
             }
             WM_KILLFOCUS => {
                 // A focused RDP block releases its keys in the session at once (rdpkeys.rs).

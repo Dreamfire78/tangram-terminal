@@ -62,6 +62,7 @@ detail-remembered = {detail} · Passwort gemerkt
 
 # Schaltflächen.
 btn-cancel = Abbrechen
+btn-discard = Verwerfen
 btn-save = Speichern
 btn-delete = Löschen
 btn-remove = Entfernen
@@ -90,6 +91,7 @@ btn-new-rdp = + RDP
 
 # Fragen.
 confirm-delete = Verbindung „{name}“ aus connections.toml löschen?\nOffene Verbindungen und Blöcke bleiben bestehen. „{cancel}“ lässt alles unverändert.
+confirm-discard = Änderungen am Formular verwerfen?\nDeine Eingaben gehen verloren. „{cancel}“ kehrt ins Formular zurück.
 confirm-delete-rdp = RDP-Verbindung „{name}“ aus connections.toml löschen?\nOffene Verbindungen und Blöcke bleiben bestehen. „{cancel}“ lässt alles unverändert.
 confirm-delete-rdp-remembered = RDP-Verbindung „{name}“ aus connections.toml löschen? Das gemerkte Passwort wird ebenfalls gelöscht.\nOffene Verbindungen und Blöcke bleiben bestehen. „{cancel}“ lässt alles unverändert.
 confirm-remove-overrides = Die Abweichungen für „{name}“ aus connections.toml entfernen?\nDanach gelten wieder allein die Werte aus ~/.ssh/config (diese Datei wird nicht verändert). „{cancel}“ lässt alles unverändert.
@@ -277,3 +279,4 @@ pick-key-title = Schlüsseldatei wählen
 err-host-or-name-missing = Trage einen Host oder einen Namen ein.
 err-name-host-chars = Der Host ist als Name ungeeignet. Trage einen Namen ein.
 err-name-taken-host = „{name}“ gibt es schon. Trage einen anderen Namen ein.
+tip-more-actions = Weitere Aktionen

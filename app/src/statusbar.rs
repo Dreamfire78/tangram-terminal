@@ -14,11 +14,11 @@ use crate::connview::{Link, OpenRow};
 use crate::palette::{AppColor, Tok};
 use crate::style::{self, Tone};
 use crate::tiles::{Icon, LINK_BUSY, LINK_UP, paint_icon};
+use crate::view::ui::SEPARATOR;
 
 pub(crate) const STATUS_H: f32 = 22.0;
 
 const BAR_BG: Tok = Tok(AppColor::StatusbarBg);
-const BAR_LINE: Tok = Tok(AppColor::Separator);
 const BAR_HOVER: Tok = Tok(AppColor::StatusbarHover);
 const GREY: Tok = Tok(AppColor::StatusbarText);
 
@@ -63,7 +63,7 @@ impl TangramApp {
         p.rect_filled(bar, 0.0, crate::glass::bg(BAR_BG.c()));
         p.line_segment(
             [bar.left_top(), bar.right_top()],
-            Stroke::new(1.0, BAR_LINE),
+            Stroke::new(1.0, SEPARATOR),
         );
         let chips = connection_chips(rows);
         let color = match chips.first().map(|c| c.1) {

@@ -21,7 +21,6 @@
 
 pub(crate) mod client;
 mod error;
-mod links;
 #[cfg(windows)]
 mod resolve;
 pub(crate) mod stream_client;
@@ -40,7 +39,8 @@ use tangram_proto::pipe::StreamKind;
 
 use crate::view::log::stream::StreamConn;
 
-pub(crate) use error::{IpcError, Usage, help};
+pub(crate) use error::{IpcError, UsageText, help};
+pub(crate) use tangram_proto::tt_cli::Usage;
 
 /// Version of the messages.
 pub(crate) const VERSION: u32 = 1;
@@ -239,77 +239,68 @@ pub(crate) enum Cli {
 /// arguments it means the help, and unknown commands are errors (not a program start).
 pub(crate) const TT_SWITCH: &str = "--tt";
 
-fn is_help(arg: &str) -> bool {
-    matches!(arg, "help" | "-h" | "--help" | "/?" | "-?")
-}
-
 /// Parses the arguments (without the program name). Without [`TT_SWITCH`], anything else than
-/// `view`/`edit`/`help` and the internal start switches starts the program as before.
+/// a `tt` command and the internal start switches starts the program as before.
 /// `view` without a path reads standard input if it is a pipe or a file.
 pub(crate) fn parse_args(args: &[String]) -> Cli {
     parse_args_piped(args, &client::stdin_is_piped)
 }
 
 /// [`parse_args`] with the check of standard input given (asked only for `view` without a path).
+/// The `tt` commands themselves are the shared grammar ([`tangram_proto::tt_cli`]); only the
+/// program's own switches are decided here.
 pub(crate) fn parse_args_piped(args: &[String], piped: &dyn Fn() -> bool) -> Cli {
+    use tangram_proto::shell::{OpenMode, PanelKind};
+    use tangram_proto::tt_cli;
     let tt = args.first().is_some_and(|a| a == TT_SWITCH);
     let args = if tt { &args[1..] } else { args };
-    let op = match args.first().map(String::as_str) {
-        None if tt => return Cli::Help,
-        Some(h) if is_help(h) => return Cli::Help,
-        Some("--version" | "-V") => return Cli::Version,
-        Some("view") => Op::View,
-        Some("edit") => Op::Edit,
-        Some("monitor" | "mon") => Op::System,
-        Some("procs" | "ps") => Op::Processes,
-        Some(s @ ("--open-monitor" | "--open-procs")) if !tt => {
-            let op = if s == "--open-monitor" {
-                Op::System
-            } else {
-                Op::Processes
-            };
-            return Cli::Gui {
-                open: Some((op, String::new())),
-            };
+    if !tt {
+        match args.first().map(String::as_str) {
+            None => return Cli::Gui { open: None },
+            Some(s @ ("--open-monitor" | "--open-procs")) => {
+                let op = if s == "--open-monitor" {
+                    Op::System
+                } else {
+                    Op::Processes
+                };
+                return Cli::Gui {
+                    open: Some((op, String::new())),
+                };
+            }
+            Some(s @ ("--open-view" | "--open-edit")) => {
+                let op = if s == "--open-view" {
+                    Op::View
+                } else {
+                    Op::Edit
+                };
+                return Cli::Gui {
+                    open: args.get(1).map(|p| (op, p.clone())),
+                };
+            }
+            _ => {}
         }
-        Some(s @ ("--open-view" | "--open-edit")) if !tt => {
-            let op = if s == "--open-view" {
-                Op::View
-            } else {
-                Op::Edit
-            };
-            return Cli::Gui {
-                open: args.get(1).map(|p| (op, p.clone())),
-            };
-        }
-        Some(other) if tt => {
-            return Cli::Usage(Usage::UnknownCommand(other.to_owned()));
-        }
-        _ => return Cli::Gui { open: None },
-    };
-    if op.is_panel() {
-        return match &args[1..] {
-            [] => Cli::Send {
-                op,
-                path: String::new(),
-            },
-            [h] if is_help(h) => Cli::Usage(Usage::Short),
-            _ => Cli::Usage(Usage::NoArguments(op.name())),
-        };
     }
-    match &args[1..] {
-        [h] if is_help(h) => Cli::Usage(Usage::Short),
-        [dash] if dash == "--" && op == Op::View => Cli::Usage(Usage::MissingCommand),
-        [dash, cmd @ ..] if dash == "--" && op == Op::View => Cli::Stream {
-            command: Some(cmd.to_vec()),
+    match tt_cli::parse(args, piped) {
+        tt_cli::Cli::Help => Cli::Help,
+        tt_cli::Cli::Version => Cli::Version,
+        tt_cli::Cli::Open { mode, path } => Cli::Send {
+            op: match mode {
+                OpenMode::View => Op::View,
+                OpenMode::Edit => Op::Edit,
+            },
+            path,
         },
-        [] if op == Op::View && piped() => Cli::Stream { command: None },
-        [p] if !p.trim().is_empty() => Cli::Send {
-            op,
-            path: p.clone(),
+        tt_cli::Cli::Stream { command } => Cli::Stream { command },
+        tt_cli::Cli::Panel(kind) => Cli::Send {
+            op: match kind {
+                PanelKind::System => Op::System,
+                PanelKind::Processes => Op::Processes,
+            },
+            path: String::new(),
         },
-        [] | [_] => Cli::Usage(Usage::MissingPath(op.name())),
-        _ => Cli::Usage(Usage::OnePathOnly(op.name())),
+        // Without `--tt` an unknown argument starts the program, never an error.
+        tt_cli::Cli::Usage(Usage::UnknownCommand { .. }) if !tt => Cli::Gui { open: None },
+        tt_cli::Cli::Usage(u) => Cli::Usage(u),
     }
 }
 
@@ -322,101 +313,40 @@ pub(crate) fn resolve(arg: &str, cwd: &str, home: Option<&str>) -> Result<String
 
 // ----- checks ---------------------------------------------------------------------------------
 
-/// Where an allowed path points to (lexically).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PathKind {
-    /// An absolute path on a drive (`C:\…`, `\\?\C:\…`) or, on Unix, any absolute path.
-    Local,
-    /// A UNC path (`\\server\share\…`, `\\?\UNC\server\share\…`).
-    Unc,
-}
+pub(crate) use tangram_base::netpath::PathKind;
 
 /// Checks without touching the disk: absolute, no device path (`\\.\…`, `\\?\` without a drive
-/// or `UNC`, the `pipe`/`mailslot` shares of a server). UNC paths are allowed.
+/// or `UNC`, the `pipe`/`mailslot` shares of a server). UNC paths are allowed
+/// ([`tangram_base::netpath::path_kind`] with the error texts of `tt`).
 pub(crate) fn check_path(path: &str) -> Result<PathKind, IpcError> {
-    if path.is_empty() || path.contains('\0') {
-        return Err(IpcError::InvalidPath);
-    }
-    #[cfg(windows)]
-    {
-        // Windows takes `/` as a separator too (also in `//./x` and `//?/x`).
-        let s = path.replace('/', "\\");
-        let device = || Err(IpcError::DevicePath(path.to_owned()));
-        if let Some(rest) = s.strip_prefix(r"\\") {
-            if let Some(v) = rest.strip_prefix(r"?\") {
-                if v.len() >= 4 && v.is_char_boundary(4) && v[..4].eq_ignore_ascii_case(r"UNC\") {
-                    return check_unc(path, &v[4..]);
-                }
-                let b = v.as_bytes();
-                if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
-                    return Ok(PathKind::Local);
-                }
-                return device();
-            }
-            if rest == "." || rest.starts_with(r".\") || rest.starts_with('?') {
-                return device();
-            }
-            return check_unc(path, rest);
-        }
-    }
-    if !Path::new(path).is_absolute() {
-        return Err(IpcError::NotAbsolute(path.to_owned()));
-    }
-    Ok(PathKind::Local)
-}
-
-/// `rest`: what follows `\\` (or `\\?\UNC\`): `server\share[\…]`.
-#[cfg(windows)]
-fn check_unc(path: &str, rest: &str) -> Result<PathKind, IpcError> {
-    let mut parts = rest.split('\\');
-    let server = parts.next().unwrap_or_default();
-    let share = parts.next().unwrap_or_default();
-    if server.is_empty() || share.is_empty() {
-        return Err(IpcError::IncompleteUnc(path.to_owned()));
-    }
-    // `\\?\UNC\.\x` and the named pipes and mailslots of a server are no folders.
-    if server == "."
-        || server == "?"
-        || share.eq_ignore_ascii_case("pipe")
-        || share.eq_ignore_ascii_case("mailslot")
-    {
-        return Err(IpcError::DevicePath(path.to_owned()));
-    }
-    Ok(PathKind::Unc)
+    use tangram_base::netpath::PathProblem;
+    tangram_base::netpath::path_kind(path).map_err(|p| match p {
+        PathProblem::Invalid => IpcError::InvalidPath,
+        PathProblem::Device => IpcError::DevicePath(path.to_owned()),
+        PathProblem::NotAbsolute => IpcError::NotAbsolute(path.to_owned()),
+        PathProblem::IncompleteUnc => IpcError::IncompleteUnc(path.to_owned()),
+    })
 }
 
 /// Whether an allowed path leads to another computer: a UNC path, or a drive letter that is
-/// a network drive (`remote_drive`, injectable for tests).
+/// a network drive (`remote_drive`, injectable for tests), or a link that leads there.
 pub(crate) fn is_network(path: &str, remote_drive: &dyn Fn(&str) -> bool) -> bool {
-    match check_path(path) {
-        Ok(PathKind::Unc) => true,
-        Ok(PathKind::Local) => remote_drive(path) || links::reaches_network(path, remote_drive),
-        Err(_) => false,
-    }
+    tangram_base::netpath::is_network_with(path, remote_drive)
 }
 
 /// The server of a UNC path (`\\srv\share` -> `srv`); `None` for other paths.
 pub(crate) fn server_of(path: &str) -> Option<String> {
-    if check_path(path).ok()? != PathKind::Unc {
-        return None;
-    }
-    let s = path.replace('/', "\\");
-    let rest = s.strip_prefix(r"\\")?;
-    let rest = match rest.strip_prefix(r"?\") {
-        Some(v) => v.get(4..)?,
-        None => rest,
-    };
-    rest.split('\\').next().map(str::to_owned)
+    tangram_base::netpath::server_of(path)
 }
 
 /// Whether the drive of a local path is a network drive (`GetDriveTypeW`, no access to the path).
 pub(crate) fn is_remote_drive(path: &str) -> bool {
-    transport::is_remote_drive(path)
+    tangram_base::netpath::is_remote_drive(path)
 }
 
 /// [`is_network`] with the real drive table (`GetDriveTypeW`, no access to the path).
 pub(crate) fn is_network_path(path: &str) -> bool {
-    is_network(path, &transport::is_remote_drive)
+    tangram_base::netpath::is_network(path)
 }
 
 /// Who asked to open a path.

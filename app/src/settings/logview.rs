@@ -384,7 +384,7 @@ pub(crate) fn ui(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State) {
                             state.confirm_delete = None;
                         }
                         ui.label_rich(
-                            rich(t::settings_logview::delete_rule()).color(super::WARN_TEXT),
+                            rich(t::settings_logview::delete_rule()).color(crate::view::ui::WARN),
                         );
                         return;
                     }
@@ -844,7 +844,9 @@ fn footer(ui: &mut egui::Ui, cx: &mut Cx<'_>, state: &mut State, cfg: &LogViewCo
                             },
                         );
                     }
-                    ui.label_rich(rich(t::settings_logview::rules_lost()).color(super::WARN_TEXT));
+                    ui.label_rich(
+                        rich(t::settings_logview::rules_lost()).color(crate::view::ui::WARN),
+                    );
                 } else if ui
                     .add_enabled(
                         cfg.rules != default_log_rules(),

@@ -7,6 +7,7 @@
 //! the active tab, `connections` opens the connections block, `settings` runs the action
 //! `app:settings` / `app:settings:sidebar` (settings tab).
 
+use crate::view::ui::{DIM, SEPARATOR, STRONG, TEXT};
 use eframe::egui::{
     self, Align2, Color32, FontFamily, FontId, Id, Painter, Pos2, Rect, Sense, Stroke, pos2, vec2,
 };
@@ -14,7 +15,7 @@ use tangram_config::{SidebarSide, WidgetDef, WidgetKind, WidgetTarget};
 use tangram_layout::{BlockSpec, Connection, RunSpec};
 
 use crate::actions::Action;
-use crate::app::{DIM_TEXT, HEADER_TEXT, NoticeSource, STRONG_TEXT, TangramApp};
+use crate::app::{NoticeSource, TangramApp};
 use crate::block::BlockView;
 use crate::connview::{OpenRow, Target};
 use crate::palette::{AppColor, Tok};
@@ -40,7 +41,6 @@ const ITEM_H_LABEL: f32 = 46.0;
 const ICON_SIZE: f32 = 16.0;
 
 const BAR_BG: Tok = Tok(AppColor::SidebarBg);
-const BAR_LINE: Tok = Tok(AppColor::Separator);
 const HOVER_BG: Tok = Tok(AppColor::SidebarHover);
 
 /// What the user did in the sidebar.
@@ -238,19 +238,12 @@ pub(crate) fn widget_spec(
     } else {
         None
     };
-    Ok(BlockSpec::Terminal {
-        profile: profile.unwrap_or_default().to_owned(),
-        connection: conn.map_or(Connection::Local, |name| Connection::Ssh {
+    Ok(BlockSpec::terminal(profile.unwrap_or_default())
+        .with_connection(conn.map_or(Connection::Local, |name| Connection::Ssh {
             name: name.to_owned(),
-        }),
-        cwd: cwd.map(str::to_owned),
-        zoom_percent: tangram_layout::DEFAULT_ZOOM_PERCENT,
-        run,
-        durable: None,
-        durable_mode: None,
-        run_as: None,
-        admin: false,
-    })
+        }))
+        .with_cwd(cwd.map(str::to_owned))
+        .with_run(run))
 }
 
 /// Turns the shell `command` into one that runs `run.line` and ends (arguments by shell type).
@@ -372,7 +365,7 @@ impl TangramApp {
         };
         painter.line_segment(
             [pos2(edge, bar.top()), pos2(edge, bar.bottom())],
-            Stroke::new(1.0, BAR_LINE),
+            Stroke::new(1.0, SEPARATOR),
         );
         let wid = self.win.id.0;
         let mut cmd = None;
@@ -387,7 +380,7 @@ impl TangramApp {
         // The bar itself (the empty part) has the context menu too.
         let bar_resp = ui.interact(bar, Id::unique(("sidebar-bar", wid)), Sense::CLICK);
         if !blocked {
-            bar_resp.context_menu(|ui| {
+            crate::menu::context_menu(&bar_resp, |ui| {
                 let c = context_menu(ui, &hide_keys, setting_labels, labels);
                 cmd = cmd.take().or(c);
             });
@@ -397,7 +390,7 @@ impl TangramApp {
         if let Some(y) = separator {
             painter.line_segment(
                 [pos2(bar.min.x + 8.0, y), pos2(bar.max.x - 8.0, y)],
-                Stroke::new(1.0, BAR_LINE),
+                Stroke::new(1.0, SEPARATOR),
             );
         }
         // The widget "Multiexec" is highlighted while the active tab has the mode on.
@@ -431,9 +424,9 @@ impl TangramApp {
             let color = if lit {
                 crate::multiexec::COLOR
             } else if hovered {
-                STRONG_TEXT
+                STRONG
             } else {
-                HEADER_TEXT
+                TEXT
             };
             let icon_center = if labels {
                 pos2(r.center().x, r.min.y + 15.0)
@@ -455,11 +448,7 @@ impl TangramApp {
                     Align2::CENTER_CENTER,
                     text,
                     font,
-                    if hovered {
-                        STRONG_TEXT.c()
-                    } else {
-                        DIM_TEXT.c()
-                    },
+                    if hovered { STRONG.c() } else { DIM.c() },
                 );
             }
             if blocked {
@@ -470,7 +459,7 @@ impl TangramApp {
                 cmd = Some(SidebarCmd::Activate(i));
             }
             let kind = w.kind;
-            resp.context_menu(|ui| {
+            crate::menu::context_menu(&resp, |ui| {
                 if has_machine_list(kind) {
                     let rows = self.menu_rows(kind);
                     if ui

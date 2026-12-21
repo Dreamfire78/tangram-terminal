@@ -14,17 +14,10 @@ use tangram_i18n_egui::PainterText;
 use tangram_layout::{BlockSpec, Connection};
 
 use crate::fit;
-use crate::palette::{AppColor, Tok};
 use crate::style::{self, Tone};
+use crate::view::scrollbar::ScrollBar;
+use crate::view::ui::{DIM, DIM_SELECTED, HOVER, PANEL, PANEL_BORDER, SELECTED, TEXT};
 
-const BG: Tok = Tok(AppColor::MenuBg);
-const BORDER: Tok = Tok(AppColor::MenuBorder);
-const SELECTED_BG: Tok = Tok(AppColor::SelectionBg);
-const HOVER_BG: Tok = Tok(AppColor::MenuHover);
-const TEXT: Tok = Tok(AppColor::Text);
-const DIM: Tok = Tok(AppColor::TextSecondary);
-/// Secondary text on the tinted selected row.
-const ON_SELECTION: Tok = Tok(AppColor::TextOnSelection);
 /// Height of an entry and of a group header (also the tab choice of the connections block).
 pub(crate) const ROW_H: f32 = 24.0;
 pub(crate) const HEADER_ROW_H: f32 = 20.0;
@@ -102,17 +95,8 @@ pub fn new_block_spec(cwd: Option<&str>, choice: &Choice) -> BlockSpec {
             connection: connection.clone(),
         };
     }
-    let template = BlockSpec::Terminal {
-        profile: String::new(),
-        connection: Connection::Local,
-        cwd: cwd.filter(|c| !c.trim().is_empty()).map(str::to_owned),
-        zoom_percent: tangram_layout::DEFAULT_ZOOM_PERCENT,
-        run: None,
-        durable: None,
-        durable_mode: None,
-        run_as: None,
-        admin: false,
-    };
+    let template =
+        BlockSpec::terminal("").with_cwd(cwd.filter(|c| !c.trim().is_empty()).map(str::to_owned));
     spec_for(Some(&template), choice)
 }
 
@@ -135,43 +119,20 @@ pub fn spec_for(current: Option<&BlockSpec>, choice: &Choice) -> BlockSpec {
         _ => (String::new(), None, tangram_layout::DEFAULT_ZOOM_PERCENT),
     };
     match choice {
-        Choice::Local(id) | Choice::LocalAdmin(id) => BlockSpec::Terminal {
-            profile: id.clone(),
-            connection: Connection::Local,
-            cwd,
-            zoom_percent,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as: None,
-            admin: matches!(choice, Choice::LocalAdmin(_)),
-        },
-        Choice::Wsl(distro) => BlockSpec::Terminal {
-            profile,
-            connection: Connection::Wsl {
+        Choice::Local(id) | Choice::LocalAdmin(id) => BlockSpec::terminal(id.clone())
+            .with_cwd(cwd)
+            .with_zoom(zoom_percent)
+            .with_admin(matches!(choice, Choice::LocalAdmin(_))),
+        Choice::Wsl(distro) => BlockSpec::terminal(profile)
+            .with_connection(Connection::Wsl {
                 distro: distro.clone(),
-            },
-            cwd: None,
-            zoom_percent,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as: None,
-            admin: false,
-        },
-        Choice::Ssh { name, .. } => BlockSpec::Terminal {
-            profile,
-            connection: Connection::Ssh {
+            })
+            .with_zoom(zoom_percent),
+        Choice::Ssh { name, .. } => BlockSpec::terminal(profile)
+            .with_connection(Connection::Ssh {
                 name: name.trim().to_owned(),
-            },
-            cwd: None,
-            zoom_percent,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as: None,
-            admin: false,
-        },
+            })
+            .with_zoom(zoom_percent),
         // Handled above (a typed one is resolved to an entry by the app before a block opens).
         Choice::Rdp(_) | Choice::RdpNew(_) | Choice::Many(_) => BlockSpec::Unknown,
     }
@@ -878,11 +839,11 @@ impl ConnPicker {
         );
         let clipped_painter = ui.painter().with_clip_rect(rect);
         let p = &clipped_painter;
-        p.rect_filled(rect, style::round(style::RADIUS), BG);
+        p.rect_filled(rect, style::round(style::RADIUS), PANEL);
         p.rect_stroke(
             rect,
             style::round(style::RADIUS),
-            Stroke::new(1.0, BORDER),
+            Stroke::new(1.0, PANEL_BORDER),
             egui::StrokeKind::Inside,
         );
 
@@ -980,9 +941,9 @@ impl ConnPicker {
                 tangram_i18n_egui::ResponseText::on_hover_t(resp.clone(), tip);
             }
             if n == self.selected {
-                p.rect_filled(r, style::round(style::RADIUS_SM), SELECTED_BG);
+                p.rect_filled(r, style::round(style::RADIUS_SM), SELECTED);
             } else if resp.hovered() {
-                p.rect_filled(r, style::round(style::RADIUS_SM), HOVER_BG);
+                p.rect_filled(r, style::round(style::RADIUS_SM), HOVER);
             }
             let is_current = self
                 .current
@@ -1004,7 +965,7 @@ impl ConnPicker {
             }
             // On the tinted selected row the secondary colour would be too faint.
             let dim = if n == self.selected {
-                ON_SELECTION.c()
+                DIM_SELECTED.c()
             } else {
                 DIM.c()
             };
@@ -1027,13 +988,6 @@ impl ConnPicker {
                 12.0,
                 dim,
             );
-            p.with_clip_rect(r).text_t(
-                r.left_center() + vec2(52.0, 0.0),
-                Align2::LEFT_CENTER,
-                &item.name,
-                font.clone(),
-                TEXT.c(),
-            );
             let mut right = r.right_center().x - 8.0;
             // RDP targets carry a chip (the same style as the chips of the connections block).
             if matches!(item.group, Group::Rdp | Group::TypedRdp) {
@@ -1047,33 +1001,61 @@ impl ConnPicker {
                 let chip = style::paint_chip_right(p, right, r.center().y, &text, tone);
                 right = chip.min.x - 8.0;
             }
-            let detail_g = p.layout_no_wrap_t(item.detail.clone(), small.clone(), dim);
-            let clip = Rect::from_min_max(pos2(r.min.x + 52.0, r.min.y), pos2(right, r.max.y));
-            p.with_clip_rect(clip).galley(
-                pos2(
-                    right - detail_g.size().x,
-                    r.center().y - detail_g.size().y / 2.0,
-                ),
-                detail_g.clone(),
-                dim,
+            // Name, tags and detail share the rest of the row; the name comes first, then the tags,
+            // the detail takes what is left (`fit_row`).
+            let left = r.min.x + 52.0;
+            let name = item.name.resolve();
+            let detail = item.detail.resolve();
+            let width =
+                |text: &str, f: &FontId| p.layout_no_wrap_data(text, f.clone(), dim).size().x;
+            let tags_w: f32 = item
+                .tags
+                .iter()
+                .map(|tag| style::chip_width(p, &Text::data(tag.clone())) + 4.0)
+                .sum();
+            let fit = fit_row(
+                width(&name, &font),
+                width(&detail, &small),
+                tags_w,
+                left,
+                right,
             );
-            // The tags of the connection as chips before the detail.
-            if !item.tags.is_empty() {
-                let name_w = p
-                    .layout_no_wrap_t(item.name.clone(), font.clone(), TEXT.c())
-                    .size()
-                    .x;
-                let gap = if item.detail.resolve().is_empty() {
-                    0.0
+            let shown = |text: &str, room: f32, f: &FontId| {
+                if width(text, f) <= room {
+                    text.to_owned()
                 } else {
-                    12.0
+                    crate::view::status::ellipsize(text, room, &|t| width(t, f))
+                }
+            };
+            p.with_clip_rect(r).text_t(
+                pos2(left, r.center().y),
+                Align2::LEFT_CENTER,
+                Text::data(shown(&name, fit.name, &font)),
+                font.clone(),
+                TEXT.c(),
+            );
+            if fit.detail > 0.0 {
+                p.with_clip_rect(r).text_t(
+                    pos2(right, r.center().y),
+                    Align2::RIGHT_CENTER,
+                    Text::data(shown(&detail, fit.detail, &small)),
+                    small.clone(),
+                    dim,
+                );
+            }
+            // The tags of the connection as chips before the detail, never over the name.
+            if !item.tags.is_empty() {
+                let tags_right = if fit.detail > 0.0 {
+                    right - fit.detail - ROW_GAP
+                } else {
+                    right
                 };
                 crate::connui::paint_tag_chips(
-                    &p.with_clip_rect(clip),
-                    right - detail_g.size().x - gap,
+                    &p.with_clip_rect(r),
+                    tags_right,
                     r.center().y,
                     &item.tags,
-                    r.min.x + 52.0 + name_w + 12.0,
+                    left + fit.name + ROW_GAP,
                 );
             }
             if resp.clicked() {
@@ -1094,7 +1076,7 @@ impl ConnPicker {
                 pos2(rect.min.x + 1.0, foot_y),
                 pos2(rect.max.x - 1.0, foot_y),
             ],
-            Stroke::new(1.0, BORDER),
+            Stroke::new(1.0, PANEL_BORDER),
         );
         let enter = Key::Enter.label();
         let esc = Key::Escape.label();
@@ -1114,20 +1096,15 @@ impl ConnPicker {
         // A scroll bar thumb when not all rows fit.
         if first > 0 || first + visible < rows.len() {
             let top = field.max.y + 6.0;
+            // The standard bar of the drawn views (5 points wide, 2 from the right edge).
             let track = Rect::from_min_max(
-                pos2(rect.max.x - 6.0, top),
+                pos2(rect.max.x - 7.0, top),
                 pos2(rect.max.x - 2.0, (top + list_h).min(rect.max.y - 4.0)),
             );
             let total: f32 = heights.iter().sum();
             let before: f32 = heights.iter().take(first).sum();
             if total > 0.0 && track.height() > 0.0 {
-                let th = (track.height() * list_h / total).clamp(16.0, track.height());
-                let ty = track.min.y + (track.height() - th) * before / (total - list_h).max(1.0);
-                p.rect_filled(
-                    Rect::from_min_size(pos2(track.min.x, ty.min(track.max.y - th)), vec2(4.0, th)),
-                    2.0,
-                    Tok(AppColor::Scrollbar).c(),
-                );
+                ScrollBar::new(track, list_h, total, before, (total - list_h).max(1.0)).paint(p);
             }
         }
 
@@ -1144,6 +1121,38 @@ impl ConnPicker {
         }
         (outcome, rect)
     }
+}
+
+/// Gap between the name, the tags and the detail of a picker row (points).
+const ROW_GAP: f32 = 12.0;
+/// Below this width the detail of a row is left out: a sliver of it is no information (as in the
+/// connections block).
+const MIN_DETAIL: f32 = 48.0;
+
+/// How a picker row shares the span `left..right` (right of the icon, left of the type chips).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RowFit {
+    /// Room for the name; less than its width: cut with "…".
+    name: f32,
+    /// Room for the detail at the right end; 0: left out.
+    detail: f32,
+}
+
+/// The name keeps its whole width (cut only when it alone does not fit), the tag chips (`tags_w` together)
+/// come next, the detail (right-aligned) gets what is left: cut with "…", left out below [`MIN_DETAIL`]. The
+/// same order as the rows of the connections block. Tags that still do not fit are left out by
+/// `paint_tag_chips`.
+fn fit_row(name_w: f32, detail_w: f32, tags_w: f32, left: f32, right: f32) -> RowFit {
+    let name = name_w.min(right - left).max(0.0);
+    let free = right - left - name - ROW_GAP;
+    let tags = if tags_w > 0.0 { tags_w + ROW_GAP } else { 0.0 };
+    let room = free - tags;
+    let detail = if detail_w <= 0.0 || room < MIN_DETAIL.min(detail_w) {
+        0.0
+    } else {
+        detail_w.min(room)
+    };
+    RowFit { name, detail }
 }
 
 #[cfg(test)]
@@ -1533,17 +1542,9 @@ mod tests {
 
     #[test]
     fn choice_to_spec() {
-        let local = BlockSpec::Terminal {
-            profile: "pwsh".into(),
-            connection: Connection::Local,
-            cwd: Some("C:\\x".into()),
-            zoom_percent: 121,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as: None,
-            admin: false,
-        };
+        let local = BlockSpec::terminal("pwsh")
+            .with_cwd(Some("C:\\x".into()))
+            .with_zoom(121);
         let ssh = spec_for(
             Some(&local),
             &Choice::Ssh {
@@ -1553,17 +1554,9 @@ mod tests {
         );
         assert_eq!(
             ssh,
-            BlockSpec::Terminal {
-                profile: "pwsh".into(),
-                connection: Connection::Ssh { name: "web".into() },
-                cwd: None,
-                zoom_percent: 121,
-                run: None,
-                durable: None,
-                durable_mode: None,
-                run_as: None,
-                admin: false,
-            }
+            BlockSpec::terminal("pwsh")
+                .with_connection(Connection::Ssh { name: "web".into() })
+                .with_zoom(121)
         );
         let wsl = spec_for(Some(&ssh), &Choice::Wsl("kali-linux".into()));
         assert!(matches!(
@@ -1868,5 +1861,45 @@ mod tests {
                 file_head("zzz", "Leer", false),
             ]);
         assert_eq!(names(&p), ["Team", "db"]);
+    }
+
+    #[test]
+    fn the_name_comes_first_then_the_tags_then_the_detail() {
+        // Everything fits.
+        assert_eq!(
+            fit_row(100.0, 80.0, 40.0, 0.0, 400.0),
+            RowFit {
+                name: 100.0,
+                detail: 80.0
+            }
+        );
+        // The detail is cut to what name and tags leave: 400 - 200 - 12 - (40 + 12) = 136.
+        assert_eq!(
+            fit_row(200.0, 300.0, 40.0, 0.0, 400.0),
+            RowFit {
+                name: 200.0,
+                detail: 136.0
+            }
+        );
+        // Less than a few letters' room: the detail is left out, the tags keep their place.
+        assert_eq!(fit_row(300.0, 300.0, 40.0, 0.0, 400.0).detail, 0.0);
+        // A short detail shows whenever it fits whole.
+        assert_eq!(fit_row(300.0, 30.0, 0.0, 0.0, 400.0).detail, 30.0);
+        // A name wider than the row is cut to it; nothing else is shown.
+        assert_eq!(
+            fit_row(900.0, 80.0, 40.0, 50.0, 400.0),
+            RowFit {
+                name: 350.0,
+                detail: 0.0
+            }
+        );
+        // No room at all.
+        assert_eq!(
+            fit_row(100.0, 80.0, 0.0, 400.0, 300.0),
+            RowFit {
+                name: 0.0,
+                detail: 0.0
+            }
+        );
     }
 }

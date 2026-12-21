@@ -19,7 +19,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tangram_i18n::t;
 
@@ -33,6 +33,7 @@ use alacritty_terminal::vte::ansi::{self, Processor, StdSyncHandler};
 use tangram_pty::{CommandSpec, PtyError, PtySize};
 
 use crate::backend::{Backend, PtyStarter, Starter};
+use crate::lock;
 
 use crate::color::Palette;
 use crate::input::{
@@ -152,7 +153,7 @@ fn keep_cursor_row(t: &mut Emulator, before: i32) {
 
 /// Callback that asks the frontend to redraw (e.g. `egui::Context::request_repaint`).
 /// Called from worker threads, at most once per parsed batch.
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use tangram_base::Waker;
 
 /// Terminal size: cells plus the size of one cell in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -654,11 +655,6 @@ fn clear_for_restart(t: &mut Emulator, shared: &Shared, absolute: bool) {
     } else if t.grid().cursor.point.column.0 != 0 {
         p.advance(t, b"\r\n");
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A poisoned lock only means another thread panicked; the data is still usable.
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Shared {

@@ -291,6 +291,8 @@ impl EditForm {
             multi: None,
             team: None,
             file: None,
+            pair: None,
+            baseline: None,
             rdp: Some(RdpMeta {
                 base,
                 remembered,

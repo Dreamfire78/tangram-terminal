@@ -1,5 +1,6 @@
 use super::*;
 use crate::paths::testutil::TempDir;
+use std::path::PathBuf;
 
 const TEAM: &str = "\
 # Ops team connections

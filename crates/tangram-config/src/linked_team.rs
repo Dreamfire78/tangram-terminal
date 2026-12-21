@@ -58,7 +58,9 @@ const SECRET_KEYS: &[&str] = &["password_secret", "passphrase_secret"];
 /// Kind of entry an issue is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TeamKind {
+    /// An SSH connection.
     Ssh,
+    /// An RDP connection.
     Rdp,
 }
 
@@ -90,22 +92,43 @@ pub enum TeamIssue {
     UnusualForm(TeamKind),
     /// A field this version does not know (a colleague's newer version may have written it); the entry is used.
     UnknownField {
+        /// Kind of the entry.
         kind: TeamKind,
+        /// Name of the entry.
         entry: String,
+        /// Name of the unknown field.
         field: String,
     },
     /// The entry without a name (1-based position among its kind).
-    NoName { kind: TeamKind, index: usize },
+    NoName {
+        /// Kind of the entry.
+        kind: TeamKind,
+        /// 1-based position of the entry among those of its kind.
+        index: usize,
+    },
     /// A wrong value: the entry is skipped.
     BadEntry {
+        /// Kind of the entry.
         kind: TeamKind,
+        /// Name of the entry.
         entry: String,
+        /// What is wrong with the value; a text that follows the language.
         detail: Text,
     },
     /// A second entry of the same kind and name (ignoring case): skipped.
-    Duplicate { kind: TeamKind, name: String },
+    Duplicate {
+        /// Kind of the entries.
+        kind: TeamKind,
+        /// The name both entries have.
+        name: String,
+    },
     /// `password_secret` / `passphrase_secret` were ignored.
-    SecretIgnored { kind: TeamKind, entry: String },
+    SecretIgnored {
+        /// Kind of the entry.
+        kind: TeamKind,
+        /// Name of the entry.
+        entry: String,
+    },
 }
 
 impl TeamIssue {
@@ -144,13 +167,16 @@ impl TeamIssue {
 /// A syntax error that makes a linked file unreadable as a whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamSyntax {
+    /// Line of the error, counted from 1; `None` if the parser gave none.
     pub line: Option<usize>,
+    /// Column of the error, counted from 1; `None` if the parser gave none.
     pub column: Option<usize>,
     /// English text of the parser (data).
     pub detail: String,
 }
 
 impl TeamSyntax {
+    /// Explanation for the user, with the position if there is one.
     pub fn text(&self) -> Text {
         let detail = Text::data(self.detail.clone());
         match (self.line, self.column) {
@@ -163,8 +189,11 @@ impl TeamSyntax {
 /// What was taken from a linked file.
 #[derive(Debug, Clone, Default)]
 pub struct TeamFile {
+    /// The SSH connections taken from the file.
     pub ssh: Vec<OwnSsh>,
+    /// The RDP connections taken from the file.
     pub rdp: Vec<OwnRdp>,
+    /// What was skipped or ignored.
     pub issues: Vec<TeamIssue>,
 }
 
@@ -174,6 +203,7 @@ impl TeamFile {
         self.ssh.len() + self.rdp.len()
     }
 
+    /// Whether the file has no connection.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

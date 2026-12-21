@@ -637,8 +637,7 @@ mod tests {
 
     #[test]
     fn tz_variable_forms() {
-        let dir = std::env::temp_dir().join(format!("tangram-tz-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = tangram_testutil::TestDir::new("tz");
         let file = dir.join("zone");
         std::fs::write(
             &file,
@@ -659,7 +658,6 @@ mod tests {
             zone_from(Some("../../etc/x"), &file).offset_at(WINTER),
             -18_000
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The real database of the machine, where there is one.

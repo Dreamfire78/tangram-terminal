@@ -164,7 +164,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = crate::sync::lock(&STATE);
     f(g.get_or_insert_with(State::default))
 }
 

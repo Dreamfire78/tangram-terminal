@@ -257,7 +257,7 @@ impl egui::Widget for Field<'_> {
         };
         let had_focus = resp.has_focus() || ui.memory(|m| m.had_focus_last_frame(id));
         let mut chosen = None;
-        let menu = resp.context_menu(|ui| {
+        let menu = crate::menu::context_menu(&resp, |ui| {
             for action in EditAction::ALL {
                 if action == EditAction::Delete {
                     ui.separator();
@@ -1649,6 +1649,52 @@ mod tests {
                 modifiers: Modifiers::NONE,
             },
         ]
+    }
+
+    /// Types `typed` into a field (masked or not) and returns whether egui's undo history
+    /// of that field holds a copy of the text afterwards (SA-06).
+    fn undo_history_after_typing(masked: bool, typed: &[&str]) -> bool {
+        let ctx = egui::Context::default();
+        let id = Id::unique("t-undo-field");
+        let mut text = String::new();
+        let mut now = 0.0;
+        let mut show = |events: Vec<Event>, text: &mut String, step: f64| {
+            now += step;
+            let input = egui::RawInput {
+                events,
+                time: Some(now),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let field = Field::new(id, egui::TextEdit::singleline(text));
+                ui.add(if masked { field.password() } else { field });
+            });
+            out.textures_delta.clear();
+        };
+        show(vec![], &mut text, 0.0);
+        ctx.memory_mut(|m| m.request_focus(id));
+        show(vec![], &mut text, 0.1);
+        // The undoer saves a point once the text was stable for a while.
+        for t in typed {
+            show(vec![Event::Text((*t).to_owned())], &mut text, 2.0);
+            show(vec![], &mut text, 2.0);
+        }
+        assert_eq!(text, typed.concat(), "the text was typed");
+        let st = egui::TextEdit::load_state(&ctx, id).unwrap_or_default();
+        // An empty history cannot undo from any state; a kept copy can.
+        let range = CCursorRange::one(CCursor::new(text.chars().count()));
+        st.undoer().has_undo(&(range, text.clone()))
+    }
+
+    #[test]
+    fn password_field_keeps_no_undo_history() {
+        // The control case shows that the check can see a history at all.
+        assert!(undo_history_after_typing(false, &["geheim", "er"]));
+        assert!(!undo_history_after_typing(true, &["geheim", "er"]));
     }
 
     #[test]

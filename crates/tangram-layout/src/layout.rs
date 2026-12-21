@@ -35,9 +35,13 @@ pub enum Axis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
+    /// To the left.
     Left,
+    /// To the right.
     Right,
+    /// Upwards.
     Up,
+    /// Downwards.
     Down,
 }
 
@@ -45,9 +49,13 @@ pub enum Direction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DropZone {
+    /// The left edge strip: the block is docked to the left of the target.
     Left,
+    /// The right edge strip: docked to the right of the target.
     Right,
+    /// The top edge strip: docked above the target.
     Top,
+    /// The bottom edge strip: docked below the target.
     Bottom,
     /// Swap the two blocks.
     Center,
@@ -68,6 +76,7 @@ impl DropZone {
 
 /// Allowed range of the dock edge strip, in percent of the block's width/height per side.
 pub const DOCK_EDGE_MIN_PERCENT: u32 = 10;
+/// Upper bound of the edge strip, see [`DOCK_EDGE_MIN_PERCENT`].
 pub const DOCK_EDGE_MAX_PERCENT: u32 = 40;
 /// Default of the dock edge strip.
 pub const DOCK_EDGE_DEFAULT_PERCENT: u32 = 20;
@@ -135,12 +144,17 @@ pub fn drop_zone_at(target: Rect, point: Point, edge_percent: u32) -> Option<Dro
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Node {
+    /// A block.
     Leaf(BlockId),
+    /// Two children side by side or stacked.
     Split {
+        /// Direction of the split.
         axis: Axis,
         /// Share of `first`, 0..1.
         ratio: f32,
+        /// The left or upper child.
         first: Box<Node>,
+        /// The right or lower child.
         second: Box<Node>,
     },
 }
@@ -150,6 +164,7 @@ pub enum Node {
 pub struct Divider {
     /// Path from the root to the split (`false` = first child, `true` = second child).
     pub path: Vec<bool>,
+    /// Direction of the split this divider belongs to.
     pub axis: Axis,
     /// The gap between the children (hit area for the mouse; as thick as the gap).
     pub rect: Rect,
@@ -233,10 +248,12 @@ impl Layout {
         Self { root: Some(root) }
     }
 
+    /// The tree; `None` for a layout without blocks.
     pub fn root(&self) -> Option<&Node> {
         self.root.as_ref()
     }
 
+    /// Whether there is no block.
     pub fn is_empty(&self) -> bool {
         self.root.is_none()
     }
@@ -259,10 +276,12 @@ impl Layout {
         out
     }
 
+    /// Number of blocks.
     pub fn len(&self) -> usize {
         self.leaves().len()
     }
 
+    /// Whether the block is in this layout.
     pub fn contains(&self, id: BlockId) -> bool {
         self.path_to(id).is_some()
     }

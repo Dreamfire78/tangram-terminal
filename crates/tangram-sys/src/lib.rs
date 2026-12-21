@@ -1,10 +1,13 @@
 //! System values, process list and process termination behind a trait. `LocalSystem` is the local
-//! implementation; M5 adds a remote one over the helper with the same `SystemSource` trait.
+//! implementation; the remote helper client (`tangram-proto`) implements the same `SystemSource` trait.
 //!
 //! All trait methods block. For the graphs use `Sampler` (own thread, only while subscribed, keeps a history);
 //! for one-off requests (process list every 1-2 s, terminate) use `SysWorker` so the UI thread never waits.
 
+#![warn(missing_docs)]
+
 mod disk;
+mod dllsearch;
 mod error;
 mod kill;
 mod local;
@@ -14,6 +17,7 @@ mod types;
 mod worker;
 
 pub use disk::DEFAULT_DISK_TIMEOUT;
+pub use dllsearch::harden_dll_search;
 pub use error::{ErrorKind, Result, SysError};
 pub use local::LocalSystem;
 pub use sampler::{DiskData, MIN_INTERVAL, Sampler, SamplerConfig, Subscription};
@@ -22,6 +26,8 @@ pub use types::{
     DiskIo, DiskState, DiskUsage, NetInterface, ProcessInfo, Signal, SystemSample, TreeReport,
 };
 pub use worker::{Pending, SysWorker};
+
+pub(crate) use tangram_base::lock;
 
 /// Data and actions of the "System" and "Processes" blocks.
 pub trait SystemSource: Send + Sync {

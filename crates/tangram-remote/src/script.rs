@@ -47,15 +47,9 @@ impl HelperDir {
     }
 }
 
-/// The line `tangram-helper --version` prints for the helper this program carries (same workspace version and
-/// protocol range, see `crates/tangram-helper/src/main.rs`).
+/// The line `tangram-helper --version` prints for the helper this program carries.
 pub fn version_line() -> String {
-    format!(
-        "tangram-helper {} protocol {}..={}",
-        env!("CARGO_PKG_VERSION"),
-        tangram_proto::MIN_PROTOCOL_VERSION,
-        tangram_proto::PROTOCOL_VERSION
-    )
+    tangram_proto::helper_version_line()
 }
 
 /// Wraps a one-line POSIX script into `sh -c '…'`.
@@ -77,6 +71,12 @@ const PROBE: &str = "TANGRAM-PROBE";
 /// Command that looks at the target: system, architecture, installed helper (size, SHA-256, mark file written at
 /// installation). Executes nothing from the helper folder.
 pub fn probe_command(dir: &HelperDir) -> String {
+    probe_command_with_unix_table(dir, UNIX_TABLE)
+}
+
+/// [`probe_command`] reading the socket table from `unix_table` instead of `/proc/net/unix` (tests).
+#[doc(hidden)]
+pub fn probe_command_with_unix_table(dir: &HelperDir, unix_table: &str) -> String {
     let d = dir.word();
     sh(&[
         "LC_ALL=C".into(),
@@ -92,18 +92,29 @@ pub fn probe_command(dir: &HelperDir) -> String {
              if [ -r \"$h.sha256\" ]; then echo \"{PROBE} mark $(head -c 100 \"$h.sha256\")\"; fi; \
              if [ -x \"$h\" ]; then echo \"{PROBE} exec yes\"; fi; fi"
         ),
-        format!("{DAEMONS}; for g in $ds; do echo \"{PROBE} daemon $g\"; done"),
+        format!(
+            "{}; for g in $ds; do echo \"{PROBE} daemon $g\"; done",
+            daemons(unix_table)
+        ),
         format!("echo \"{PROBE} end\""),
     ])
 }
 
-/// Sets `ds` to the generations of the session daemons of this user that listen right now on this host:
-/// the bound sockets in `/proc/net/unix` (Linux; the helper runs only there) under `~/.tangram/run/` and
-/// `/tmp/tangram-<uid>/`, named `sessions-v<G>.sock`. A socket file left behind (reboot, crash) is not bound and
-/// does not count. Executes nothing from the helper folder. Without `/proc/net/unix`: empty.
-const DAEMONS: &str = "ds=$(for p in \"$HOME/.tangram/run/\" \"/tmp/tangram-$(id -u)/\"; do \
-     grep -F \"$p\" /proc/net/unix 2>/dev/null; done | \
-     sed -n \"s|.*/sessions-v\\([0-9][0-9]*\\)[.]sock\\$|\\1|p\" | sort -u)";
+/// Sets `ds` to the generations of the session daemons of this user that listen right now on this host: the
+/// socket files `sessions-v<G>.sock` of this user in `~/.tangram/run/<host>/` and `/tmp/tangram-<uid>/<host>/`
+/// whose path is bound in `/proc/net/unix` (Linux; the helper runs only there). A socket file left behind
+/// (reboot, crash) is not bound and does not count. The path field of the table (everything after the seventh
+/// field and exactly one space) must equal the file's path: the table lists the sockets of all users, and a
+/// foreign socket whose path merely contains ours must not count (it would block updates). Executes nothing from
+/// the helper folder. Without `/proc/net/unix`: empty.
+fn daemons(unix_table: &str) -> String {
+    format!(
+        r#"ds=$(u=$(id -u); for s in "$HOME"/.tangram/run/*/sessions-v*.sock "/tmp/tangram-$u"/*/sessions-v*.sock; do o=$(ls -ldn "$s" 2>/dev/null | tr -s " " | cut -d " " -f 3); if [ "$o" = "$u" ]; then S="$s" awk "BEGIN {{ s = ENVIRON[\"S\"] }} match(\$0, /^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ +[^ ]+ /) && substr(\$0, RLENGTH + 1) == s {{ f = 1 }} END {{ exit 1 - f }}" "{unix_table}" 2>/dev/null && echo "$s"; fi; done | sed -n "s|.*/sessions-v\([0-9][0-9]*\)[.]sock\$|\1|p" | sort -u)"#
+    )
+}
+
+/// The kernel's table of Unix sockets.
+const UNIX_TABLE: &str = "/proc/net/unix";
 
 /// What the probe found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -112,6 +123,7 @@ pub struct Probe {
     pub os: String,
     /// `uname -m` (`x86_64`, `aarch64`, …).
     pub arch: String,
+    /// The helper file found on the target; `None`: there is none.
     pub installed: Option<Installed>,
     /// Session protocol generations of the session daemons that run for this user on the target.
     pub daemons: Vec<u16>,
@@ -120,11 +132,13 @@ pub struct Probe {
 /// The helper file found on the target.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Installed {
+    /// Size in bytes; `None`: could not be read.
     pub size: Option<u64>,
     /// Computed on the target (`None`: no SHA-256 tool there).
     pub sha256: Option<String>,
     /// What the last installation wrote next to it (`tangram-helper.sha256`).
     pub mark: Option<String>,
+    /// Whether the file may be executed.
     pub executable: bool,
 }
 
@@ -267,7 +281,7 @@ pub fn install_command_for(
         "h=\"$b/tangram-helper\"".into(),
         format!("t=\"$b/.tangram-helper.{nonce:x}.tmp\""),
         "drain() { cat > /dev/null; }".into(),
-        DAEMONS.into(),
+        daemons(UNIX_TABLE),
         format!(
             "for g in $ds; do if [ \"$g\" = \"{generation}\" ]; then :; else drain; \
              echo \"{BUSY} $g\"; exit {}; fi; done",
@@ -343,14 +357,22 @@ pub enum Verified {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallError {
     /// One of the script's stages ([`code`]).
-    Stage { code: u32, stderr: String },
+    Stage {
+        /// Exit code of the script; it tells the stage that failed.
+        code: u32,
+        /// The end of the script's stderr; may be empty.
+        stderr: String,
+    },
     /// Something else: no result line, killed, connection ended.
     Other(ScriptEnd),
     /// No answer in time.
     Timeout,
     /// A session daemon of another protocol generation (`generation`, if told) runs: nothing was changed, the
     /// installed helper stays in use until its sessions end.
-    Deferred { generation: Option<u16> },
+    Deferred {
+        /// Protocol generation of the running session daemon; `None` if not told.
+        generation: Option<u16>,
+    },
 }
 
 impl fmt::Display for InstallError {

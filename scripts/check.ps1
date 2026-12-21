@@ -16,18 +16,12 @@ function Invoke-Step([string]$Name, [scriptblock]$Cmd) {
 
 # Rename guard: the former working name must not come back in code, scripts, catalogs or the vendored patches.
 # Case-sensitive: the lower-case word (not inside another word such as "yuletide"), the capitalised and the
-# upper-case spelling. Allowed: the earlier app design names that are still recognised (app_theme*.rs) and
-# nothing else. This script is not scanned (it spells the word out). Private folders (docs, notes, spikes,
+# upper-case spelling. No exceptions. This script is not scanned (it spells the word out). Private folders (docs, notes, spikes,
 # .claude) and the repository folder name are out of scope.
 $oldName = 't' + 'ide'
 $oldPattern = "(?<![a-z])$oldName|" + $oldName.Substring(0, 1).ToUpper() + $oldName.Substring(1) + '|' + $oldName.ToUpper()
 Invoke-Step 'rename guard' {
     $hits = @(git grep -n -I -P $oldPattern -- app crates scripts vendor clippy.toml Cargo.toml ':!scripts/check.ps1')
-    $legacy = 'Tide (Dark|Light|Dunkel|Hell)'
-    $hits = @($hits | Where-Object {
-        $line = [string]$_
-        -not ($line -cmatch '^crates/tangram-config/src/app_theme(_tests)?\.rs:' -and (($line -creplace $legacy, '') -cnotmatch $oldPattern))
-    })
     $names = @(git ls-files app crates scripts vendor | Where-Object { $_ -cmatch $oldPattern })
     if ($hits.Count -gt 0 -or $names.Count -gt 0) {
         $hits | Select-Object -First 30 | ForEach-Object { Write-Host $_ }
@@ -65,12 +59,18 @@ if ($Fix) {
     Invoke-Step 'cargo fmt --check' { cargo fmt --all --check }
 }
 Invoke-Step 'cargo clippy' { cargo clippy --workspace --all-targets -- -D warnings }
-Invoke-Step 'cargo clippy (linux, helper crates)' {
-    # The remote helper runs on Linux: its crates have cfg(unix) code that the Windows run never compiles.
-    # tangram-i18n: the cfg(unix) language detection (LC_ALL/LC_MESSAGES/LANG).
-    cargo clippy -p tangram-fs -p tangram-sys -p tangram-proto -p tangram-helper -p tangram-i18n --all-targets --target x86_64-unknown-linux-musl -- -D warnings
+Invoke-Step 'cargo clippy (linux, domain crates)' {
+    # The cfg(unix) code of all crates without a UI toolkit is never compiled by the Windows run above.
+    # Base crate. Helper crates: fs, sys, proto, helper, i18n (language detection). Further: pty, config, secrets, state, layout,
+    # term, admin. Not here: tangram-editor and tangram-clipboard (egui/smithay need system libraries), app, rdp
+    # (and the rdp-view spike), ssh and remote (checked by the Linux gate, scripts/check-linux.sh).
+    cargo clippy -p tangram-base -p tangram-fs -p tangram-sys -p tangram-proto -p tangram-helper -p tangram-i18n -p tangram-pty -p tangram-config -p tangram-secrets -p tangram-state -p tangram-layout -p tangram-term -p tangram-admin --all-targets --target x86_64-unknown-linux-musl -- -D warnings
 }
 Invoke-Step 'cargo test' { cargo test --workspace }
+# Dependencies between our own crates and use of the UI toolkits: only the listed edges (scripts/crate-layers.ps1).
+Invoke-Step 'crate layers' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'crate-layers.ps1') }
+# Public items of every crate are documented: every lib.rs has #![warn(missing_docs)] (list of exceptions: scripts/missing-docs-pending.txt, only shrinks).
+Invoke-Step 'missing_docs ratchet' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'missing-docs-check.ps1') }
 # Multilingual UI (docs/i18n.md): the list of files not converted yet only shrinks, and every other
 # file takes its visible texts from the catalogs (the egui text ban itself is clippy.toml, checked above).
 Invoke-Step 'i18n ratchet' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'i18n-check.ps1') }

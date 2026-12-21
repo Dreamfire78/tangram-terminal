@@ -30,8 +30,11 @@ const SETTLE_ROUNDS: u32 = 8;
 /// Size and time of change of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileStamp {
+    /// Time of the last modification.
     pub modified: SystemTime,
+    /// Size in bytes.
     pub len: u64,
+    /// Whether it is a regular file (not a folder).
     pub is_file: bool,
 }
 
@@ -109,15 +112,22 @@ pub enum LinkedState {
 /// Why a linked file is not [`LinkedState::Loaded`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkedProblem {
+    /// The file system reported an error; the text is the OS message.
     Unreachable(String),
+    /// The file system did not answer within [`LINKED_HANG_AFTER`].
     Hanging,
+    /// There is no file at the path.
     Missing,
+    /// The path names something other than a file.
     NotAFile,
+    /// The file is larger than allowed; the number is its size in bytes.
     TooLarge(u64),
+    /// The file is not valid TOML.
     Syntax(TeamSyntax),
 }
 
 impl LinkedProblem {
+    /// Explanation for the user.
     pub fn text(&self) -> Text {
         match self {
             Self::Unreachable(e) => m::problem_unreachable(Text::data(e.clone())),
@@ -133,7 +143,9 @@ impl LinkedProblem {
 /// What the program knows about a linked file right now.
 #[derive(Debug, Clone)]
 pub struct LinkedStatus {
+    /// How far the file is usable.
     pub state: LinkedState,
+    /// Why it is not [`LinkedState::Loaded`]; `None` while it is loaded.
     pub problem: Option<LinkedProblem>,
     /// When the connections in memory were read (`None`: never).
     pub loaded_at: Option<SystemTime>,
@@ -175,7 +187,7 @@ struct Shared {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         // A panic while holding the lock leaves plain data: go on with it.
-        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+        tangram_base::lock(&self.inner)
     }
 
     /// Waits up to `d` (or until asked to stop or to look now). `false`: stop.
@@ -389,7 +401,7 @@ fn look(
     Some(Some(stamp))
 }
 
-type Wake = Arc<dyn Fn() + Send + Sync>;
+use tangram_base::Waker as Wake;
 
 /// Reads and parses the file at `path` once, as the reading threads do (size limit, whole-text syntax). For a
 /// preview before a file is linked; blocks while the file does not answer, so call it on a thread of its own.

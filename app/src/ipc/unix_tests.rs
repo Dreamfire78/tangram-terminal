@@ -12,7 +12,7 @@ static UMASK: Mutex<()> = Mutex::new(());
 
 /// Runs `f` with the umask `mask` (restored afterwards).
 fn with_umask<T>(mask: libc::mode_t, f: impl FnOnce() -> T) -> T {
-    let _g = UMASK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = crate::sync::lock(&UMASK);
     // SAFETY: umask has no preconditions; the old value is put back below.
     let old = unsafe { libc::umask(mask) };
     let r = f();

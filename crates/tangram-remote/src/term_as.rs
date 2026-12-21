@@ -87,8 +87,11 @@ impl Marker {
 /// One start: the stage, the target user and the nonce its markers carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermStart {
+    /// What this start runs.
     pub stage: Stage,
+    /// Name of the target user.
     pub user: String,
+    /// Random text the markers of this start carry, so that output of the shell cannot fake them.
     pub nonce: String,
 }
 

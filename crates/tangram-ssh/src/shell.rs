@@ -139,7 +139,7 @@ pub(crate) struct ShellShared {
 
 impl ShellShared {
     fn lock(&self) -> MutexGuard<'_, ShellStatus> {
-        self.status.lock().unwrap_or_else(|e| e.into_inner())
+        tangram_base::lock(&self.status)
     }
 
     fn set(&self, status: ShellStatus) {
@@ -234,7 +234,7 @@ impl ShellHandle {
 
     /// Takes the output reader (once). Read it on a dedicated thread.
     pub fn take_reader(&self) -> Option<ShellReader> {
-        self.reader.lock().unwrap_or_else(|e| e.into_inner()).take()
+        tangram_base::lock(&self.reader).take()
     }
 
     /// Puts text of our own (e.g. a login banner) into the output stream. Dropped when the
@@ -363,22 +363,30 @@ pub(crate) async fn run_shell(
         data_tx,
     } = req;
     let exit = pump(&handle, &opts, &shared, &mut cmd_rx, &data_tx).await;
-    let exit = match exit {
-        Some(e) => e,
-        None => {
-            // Channel gone without status: if the connection is dying, report why.
-            if conn_reason.borrow().is_none() {
-                let _ =
-                    tokio::time::timeout(Duration::from_millis(500), conn_reason.changed()).await;
-            }
-            match conn_reason.borrow().clone() {
-                Some(r) => ShellExit::Disconnected(r),
-                None => ShellExit::Closed,
-            }
-        }
-    };
+    let exit = exit_or_disconnect(exit, &mut conn_reason).await;
     shared.set(ShellStatus::Exited(exit));
     drop(data_tx);
+}
+
+/// How long a channel that ended without a status waits for the connection's reason to end.
+const REASON_WAIT: Duration = Duration::from_millis(500);
+
+/// The exit of a channel (shell or exec) that ended: `exit` if known; otherwise the channel is gone without
+/// status, and if the connection is dying (reason set now or within [`REASON_WAIT`]) the exit says why.
+pub(crate) async fn exit_or_disconnect(
+    exit: Option<ShellExit>,
+    conn_reason: &mut watch::Receiver<Option<DisconnectReason>>,
+) -> ShellExit {
+    if let Some(e) = exit {
+        return e;
+    }
+    if conn_reason.borrow().is_none() {
+        let _ = tokio::time::timeout(REASON_WAIT, conn_reason.changed()).await;
+    }
+    match conn_reason.borrow().clone() {
+        Some(r) => ShellExit::Disconnected(r),
+        None => ShellExit::Closed,
+    }
 }
 
 async fn pump(
@@ -428,6 +436,8 @@ async fn pump(
     // Writer: input, resize and close run independently of the output, so a slow reader never
     // blocks typing and vice versa.
     let (closing_tx, mut closing_rx) = watch::channel(false);
+    // The receiver moves into the writer task; the caller keeps an empty one (so commands sent after an early
+    // failure, before the status is set, are still accepted and dropped).
     let mut writer_rx = std::mem::replace(cmd_rx, mpsc::unbounded_channel().1);
     let writer = tokio::spawn(async move {
         while let Some(cmd) = writer_rx.recv().await {
@@ -568,5 +578,60 @@ mod banner_tests {
     #[test]
     fn is_limited() {
         assert!(sanitize_banner(&"x".repeat(100_000)).len() <= 16 * 1024);
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn run<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    #[test]
+    fn known_exit_wins() {
+        let (tx, mut rx) = watch::channel(Some(DisconnectReason::ByUser));
+        let exit = run(exit_or_disconnect(Some(ShellExit::Code(3)), &mut rx));
+        assert_eq!(exit, ShellExit::Code(3));
+        drop(tx);
+    }
+
+    #[test]
+    fn missing_exit_reports_the_connection_reason() {
+        let (tx, mut rx) = watch::channel(Some(DisconnectReason::Cancelled));
+        let exit = run(exit_or_disconnect(None, &mut rx));
+        assert_eq!(exit, ShellExit::Disconnected(DisconnectReason::Cancelled));
+        drop(tx);
+    }
+
+    #[test]
+    fn missing_exit_waits_for_a_late_reason() {
+        let (tx, mut rx) = watch::channel(None);
+        let exit = run(async {
+            let late = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let _ = tx.send(Some(DisconnectReason::ByUser));
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                e = exit_or_disconnect(None, &mut rx) => e,
+                () = late => unreachable!(),
+            }
+        });
+        assert_eq!(exit, ShellExit::Disconnected(DisconnectReason::ByUser));
+    }
+
+    #[test]
+    fn missing_exit_without_reason_is_closed() {
+        let (tx, mut rx) = watch::channel::<Option<DisconnectReason>>(None);
+        drop(tx);
+        let exit = run(exit_or_disconnect(None, &mut rx));
+        assert_eq!(exit, ShellExit::Closed);
     }
 }

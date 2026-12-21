@@ -235,26 +235,6 @@ pub(crate) fn plan(h: &HeaderIn, more_w: &dyn Fn(usize) -> f32) -> Plan {
     p
 }
 
-/// `text` cut so that `measure` of the result is at most `max_w`, with "…" at the end
-/// (unchanged if it fits; only "…" if not even one character fits).
-pub(crate) fn elide(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
-    if measure(text) <= max_w {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut lo, mut hi) = (0, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let cand: String = chars[..mid].iter().collect::<String>() + "…";
-        if measure(&cand) <= max_w {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    chars[..lo].iter().collect::<String>().trim_end().to_owned() + "…"
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,14 +434,5 @@ mod tests {
         let p = plan(&h, &more);
         assert!(!p.folded);
         assert_eq!(p.title, TitleShow::Keep);
-    }
-
-    #[test]
-    fn elide_cuts_with_an_ellipsis_and_keeps_what_fits() {
-        let w = |s: &str| s.chars().count() as f32 * 10.0;
-        assert_eq!(elide("README.md", 90.0, &w), "README.md");
-        assert_eq!(elide("README.md", 50.0, &w), "READ…");
-        assert_eq!(elide("ab cd", 40.0, &w), "ab…");
-        assert_eq!(elide("README.md", 5.0, &w), "…");
     }
 }

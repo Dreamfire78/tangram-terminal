@@ -10,63 +10,20 @@
 
 mod common;
 
-use std::path::PathBuf;
+use common::settle;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tangram_remote::exec::{self, Exec, SshExec};
 use tangram_remote::script::HelperDir;
 use tangram_remote::{Catalog, HelperPolicy, HelperState, Helpers, Options};
-use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, HostParams, IdentityAgent, PromptPolicy, SshManager,
-    StrictHostKeyChecking,
-};
+use tangram_ssh::{ConnectionKey, SshManager};
 use tangram_sys::{DiskState, Sampler, SamplerConfig};
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
 
 /// A connected manager: key login, own known_hosts, no agent, no default keys.
 fn connect() -> (Arc<SshManager>, ConnectionKey) {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-disks-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-disks-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    let m = Arc::new(SshManager::new(Arc::new(|| {})).unwrap());
-    let key = m.connect(&p, PromptPolicy::NoPrompts);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while m.state(&key) != Some(ConnState::Connected) {
-        assert!(Instant::now() < deadline, "{:?}", m.state(&key));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    (m, key)
+    common::connect_with(&common::params("tangram-disks-wsl-"))
 }
 
 /// Removes the helper folder on the target, also after a failure.
@@ -76,17 +33,6 @@ impl Drop for Cleanup {
     fn drop(&mut self) {
         let ch = SshExec(Arc::clone(&self.0)).exec(&self.1, &format!("rm -rf \"{}\"", self.2));
         let _ = exec::run(&ch, None, Duration::from_secs(20));
-    }
-}
-
-fn settle(h: &Helpers, key: &ConnectionKey) -> HelperState {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let s = h.state(key);
-        if !s.is_busy() || Instant::now() > deadline {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

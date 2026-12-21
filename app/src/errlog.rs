@@ -41,15 +41,17 @@ fn starts_over(len: Option<u64>) -> bool {
 /// report them).
 fn append(path: &Path, text: &str) {
     let len = std::fs::metadata(path).ok().map(|m| m.len());
-    let file = if starts_over(len) {
-        std::fs::File::create(path)
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true);
+    if starts_over(len) {
+        opts.write(true).truncate(true);
     } else {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-    };
-    if let Ok(mut f) = file {
+        opts.append(true);
+    }
+    // A log of the program's own: only for the user on Unix (a new file gets 0600; Windows: the profile protects it).
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    if let Ok(mut f) = opts.open(path) {
         let _ = f.write_all(text.as_bytes());
     }
 }
@@ -148,6 +150,17 @@ mod tests {
         append(&path, "one\n");
         append(&path, "two\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        // A log is only for the user on Unix (SA-02).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // Too large: started anew.
+        std::fs::write(&path, vec![b'x'; usize::try_from(LOG_CAP).unwrap() + 1]).unwrap();
+        append(&path, "three\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "three\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

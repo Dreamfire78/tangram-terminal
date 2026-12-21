@@ -4,6 +4,8 @@
 //! without it), so the window's own Wayland connection serves the clipboard instead (`smithay-clipboard`). The
 //! program tells which one applies once, at start, with [`init`]; every [`Clipboard`] handle follows that.
 
+#![warn(missing_docs)]
+
 use std::borrow::Cow;
 use std::fmt;
 
@@ -75,7 +77,7 @@ mod wayland {
     }
 
     pub(crate) fn with<R>(f: impl FnOnce(&smithay_clipboard::Clipboard) -> R) -> Option<R> {
-        let guard = CLIPBOARD.get()?.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = tangram_base::lock(CLIPBOARD.get()?);
         Some(f(&guard))
     }
 }

@@ -14,6 +14,9 @@ the block; click one to show it.
 
 - Drag a tab to a new position to reorder the tabs. The order is restored the next time you start the program.
 - Right-click a tab for **Move to its own block**, **Move to**, **Close**, and **Close others**.
+- If a tab shows a file on a network path (Windows only), the block asks "Open network path?" at the next start
+  before it opens any of its tabs. If the block also has tabs on this computer, **Cancel** removes only the tabs of
+  that path; otherwise it closes the block. See [Network paths](blocks-tabs-windows.md#network-paths-windows).
 - To combine two file blocks, drag the whole block onto the center of another file block (drop zone **As tab**), or
   choose **Add as tab to** in the block menu (☰ in the block header).
 
@@ -150,8 +153,8 @@ it and you save anyway, the program asks whether to **Overwrite** it with your v
 When you close a file block, a tab, the window, or the program while a file has unsaved changes, the program asks
 "Unsaved changes in “name”. Save before closing?" (or "… before quitting?") with **Save**, **Don't save**, and
 **Cancel**. When you close only one file tab (its **×**, a middle click, or its context menu), or leave the file in
-another way, for example with **Reload** or **Reopen with encoding**, the block itself asks "“name” has unsaved
-changes." with **Save**, **Discard**, and **Cancel**.
+another way, for example with **Reload** or **Reopen with encoding**, the block itself offers **Save**, **Discard**, and
+**Cancel** with the message "“name” has unsaved changes."
 
 ### Files on remote hosts
 
@@ -171,8 +174,8 @@ Press `Ctrl+E` (or click the pencil button) to edit the source; press it again t
 - Links to web addresses and other documents are not opened by a click; the preview shows the address with the note
   "(will not be opened)".
 - Pictures next to the document are shown. Pictures outside the document's folder (on another drive or a network
-  share) are not loaded automatically. The preview says "This file includes 2 pictures outside its folder (local or
-  network)." and offers **Load external pictures**.
+  share) are not loaded automatically: the preview offers **Load external pictures** and says "This file includes 2
+  pictures outside its folder (local or network)."
 
 **Example:** Open `README.md` from a project folder. Read the rendered list of build steps, then press `Ctrl+E`,
 fix a typo, press `Ctrl+S`, and press `Ctrl+E` again to see the result.
@@ -211,9 +214,9 @@ you filter without touching the file.
 ### Open files as a log
 
 Files whose names match the log patterns open as a log from a Directory block: by default `*.log`, `*.log.#` (for
-numbered rotations such as `app.log.1`), `*.out`, `*.err`, and `*.txt` files from 10 MB. You can change the patterns;
-see [Settings for the log view](#settings-for-the-log-view). Any other file opens as a log through **Open as log** in
-the context menu of the Directory block, or through the block menu of an open file.
+numbered rotations such as `app.log.1`), `*.out`, `*.err`, and `*.txt` files of 10 MB or more. You can change the
+patterns; see [Settings for the log view](#settings-for-the-log-view). Any other file opens as a log through **Open as
+log** in the context menu of the Directory block, or through the block menu of an open file.
 
 ### Following and pausing
 
@@ -240,7 +243,7 @@ left. The line wrap button in the toolbar switches wrapping on and off.
 Press `Ctrl+F` or click the filter button to show the filter bar. In the text fields, you can select text with the
 mouse; in a narrow block, the rows of the bar wrap.
 
-![The filter bar of the log view with Info and Debug hidden and the text db entered under Show](images/viewer-log-filter.png)
+![The filter bar of the log view with the level buttons and their counts and the fields Show, Hide, and Find; Info and Debug are hidden, db is entered under Show, and one of 14 lines is left](images/viewer-log-filter.png)
 
 - The level buttons **Error**, **Warning**, **Info**, **Debug**, your own levels, and **No level** each show how many
   lines of that level the file has. Click a button to hide those lines; click again to show them. If the block is too
@@ -251,8 +254,8 @@ mouse; in a narrow block, the rows of the bar wrap.
   expression is reported in a tooltip.
 - **Context** with the **−** and **+** buttons keeps the given number of lines before and after every line that
   matches **Show**, so you see what happened around an error.
-- The counter, for example "14 of 14 lines", tells you how many lines pass the filter. "No line matches the
-  filter." appears if none does.
+- The counter, for example "14 of 14 lines", tells you how many lines pass the filter. If none does, it says "No line
+  matches the filter."
 
 The arrow at the right of the counter folds the text fields away: the level buttons stay, and a summary such as
 "Show: db" tells what is filtered. The filter keeps working. Click the arrow or the summary, or press `Ctrl+F`, to

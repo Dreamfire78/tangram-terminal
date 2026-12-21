@@ -252,9 +252,7 @@ impl ProcView {
     }
 
     fn copy_text(host: &mut Host, text: String) {
-        if let Some(cb) = host.app.clipboard.as_mut() {
-            let _ = cb.set_text(text);
-        }
+        host.clipboard_set(text);
     }
 
     fn run_item(&mut self, host: &mut Host, it: u32) {

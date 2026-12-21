@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,8 +63,11 @@ impl ConnectionSource {
 /// What kind of session a list entry opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionKind {
+    /// A local shell profile.
     Local,
+    /// A WSL distribution.
     Wsl,
+    /// An SSH connection.
     Ssh,
     /// Stored only; not usable before M7.
     Rdp,
@@ -77,7 +80,9 @@ pub struct ConnectionEntry {
     pub id: String,
     /// Name to show.
     pub name: String,
+    /// Where the entry is stored or comes from.
     pub source: ConnectionSource,
+    /// What opening it starts.
     pub kind: ConnectionKind,
     /// Tags (no spaces, no `#`); empty: none.
     pub tags: Vec<String>,
@@ -97,8 +102,11 @@ pub struct LinkedRef {
 /// Why an input could not be resolved. The UI shows [`ResolveError::text`]; `Display` is English (logs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolveError {
+    /// The input is empty.
     Empty,
+    /// The port is not a valid port number; the text is what was typed.
     InvalidPort(String),
+    /// The chain of jump hosts is longer than allowed (or loops).
     ProxyChainTooDeep,
     /// A session of PuTTY or SuperPuTTY (`putty:…`) that is not there (any more, or not read yet).
     UnknownSession(String),
@@ -135,8 +143,11 @@ impl std::error::Error for ResolveError {}
 /// A hand-typed target `[ssh://][user@]host[:port]` (`[v6]:port` for IPv6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
+    /// User name; `None` if none was typed.
     pub user: Option<String>,
+    /// Host name or address.
     pub host: String,
+    /// TCP port; `None` if none was typed.
     pub port: Option<u16>,
 }
 
@@ -183,8 +194,11 @@ pub fn parse_target(input: &str) -> Result<Target, ResolveError> {
 /// A hand-typed RDP target `rdp://[[DOMAIN\]user@]host[:port]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RdpTarget {
+    /// Windows domain; `None` if none was typed.
     pub domain: Option<String>,
+    /// User name; `None` if none was typed.
     pub user: Option<String>,
+    /// Host name or address.
     pub host: String,
     /// `None`: the default port (3389).
     pub port: Option<u16>,
@@ -245,14 +259,23 @@ pub enum StrictHostKeyChecking {
 /// Per-connection settings only the app cares about (from `connections.toml`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HostAppSettings {
+    /// Command run after signing in instead of the login shell; not set = the login shell.
     pub shell: Option<String>,
+    /// Commands to run after login.
     pub init_script: Option<String>,
+    /// Font of the terminal; not set = as in the settings.
     pub font_family: Option<String>,
+    /// Font size of the terminal; not set = as in the settings.
     pub font_size: Option<f64>,
+    /// Name of the colour scheme; not set = as in the settings.
     pub theme: Option<String>,
+    /// Durable sessions: not set = ask for every new shell, `true` = always durable, `false` = always normal.
     pub durable: Option<bool>,
+    /// How long a detached durable session lives on the target; not set = as in the settings.
     pub durable_orphan: Option<crate::own::DurableOrphan>,
+    /// Remote helper: `true` = the user agreed to install and update it, `false` = never for this host, not set = ask when connecting.
     pub helper: Option<bool>,
+    /// Whether a different helper version is replaced automatically or only after asking; not set = as in the settings.
     pub helper_update: Option<crate::own::HelperUpdate>,
     /// Name of the stored secret with the login password.
     pub password_secret: Option<String>,
@@ -264,6 +287,25 @@ pub struct HostAppSettings {
     pub password_target_changed: bool,
 }
 
+/// Where a key file comes from when the user did not enter it himself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOrigin {
+    /// A linked connection file (team file) and no override of the user names a key file.
+    TeamFile,
+    /// An import (MobaXterm, PuTTY, SuperPuTTY), or a session of PuTTY or SuperPuTTY read as it is.
+    Import,
+}
+
+/// A key file of [`ResolvedHost::identity_files`] the user did not enter himself: on another computer it is only
+/// opened after a question (`tangram-ssh`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignKeyFile {
+    /// Path of the key file.
+    pub path: PathBuf,
+    /// Why the key file is treated with care.
+    pub origin: KeyOrigin,
+}
+
 /// All parameters for connecting to one host. The field names match `HostParams` of `tangram-ssh`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedHost {
@@ -271,23 +313,33 @@ pub struct ResolvedHost {
     pub alias: String,
     /// Host name or address to connect to.
     pub hostname: String,
+    /// TCP port.
     pub port: u16,
+    /// Login user.
     pub user: String,
     /// `IdentityFile`s in order, `~` and `%`-tokens expanded. Empty = OpenSSH defaults
     /// (`~/.ssh/id_ed25519`, ...) are up to the connecting side.
     pub identity_files: Vec<PathBuf>,
+    /// The entries of `identity_files` that come from a team file or an import (see [`ForeignKeyFile`]).
+    pub foreign_identity_files: Vec<ForeignKeyFile>,
+    /// Use only the key files listed (`IdentitiesOnly`), not those of the agent.
     pub identities_only: bool,
+    /// `IdentityAgent`: socket or pipe of the agent; `None` = not set.
     pub identity_agent: Option<String>,
     /// Jump hosts in connection order (first = first hop), each fully resolved.
     pub proxy_jump: Vec<ResolvedHost>,
     /// Authentication methods in order of preference.
     pub preferred_auth: Vec<String>,
+    /// `PubkeyAuthentication`.
     pub pubkey_auth: bool,
+    /// `PasswordAuthentication`.
     pub password_auth: bool,
+    /// `KbdInteractiveAuthentication`.
     pub kbd_interactive_auth: bool,
     /// `ServerAliveInterval`; `None` = not set (caller applies its default), `Some(0)` = off
     /// (like OpenSSH).
     pub keepalive_interval: Option<Duration>,
+    /// `ServerAliveCountMax`: unanswered keepalives before the connection is dropped.
     pub keepalive_count_max: u32,
     /// `ConnectTimeout`; `None` = not set.
     pub connect_timeout: Option<Duration>,
@@ -298,18 +350,24 @@ pub struct ResolvedHost {
     /// configured) the shared `~/.ssh/known_hosts` and `known_hosts2`, so hosts known there are
     /// not asked for again. Empty otherwise.
     pub read_only_known_hosts_files: Vec<PathBuf>,
+    /// How unknown host keys are treated.
     pub strict_host_key_checking: StrictHostKeyChecking,
     /// `AddKeysToAgent` (only remembered).
     pub add_keys_to_agent: Option<String>,
+    /// Where the connection is stored or comes from.
     pub source: ConnectionSource,
+    /// Settings that only the program itself uses.
     pub app: HostAppSettings,
 }
 
 /// The connection data of both sources.
 #[derive(Debug, Clone, Default)]
 pub struct Connections {
+    /// The hosts of `~/.ssh/config`.
     pub ssh_config: SshConfig,
+    /// The entries of `connections.toml`.
     pub own: OwnConnections,
+    /// Where the `ssh_config` files and the home folder are.
     pub locations: Option<SshLocations>,
     /// The program's own known_hosts file (portable mode): new host keys go there instead of
     /// `~/.ssh/known_hosts`, which is then only read. `None`: the OpenSSH default.
@@ -321,6 +379,8 @@ pub struct Connections {
     /// Linked connection files and what was read of them (read by the app on threads of their own, see
     /// [`Connections::set_linked_data`]).
     pub linked: LinkedSet,
+    /// `key_paths.toml`: which key files of own entries were written by an import.
+    pub key_paths: crate::key_paths::KeyPaths,
 }
 
 /// The sessions of PuTTY and SuperPuTTY of [`Connections`] and which of them are listed.
@@ -399,6 +459,7 @@ impl Connections {
             own_known_hosts: Self::own_known_hosts_for(paths),
             warnings,
             linked: LinkedSet::new(linked, &paths.config_dir, Some(&loc.home)),
+            key_paths: crate::key_paths::KeyPaths::load(paths),
             ..Self::default()
         }
     }
@@ -804,20 +865,32 @@ impl Connections {
             .unwrap_or_else(|| host_key.clone());
         let tk = tokens(&hostname, port, &user);
 
-        let mut identity_files: Vec<PathBuf> = Vec::new();
-        let own_ident = o.identity_file.iter().map(String::as_str);
-        let cfg_ident = lookup
-            .all("identityfile")
-            .filter_map(|v| v.first().map(String::as_str));
-        for raw in own_ident.chain(cfg_ident) {
-            if raw.eq_ignore_ascii_case("none") {
-                continue;
+        let identity_files = identity_files(o, &lookup, &tk, home);
+        // Who wrote the key file of the entry: a team file (unless the user's override names one), an import, or
+        // the user.
+        let key_origin = if linked.is_some() {
+            self.own
+                .find_ssh(input)
+                .is_none_or(|over| over.identity_file.is_none())
+                .then_some(KeyOrigin::TeamFile)
+        } else if foreign.is_some() {
+            stub.is_none_or(|s| s.identity_file.is_none())
+                .then_some(KeyOrigin::Import)
+        } else {
+            o.identity_file
+                .as_deref()
+                .filter(|v| self.key_paths.is_imported(v))
+                .map(|_| KeyOrigin::Import)
+        };
+        let foreign_identity_files = match (key_origin, o.identity_file.as_deref()) {
+            (Some(origin), Some(raw)) if !raw.eq_ignore_ascii_case("none") => {
+                vec![ForeignKeyFile {
+                    path: expand_tilde(&tk.expand(raw), home),
+                    origin,
+                }]
             }
-            let p = expand_tilde(&tk.expand(raw), home);
-            if !identity_files.contains(&p) {
-                identity_files.push(p);
-            }
-        }
+            _ => Vec::new(),
+        };
 
         let jump_spec = o
             .proxy_jump
@@ -838,68 +911,8 @@ impl Connections {
             }
         }
 
-        let flag = |key: &str, default: bool| -> bool {
-            match lookup
-                .first_value(key)
-                .map(str::to_ascii_lowercase)
-                .as_deref()
-            {
-                Some("yes" | "true") => true,
-                Some("no" | "false") => false,
-                _ => default,
-            }
-        };
-        let secs = |key: &str| -> Option<Duration> {
-            lookup
-                .first_value(key)
-                .and_then(|v| v.parse::<u64>().ok())
-                .filter(|s| *s > 0)
-                .map(Duration::from_secs)
-        };
-        let preferred_auth: Vec<String> = lookup
-            .first_value("preferredauthentications")
-            .map(|v| {
-                v.split(',')
-                    .map(|s| s.trim().to_ascii_lowercase())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .filter(|v: &Vec<String>| !v.is_empty())
-            .unwrap_or_else(|| DEFAULT_AUTH.iter().map(|s| s.to_string()).collect());
-        let mut known_hosts: Vec<PathBuf> = lookup
-            .first("userknownhostsfile")
-            .map(|v| {
-                v.iter()
-                    .filter(|f| !f.eq_ignore_ascii_case("none"))
-                    .map(|f| expand_tilde(&tk.expand(f), home))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut read_only_known_hosts = Vec::new();
-        // An explicitly configured `UserKnownHostsFile` (also `none`) is used as it is.
-        if lookup.first("userknownhostsfile").is_none() {
-            let shared = vec![
-                home.join(".ssh").join("known_hosts"),
-                home.join(".ssh").join("known_hosts2"),
-            ];
-            match &self.own_known_hosts {
-                Some(own) => {
-                    known_hosts = vec![own.clone()];
-                    read_only_known_hosts = shared;
-                }
-                None => known_hosts = shared,
-            }
-        }
-        let strict = match lookup
-            .first_value("stricthostkeychecking")
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("yes" | "true") => StrictHostKeyChecking::Yes,
-            Some("no" | "false" | "off") => StrictHostKeyChecking::No,
-            Some("accept-new") => StrictHostKeyChecking::AcceptNew,
-            _ => StrictHostKeyChecking::Ask,
-        };
+        let (known_hosts, read_only_known_hosts) =
+            known_hosts_files(&lookup, &tk, home, self.own_known_hosts.as_ref());
 
         let source = match (own.is_some(), in_ssh_config, &foreign) {
             _ if linked.is_some() => ConnectionSource::Linked,
@@ -932,13 +945,14 @@ impl Connections {
             port,
             user,
             identity_files,
-            identities_only: flag("identitiesonly", false),
+            foreign_identity_files,
+            identities_only: flag(&lookup, "identitiesonly", false),
             identity_agent: lookup.first_value("identityagent").map(str::to_string),
             proxy_jump,
-            preferred_auth,
-            pubkey_auth: flag("pubkeyauthentication", true),
-            password_auth: flag("passwordauthentication", true),
-            kbd_interactive_auth: flag("kbdinteractiveauthentication", true),
+            preferred_auth: preferred_auth(&lookup),
+            pubkey_auth: flag(&lookup, "pubkeyauthentication", true),
+            password_auth: flag(&lookup, "passwordauthentication", true),
+            kbd_interactive_auth: flag(&lookup, "kbdinteractiveauthentication", true),
             keepalive_interval: lookup
                 .first_value("serveraliveinterval")
                 .and_then(|v| v.parse::<u64>().ok())
@@ -947,10 +961,10 @@ impl Connections {
                 .first_value("serveralivecountmax")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(DEFAULT_ALIVE_COUNT),
-            connect_timeout: secs("connecttimeout"),
+            connect_timeout: positive_secs(&lookup, "connecttimeout"),
             user_known_hosts_files: known_hosts,
             read_only_known_hosts_files: read_only_known_hosts,
-            strict_host_key_checking: strict,
+            strict_host_key_checking: strict_host_key_checking(&lookup),
             add_keys_to_agent: lookup.first_value("addkeystoagent").map(str::to_string),
             source,
             app: HostAppSettings {
@@ -968,6 +982,103 @@ impl Connections {
                 password_target_changed,
             },
         })
+    }
+}
+
+/// The identity files: those of the own entry, then those of `~/.ssh/config`, expanded, without `none` and
+/// without repeats.
+fn identity_files(o: &OwnSsh, lookup: &Lookup, tk: &Tokens, home: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let own_ident = o.identity_file.iter().map(String::as_str);
+    let cfg_ident = lookup
+        .all("identityfile")
+        .filter_map(|v| v.first().map(String::as_str));
+    for raw in own_ident.chain(cfg_ident) {
+        if raw.eq_ignore_ascii_case("none") {
+            continue;
+        }
+        let p = expand_tilde(&tk.expand(raw), home);
+        if !files.contains(&p) {
+            files.push(p);
+        }
+    }
+    files
+}
+
+/// A `yes`/`no` option of `~/.ssh/config`; `default` when it is missing or has another value.
+fn flag(lookup: &Lookup, key: &str, default: bool) -> bool {
+    match lookup
+        .first_value(key)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("yes" | "true") => true,
+        Some("no" | "false") => false,
+        _ => default,
+    }
+}
+
+/// A number of seconds of `~/.ssh/config`; `None` when it is missing, not a number or 0.
+fn positive_secs(lookup: &Lookup, key: &str) -> Option<Duration> {
+    lookup
+        .first_value(key)
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs)
+}
+
+/// `PreferredAuthentications` in lower case, or the default order.
+fn preferred_auth(lookup: &Lookup) -> Vec<String> {
+    lookup
+        .first_value("preferredauthentications")
+        .map(|v| {
+            v.split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_AUTH.iter().map(|s| s.to_string()).collect())
+}
+
+/// The known-hosts files to write and those only to read. An explicitly configured `UserKnownHostsFile` (also
+/// `none`) is used as it is; otherwise the program's own file (if set) is written and the shared files of
+/// `~/.ssh` are only read, or, without an own file, the shared files are used.
+fn known_hosts_files(
+    lookup: &Lookup,
+    tk: &Tokens,
+    home: &Path,
+    own_known_hosts: Option<&PathBuf>,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    if let Some(v) = lookup.first("userknownhostsfile") {
+        let files = v
+            .iter()
+            .filter(|f| !f.eq_ignore_ascii_case("none"))
+            .map(|f| expand_tilde(&tk.expand(f), home))
+            .collect();
+        return (files, Vec::new());
+    }
+    let shared = vec![
+        home.join(".ssh").join("known_hosts"),
+        home.join(".ssh").join("known_hosts2"),
+    ];
+    match own_known_hosts {
+        Some(own) => (vec![own.clone()], shared),
+        None => (shared, Vec::new()),
+    }
+}
+
+/// `StrictHostKeyChecking`; `Ask` when it is missing or unknown.
+fn strict_host_key_checking(lookup: &Lookup) -> StrictHostKeyChecking {
+    match lookup
+        .first_value("stricthostkeychecking")
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("yes" | "true") => StrictHostKeyChecking::Yes,
+        Some("no" | "false" | "off") => StrictHostKeyChecking::No,
+        Some("accept-new") => StrictHostKeyChecking::AcceptNew,
+        _ => StrictHostKeyChecking::Ask,
     }
 }
 
@@ -1662,6 +1773,77 @@ Host bastion
                 (ConnectionKind::Ssh, ConnectionSource::SshConfig),
                 (ConnectionKind::Rdp, ConnectionSource::Own),
             ]
+        );
+    }
+
+    /// Key files of sessions of PuTTY and SuperPuTTY and of imported entries count as imported; the
+    /// user's own entries (and his answers over a session) do not.
+    #[test]
+    fn key_files_of_imports_are_marked_as_foreign() {
+        let e = env(
+            "import-keys",
+            "",
+            "[[ssh]]\nname = \"mine\"\nhost = \"m.test\"\nidentity_file = '\\\\srv\\share\\mine'\n",
+        );
+        let mut c = e.conns();
+        c.set_foreign(foreign(
+            &[(
+                "db",
+                &[
+                    ("HostName", "db.test"),
+                    ("PublicKeyFile", r"\\srv\share\db.ppk"),
+                ],
+            )],
+            "",
+        ));
+        let h = c.resolve_ssh("putty:db").unwrap();
+        assert_eq!(
+            h.foreign_identity_files,
+            [ForeignKeyFile {
+                path: PathBuf::from(r"\\srv\share\db.ppk"),
+                origin: KeyOrigin::Import
+            }]
+        );
+        // Typed by the user himself.
+        assert!(
+            c.resolve_ssh("mine")
+                .unwrap()
+                .foreign_identity_files
+                .is_empty()
+        );
+
+        // An import writes the entry and remembers its key file as imported.
+        let entry = OwnSsh {
+            name: "moba".into(),
+            host: Some("moba.test".into()),
+            identity_file: Some(r"\\srv@SSL\x\k".into()),
+            ..OwnSsh::default()
+        };
+        crate::own::import_entries(&e.paths, &[ImportEntry::Ssh(entry.clone())]).unwrap();
+        let c = e.conns();
+        let h = c.resolve_ssh("moba").unwrap();
+        assert_eq!(
+            h.foreign_identity_files,
+            [ForeignKeyFile {
+                path: PathBuf::from(r"\\srv@SSL\x\k"),
+                origin: KeyOrigin::Import
+            }]
+        );
+        // The user changes the key file of the entry: from now on it is his.
+        crate::own::upsert_ssh(
+            &e.paths,
+            OwnSsh {
+                identity_file: Some(r"\\srv@SSL\x\other".into()),
+                ..entry
+            },
+        )
+        .unwrap();
+        assert!(
+            e.conns()
+                .resolve_ssh("moba")
+                .unwrap()
+                .foreign_identity_files
+                .is_empty()
         );
     }
 }

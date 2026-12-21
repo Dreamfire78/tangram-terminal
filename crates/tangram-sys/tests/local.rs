@@ -517,3 +517,13 @@ fn hanging_disk_query_blocks_nothing_and_is_not_multiplied() {
     drop(release);
     wait_until("stop", || !sampler.is_running());
 }
+
+/// A panicking job yields no result, but the worker thread lives on and runs the next job.
+#[test]
+fn sys_worker_survives_a_panicking_job() {
+    let worker = SysWorker::new(Arc::new(LocalSystem::new()));
+    let failed = worker.run(|_| -> u32 { panic!("job panics on purpose") });
+    assert_eq!(failed.wait(), None);
+    let next = worker.run(|_| 7_u32);
+    assert_eq!(next.wait(), Some(7));
+}

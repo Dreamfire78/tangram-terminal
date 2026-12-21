@@ -16,97 +16,30 @@
 
 mod common;
 
-use std::path::PathBuf;
+use common::{HomeExec, settle, wait_connected};
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tangram_proto::session::{CreateSession, DEFAULT_RING};
 use tangram_proto::{Reply, Request};
-use tangram_remote::exec::{self, Exec, SshExec};
 use tangram_remote::script::HelperDir;
 use tangram_remote::term_as::{Stage, TermStart};
 use tangram_remote::{
     Catalog, HelperPolicy, HelperState, Helpers, InstallPolicy, ManageError, Options, RemoveKind,
     SessionLinks, UpdatePolicy,
 };
-use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, HostParams, IdentityAgent, PromptPolicy, SshManager,
-    StrictHostKeyChecking,
-};
-
-const WAIT: Duration = Duration::from_secs(30);
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
+use tangram_ssh::{ConnState, ConnectionKey, HostParams, PromptPolicy, SshManager};
 
 fn params() -> HostParams {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-manage-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-manage-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    p
-}
-
-fn wait_connected(m: &SshManager, key: &ConnectionKey) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while m.state(key) != Some(ConnState::Connected) {
-        assert!(Instant::now() < deadline, "{:?}", m.state(key));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Runs every command of the helpers with `HOME` = `home` (inherited by the helpers and the daemon).
-struct HomeExec(SshExec, String);
-
-impl Exec for HomeExec {
-    fn exec(&self, key: &ConnectionKey, command: &str) -> Arc<dyn exec::Channel> {
-        self.0.exec(key, &format!("env HOME={} {command}", self.1))
-    }
+    common::params("tangram-manage-wsl-")
 }
 
 fn sh(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> String {
-    let ch = SshExec(Arc::clone(m)).exec(key, line);
-    let out = exec::run(&ch, None, Duration::from_secs(20)).unwrap();
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    common::sh(m, key, line)
 }
 
-fn settle(h: &Helpers, key: &ConnectionKey) -> HelperState {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let s = h.state(key);
-        if !s.is_busy() || Instant::now() > deadline {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
+const WAIT: Duration = Duration::from_secs(30);
 
 /// PIDs of the processes that run the helper of `dir` (also a deleted binary).
 fn helper_processes(m: &Arc<SshManager>, key: &ConnectionKey, dir: &str) -> Vec<String> {
@@ -204,7 +137,7 @@ fn sessions_are_listed_ended_and_the_helper_removed() {
     };
     sh(&m, &key, &format!("mkdir -p -m 700 \"{home}\""));
     let helpers = Helpers::with(
-        Arc::new(HomeExec(SshExec(Arc::clone(&m)), home.clone())),
+        Arc::new(HomeExec::new(&m, home.clone())),
         Arc::new(|| {}),
         catalog,
         HelperDir::absolute(&dir).unwrap(),
@@ -335,7 +268,7 @@ fn no_helper_means_no_sessions_and_no_installation() {
     };
     sh(&m, &key, &format!("mkdir -p -m 700 \"{home}\""));
     let helpers = Helpers::with(
-        Arc::new(HomeExec(SshExec(Arc::clone(&m)), home.clone())),
+        Arc::new(HomeExec::new(&m, home.clone())),
         Arc::new(|| {}),
         Catalog::embedded(),
         HelperDir::absolute(&dir).unwrap(),

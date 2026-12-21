@@ -15,11 +15,13 @@ toml_edit = { workspace = true }
 regex = { workspace = true }
 # Visible texts (schema labels, messages, comments of the example files) come from the catalogs.
 tangram-i18n = { workspace = true }
+# Atomic file replacement (settings, team files), poison-tolerant locks, UTF-16 strings for the registry.
+tangram-base = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-# Registry access for the WSL distribution list; ReplaceFileW keeps the access rights of a linked file it
-# writes (features added on top of the workspace features).
-windows-sys = { workspace = true, features = ["Win32_System_Registry", "Win32_Storage_FileSystem"] }
+# Registry access for the WSL distribution list and the PuTTY sessions (features added on top of the
+# workspace features).
+windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
 
 [target.'cfg(unix)'.dependencies]
 # The login shell from the user database (getpwuid_r) when `SHELL` is missing.

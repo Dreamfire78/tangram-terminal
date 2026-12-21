@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
@@ -51,15 +51,16 @@ const BUFFER: u32 = 64 * 1024;
 /// drops unread data); then it is disconnected anyway.
 const KILL_GRACE: Duration = Duration::from_secs(2);
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use tangram_base::lock;
 
 /// How the helper is started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launch {
     /// With admin rights after a UAC prompt (`runas`) owned by window `hwnd` (0: none).
-    Elevated { hwnd: isize },
+    Elevated {
+        /// Handle of the window that owns the prompt; 0 for none.
+        hwnd: isize,
+    },
     /// Directly, without elevation and without a window: tests, and debug builds with `TANGRAM_ADMIN_TEST=direct`.
     Direct,
 }
@@ -145,7 +146,7 @@ pub fn launch(exe: &Path, args: &HostArgs, how: Launch) -> Result<Process, Admin
 
 /// `ShellExecuteExW` with `runas`: shows the UAC prompt and waits for its answer.
 fn launch_elevated(exe: &Path, args: &HostArgs, hwnd: HWND) -> Result<Process, AdminError> {
-    let file = wide(&exe.to_string_lossy());
+    let file = wide(exe);
     let params = Zeroizing::new(wide(args.parameters().as_str()));
     let verb = wide("runas");
     // SAFETY: plain call; balanced by CoUninitialize below when it succeeded.
@@ -212,7 +213,7 @@ impl Listener {
     /// own user and SYSTEM.
     pub fn create(id: PipeId) -> Result<Self, AdminError> {
         let sid = own_sid_string().ok_or(AdminError::Pipe(last_error()))?;
-        let sddl = wide(&format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)"));
+        let sddl = wide(format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)"));
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
         // SAFETY: `sd` receives a LocalAlloc'ed descriptor, freed below.
         if unsafe {
@@ -231,7 +232,7 @@ impl Listener {
             lpSecurityDescriptor: sd,
             bInheritHandle: 0,
         };
-        let name = wide(&id.pipe_name());
+        let name = wide(id.pipe_name());
         // SAFETY: NUL-terminated name, valid security attributes.
         let h = unsafe {
             CreateNamedPipeW(
@@ -373,6 +374,7 @@ impl Listener {
 /// What the helper reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkEvent {
+    /// Bytes the shell wrote.
     Output(Vec<u8>),
     /// The shell ended (`None`: unknown code).
     Exit(Option<u32>),
@@ -520,7 +522,7 @@ mod tests {
     };
 
     fn client(id: &PipeId) -> Pipe {
-        let name = wide(&id.pipe_name());
+        let name = wide(id.pipe_name());
         // SAFETY: NUL-terminated name.
         let h = unsafe {
             CreateFileW(

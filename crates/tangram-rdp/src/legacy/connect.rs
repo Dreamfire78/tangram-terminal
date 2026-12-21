@@ -77,7 +77,8 @@ pub(crate) async fn establish_legacy(
     let started = Instant::now();
     let (tcp, client_addr) = tcp_connect(opts).await?;
     let mut framed: RdpStream = TokioFramed::new(Transport::Plain(tcp));
-    let (mut connector, clipboard) = new_connector(opts, client_addr, true)?;
+    let (mut connector, clipboard) =
+        new_connector(opts, client_addr, true, shared.clipboard_focus())?;
     let mut driver = Driver::default();
     let mut buf = WriteBuf::new();
 
@@ -181,11 +182,13 @@ pub(crate) async fn establish_legacy(
     })
     .await??;
 
-    let protection = driver
+    let mut protection = driver
         .outgoing
         .take()
         .zip(driver.incoming.take())
         .ok_or_else(|| DisconnectReason::Protocol("protection lost".into()))?;
+    // Licensing is over: the session refuses unencrypted licensing PDUs, too.
+    protection.1.end_licensing();
     let protocol = format!(
         "{STANDARD_RDP_SECURITY} (RC4 {} bit)",
         security.strength.bits()

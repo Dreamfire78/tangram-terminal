@@ -7,14 +7,13 @@ use super::*;
 /// `mklink /J` refuses UNC targets, so the reparse point is written directly. The target is
 /// never looked at: the test uses a server name that does not exist.
 fn make_junction(dir: &std::path::Path, target: &str) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
     };
     use windows_sys::Win32::System::IO::DeviceIoControl;
     std::fs::create_dir_all(dir)?;
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let wide = tangram_base::wide::wide(dir);
     let sub: Vec<u16> = target.encode_utf16().collect();
     let sub_bytes = u16::try_from(sub.len() * 2).map_err(|_| std::io::Error::other("long"))?;
     let mut buf: Vec<u8> = Vec::new();

@@ -48,6 +48,7 @@ use crate::menu::{DisabledReason, MenuCmd, MenuRow};
 use crate::rdp::{Phase, RdpBlock};
 use crate::style::{self, Tone};
 use crate::tiles::BlockGeom;
+use crate::view::ui::ButtonLook;
 
 /// Shortest time between two uploads of image changes on the software adapter. The spike measured mouse
 /// movement over a remote program on WARP: 334 % CPU with an upload every frame, 171 % at ≥ 33 ms, 62 % at
@@ -277,7 +278,7 @@ pub(crate) struct RdpView {
 
 impl RdpView {
     pub fn new(host: &mut Host, connection: &str) -> Self {
-        host.app.rdp_attach(host.block, connection);
+        host.rdp_attach(connection);
         Self {
             connection: connection.to_owned(),
             live: false,
@@ -389,10 +390,10 @@ impl BlockContent for RdpView {
 
     fn menu_item(&mut self, host: &mut Host, item: u32) {
         match item {
-            MENU_DISCONNECT => host.app.rdp_disconnect(host.block),
-            MENU_RECONNECT => host.app.rdp_reconnect(host.block),
-            MENU_CTRL_ALT_DEL => host.app.rdp_ctrl_alt_del(host.block),
-            MENU_FULL_SCREEN => host.app.rdp_full_toggle(host.block),
+            MENU_DISCONNECT => host.rdp_disconnect(),
+            MENU_RECONNECT => host.rdp_reconnect(),
+            MENU_CTRL_ALT_DEL => host.rdp_ctrl_alt_del(),
+            MENU_FULL_SCREEN => host.rdp_full_toggle(),
             _ => {}
         }
     }
@@ -416,25 +417,24 @@ impl BlockContent for RdpView {
         let want = tangram_rdp::DesktopSize::new(w, h, scale);
         // Mouse input only when nothing lies over the block (dialog, menu, question, connections popup), and
         // never under an overlay that is only painted (notice, picker, bar).
-        let free = host.app.dialog_of(id).is_none() && host.app.views_have_pointer();
-        let overlays = host.app.win.overlays.clone();
-        let software = host.app.rdp.software;
+        let free = !host.has_dialog() && host.views_have_pointer();
+        let overlays = host.overlays();
+        let software = host.rdp_software();
         self.full_screen_key = host
-            .app
-            .config
+            .config()
             .keymap
             .bindings_for(crate::rdpfull::ACTION)
             .first()
             .map(ToString::to_string)
             .unwrap_or_default();
-        let Some(b) = host.app.rdp.blocks.get_mut(&id) else {
+        let Some(b) = host.rdp_block_mut() else {
             return Painted::default();
         };
         b.size = want;
         b.painted = true;
         // Opened by "Verbinden" in the connections block: connect with the size just measured.
         if std::mem::take(&mut b.connect_soon) {
-            host.app.rdp_connect(id);
+            host.rdp_connect();
             return Painted {
                 wait: Some(Duration::ZERO),
             };
@@ -462,8 +462,8 @@ impl BlockContent for RdpView {
             paint_state(b, ui, g, active, id)
         };
         match click {
-            Some(Click::Connect) => host.app.rdp_connect(id),
-            Some(Click::Disconnect) => host.app.rdp_disconnect(id),
+            Some(Click::Connect) => host.rdp_connect(),
+            Some(Click::Disconnect) => host.rdp_disconnect(),
             None => {}
         }
         painted
@@ -471,7 +471,7 @@ impl BlockContent for RdpView {
 
     fn key(&mut self, host: &mut Host, k: &KeyPress) -> bool {
         let id = host.block;
-        let Some(b) = host.app.rdp.blocks.get(&id) else {
+        let Some(b) = host.rdp_block() else {
             return false;
         };
         if crate::rdpkeys::capturing(id) {
@@ -485,7 +485,7 @@ impl BlockContent for RdpView {
         match &b.phase {
             Phase::Idle { .. } => {
                 if k.key == egui::Key::Enter {
-                    host.app.rdp_connect(id);
+                    host.rdp_connect();
                     return true;
                 }
                 false
@@ -505,12 +505,7 @@ impl BlockContent for RdpView {
     }
 
     fn text(&mut self, host: &mut Host, text: &str) {
-        if let Some(l) = host
-            .app
-            .rdp
-            .blocks
-            .get(&host.block)
-            .and_then(RdpBlock::live)
+        if let Some(l) = host.rdp_block().and_then(RdpBlock::live)
             && matches!(l.state, SessionState::Connected(_))
         {
             crate::rdptrace::rdp_trace!(
@@ -528,7 +523,7 @@ impl BlockContent for RdpView {
     }
 
     fn close(&mut self, host: &mut Host) {
-        host.app.rdp_close(host.block);
+        host.rdp_close();
     }
 }
 
@@ -614,9 +609,7 @@ fn paint_state(
         r,
         Id::unique(("rdp-state-button", id)),
         &button,
-        false,
-        active && idle,
-        true,
+        ButtonLook::PLAIN.focus(active && idle),
     ) {
         return Some(if idle {
             Click::Connect

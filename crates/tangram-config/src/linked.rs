@@ -120,13 +120,16 @@ pub struct PasswordBinding {
     pub kind: TeamKind,
     /// The connection id (`team:<file>/<name>`).
     pub connection: String,
+    /// Connection target as `user@host:port` (RDP: `domain\user@host:port`) the password was saved for.
     pub target: String,
 }
 
 /// The content of `connection-files.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LinkedFiles {
+    /// The linked files, in the order of the file.
     pub files: Vec<LinkedFile>,
+    /// Passwords remembered for connections of linked files.
     pub bindings: Vec<PasswordBinding>,
 }
 

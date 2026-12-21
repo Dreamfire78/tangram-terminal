@@ -35,6 +35,7 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
+    /// The byte that stands for the panel on the wire.
     pub fn code(self) -> u8 {
         match self {
             PanelKind::System => 1,
@@ -42,6 +43,7 @@ impl PanelKind {
         }
     }
 
+    /// The panel for a byte; `None` if it is unknown.
     pub fn from_code(c: u8) -> Option<Self> {
         match c {
             1 => Some(PanelKind::System),
@@ -64,6 +66,7 @@ pub enum OpenMode {
 }
 
 impl OpenMode {
+    /// The byte that stands for the mode on the wire.
     pub fn code(self) -> u8 {
         match self {
             OpenMode::View => 1,
@@ -71,6 +74,7 @@ impl OpenMode {
         }
     }
 
+    /// The mode for a byte; `None` if it is unknown.
     pub fn from_code(c: u8) -> Option<Self> {
         match c {
             1 => Some(OpenMode::View),
@@ -85,23 +89,36 @@ impl OpenMode {
 pub enum ShellEvent {
     /// Open `path` (absolute, POSIX, checked by the helper).
     Open {
+        /// View or edit.
         mode: OpenMode,
+        /// Absolute POSIX path.
         path: String,
+        /// Whether the path is a folder.
         is_dir: bool,
+        /// Size in bytes (0 for a folder).
         size: u64,
     },
     /// An output stream of `tt view` waits under `stream` (take it with `Request::ShellStream`). `title` is the
     /// command line as typed (only for showing; at most [`crate::pipe::MAX_TITLE`] bytes, empty for a pipe).
     Stream {
+        /// ID of the stream; pass it to `Request::ShellStream`.
         stream: u64,
+        /// What kind of stream it is.
         kind: crate::pipe::StreamKind,
+        /// The command line as typed; empty for a pipe.
         title: String,
     },
     /// Edit `path` (absolute, POSIX, checked by the helper) that does not exist yet while its folder does: an
     /// empty editor, the file is created when the user saves.
-    OpenNew { path: String },
+    OpenNew {
+        /// Absolute POSIX path of the file to create.
+        path: String,
+    },
     /// Open the system or process block of this connection.
-    Panel { kind: PanelKind },
+    Panel {
+        /// Which panel to open.
+        kind: PanelKind,
+    },
 }
 
 impl Wire for ShellEvent {

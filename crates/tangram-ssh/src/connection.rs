@@ -51,17 +51,14 @@ pub(crate) struct HopCtx {
 
 impl HopCtx {
     fn fail(&self, r: DisconnectReason) {
-        let mut f = self.failure.lock().unwrap_or_else(|e| e.into_inner());
+        let mut f = tangram_base::lock(&self.failure);
         if f.is_none() {
             *f = Some(r);
         }
     }
 
     fn take_failure(&self) -> Option<DisconnectReason> {
-        self.failure
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+        tangram_base::lock(&self.failure).take()
     }
 
     fn save(&self, key: &PublicKey) {
@@ -179,13 +176,7 @@ impl client::Handler for ClientHandler {
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        if let Some(tx) = self
-            .ctx
-            .hostkey_seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
+        if let Some(tx) = tangram_base::lock(&self.ctx.hostkey_seen).take() {
             let _ = tx.send(());
         }
         match server_public_key {

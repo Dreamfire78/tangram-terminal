@@ -17,14 +17,18 @@ pub const CHORD_TIMEOUT: Duration = Duration::from_secs(2);
 /// Modifier keys of a shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub struct Modifiers {
+    /// Ctrl is held.
     pub ctrl: bool,
+    /// Alt is held.
     pub alt: bool,
+    /// Shift is held.
     pub shift: bool,
     /// Windows key / Super.
     pub meta: bool,
 }
 
 impl Modifiers {
+    /// No modifier.
     pub const NONE: Self = Self {
         ctrl: false,
         alt: false,
@@ -40,20 +44,35 @@ pub enum Key {
     Char(char),
     /// Function key `F1`..`F24`.
     F(u8),
+    /// The Enter key.
     Enter,
+    /// The Escape key.
     Escape,
+    /// The Tab key.
     Tab,
+    /// The space bar.
     Space,
+    /// The Backspace key.
     Backspace,
+    /// The Delete key.
     Delete,
+    /// The Insert key.
     Insert,
+    /// The Home key.
     Home,
+    /// The End key.
     End,
+    /// The Page Up key.
     PageUp,
+    /// The Page Down key.
     PageDown,
+    /// The arrow up key.
     ArrowUp,
+    /// The arrow down key.
     ArrowDown,
+    /// The arrow left key.
     ArrowLeft,
+    /// The arrow right key.
     ArrowRight,
     /// Pause/Break (with Ctrl Windows reports it as Break, VK_CANCEL: the same key here).
     Pause,
@@ -62,7 +81,9 @@ pub enum Key {
 /// One keystroke: modifiers plus key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct KeyCombo {
+    /// The modifier keys that are held.
     pub mods: Modifiers,
+    /// The key pressed.
     pub key: Key,
 }
 

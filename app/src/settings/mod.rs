@@ -51,8 +51,10 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText, UiText, rich};
 use tangram_layout::{TabId, TabKind};
 
-use crate::app::{ACCENT_TEXT, DIM_TEXT, HEADER_TEXT, NoticeSource, TangramApp};
+use crate::app::{NoticeSource, TangramApp};
 use crate::palette::{AppColor, Tok};
+use crate::view::ui::{ACCENT_TEXT, DIM, TEXT};
+use crate::view::ui::{BG, LINE};
 
 pub(crate) use fontlist::FontList;
 pub(crate) use search::SearchItem;
@@ -72,27 +74,36 @@ pub(crate) fn tab_label(kind: TabKind, name: &str) -> String {
     }
 }
 
-pub(crate) const BG: Tok = Tok(AppColor::PanelBg);
-pub(crate) const PANEL: Tok = Tok(AppColor::SettingsNav);
+pub(crate) const NAV_BG: Tok = Tok(AppColor::SettingsNav);
 pub(crate) const ROW_BG: Tok = Tok(AppColor::SettingsRow);
-pub(crate) const LINE: Tok = Tok(AppColor::Border);
-pub(crate) const ERROR_TEXT: Tok = Tok(AppColor::ErrorText);
-pub(crate) const WARN_TEXT: Tok = Tok(AppColor::WarnText);
 
 const SEARCH_H: f32 = 40.0;
 const FOOTER_H: f32 = 34.0;
 const NAV_W: f32 = 190.0;
 /// Width of the section list when it shows only the icons (narrow windows).
 const NAV_ICON_W: f32 = 46.0;
-/// Page width below which the section list shows only the icons.
-const NAV_COMPACT_BELOW: f32 = 560.0;
+/// Page width below which a wide section list collapses to the icons.
+const NAV_COMPACT_BELOW: f32 = 620.0;
+/// Page width from which a collapsed section list opens again (wider than
+/// [`NAV_COMPACT_BELOW`], so that dragging the window edge does not make it flicker).
+const NAV_WIDE_FROM: f32 = 660.0;
 
-/// Width of the section list and whether it shows only icons, for a page `body_w` wide.
-fn nav_layout(body_w: f32) -> (f32, bool) {
-    if body_w < NAV_COMPACT_BELOW {
-        (NAV_ICON_W.min(body_w * 0.4), true)
+/// Whether the section list shows only icons for a page `body_w` wide, given how it was drawn
+/// last (`was_compact`): between the two thresholds the state stays as it is.
+fn nav_compact(body_w: f32, was_compact: bool) -> bool {
+    if was_compact {
+        body_w < NAV_WIDE_FROM
     } else {
-        (NAV_W.min(body_w * 0.4), false)
+        body_w < NAV_COMPACT_BELOW
+    }
+}
+
+/// Width of the section list for a page `body_w` wide.
+fn nav_width(body_w: f32, compact: bool) -> f32 {
+    if compact {
+        NAV_ICON_W.min(body_w * 0.4)
+    } else {
+        NAV_W.min(body_w * 0.4)
     }
 }
 
@@ -211,6 +222,8 @@ pub(crate) struct SettingsView {
     pub query: String,
     /// Give the keyboard focus to the search field in the next frame.
     pub focus_search: bool,
+    /// The section list showed only icons when last drawn (see [`nav_compact`]).
+    nav_compact: bool,
     /// Scroll the options back to the top (section changed).
     scroll_top: bool,
     /// The shortcut hits of the current search text that stay on screen (see [`SearchPin`]).
@@ -531,6 +544,7 @@ struct ViewParts<'a> {
     section: &'a mut SectionId,
     query: &'a mut String,
     focus_search: &'a mut bool,
+    nav_compact: &'a mut bool,
     scroll_top: &'a mut bool,
     pin: &'a mut SearchPin,
     sections: Sections<'a>,
@@ -557,6 +571,7 @@ fn view_parts(v: &mut SettingsView) -> (ViewParts<'_>, &mut Rows) {
             section: &mut v.section,
             query: &mut v.query,
             focus_search: &mut v.focus_search,
+            nav_compact: &mut v.nav_compact,
             scroll_top: &mut v.scroll_top,
             pin: &mut v.search_pin,
             sections: Sections {
@@ -603,7 +618,9 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         pos2(area.min.x, search_rect.max.y),
         pos2(area.max.x, footer_rect.min.y),
     );
-    let (nav_w, nav_compact) = nav_layout(body.width());
+    let nav_compact = nav_compact(body.width(), *v.nav_compact);
+    *v.nav_compact = nav_compact;
+    let nav_w = nav_width(body.width(), nav_compact);
     let nav_rect = Rect::from_min_max(body.min, pos2(body.min.x + nav_w, body.max.y));
     let content_rect = Rect::from_min_max(pos2(nav_rect.max.x, body.min.y), body.max);
     // Translucent window: the four parts lie side by side, each with the background
@@ -613,7 +630,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         use crate::glass::{Corners, bg, tile};
         let ppp = ui.ctx().pixels_per_point();
         let r = crate::style::RADIUS;
-        let (panel, page) = (bg(PANEL.c()), bg(BG.c()));
+        let (panel, page) = (bg(NAV_BG.c()), bg(BG.c()));
         let p = ui.painter();
         p.add(tile(search_rect, Corners::Top, r, panel, ppp));
         p.add(tile(nav_rect, Corners::None, r, panel, ppp));
@@ -635,7 +652,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         ui.painter().rect_filled(
             search_rect,
             crate::style::round_top(crate::style::RADIUS),
-            PANEL,
+            NAV_BG,
         );
     }
     ui.painter().hline(
@@ -648,7 +665,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         |ui| {
             ui.horizontal_centered(|ui| {
                 if search_rect.width() >= 460.0 {
-                    ui.label_rich(rich(t::settings::title()).size(15.0).color(HEADER_TEXT));
+                    ui.label_rich(rich(t::settings::title()).size(15.0).color(TEXT));
                     ui.add_space(16.0);
                 }
                 let edit = tangram_i18n_egui::hint_text(
@@ -678,7 +695,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
 
     // --- section list -------------------------------------------------------------------
     if !glass {
-        ui.painter().rect_filled(nav_rect, 0.0, PANEL);
+        ui.painter().rect_filled(nav_rect, 0.0, NAV_BG);
     }
     ui.painter().vline(
         nav_rect.max.x - 0.5,
@@ -691,16 +708,23 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.spacing_mut().button_padding = vec2(10.0, 6.0);
-            ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                for s in SectionId::ALL {
-                    let selected = !searching && *v.section == s;
-                    if nav_item(ui, s, selected, nav_compact).clicked() {
-                        *v.section = s;
-                        v.query.clear();
-                        *v.scroll_top = true;
-                    }
-                }
-            });
+            // Scrolls when the window is too low for all sections.
+            egui::ScrollArea::vertical()
+                .id_salt(("settings-nav-scroll", tab.0))
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .show(ui, |ui| {
+                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                        for s in SectionId::ALL {
+                            let selected = !searching && *v.section == s;
+                            if nav_item(ui, s, selected, nav_compact).clicked() {
+                                *v.section = s;
+                                v.query.clear();
+                                *v.scroll_top = true;
+                            }
+                        }
+                    });
+                });
         },
     );
 
@@ -748,7 +772,7 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
         ui.painter().rect_filled(
             footer_rect,
             crate::style::round_bottom(crate::style::RADIUS),
-            PANEL,
+            NAV_BG,
         );
     }
     ui.painter().hline(
@@ -831,10 +855,8 @@ fn draw_page(ui: &mut egui::Ui, area: Rect, tab: TabId, mut v: ViewParts<'_>, cx
                     };
                     if let Some(full) = full {
                         ui.add(
-                            tangram_i18n_egui::label_styled(&full, |r| {
-                                r.size(12.0).color(DIM_TEXT)
-                            })
-                            .truncate(),
+                            tangram_i18n_egui::label_styled(&full, |r| r.size(12.0).color(DIM))
+                                .truncate(),
                         )
                         .on_hover_t(full);
                     }
@@ -875,6 +897,11 @@ fn nav_item(ui: &mut egui::Ui, s: SectionId, selected: bool, compact: bool) -> e
     if compact {
         resp = resp.on_hover_t(s.title());
     }
+    // Screen readers get the name also when only the icon is drawn.
+    let name = s.title().resolve();
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, selected, &name)
+    });
     if selected {
         ui.painter().rect_filled(
             rect,
@@ -892,7 +919,7 @@ fn nav_item(ui: &mut egui::Ui, s: SectionId, selected: bool, compact: bool) -> e
         // On the tinted selected row: the accent as readable text colour.
         crate::style::accent_text()
     } else {
-        HEADER_TEXT.c()
+        TEXT.c()
     };
     crate::icons::paint(
         ui.painter(),
@@ -916,7 +943,7 @@ fn nav_item(ui: &mut egui::Ui, s: SectionId, selected: bool, compact: bool) -> e
         egui::Align2::LEFT_CENTER,
         s.title(),
         egui::FontId::proportional(14.0),
-        HEADER_TEXT.c(),
+        TEXT.c(),
     );
     resp
 }
@@ -966,7 +993,7 @@ fn search_results(
     let mut key_hits = None;
     widgets::section_title(ui, &t::settings::search_results());
     if hits.is_empty() {
-        ui.label_rich(rich(t::settings::nothing_found(Text::data(query.trim()))).color(DIM_TEXT));
+        ui.label_rich(rich(t::settings::nothing_found(Text::data(query.trim()))).color(DIM));
         return;
     }
     let mut last: Option<SectionId> = None;
@@ -1024,6 +1051,27 @@ fn link_row(ui: &mut egui::Ui, cx: &mut Cx<'_>, item: &SearchItem) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nav_collapse_has_a_hysteresis() {
+        // Shrinking: collapses below the lower threshold only.
+        assert!(!nav_compact(NAV_COMPACT_BELOW, false));
+        assert!(nav_compact(NAV_COMPACT_BELOW - 1.0, false));
+        // Growing: opens again only from the upper threshold.
+        assert!(nav_compact(NAV_WIDE_FROM - 1.0, true));
+        assert!(!nav_compact(NAV_WIDE_FROM, true));
+        // In between the state is kept.
+        let mid = (NAV_COMPACT_BELOW + NAV_WIDE_FROM) / 2.0;
+        assert!(nav_compact(mid, true));
+        assert!(!nav_compact(mid, false));
+    }
+
+    #[test]
+    fn nav_width_follows_the_state() {
+        assert_eq!(nav_width(800.0, false), NAV_W);
+        assert_eq!(nav_width(800.0, true), NAV_ICON_W);
+        assert!(nav_width(100.0, true) <= 40.0);
+    }
 
     #[test]
     fn section_names_round_trip() {

@@ -41,7 +41,7 @@ const REMOTE_WINDOW: u32 = 8;
 /// How long a remote stream may wait for its helper connection.
 const CONNECT_WAIT: Duration = Duration::from_secs(5);
 
-type Waker = Arc<dyn Fn() + Send + Sync>;
+use tangram_base::Waker;
 
 /// A local `tt` connection after its request was accepted.
 pub(crate) trait StreamConn: Send {

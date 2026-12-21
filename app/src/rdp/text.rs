@@ -122,6 +122,18 @@ pub(crate) fn reason_text(reason: &DisconnectReason) -> Text {
             with_detail(t::rdp::reason_legacy_unsupported(), detail)
         }
         DisconnectReason::IntegrityFailed => t::rdp::reason_integrity(),
+        // Parameters in alphabetical order of the placeholders: height, max, width.
+        DisconnectReason::DesktopTooLarge { width, height } => t::rdp::reason_desktop_too_large(
+            Text::data(height.to_string()),
+            Text::data(tangram_rdp::MAX_DESKTOP_SIDE.to_string()),
+            Text::data(width.to_string()),
+        ),
+        DisconnectReason::DesktopOutOfMemory { width, height } => {
+            t::rdp::reason_desktop_out_of_memory(
+                Text::data(height.to_string()),
+                Text::data(width.to_string()),
+            )
+        }
         DisconnectReason::LegacyWeakEncryption { strength, .. }
             if *strength != tangram_rdp::KeyStrength::Bits128 =>
         {
@@ -220,6 +232,36 @@ mod tests {
         assert_eq!(
             de(reason_text(&unknown)),
             "Anmeldung fehlgeschlagen (denied)"
+        );
+    }
+
+    #[test]
+    fn desktop_size_beyond_the_limit_or_memory() {
+        let r = DisconnectReason::DesktopTooLarge {
+            width: 65535,
+            height: 600,
+        };
+        assert_eq!(
+            de(reason_text(&r)),
+            "Der Server verlangt eine Desktopgröße von 65535 × 600; erlaubt sind höchstens \
+             8192 × 8192 – Verbindung getrennt"
+        );
+        assert_eq!(
+            en(reason_text(&r)),
+            "The server asks for a desktop size of 65535 × 600; at most 8192 × 8192 is allowed \
+             – connection dropped"
+        );
+        let r = DisconnectReason::DesktopOutOfMemory {
+            width: 8000,
+            height: 4000,
+        };
+        assert_eq!(
+            de(reason_text(&r)),
+            "Nicht genug Speicher für die Desktopgröße 8000 × 4000 des Servers – Verbindung getrennt"
+        );
+        assert_eq!(
+            en(reason_text(&r)),
+            "Not enough memory for the server's desktop size of 8000 × 4000 – connection dropped"
         );
     }
 

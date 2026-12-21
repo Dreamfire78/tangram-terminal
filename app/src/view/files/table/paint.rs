@@ -13,6 +13,7 @@ use tangram_i18n_egui::{PainterText, ResponseText};
 use super::super::bg::Job;
 use super::super::find::{BAR_H, FindBar};
 use super::{Table, delimiter_name, filter_rows, sort_rows};
+use crate::view::scrollbar::{self, BarDrag, ScrollBar};
 use crate::view::ui;
 
 const STATUS_H: f32 = 22.0;
@@ -44,7 +45,6 @@ pub(crate) struct TableView {
     /// Points scrolled (x: columns, y: rows).
     pub scroll: Vec2,
     resize: Option<(usize, f32, f32)>,
-    vgrab: Option<f32>,
     view: Rect,
     row_h: f32,
 }
@@ -76,7 +76,6 @@ impl TableView {
             widths,
             scroll: Vec2::ZERO,
             resize: None,
-            vgrab: None,
             view: Rect::NOTHING,
             row_h: 22.0,
         }
@@ -271,29 +270,17 @@ impl TableView {
         );
         if max_y > 0.0 {
             let total = n as f32 * self.row_h;
-            let th = (track.height() * body_h / total).max(24.0);
-            let free = (track.height() - th).max(1.0);
-            let ty = track.min.y + free * (self.scroll.y.clamp(0.0, max_y) / max_y);
-            let thumb = Rect::from_min_size(pos2(track.min.x + 2.0, ty), vec2(BAR_W - 4.0, th));
-            let br = ui.interact(track, id.with("vbar"), Sense::click_and_drag());
-            if br.drag_started()
-                && let Some(pos) = br.interact_pointer_pos()
-            {
-                self.vgrab = Some(if thumb.contains(pos) {
-                    pos.y - thumb.min.y
-                } else {
-                    th / 2.0
-                });
+            let bar = ScrollBar::new(
+                scrollbar::track_column(track),
+                body_h,
+                total,
+                self.scroll.y,
+                max_y,
+            )
+            .hit(track);
+            if let Some(pos) = bar.show(ui, &p, id.with("vbar"), BarDrag::Grab) {
+                self.scroll.y = pos * max_y;
             }
-            if br.dragged()
-                && let (Some(g), Some(pos)) = (self.vgrab, br.interact_pointer_pos())
-            {
-                self.scroll.y = (pos.y - g - track.min.y) / free * max_y;
-            }
-            if br.drag_stopped() {
-                self.vgrab = None;
-            }
-            p.rect_filled(thumb, 3.0, ui::SCROLLBAR.c());
         }
         self.scroll.x = self.scroll.x.clamp(0.0, max_x);
         self.scroll.y = self.scroll.y.clamp(0.0, max_y);

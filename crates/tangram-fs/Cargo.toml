@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 # File watching. Default features off: only the native OS backends.
 notify = { version = "9", default-features = false }
+# Atomic replacement that keeps the access rights of a file (saving, transfers), locks, waker, UTF-16 strings.
+tangram-base = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 # SHFileOperationW (recycle bin); feature set kept to this crate.

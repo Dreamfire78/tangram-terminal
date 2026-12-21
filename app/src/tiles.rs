@@ -10,8 +10,8 @@ use eframe::egui::{
 use tangram_layout::{BlockId, DEFAULT_ZOOM_PERCENT, Direction, Size};
 
 use crate::app::{
-    ACCENT, BLINK_INTERVAL, BLINK_TIMEOUT, BUTTON_BG, BUTTON_HOVER, DIM_TEXT, GAP, HEADER_BG,
-    HEADER_BG_FOCUSED, HEADER_H, HEADER_TEXT, PAD, TangramApp, from_layout, to_layout,
+    BLINK_INTERVAL, BLINK_TIMEOUT, GAP, HEADER_BG, HEADER_BG_FOCUSED, HEADER_H, PAD, TangramApp,
+    from_layout, to_layout,
 };
 use crate::block::LinkState;
 use crate::hdrfit::{ChipIn, ChipRank, ChipShow, TitleShow};
@@ -19,7 +19,7 @@ use crate::palette::{AppColor, Tok};
 use crate::render::{self, CursorStyle, Metrics};
 use crate::style::{self, Tone};
 use crate::tabbar::{CaptionButton, paint_caption_icon};
-use crate::timing;
+use crate::view::ui::{ACCENT, BTN, BTN_HOVER, DIM, TEXT};
 use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText};
 
@@ -222,11 +222,11 @@ fn header_button(
     let resp = ui.interact(hit, key, Sense::CLICK);
     let r = Rect::from_center_size(hit.center(), vec2(HEADER_H - 6.0, HEADER_H - 6.0));
     if resp.hovered() {
-        painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_HOVER);
+        painter.rect_filled(r, style::round(style::RADIUS_SM), BTN_HOVER);
     } else if filled {
-        painter.rect_filled(r, style::round(style::RADIUS_SM), BUTTON_BG);
+        painter.rect_filled(r, style::round(style::RADIUS_SM), BTN);
     }
-    paint_icon(painter, r.shrink(4.0), icon, HEADER_TEXT.c());
+    paint_icon(painter, r.shrink(4.0), icon, TEXT.c());
     resp
 }
 
@@ -427,7 +427,16 @@ impl TangramApp {
         // Dragging the header moves the block (the buttons on top keep their clicks). Decided at
         // the end, when the buttons are laid out ([`header_drag_starts`]).
         let mut drag_from = None;
-        if self.drag.is_none() && self.win.confirm.is_none() && !self.paste_ask_open() {
+        if self.drag.is_none()
+            && !self.win.drag_cancelled
+            && self.win.confirm.is_none()
+            && !self.paste_ask_open()
+        {
+            // A press here into an inactive window leaves it where it is (dragsource.rs); the
+            // header of a detached window moves the window, which comes to the front as usual.
+            if !self.in_detached_window() {
+                crate::dragsource::note(rect.intersect(ui.clip_rect()));
+            }
             let drag = ui.interact(rect, Id::unique(("hdr-drag", id)), Sense::DRAG);
             // Only after the pointer moved a few points with the button held: a plain click
             // must not start a drag (no edge strips, no preview). The drag starts at the press.
@@ -456,7 +465,7 @@ impl TangramApp {
             Stroke::new(1.0, Tok(AppColor::BlockHeaderLine)),
         );
         // A block without terminal shows a view (`view/`: connections, directory, ...).
-        let view = self.blocks.get(&id);
+        let view = self.blocks.term(&id);
         let content = self.view_header(id);
         if view.is_none() && content.is_none() {
             if let Some(p) = drag_from {
@@ -601,7 +610,7 @@ impl TangramApp {
         let num_color = if focused {
             Tok(AppColor::TextOnSelection).c()
         } else {
-            DIM_TEXT.c()
+            DIM.c()
         };
         let num_galley = painter.layout_no_wrap_t(Text::data(number), font.clone(), num_color);
         let nx = rect.min.x + 8.0;
@@ -719,7 +728,7 @@ impl TangramApp {
 
         let text_w = |text: Text| {
             painter
-                .layout_no_wrap_t(text, font.clone(), HEADER_TEXT.c())
+                .layout_no_wrap_t(text, font.clone(), TEXT.c())
                 .size()
                 .x
         };
@@ -1018,14 +1027,15 @@ impl TangramApp {
         // The title gets what the chips leave; cut with "…" (the tooltip shows it all).
         if plan.title != TitleShow::Hidden {
             let room = chips_left - tx - 2.0;
-            let shown =
-                crate::hdrfit::elide(&title_text, room, &|s| text_w(Text::data(s.to_owned())));
+            let shown = crate::view::status::ellipsize(&title_text, room, &|s| {
+                text_w(Text::data(s.to_owned()))
+            });
             p.text_t(
                 pos2(tx, rect.center().y),
                 Align2::LEFT_CENTER,
                 Text::data(shown),
                 font.clone(),
-                HEADER_TEXT.c(),
+                TEXT.c(),
             );
         }
         if let Some(p) = drag_from
@@ -1045,7 +1055,6 @@ impl TangramApp {
         ppp: f32,
         focused: bool,
         now: Instant,
-        number: usize,
     ) -> Option<Duration> {
         let ctx = ui.ctx();
         let inner = g.body.shrink(PAD);
@@ -1067,7 +1076,7 @@ impl TangramApp {
         let window_focused = self.win.focused;
         let blink_start = self.blink_start;
         let keep_size = keep_term_size(self.win.minimized, self.win.screen);
-        let view = self.blocks.get_mut(&g.id)?;
+        let view = self.blocks.term_mut(&g.id)?;
         // A minimized window keeps the terminal size: shrinking it would make ConPTY rewrap
         // and drop the screen content.
         let mut wait = if keep_size {
@@ -1111,7 +1120,7 @@ impl TangramApp {
             // An admin block before its UAC prompt is no error.
             if let Some(e) = &view.error {
                 let color = if click_waits {
-                    HEADER_TEXT.c()
+                    TEXT.c()
                 } else {
                     Tok(AppColor::ErrorText).c()
                 };
@@ -1178,7 +1187,7 @@ impl TangramApp {
                 Align2::RIGHT_TOP,
                 Text::data(format!("↑ {}", snap.display_offset)),
                 FontId::new(12.0, FontFamily::Proportional),
-                DIM_TEXT.c(),
+                DIM.c(),
             );
         }
         if focused && window_focused {
@@ -1190,12 +1199,8 @@ impl TangramApp {
                 self.blink_start = now;
             }
         }
-        let view = self.blocks.get_mut(&g.id)?;
+        let view = self.blocks.term_mut(&g.id)?;
         view.cursor_line = snap.cursor.visible.then_some(snap.cursor.line);
-        if !view.timing_logged && snap.cells.iter().any(|c| !c.is_blank()) {
-            view.timing_logged = true;
-            timing::log_first_output(number);
-        }
         wait
     }
 
@@ -1209,7 +1214,7 @@ impl TangramApp {
             [pos2(g.header.min.x, y), pos2(g.header.max.x, y)],
             Stroke::new(1.0, Tok(AppColor::BlockHeaderLine)),
         );
-        let view = self.blocks.get(&g.id);
+        let view = self.blocks.term(&g.id);
         let title = self.block_title(g.id);
         painter
             .with_clip_rect(g.header.shrink2(vec2(8.0, 0.0)))
@@ -1218,7 +1223,7 @@ impl TangramApp {
                 Align2::LEFT_CENTER,
                 Text::data(title),
                 FontId::new(12.5, FontFamily::Proportional),
-                HEADER_TEXT.c(),
+                TEXT.c(),
             );
         let body = ui.painter_at(g.body);
         match view.and_then(|v| v.term.as_ref()) {

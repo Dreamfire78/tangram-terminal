@@ -18,8 +18,9 @@ use eframe::egui::{self, Id, Key, Modifiers, ViewportId, text::LayoutJob};
 use tangram_i18n::{Text, t};
 use tangram_layout::{BlockId, WindowId};
 
-use crate::app::{DIM_TEXT, TangramApp};
+use crate::app::TangramApp;
 use crate::palette::{self, AppColor};
+use crate::view::ui::DIM;
 
 /// Lines shown in the dialog at most (the whole text is pasted).
 const MAX_SHOWN_LINES: usize = 500;
@@ -370,7 +371,7 @@ impl TangramApp {
     }
 
     fn paste_target(&self, id: BlockId) -> Option<&tangram_term::Terminal> {
-        self.blocks.get(&id).and_then(|b| b.term.as_ref())
+        self.blocks.term(&id).and_then(|b| b.term.as_ref())
     }
 
     /// Pastes into the targets that still exist (`Terminal::paste` removes the markers; a connected
@@ -419,7 +420,7 @@ impl TangramApp {
             ui.add_space(4.0);
             ui.add(tangram_i18n_egui::label_styled(&target, |r| r.size(14.0)).wrap());
             ui.add(tangram_i18n_egui::label_styled(&summary, |r| {
-                r.size(12.0).color(DIM_TEXT.c())
+                r.size(12.0).color(DIM.c())
             }));
             ui.add_space(6.0);
             egui::Frame::new()
@@ -443,7 +444,7 @@ impl TangramApp {
             if p.truncated() {
                 ui.add(
                     tangram_i18n_egui::label_styled(t::paste::truncated(p.shown, p.chars), |r| {
-                        r.size(12.0).color(DIM_TEXT.c())
+                        r.size(12.0).color(DIM.c())
                     })
                     .wrap(),
                 );
@@ -453,7 +454,7 @@ impl TangramApp {
             if p.has_controls {
                 ui.add(
                     tangram_i18n_egui::label_styled(t::paste::controls(), |r| {
-                        r.size(12.0).color(DIM_TEXT.c())
+                        r.size(12.0).color(DIM.c())
                     })
                     .wrap(),
                 );

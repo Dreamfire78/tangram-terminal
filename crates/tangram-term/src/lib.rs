@@ -11,7 +11,7 @@
 //!
 //! * `backend` – data sources: [`Backend`], [`Starter`] (start again on
 //!   [`Terminal::restart`]), [`PtyBackend`] / [`PtyStarter`] (local program),
-//!   [`ChannelReader`], [`TestBackend`] (in memory, for tests); attach one with
+//!   [`ChannelReader`], `TestBackend` (in memory, feature `test-support`); attach one with
 //!   [`Terminal::with_backend`].
 //! * `terminal` – [`Terminal`] (session, threads, input, mouse, selection,
 //!   scrollback, resize, restart, restored text via
@@ -24,6 +24,8 @@
 //! * `color` – [`Rgb`] and the colour scheme [`Palette`].
 //! * `osc7` – OSC 7 (working directory) detection, see [`parse_osc7_uri`].
 //! * `osc133` – OSC 133 prompt marks (is a command running?), see [`PromptState`].
+//! * `shell_integration` – what a local shell needs to report its folder and prompt marks and to run `tt`: start
+//!   arguments, environment variables and start files per shell ([`shell_integration::apply`]).
 //! * `search` – [`SearchQuery`], [`SearchResult`], [`SearchMatch`]: search
 //!   in scrollback and screen ([`Terminal::search`]), [`Viewport`].
 //!
@@ -62,16 +64,21 @@
 //! # Ok::<(), tangram_term::TermError>(())
 //! ```
 
+#![warn(missing_docs)]
+
 mod backend;
 mod color;
 mod input;
 mod osc133;
 mod osc7;
 mod search;
+pub mod shell_integration;
 mod snapshot;
 mod terminal;
 
-pub use backend::{Backend, ChannelReader, PtyBackend, PtyStarter, Starter, TestBackend};
+#[cfg(any(test, feature = "test-support"))]
+pub use backend::TestBackend;
+pub use backend::{Backend, ChannelReader, PtyBackend, PtyStarter, Starter};
 pub use color::{Palette, Rgb};
 pub use input::{
     Key, KeyMode, KeypadKey, Modifiers, MouseAction, MouseButton, MouseEncoding, MouseReport,
@@ -87,3 +94,5 @@ pub use terminal::{
     CellPos, ExitStatus, History, InputLine, SelectionKind, Side, TermError, TermEvent,
     TermOptions, TermSize, Terminal, Waker,
 };
+
+pub(crate) use tangram_base::lock;

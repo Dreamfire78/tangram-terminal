@@ -26,9 +26,7 @@ pub const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a waiting attach looks at its cancel flag and the stall timer.
 const ATTACH_POLL: Duration = Duration::from_secs(1);
 
-pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use tangram_base::lock;
 
 fn err(kind: SessionErrorKind, text: impl Into<String>) -> SessionError {
     SessionError::new(kind, text)
@@ -39,20 +37,25 @@ fn err(kind: SessionErrorKind, text: impl Into<String>) -> SessionError {
 pub struct SpawnSpec {
     /// Program and arguments; `None`: the login shell of the user.
     pub command: Option<Vec<String>>,
+    /// Start folder; `None`: the default of the shell (the home folder).
     pub cwd: Option<String>,
     /// The complete environment.
     pub env: Vec<(String, String)>,
+    /// Terminal width in character columns.
     pub cols: u16,
+    /// Terminal height in character rows.
     pub rows: u16,
 }
 
 /// A process on a pseudo-terminal. Its reader pushes output into the session's [`Output`].
 pub trait Pty: Send + Sync {
+    /// Process ID of the program.
     fn pid(&self) -> u32;
     /// Short description (`-bash`, the command line).
     fn describe(&self) -> String;
     /// Input for the program, written in the order of the calls.
     fn input(&self, bytes: Vec<u8>);
+    /// Sets the terminal size to `cols` columns by `rows` rows.
     fn resize(&self, cols: u16, rows: u16);
     /// Ask the foreground program to repaint (SIGWINCH) without changing the size.
     fn redraw(&self);
@@ -71,6 +74,7 @@ pub trait Pty: Send + Sync {
 
 /// Starts processes on pseudo-terminals.
 pub trait Spawner: Send + Sync {
+    /// Starts the process of `spec`; its output goes into `output`.
     fn spawn(&self, spec: &SpawnSpec, output: Arc<Output>) -> Result<Arc<dyn Pty>, SessionError>;
 }
 
@@ -179,6 +183,7 @@ impl Output {
         self.cv.notify_all();
     }
 
+    /// Whether the program has ended (its exit code is known).
     pub fn has_exited(&self) -> bool {
         self.lock().exit.is_some()
     }
@@ -236,6 +241,7 @@ pub struct Table {
 }
 
 impl Table {
+    /// A table without sessions that starts them with `spawner`.
     pub fn new(spawner: Arc<dyn Spawner>) -> Self {
         Self {
             tab: Mutex::new(Tab {
@@ -267,10 +273,12 @@ impl Table {
         lock(&self.tab).connections += 1;
     }
 
+    /// Number of connected helpers.
     pub fn open_connections(&self) -> usize {
         lock(&self.tab).connections
     }
 
+    /// A helper disconnected; see [`Table::connection_opened`].
     pub fn connection_closed(&self) {
         let mut t = lock(&self.tab);
         t.connections = t.connections.saturating_sub(1);
@@ -298,14 +306,17 @@ impl Table {
         }
     }
 
+    /// Number of sessions.
     pub fn len(&self) -> usize {
         lock(&self.tab).map.len()
     }
 
+    /// Whether there is no session.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// Information about every session, in the order of their creation.
     pub fn list(&self) -> Vec<SessionInfo> {
         let sessions: Vec<Arc<Session>> = lock(&self.tab).map.values().cloned().collect();
         let mut out: Vec<SessionInfo> = sessions
@@ -399,6 +410,7 @@ impl Table {
         Ok(pid)
     }
 
+    /// Sends `bytes` to the program of session `id`; ignored once it has ended.
     pub fn input(&self, id: &str, bytes: Vec<u8>) -> Result<(), SessionError> {
         let s = self.find(id)?;
         if !s.out.has_exited() {
@@ -432,6 +444,7 @@ impl Table {
         }
     }
 
+    /// Sets the terminal size of session `id` (at least 1 by 1).
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), SessionError> {
         let s = self.find(id)?;
         let (cols, rows) = (cols.max(1), rows.max(1));

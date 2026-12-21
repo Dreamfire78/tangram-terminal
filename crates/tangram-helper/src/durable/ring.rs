@@ -22,6 +22,7 @@ pub struct ReadFrom {
     pub offset: u64,
     /// True when the requested offset was older than the ring: bytes between it and `offset` are lost.
     pub gap: bool,
+    /// The bytes from `offset` on.
     pub data: Vec<u8>,
 }
 
@@ -36,6 +37,7 @@ impl OutputRing {
         }
     }
 
+    /// Largest number of bytes the ring holds.
     pub fn capacity(&self) -> usize {
         self.capacity
     }
@@ -45,6 +47,7 @@ impl OutputRing {
         self.buf.len()
     }
 
+    /// Whether the ring holds no byte.
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }

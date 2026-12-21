@@ -38,43 +38,18 @@ pub const IO_TIMEOUT: Duration = Duration::from_secs(4);
 
 // ----- command line ----------------------------------------------------------------------------------------
 
-/// What this `tt` call does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Cli {
-    /// [`help_text`], exit code 0.
-    Help,
-    /// `tt --version`, `tt -V`: [`version_text`], exit code 0.
-    Version,
-    /// Open a path (as typed).
-    Open { mode: OpenMode, path: String },
-    /// `befehl | tt view` (`command` `None`) or `tt view -- befehl …`: an output stream ([`stream`]).
-    Stream { command: Option<Vec<String>> },
-    /// `tt monitor`, `tt procs`, `tt ps`: open the system or process block of this connection.
-    Panel(PanelKind),
-    /// Wrong use: [`Usage::text`], exit code 2.
-    Usage(Usage),
+pub use tangram_proto::tt_cli::{Cli, Usage};
+use tangram_proto::tt_cli::{mode_name, parse};
+
+/// The words of a wrong use of `tt` (in the shell's language): the line for the user, then the short usage
+/// (exit code 2).
+pub trait UsageText {
+    /// The line for the user and the short usage, in the language of the shell.
+    fn text(&self) -> String;
 }
 
-/// A wrong use of `tt` (printed with the short usage).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Usage {
-    /// `tt view -h`: only the short usage.
-    Hint,
-    /// Not `view`, `edit` or `help`.
-    UnknownCommand { command: String },
-    /// `view`/`edit` without a path.
-    MissingPath { mode: OpenMode },
-    /// More than one path.
-    OnePath { mode: OpenMode },
-    /// `tt view --` without a command.
-    MissingCommand,
-    /// `tt monitor x`: the command takes no arguments (`command` as typed).
-    NoArguments { command: String },
-}
-
-impl Usage {
-    /// The line for the user (in the shell's language), then the short usage.
-    pub fn text(&self) -> String {
+impl UsageText for Usage {
+    fn text(&self) -> String {
         let line = match self {
             Usage::Hint => None,
             Usage::UnknownCommand { command } => {
@@ -83,7 +58,8 @@ impl Usage {
             Usage::MissingPath { mode } => Some(t::tt::usage_missing_path(mode_name(*mode))),
             Usage::OnePath { mode } => Some(t::tt::usage_one_path(mode_name(*mode))),
             Usage::MissingCommand => Some(t::tt_stream::usage_missing_command()),
-            Usage::NoArguments { command } => {
+            // The name as typed (`tt mon x` says `tt mon`).
+            Usage::NoArguments { command, .. } => {
                 Some(t::tt::usage_no_arguments(Text::data(command.as_str())))
             }
         };
@@ -92,18 +68,6 @@ impl Usage {
             Some(l) => format!("{}\n{usage}", l.resolve()),
             None => usage,
         }
-    }
-}
-
-fn is_help(arg: &str) -> bool {
-    matches!(arg, "help" | "-h" | "--help" | "-?")
-}
-
-/// The command name of a mode (`view`/`edit`, the same in every language).
-fn mode_name(mode: OpenMode) -> &'static str {
-    match mode {
-        OpenMode::View => "view",
-        OpenMode::Edit => "edit",
     }
 }
 
@@ -124,48 +88,10 @@ pub fn parse_args(args: &[String]) -> Cli {
     parse_args_piped(args, false)
 }
 
-/// Parses the arguments after `tt`; `piped`: standard input is not a terminal (`befehl | tt view`).
+/// Parses the arguments after `tt` with the shared grammar ([`tangram_proto::tt_cli`]); `piped`: standard input
+/// is not a terminal (`befehl | tt view`).
 pub fn parse_args_piped(args: &[String], piped: bool) -> Cli {
-    let panel = match args.first().map(String::as_str) {
-        Some("monitor" | "mon") => Some(PanelKind::System),
-        Some("procs" | "ps") => Some(PanelKind::Processes),
-        _ => None,
-    };
-    if let Some(kind) = panel {
-        return match &args[1..] {
-            [] => Cli::Panel(kind),
-            [h] if is_help(h) => Cli::Usage(Usage::Hint),
-            _ => Cli::Usage(Usage::NoArguments {
-                command: args[0].clone(),
-            }),
-        };
-    }
-    let mode = match args.first().map(String::as_str) {
-        None => return Cli::Help,
-        Some(h) if is_help(h) => return Cli::Help,
-        Some("--version" | "-V") => return Cli::Version,
-        Some("view") => OpenMode::View,
-        Some("edit") => OpenMode::Edit,
-        Some(other) => {
-            return Cli::Usage(Usage::UnknownCommand {
-                command: other.to_owned(),
-            });
-        }
-    };
-    match &args[1..] {
-        [] if piped && mode == OpenMode::View => Cli::Stream { command: None },
-        [dd] if dd == "--" && mode == OpenMode::View => Cli::Usage(Usage::MissingCommand),
-        [dd, rest @ ..] if dd == "--" && mode == OpenMode::View => Cli::Stream {
-            command: Some(rest.to_vec()),
-        },
-        [h] if is_help(h) => Cli::Usage(Usage::Hint),
-        [p] if !p.trim().is_empty() => Cli::Open {
-            mode,
-            path: p.clone(),
-        },
-        [] | [_] => Cli::Usage(Usage::MissingPath { mode }),
-        _ => Cli::Usage(Usage::OnePath { mode }),
-    }
+    parse(args, &|| piped)
 }
 
 /// The path as typed, made absolute against the caller's working directory (`~` is `home`; `.` and `..` are
@@ -195,49 +121,93 @@ pub fn resolve(arg: &str, cwd: &str, home: Option<&str>) -> Result<String, TtErr
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TtError {
     /// The typed path is no path (NUL, cannot be normalized). Local.
-    InvalidArg { path: String },
+    InvalidArg {
+        /// The path as typed.
+        path: String,
+    },
     /// The path is longer than [`MAX_PATH`]. Local.
     TooLong,
     /// The working directory cannot be read. Local.
-    NoCwd { detail: String },
+    NoCwd {
+        /// The system's message.
+        detail: String,
+    },
     /// No home folder, so no socket. Local.
     NoHome,
     /// No socket: Tangram has no helper for this connection. Local.
     NotConnected,
     /// Connecting to the socket failed otherwise. Local.
-    NoSocket { detail: String },
+    NoSocket {
+        /// The system's message.
+        detail: String,
+    },
     /// The socket belongs to another user. Local.
-    ForeignSocket { detail: String },
+    ForeignSocket {
+        /// The system's message.
+        detail: String,
+    },
     /// Sending the request failed. Local.
-    SendFailed { detail: String },
+    SendFailed {
+        /// The system's message.
+        detail: String,
+    },
     /// No answer in time. Local.
     NoAnswer,
     /// Reading the answer failed. Local.
-    NoReply { detail: String },
+    NoReply {
+        /// The system's message.
+        detail: String,
+    },
     /// The answer could not be decoded. Local.
-    BadReply { detail: String },
+    BadReply {
+        /// What could not be decoded.
+        detail: String,
+    },
     /// The answer has another message version. Local.
     OtherVersion,
     /// The request could not be decoded (code 1).
-    BadRequest { detail: String },
+    BadRequest {
+        /// What could not be decoded.
+        detail: String,
+    },
     /// Empty, NUL or too long path in the request (code 2).
     InvalidPath,
     /// Not an absolute path (code 3).
-    NotAbsolute { path: String },
+    NotAbsolute {
+        /// The path as sent.
+        path: String,
+    },
     /// Rate limit (code 4).
     TooMany,
     /// The path does not exist (code 5).
-    NotFound { path: String },
+    NotFound {
+        /// The path that does not exist.
+        path: String,
+    },
     /// No permission to look at the path (code 6).
-    Denied { path: String },
+    Denied {
+        /// The path that was refused.
+        path: String,
+    },
     /// Looking at the path failed otherwise (code 7).
-    Unreadable { path: String, detail: String },
+    Unreadable {
+        /// The path that could not be looked at.
+        path: String,
+        /// The system's message.
+        detail: String,
+    },
     /// `edit` of a folder (code 8).
-    IsDir { path: String },
+    IsDir {
+        /// The folder.
+        path: String,
+    },
     /// The program is no longer connected to the helper (code 9).
     Gone,
     /// The request could not be read from the socket (code 10).
-    RequestUnreadable { detail: String },
+    RequestUnreadable {
+        /// The system's message.
+        detail: String,
+    },
     /// The program connected to the helper does not take output streams (an older version; code 11).
     NoStreams,
     /// Too many output streams at the same time (code 12).
@@ -247,11 +217,19 @@ pub enum TtError {
     /// An older helper's own words (sent before codes existed, German), shown as they are.
     Legacy(String),
     /// A code this `tt` does not know (a newer helper): its fallback text, shown as it is.
-    Unknown { code: u16, text: String },
+    Unknown {
+        /// The code of the error as the helper sent it.
+        code: u16,
+        /// The fallback text of the helper.
+        text: String,
+    },
     /// The program connected to the helper does not know this command (an older version; code 13).
     ProgramTooOld,
     /// The folder of a new file is a file (code 14).
-    NotAFolder { path: String },
+    NotAFolder {
+        /// The folder that is a file.
+        path: String,
+    },
     /// The helper that is running did not understand the command (it is older than this `tt`). Local.
     HelperLacksCommand,
 }
@@ -427,7 +405,9 @@ impl fmt::Display for TtError {
 /// What the `tt` client sends to the helper: version, mode, absolute path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
+    /// View or edit.
     pub mode: OpenMode,
+    /// Absolute path.
     pub path: String,
 }
 
@@ -464,10 +444,12 @@ pub const MODE_PANEL: u8 = 4;
 /// The request of `tt monitor|procs|ps`: no path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PanelRequest {
+    /// Which panel to open.
     pub kind: PanelKind,
 }
 
 impl PanelRequest {
+    /// The encoded request, without the length prefix of [`write_message`].
     pub fn to_bytes(self) -> Vec<u8> {
         let mut e = Encoder::new();
         e.u8(VERSION);
@@ -546,6 +528,7 @@ pub fn decode_reply(bytes: &[u8]) -> Result<Reply, TtError> {
 }
 
 // One message: `u32` length (little endian), then the payload.
+/// Writes one message: `u32` length (little endian), then `payload`; refuses payloads over the limit.
 pub fn write_message(w: &mut impl Write, payload: &[u8]) -> io::Result<()> {
     if payload.len() > MAX_MESSAGE {
         return Err(io::Error::new(
@@ -559,6 +542,7 @@ pub fn write_message(w: &mut impl Write, payload: &[u8]) -> io::Result<()> {
     w.flush()
 }
 
+/// Reads one message written by [`write_message`].
 pub fn read_message(r: &mut impl Read) -> io::Result<Vec<u8>> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len)?;
@@ -609,7 +593,10 @@ fn stat_error(path: &str, e: &tangram_fs::FsError) -> TtError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditTarget {
     /// A file that exists.
-    Existing { size: u64 },
+    Existing {
+        /// Size in bytes.
+        size: u64,
+    },
     /// A file that does not exist; its folder does.
     New,
 }
@@ -646,6 +633,7 @@ pub struct Limiter {
 }
 
 impl Limiter {
+    /// A limiter that allows `max` requests within any `window`.
     pub fn new(max: usize, window: Duration) -> Self {
         Self {
             times: VecDeque::new(),
@@ -654,6 +642,7 @@ impl Limiter {
         }
     }
 
+    /// Whether a request at `now` is allowed; if so it is counted.
     pub fn allow(&mut self, now: Instant) -> bool {
         while self
             .times
@@ -747,6 +736,38 @@ mod tests {
         a.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    include!("../../../tangram-proto/src/tt_cli/table_tests.rs");
+
+    /// The neutral notation of the shared table (`table_tests.rs`).
+    fn render(cli: &Cli) -> String {
+        let mode = |m: &OpenMode| mode_name(*m);
+        match cli {
+            Cli::Help => "help".into(),
+            Cli::Version => "version".into(),
+            Cli::Open { mode: m, path } => format!("open {} {path}", mode(m)),
+            Cli::Stream { command: None } => "stream pipe".into(),
+            Cli::Stream { command: Some(c) } => format!("stream cmd {}", c.join("|")),
+            Cli::Panel(PanelKind::System) => "panel system".into(),
+            Cli::Panel(PanelKind::Processes) => "panel processes".into(),
+            Cli::Usage(u) => match u {
+                Usage::Hint => "usage hint".into(),
+                Usage::UnknownCommand { command } => format!("usage unknown {command}"),
+                Usage::MissingPath { mode: m } => format!("usage missing-path {}", mode(m)),
+                Usage::OnePath { mode: m } => format!("usage one-path {}", mode(m)),
+                Usage::MissingCommand => "usage missing-command".into(),
+                Usage::NoArguments { command, .. } => format!("usage no-args {command}"),
+            },
+        }
+    }
+
+    #[test]
+    fn the_shared_table_holds_for_the_remote_tt() {
+        for (a, piped, want) in TT_TABLE {
+            let got = render(&parse_args_piped(&args(a), *piped));
+            assert_eq!(got, *want, "tt {a:?} (piped: {piped})");
+        }
+    }
+
     #[test]
     fn version_switches() {
         assert_eq!(parse_args(&args(&["--version"])), Cli::Version);
@@ -769,7 +790,7 @@ mod tests {
     #[test]
     fn command_line_matches_the_local_tt() {
         assert_eq!(parse_args(&[]), Cli::Help);
-        for h in ["help", "-h", "--help"] {
+        for h in ["help", "-h", "--help", "-?", "/?"] {
             assert_eq!(parse_args(&args(&[h])), Cli::Help);
         }
         assert_eq!(

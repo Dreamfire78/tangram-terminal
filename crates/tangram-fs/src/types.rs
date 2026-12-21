@@ -5,7 +5,9 @@ use std::time::SystemTime;
 /// Kind of a directory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EntryKind {
+    /// A regular file.
     File,
+    /// A directory.
     Dir,
     /// Symbolic link (see `Entry::link_target` / `Entry::target_is_dir`).
     Symlink,
@@ -20,7 +22,9 @@ pub struct UnixPermissions {
     pub mode: u32,
     /// Text form such as `rwxr-xr-x`.
     pub text: String,
+    /// Name of the owner (or the numeric ID if there is no name).
     pub owner: String,
+    /// Name of the owning group (or the numeric ID).
     pub group: String,
 }
 
@@ -31,9 +35,11 @@ pub struct Entry {
     pub name: String,
     /// Full path as passed in/normalized.
     pub path: String,
+    /// Kind of the entry (a link is not followed).
     pub kind: EntryKind,
     /// Size in bytes (0 for directories).
     pub size: u64,
+    /// Time of the last modification; `None` if the system does not tell.
     pub modified: Option<SystemTime>,
     /// Windows: Hidden or System attribute; Unix: name starts with a dot.
     pub hidden: bool,
@@ -65,9 +71,13 @@ impl Entry {
 /// Text encoding of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Encoding {
+    /// UTF-8 without a byte order mark.
     Utf8,
+    /// UTF-8 with a byte order mark.
     Utf8Bom,
+    /// UTF-16 little endian with a byte order mark.
     Utf16Le,
+    /// UTF-16 big endian with a byte order mark.
     Utf16Be,
     /// UTF-16 LE detected by heuristic (no BOM in the file); saved without a BOM again.
     Utf16LeNoBom,
@@ -83,6 +93,7 @@ pub enum Encoding {
 }
 
 impl Encoding {
+    /// Name for display, e.g. in the status bar.
     pub fn label(self) -> &'static str {
         match self {
             Encoding::Utf8 => "UTF-8",
@@ -109,13 +120,16 @@ impl Encoding {
 /// Line ending style of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LineEnding {
+    /// Unix line break `\n`.
     Lf,
+    /// Windows line break `\r\n`.
     Crlf,
     /// Both styles occur; saving normalizes to the more frequent one.
     Mixed,
 }
 
 impl LineEnding {
+    /// Short name for display, e.g. in the status bar.
     pub fn label(self) -> &'static str {
         match self {
             LineEnding::Lf => "LF",
@@ -128,7 +142,9 @@ impl LineEnding {
 /// Encoding and line ending of a text file; passed back unchanged when saving.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextFormat {
+    /// Encoding the file had when it was read.
     pub encoding: Encoding,
+    /// Line ending style the file had when it was read.
     pub line_ending: LineEnding,
     /// Style used when saving (CRLF or LF). For `Mixed`: the more frequent one.
     pub save_crlf: bool,
@@ -151,8 +167,11 @@ impl Default for TextFormat {
 /// Metadata captured at read time (for conflict detection and the read-only flag).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileInfo {
+    /// Size in bytes when it was read.
     pub size: u64,
+    /// Time of the last modification when it was read; `None` if the system does not tell.
     pub modified: Option<SystemTime>,
+    /// The file was read-only.
     pub read_only: bool,
 }
 
@@ -161,20 +180,30 @@ pub struct FileInfo {
 pub enum FileContent {
     /// Decoded text, line endings normalized to `\n`.
     Text {
+        /// The decoded text.
         text: String,
+        /// How to write it back.
         format: TextFormat,
+        /// State of the file when it was read.
         info: FileInfo,
     },
     /// Not text: contains NUL bytes, is not valid UTF-8/UTF-16 after a BOM, or does not look like text.
-    Binary { info: FileInfo },
+    Binary {
+        /// State of the file when it was read.
+        info: FileInfo,
+    },
 }
 
 /// Kind of a change reported by the watcher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeKind {
+    /// A new file or folder appeared.
     Created,
+    /// Content or attributes changed.
     Modified,
+    /// A file or folder was deleted.
     Removed,
+    /// A file or folder was renamed or moved.
     Renamed,
     /// Unspecific change (rescan the directory).
     Other,
@@ -183,6 +212,8 @@ pub enum ChangeKind {
 /// A change in a watched directory or file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsEvent {
+    /// What happened.
     pub kind: ChangeKind,
+    /// Paths concerned (for a rename: old and new path, as the watcher reports them).
     pub paths: Vec<String>,
 }

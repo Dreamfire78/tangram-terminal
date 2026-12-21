@@ -15,10 +15,11 @@
 
 mod common;
 
+use common::{HomeExec, secret, serial};
+
 use std::io::Read;
-use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tangram_proto::session::{AttachSession, CreateSession, DEFAULT_RING, SessionErrorKind};
@@ -32,66 +33,12 @@ use tangram_remote::{
     Catalog, HelperPolicy, HelperState, Helpers, InstallPolicy, Options, SessionLinks, UpdatePolicy,
 };
 use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, HostParams, IdentityAgent, PromptPolicy, PtySize, Secret,
-    ShellExit, ShellOptions, SshManager, StrictHostKeyChecking,
+    ConnState, ConnectionKey, HostParams, PromptPolicy, PtySize, Secret, ShellExit, ShellOptions,
+    SshManager,
 };
 
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
-
-/// Password of a test user (random per start of the test server; never printed).
-fn secret(user: &str) -> Secret {
-    let file = if user == "tangramtest" {
-        "password.txt".to_owned()
-    } else {
-        format!("password-{user}.txt")
-    };
-    Secret::new(
-        std::fs::read_to_string(test_dir().join(file))
-            .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-            .trim(),
-    )
-}
-
 fn params(user: &str) -> HostParams {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-termas-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-termas-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = format!("wsl-{user}");
-    p.user = user.into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    p
+    common::params_for("tangram-termas-wsl-", user)
 }
 
 fn connect(user: &str) -> (Arc<SshManager>, HostParams, ConnectionKey) {
@@ -315,15 +262,6 @@ fn test_home(user: &str) -> String {
     format!("/tmp/tangram-termas-{}-{user}-home", std::process::id())
 }
 
-/// Every command of the helpers with this run's own `HOME` (daemon socket and log under it).
-struct HomeExec(SshExec, String);
-
-impl Exec for HomeExec {
-    fn exec(&self, key: &ConnectionKey, command: &str) -> Arc<dyn exec::Channel> {
-        self.0.exec(key, &format!("env HOME={} {command}", self.1))
-    }
-}
-
 fn sh_line(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> String {
     let ch = SshExec(Arc::clone(m)).exec(key, line);
     let out = exec::run(&ch, None, Duration::from_secs(20)).unwrap();
@@ -354,7 +292,7 @@ impl Daemon {
             &format!("rm -rf {dir} {home}; mkdir -p -m 700 {home}"),
         );
         let helpers = Helpers::with(
-            Arc::new(HomeExec(SshExec(Arc::clone(&m)), home.clone())),
+            Arc::new(HomeExec::new(&m, home.clone())),
             Arc::new(|| {}),
             Catalog::embedded(),
             HelperDir::absolute(&dir).unwrap(),

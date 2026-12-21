@@ -1,4 +1,5 @@
-//! Persistent state of tangram: the layout session and per-block scrollback text.
+//! Persistent state of tangram: the layout session, per-block scrollback text and small JSON state files
+//! ([`JsonFile`]).
 //!
 //! No UI. The app passes the state folder (`tangram_config::Paths::state_dir`), loads once at
 //! start with [`StateStore::load_session`] and then hands a [`StateStore`] to a [`StateWriter`],
@@ -21,15 +22,17 @@
 //! # drop(store);
 //! ```
 
+#![warn(missing_docs)]
+
 mod error;
 mod fsutil;
+mod json_file;
 mod saved;
 mod store;
-#[cfg(test)]
-mod testutil;
 mod writer;
 
 pub use error::{IoAction, StateError, StateNotice};
+pub use json_file::JsonFile;
 pub use saved::{
     LoadedPart, SAVED_FORMAT, SavedEntry, SavedError, SavedKind, SavedStore, Unreadable, file_stem,
     same_name,

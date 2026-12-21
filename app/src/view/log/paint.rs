@@ -19,19 +19,19 @@ use tangram_i18n::{Text, t};
 use tangram_i18n_egui::{PainterText, ResponseText};
 use tangram_proto::pipe::Channel;
 
-use crate::palette::{AppColor, Tok};
+use crate::palette::AppColor;
 use crate::style;
 use crate::tiles::BlockGeom;
 use crate::view::lineedit::text_width;
-use crate::view::ui::{self, font};
+use crate::view::scrollbar::{self, BarDrag, ScrollBar};
+use crate::view::ui::{self, FieldState, font};
+use crate::view::ui::{SEARCH_CURRENT_BORDER, SEARCH_MATCH};
 use crate::view::zscale::{mono, sc};
 use crate::view::{Host, Painted, ViewAction};
 
 const TOOL_H: f32 = 28.0;
 const BAR_ROW_H: f32 = 28.0;
 const STRIPE_W: f32 = 3.0;
-const MATCH_BG: Tok = Tok(AppColor::SearchMatch);
-const CURRENT_BORDER: Tok = Tok(AppColor::SearchCurrentBorder);
 
 fn pointer_menu(ui: &egui::Ui) -> Rect {
     let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::ZERO);
@@ -379,19 +379,14 @@ fn pattern_field(
         if field.width() < 30.0 {
             return changed;
         }
-        p.rect_filled(field, style::round(style::RADIUS_SM), ui::FIELD.c());
-        let border = if error.is_some() {
-            ui::ERROR
-        } else if focused {
-            ui::FIELD_FOCUS
-        } else {
-            ui::FIELD_BORDER
-        };
-        p.rect_stroke(
+        ui::field_frame(
+            p,
             field,
-            style::round(style::RADIUS_SM),
-            Stroke::new(if error.is_some() { 1.5 } else { 1.0 }, border),
-            StrokeKind::Inside,
+            if error.is_some() {
+                FieldState::Error
+            } else {
+                FieldState::focused(focused)
+            },
         );
         let inner = field.shrink2(vec2(sc(6.0), 0.0));
         let mut resp = ui.interact(
@@ -1018,7 +1013,7 @@ fn line_job(v: &LogView, l: &Line, fonts: &Fonts, wrap: Option<f32>, dim: bool) 
                     style.color.color()
                 },
                 background: if hit {
-                    MATCH_BG.c()
+                    SEARCH_MATCH.c()
                 } else {
                     Color32::TRANSPARENT
                 },
@@ -1030,7 +1025,7 @@ fn line_job(v: &LogView, l: &Line, fonts: &Fonts, wrap: Option<f32>, dim: bool) 
 }
 
 fn fonts(host: &Host) -> Fonts {
-    let size = host.app.config.settings.terminal.font_size.clamp(8.0, 32.0)
+    let size = host.config().settings.terminal.font_size.clamp(8.0, 32.0)
         * 0.95
         * crate::view::zscale::get();
     Fonts {
@@ -1230,7 +1225,7 @@ fn lines(
             lp.rect_stroke(
                 r.shrink(0.5),
                 0.0,
-                Stroke::new(1.0, CURRENT_BORDER),
+                Stroke::new(1.0, SEARCH_CURRENT_BORDER),
                 StrokeKind::Inside,
             );
         }
@@ -1384,23 +1379,13 @@ fn lines(
     // ----- scroll bar
     let visible_rows = rows.len().max(1);
     if n > visible_rows {
-        let track = Rect::from_min_max(
-            pos2(list.max.x - sc(7.0), list.min.y + sc(2.0)),
-            pos2(list.max.x - sc(2.0), list.max.y - sc(2.0)),
-        );
-        let th = (track.height() * visible_rows as f32 / n as f32).max(sc(18.0));
         let span = (n - visible_rows).max(1) as f32;
-        let ty = track.min.y + (track.height() - th) * (idx as f32 / span).min(1.0);
-        let sresp = ui.interact(
-            track.expand2(vec2(sc(3.0), 0.0)),
-            Id::unique(("log-scroll", block)),
-            Sense::click_and_drag(),
+        let bar = ScrollBar::with_fraction(
+            scrollbar::track(list),
+            visible_rows as f32 / n as f32,
+            (idx as f32 / span).min(1.0),
         );
-        if (sresp.dragged() || sresp.clicked())
-            && let Some(pos) = sresp.interact_pointer_pos()
-        {
-            let t =
-                ((pos.y - track.min.y - th / 2.0) / (track.height() - th).max(1.0)).clamp(0.0, 1.0);
+        if let Some(t) = bar.show(ui, &lp, Id::unique(("log-scroll", block)), BarDrag::Jump) {
             let target = (t * span).round() as usize;
             v.scroll_dir = if target < idx { -1 } else { 1 };
             if t >= 1.0 && !v.lines.bottom_cut {
@@ -1413,11 +1398,6 @@ fn lines(
                 }
             }
         }
-        lp.rect_filled(
-            Rect::from_min_size(pos2(track.min.x, ty), vec2(track.width(), th)),
-            2.5,
-            ui::SCROLLBAR.c(),
-        );
     }
 }
 

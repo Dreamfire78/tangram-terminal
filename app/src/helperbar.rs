@@ -19,6 +19,7 @@ use crate::app::{NoticeSource, TangramApp};
 use crate::style;
 use crate::tiles::BlockGeom;
 use crate::view::ui;
+use crate::view::ui::ButtonLook;
 
 /// How long the message after an automatic update stays.
 const BRIEF: Duration = Duration::from_secs(6);
@@ -73,7 +74,7 @@ impl TangramApp {
     pub(crate) fn helper_name(&self, key: &ConnectionKey) -> String {
         self.blocks_on(key)
             .iter()
-            .find_map(|b| self.blocks.get(b)?.ssh.as_ref().map(|s| s.name.clone()))
+            .find_map(|b| self.blocks.term(b)?.ssh.as_ref().map(|s| s.name.clone()))
             .or_else(|| self.remote.helper_names.get(key).cloned())
             .unwrap_or_else(|| key.name.clone())
     }
@@ -188,7 +189,7 @@ impl TangramApp {
         let update = self.helper_settings(&name).helper_update;
         // The entry changed outside the connections block: an old line below its list ("… gespeichert",
         // "keine Abweichungen …") would now be wrong.
-        for v in self.conn_views.values_mut() {
+        for v in self.blocks.conn_views_mut() {
             v.info = None;
         }
         if let Err(e) = tangram_config::set_ssh_helper(&self.config.paths, &name, helper, update) {
@@ -233,7 +234,7 @@ impl TangramApp {
         let dir = helpers.dir_display();
         let mut answers = Vec::new();
         for g in geoms {
-            let Some(key) = self.blocks.get(&g.id).and_then(|b| b.connection()) else {
+            let Some(key) = self.blocks.term(&g.id).and_then(|b| b.connection()) else {
                 continue;
             };
             let offer = helpers.offer(&key);
@@ -242,15 +243,15 @@ impl TangramApp {
             if offer.is_none() && !installing {
                 continue;
             }
-            let host = if key.name.is_empty() {
-                key.host.clone()
-            } else {
-                key.name.clone()
-            };
-            let cursor = self.blocks.get(&g.id).and_then(|b| b.cursor_line).map(|l| {
-                let top = g.origin.y + l as f32 * g.m.cell_h;
-                (top, top + g.m.cell_h)
-            });
+            let host = key.display_name().to_owned();
+            let cursor = self
+                .blocks
+                .term(&g.id)
+                .and_then(|b| b.cursor_line)
+                .map(|l| {
+                    let top = g.origin.y + l as f32 * g.m.cell_h;
+                    (top, top + g.m.cell_h)
+                });
             if let Some(a) = paint_bar(ui, g, &host, &dir, offer.as_ref(), cursor, overlays) {
                 answers.push((key, a));
             }
@@ -278,6 +279,12 @@ fn bar_rect(body: Rect, h: f32, cursor: Option<(f32, f32)>) -> Rect {
         ),
         _ => bottom,
     }
+}
+
+/// Top of the buttons of a bar `r`: below the text (`below`), but never lower than the bar lets them
+/// stay inside.
+fn buttons_top(below: f32, r: Rect) -> f32 {
+    below.min(r.max.y - 26.0 - 6.0)
 }
 
 /// One bar over the block body (away from the cursor); returns a clicked answer.
@@ -328,12 +335,24 @@ fn paint_bar(
     let mut y = r.min.y + 10.0;
     let x = r.min.x + 10.0;
     let text_h = text_g.size().y;
-    clip.galley(pos2(x, y), text_g, ui::TEXT.c());
+    // The buttons stay visible in a low block; the text above them is cut off there (like in
+    // `ui::two_button_question`).
+    let by = buttons_top(
+        y + text_h + hint_g.as_ref().map_or(0.0, |g| g.size().y + 4.0) + 4.0,
+        r,
+    );
+    let text_clip = if first.is_some() {
+        clip.with_clip_rect(
+            clip.clip_rect()
+                .intersect(Rect::from_min_max(r.min, pos2(r.max.x, by - 4.0))),
+        )
+    } else {
+        clip.clone()
+    };
+    text_clip.galley(pos2(x, y), text_g, ui::TEXT.c());
     y += text_h + 4.0;
     if let Some(hg) = hint_g {
-        let hh = hg.size().y;
-        clip.galley(pos2(x, y), hg, ui::DIM.c());
-        y += hh + 4.0;
+        text_clip.galley(pos2(x, y), hg, ui::DIM.c());
     }
     let first = first?;
     let labels = [
@@ -342,7 +361,6 @@ fn paint_bar(
         t::helperbar::button_never(),
     ];
     let answers = [Answer::Install, Answer::NotNow, Answer::Never];
-    let by = (y + 4.0).min(r.max.y - 26.0 - 6.0);
     let mut bx = x;
     let mut clicked = None;
     for (i, label) in labels.iter().enumerate() {
@@ -357,9 +375,7 @@ fn paint_bar(
             br,
             Id::unique(("helper-offer", g.id, i)),
             label,
-            false,
-            i == 0,
-            true,
+            ButtonLook::PLAIN.focus(i == 0),
         ) {
             clicked = Some(answers[i]);
         }
@@ -403,6 +419,15 @@ mod tests {
         // Small block: the bar never gets taller than the body.
         let small = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 80.0));
         assert!(bar_rect(small, 200.0, None).height() <= 72.0);
+    }
+
+    #[test]
+    fn the_buttons_stay_inside_a_low_bar() {
+        let r = Rect::from_min_max(pos2(0.0, 100.0), pos2(300.0, 180.0));
+        // Room enough: right below the text.
+        assert_eq!(buttons_top(110.0, r), 110.0);
+        // Text too long for the bar: the buttons keep their place at the lower edge.
+        assert_eq!(buttons_top(400.0, r), 148.0);
     }
 
     #[test]

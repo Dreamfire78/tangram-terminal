@@ -8,7 +8,7 @@ use tangram_i18n_egui::{ResponseText, UiText, rich};
 
 use super::widgets::{self, WIDE_W};
 use super::{Cx, SearchItem, SectionId};
-use crate::app::DIM_TEXT;
+use crate::view::ui::DIM;
 
 #[derive(Default)]
 pub(crate) struct State;
@@ -61,7 +61,7 @@ pub(crate) fn font_control(
         .text(Text::data(""))
         .show_with(ui, |ui, i, checked| {
             if fonts.is_empty() {
-                ui.label_rich(rich(&labels[i]).color(DIM_TEXT))
+                ui.label_rich(rich(&labels[i]).color(DIM))
             } else {
                 ui.selectable_label_t(checked, &labels[i])
             }

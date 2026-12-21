@@ -4,9 +4,8 @@
 //! nothing touches the path before the answer. Same rule and wording as the question before a
 //! directory block opens such a path (`view/netask.rs`); the default is the safe one.
 
-use eframe::egui::{self, Id, Painter, Rect, Ui, pos2, vec2};
+use eframe::egui::{self, Id, Painter, Rect, Ui};
 use tangram_i18n::{Text, t};
-use tangram_i18n_egui::PainterText;
 use tangram_layout::BlockId;
 
 use crate::block::StartChoice;
@@ -66,7 +65,9 @@ impl NetStartAsk {
         usize::from(!self.on_there)
     }
 
-    /// The hints under the question, from the table [`Self::key`] reads.
+    /// The hints under the question (as [`ui::two_button_question`] shows them), from the table
+    /// [`Self::key`] reads.
+    #[cfg(test)]
     fn key_hints(&self) -> Vec<crate::dialog_keys::KeyHint> {
         crate::dialog_keys::two_hints(
             &t::netstart::button_there(),
@@ -83,62 +84,25 @@ impl NetStartAsk {
     /// Draws the question and the two buttons into `body`; a click is kept for
     /// [`Self::take_answer`].
     pub fn paint(&mut self, ui: &Ui, p: &Painter, body: Rect, block: BlockId, active: bool) {
-        let inner = body.shrink2(vec2(16.0, 12.0));
-        let galley = p.layout_t(
-            self.text(),
-            ui::font(13.0),
-            ui::TEXT.c(),
-            inner.width().max(40.0),
-        );
-        let text_h = galley.size().y;
+        // Like the question of the directory block (`view/netask.rs`): no own block zoom (the terminal's
+        // font zoom is not one), the global zoom only.
+        let _z = crate::view::zscale::Scope::global();
         let labels = [t::netstart::button_there(), t::netstart::button_home()];
-        let widths = labels.each_ref().map(|l| ui::button_width(p, l));
-        let row = widths[0] + 8.0 + widths[1] <= inner.width();
-        let buttons_h = if row { 26.0 } else { 26.0 * 2.0 + 6.0 };
-        let y0 = (inner.min.y + text_h + 14.0)
-            .min(inner.max.y - buttons_h)
-            .max(inner.min.y);
-        // The buttons stay visible; the text above them is cut off if the block is too low.
-        let text_clip = Rect::from_min_max(inner.min, pos2(inner.max.x, y0 - 6.0));
-        p.with_clip_rect(text_clip.intersect(body))
-            .galley(inner.min, galley, ui::TEXT.c());
-        let (mut x, mut y) = (inner.min.x, y0);
-        for (i, label) in labels.iter().enumerate() {
-            let w = widths[i];
-            if i > 0 && !row {
-                x = inner.min.x;
-                y += 32.0;
-            }
-            let r = Rect::from_min_size(pos2(x, y), vec2(w, 26.0));
-            let there = i == 0;
-            let focus = active && there == self.on_there;
-            if ui::button(
-                ui,
-                p,
-                r,
-                Id::unique(("netstart", block, i)),
-                label,
-                false,
-                focus,
-                true,
-            ) {
-                self.answer = Some(if there {
-                    StartChoice::There
-                } else {
-                    StartChoice::Home
-                });
-            }
-            x += w + 8.0;
-        }
-        // The keys of the question below the buttons, when the block is high enough.
-        if active
-            && let Some(h) =
-                crate::dialog_keys::layout(p, &self.key_hints(), ui::MUTED.c(), inner.width())
-        {
-            let hy = y + 26.0 + 6.0;
-            if hy + h.size().y <= body.max.y - 4.0 {
-                p.galley(pos2(inner.min.x, hy), h, ui::MUTED.c());
-            }
+        if let Some(i) = ui::two_button_question(
+            ui,
+            p,
+            body,
+            &self.text(),
+            &labels,
+            self.focus(),
+            active,
+            |i| Id::unique(("netstart", block, i)),
+        ) {
+            self.answer = Some(if i == 0 {
+                StartChoice::There
+            } else {
+                StartChoice::Home
+            });
         }
     }
 }

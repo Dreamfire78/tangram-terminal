@@ -343,7 +343,7 @@ impl TermActivity {
 
 /// What the terminal of `view` (a block with `connection`) is doing.
 ///
-/// - Local shells (PowerShell, cmd, bash: [`crate::shellinit::kind_of`]): their child processes ([`tangram_pty::child_programs`], read once on demand,
+/// - Local shells (PowerShell, cmd, bash: [`tangram_term::shell_integration::kind_of`]): their child processes ([`tangram_pty::child_programs`], read once on demand,
 ///   a few milliseconds); a shell without children is idle. Built-in commands of a shell
 ///   (`Start-Sleep` in PowerShell) start no process; they are seen only through the shell's
 ///   OSC 133 marks ([`local_activity_marked`]; PowerShell and bash send them, cmd not).
@@ -358,7 +358,7 @@ pub(crate) fn activity_of(view: &BlockView, connection: &Connection) -> TermActi
     };
     let shell = term
         .command()
-        .is_some_and(|c| crate::shellinit::kind_of(&c.program).is_some());
+        .is_some_and(|c| tangram_term::shell_integration::kind_of(&c.program).is_some());
     let marks = term.prompt_state();
     match connection {
         Connection::Local if shell => local_activity_marked(
@@ -1019,17 +1019,7 @@ mod tests {
     fn kinds_of_blocks() {
         use tangram_layout::OpenFile;
         assert_eq!(kind_label(&term()), "Terminal");
-        let ssh = BlockSpec::Terminal {
-            profile: String::new(),
-            connection: Connection::Ssh { name: "h".into() },
-            cwd: None,
-            zoom_percent: 100,
-            run: None,
-            durable: None,
-            durable_mode: None,
-            run_as: None,
-            admin: false,
-        };
+        let ssh = BlockSpec::ssh_terminal("h");
         assert_eq!(kind_label(&ssh), "SSH");
         assert_eq!(kind_label(&BlockSpec::directory("C:\\")), "Verzeichnis");
         assert_eq!(kind_label(&BlockSpec::processes()), "Prozesse");

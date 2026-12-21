@@ -63,10 +63,10 @@ tab has a number in its header; `Ctrl+Shift+1` … `Ctrl+Shift+9` jump to the bl
 `Ctrl+Shift`, each block shows its number in large digits. The large digits appear only for numbers that have such a
 key; if you change or remove these keys, they follow.
 
-To open a new block, press `Alt+N` (a terminal next to the current one, in the same folder and on the same
-connection), press `Alt+G` (choose a shell or a connection), or use a button in the [sidebar](#the-sidebar) or the
-**Open** section of the [app menu](#the-app-menu). The new block opens next to the active block, or below it when the
-active block is taller than wide.
+To open a new block, press `Alt+N` (a terminal next to the current one, on the same connection and, if it is local,
+in the same folder), press `Alt+G` (choose a shell or a connection), or use a button in the [sidebar](#the-sidebar) or
+the **Open** section of the [app menu](#the-app-menu). The new block opens next to the active block, or below it when
+the active block is taller than it is wide.
 
 ## The block header
 
@@ -78,7 +78,7 @@ Every block has a header line. From left to right:
 |---|---|
 | Number | Position of the block in the tab, for `Ctrl+Shift+1` … `Ctrl+Shift+9` |
 | ☰ | Opens the block menu (see below) |
-| Title | Name of the block; for terminals the title the shell sets, usually user, host, and folder |
+| Title | Name of the block; for terminals the title the shell sets, for example user, host, and folder in an SSH shell, or "Windows PowerShell" in a local PowerShell |
 | Chips | Small labels that show where and how the block works (see below) |
 | Plug button | Only for remote terminals: **End this session** or **Disconnect** |
 | Zoom chip | Only when the block is zoomed, for example "110%"; click it to go back to 100% |
@@ -229,10 +229,12 @@ files for **Connections**), with **Open file** and **Open folder**. Every settin
   example "Enter: Save · Esc: Cancel": usually `Enter` for the highlighted button, `Esc` to cancel or keep things as
   they are, and `Tab` to move to the other button. Every question says what happens when you cancel. `Esc` cancels
   forms and questions at once, even while the cursor is in a text field, and the About dialog closes at the first
-  `Esc`. If a dialog does not fit into its block, its content scrolls (mouse wheel, `PgUp`, `PgDn`); an arrow at
-  the bottom shows that there is more.
+  `Esc`. If a dialog does not fit into its block, its content scrolls (mouse wheel, `PgUp`, `PgDn`, or the thin
+  scroll bar at the right edge); an arrow at the bottom shows that there is more.
 - **Menus and lists** can be used with the keyboard: arrow keys to choose, `Enter` to select, `Esc` to close. In the
-  connection picker (`Alt+G`), typing filters the entries.
+  connection picker (`Alt+G`), typing filters the entries. A menu that is taller than its window scrolls with the
+  mouse wheel or the same thin scroll bar. Lists that scroll, such as the disk list of the System block, use the same
+  scroll bar.
 - **Text fields** have a context menu with **Undo**, **Cut**, **Copy**, **Paste**, **Delete**, and **Select all**.
   You can select text in them with the mouse: drag over it, double-click a word, triple-click to select everything,
   or `Shift`+click to extend the selection.

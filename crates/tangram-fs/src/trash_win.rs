@@ -5,9 +5,9 @@
 //! `FileSystem::trash` is to never do that, so `check` decides **before** anything is touched and
 //! answers "no" whenever it is not sure.
 
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+
+use tangram_base::wide::{from_wide, wide};
 
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
@@ -17,15 +17,6 @@ use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, 
 /// `DRIVE_FIXED` (WindowsProgramming; not worth another feature of windows-sys).
 const DRIVE_FIXED: u32 = 3;
 const BITBUCKET: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket";
-
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain([0]).collect()
-}
-
-fn from_wide(buf: &[u16]) -> String {
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..n])
-}
 
 fn reg_dword(subkey: &str, name: &str) -> Option<u32> {
     let sub = wide(subkey);
@@ -110,7 +101,7 @@ pub fn check(path: &Path) -> Result<(), String> {
     if unsafe { GetVolumePathNameW(w.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
         return Err("volume of the path unknown".into());
     }
-    let rootw = wide(&from_wide(&root));
+    let rootw = wide(from_wide(&root));
     // SAFETY: NUL-terminated string.
     if unsafe { GetDriveTypeW(rootw.as_ptr()) } != DRIVE_FIXED {
         return Err("drive is not a fixed local drive (no recycle bin)".into());

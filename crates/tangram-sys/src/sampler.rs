@@ -2,12 +2,12 @@
 //! least one `Subscription` exists, so a closed block costs nothing. Disk usage is queried less often on a second
 //! thread (it can take up to the source's time limit), so a slow query never delays the other values.
 
-use crate::{DiskUsage, ErrorKind, Result, SysError, SystemSample, SystemSource};
+use crate::{DiskUsage, ErrorKind, Result, SysError, SystemSample, SystemSource, lock};
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-type Waker = Arc<dyn Fn() + Send + Sync>;
+use tangram_base::Waker;
 
 /// Disk usage as the sampler knows it (see [`Subscription::disks`]).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -21,7 +21,9 @@ pub enum DiskData {
     Ready(Arc<Vec<DiskUsage>>),
     /// The latest query failed (e.g. connection lost); `last` is the latest good list, if any.
     Failed {
+        /// Why the latest query failed.
         error: SysError,
+        /// The latest good list from before the failure; `None` if there was none.
         last: Option<Arc<Vec<DiskUsage>>>,
     },
 }
@@ -40,6 +42,7 @@ impl DiskData {
 /// Smallest accepted interval.
 pub const MIN_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Timing and size settings of a [`Sampler`]; `Sampler::new` raises too small values to the minimum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SamplerConfig {
     /// Time between two measurements (default 1 s).
@@ -79,10 +82,6 @@ struct Inner {
     waker: Mutex<Option<Waker>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
-}
-
 /// Shared handle; cloning is cheap.
 #[derive(Clone)]
 pub struct Sampler {
@@ -90,6 +89,7 @@ pub struct Sampler {
 }
 
 impl Sampler {
+    /// Creates a sampler on `source`. No thread runs until the first subscriber arrives.
     pub fn new(source: Arc<dyn SystemSource>, cfg: SamplerConfig) -> Self {
         let cfg = SamplerConfig {
             interval: cfg.interval.max(MIN_INTERVAL),
@@ -140,6 +140,7 @@ impl Sampler {
         }
     }
 
+    /// The settings in effect (after `new` raised too small values).
     pub fn config(&self) -> SamplerConfig {
         lock(&self.inner.state).cfg
     }
@@ -150,6 +151,7 @@ impl Sampler {
         st.running || st.disk_running
     }
 
+    /// Number of current subscribers.
     pub fn subscriber_count(&self) -> usize {
         lock(&self.inner.state).subscribers
     }
@@ -197,6 +199,7 @@ impl Subscription {
         lock(&self.inner.state).history.iter().cloned().collect()
     }
 
+    /// The newest sample in the history; `None` before the first measurement.
     pub fn latest(&self) -> Option<SystemSample> {
         lock(&self.inner.state).history.back().cloned()
     }

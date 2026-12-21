@@ -252,7 +252,7 @@ pub fn ensure_settings_file(paths: &Paths) -> std::io::Result<bool> {
     if file.exists() {
         return Ok(false);
     }
-    std::fs::write(&file, Settings::example_file())?;
+    crate::edit::write_atomic(&file, &Settings::example_file())?;
     Ok(true)
 }
 

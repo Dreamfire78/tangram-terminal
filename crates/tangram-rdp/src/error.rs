@@ -36,12 +36,16 @@ pub enum DisconnectReason {
     UserRequested,
     /// TCP level: resolve, connect, connection lost. `detail` is the system's (English) error text.
     Network {
+        /// What went wrong at TCP level.
         failure: NetworkFailure,
+        /// The system's English error text.
         detail: String,
     },
     /// The user refused the server certificate (`previous` is set when it differs from the pinned one).
     CertificateRejected {
+        /// SHA-256 of the certificate the server showed.
         fingerprint: Fingerprint,
+        /// The pinned fingerprint if the certificate changed.
         previous: Option<Fingerprint>,
     },
     /// The pin file (`rdp_known_hosts.toml`) could not be read; nothing was sent to the server.
@@ -51,7 +55,12 @@ pub enum DisconnectReason {
     /// Other TLS failure.
     Tls(String),
     /// The server refused the credentials. `status` is the NTSTATUS from CredSSP if the server sent one.
-    AuthenticationFailed { status: Option<u32>, detail: String },
+    AuthenticationFailed {
+        /// NTSTATUS from CredSSP; `None` if the server sent none.
+        status: Option<u32>,
+        /// English detail text for the log.
+        detail: String,
+    },
     /// The server requires NLA (CredSSP), which was not offered.
     NlaRequired,
     /// NLA was required by the client, but the server does not offer it (e.g. xrdp).
@@ -59,18 +68,30 @@ pub enum DisconnectReason {
     /// The server only speaks the legacy "Standard RDP Security" (RC4), which is not enabled.
     StandardSecurityOnly,
     /// Any other negotiation failure (code from the X.224 negotiation failure, MS-RDPBCGR 2.2.1.2.2).
-    NegotiationFailed { code: u32, detail: String },
+    NegotiationFailed {
+        /// Failure code of the X.224 negotiation.
+        code: u32,
+        /// English detail text for the log.
+        detail: String,
+    },
     /// The server (connection broker) redirected the connection to another host; not followed.
     Redirected,
     /// Licensing failed (RDS licensing).
     Licensing(String),
     /// The server ended the session. `code` is the Set Error Info code (MS-RDPBCGR 2.2.5.1.1) if known.
-    ServerDisconnected { code: Option<u32>, detail: String },
+    ServerDisconnected {
+        /// Set Error Info code; `None` if the server sent none.
+        code: Option<u32>,
+        /// English detail text for the log.
+        detail: String,
+    },
     /// Protocol error in the connection sequence or the session.
     Protocol(String),
     /// The user refused the server's legacy RSA key ([`crate::LegacyPrompt`]); no credential was sent.
     LegacySecurityRejected {
+        /// SHA-256 over the server's RSA public key.
         fingerprint: Fingerprint,
+        /// The pin stored for this host before; `None` if there was none.
         previous: Option<PreviousPin>,
     },
     /// Legacy mode: the server selected no encryption at all (the password would travel in clear text).
@@ -80,11 +101,28 @@ pub enum DisconnectReason {
     /// Legacy mode: the server selected weak encryption – RC4 with less than 128 bit, or level "low" (its own
     /// data travels unencrypted). Refused before the user is asked; nothing derived from the credentials was sent.
     LegacyWeakEncryption {
+        /// RC4 key strength the server selected.
         strength: KeyStrength,
+        /// Encryption level the server selected.
         level: LegacyLevel,
     },
-    /// Legacy mode: a PDU failed the integrity check (MAC); the connection was dropped.
+    /// Legacy mode: a PDU failed the integrity check (MAC) or arrived unencrypted; the connection was dropped.
     IntegrityFailed,
+    /// The server set a desktop size outside 1..=[`crate::MAX_DESKTOP_SIDE`] per side (connection or
+    /// reactivation); nothing was allocated for it.
+    DesktopTooLarge {
+        /// Width the server set, in pixels.
+        width: u16,
+        /// Height the server set, in pixels.
+        height: u16,
+    },
+    /// The memory for the server's desktop image (within the limit) could not be allocated.
+    DesktopOutOfMemory {
+        /// Width the server set, in pixels.
+        width: u16,
+        /// Height the server set, in pixels.
+        height: u16,
+    },
 }
 
 /// `GracefulDisconnectReason::UserInitiated.description()` of IronRDP (checked by a test).
@@ -199,6 +237,13 @@ impl DisconnectReason {
             Self::IntegrityFailed => {
                 "Integrity check failed (data changed in transit?) - connection dropped".into()
             }
+            Self::DesktopTooLarge { width, height } => format!(
+                "The server's desktop size {width} x {height} is out of range (at most {max} x {max}) - connection dropped",
+                max = crate::MAX_DESKTOP_SIDE
+            ),
+            Self::DesktopOutOfMemory { width, height } => format!(
+                "Not enough memory for the server's desktop size {width} x {height} - connection dropped"
+            ),
         }
     }
 
@@ -324,14 +369,23 @@ fn from_negotiation(code: u32, detail: String) -> DisconnectReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthStatus {
+    /// User name or password is wrong.
     BadCredentials,
+    /// The password has expired.
     PasswordExpired,
+    /// The password must be changed at the next logon.
     PasswordMustChange,
+    /// The account is disabled.
     AccountDisabled,
+    /// The account is locked out.
     AccountLockedOut,
+    /// The account has expired.
     AccountExpired,
+    /// The account has a restriction that prevents the logon.
     AccountRestriction,
+    /// Logon is not allowed at this time of day.
     LogonTimeRestriction,
+    /// The account may not use Remote Desktop.
     NoRemoteAccess,
 }
 
@@ -372,20 +426,35 @@ impl AuthStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ServerCause {
+    /// An administrator disconnected the session.
     DisconnectedByAdmin,
+    /// An administrator logged the user off.
     LoggedOffByAdmin,
+    /// The session was idle for too long.
     IdleTimeout,
+    /// The time limit of the session passed.
     SessionTimeLimit,
+    /// The user connected from another client and took the session over.
     TakenOver,
+    /// The server ran out of memory.
     OutOfMemory,
+    /// The server refused the connection.
     Refused,
+    /// The account may not use Remote Desktop.
     NoRemoteAccess,
+    /// The server needs new credentials.
     NewCredentialsNeeded,
+    /// The user disconnected in the session.
     DisconnectedByUser,
+    /// The user logged off in the session.
     LoggedOff,
+    /// The server is shutting down.
     ShuttingDown,
+    /// The server is restarting.
     Restarting,
+    /// The licensing of the server failed.
     Licensing,
+    /// The connection broker ended the session.
     Broker,
 }
 
@@ -449,6 +518,7 @@ pub enum NegotiationIssue {
 }
 
 impl NegotiationIssue {
+    /// The issue for the code of an X.224 negotiation failure.
     pub fn from_code(code: u32) -> Self {
         match code {
             0x3 => Self::NoServerCertificate,

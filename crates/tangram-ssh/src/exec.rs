@@ -18,7 +18,7 @@ use tokio::sync::{mpsc, watch};
 use crate::connection::ClientHandler;
 use crate::error::DisconnectReason;
 use crate::manager::{ConnectionKey, Shared, Waker};
-use crate::shell::{OpenFailure, ShellExit, ShellStatus, sig_name};
+use crate::shell::{OpenFailure, ShellExit, ShellStatus, exit_or_disconnect, sig_name};
 
 /// Default number of stderr bytes kept (the last ones).
 pub const STDERR_LIMIT: usize = 16 * 1024;
@@ -105,7 +105,7 @@ pub(crate) struct ExecShared {
 
 impl ExecShared {
     fn lock(&self) -> MutexGuard<'_, ExecState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        tangram_base::lock(&self.state)
     }
 
     fn set(&self, status: ShellStatus) {
@@ -234,7 +234,7 @@ impl ExecHandle {
     /// Takes stdout (reader) and stdin (writer), once. Use them on dedicated threads, never inside an async
     /// runtime. Dropping the writer sends end of input to the command; the channel stays open for its output.
     pub fn take_io(&self) -> Option<(ExecReader, ExecWriter)> {
-        self.io.lock().unwrap_or_else(|e| e.into_inner()).take()
+        tangram_base::lock(&self.io).take()
     }
 
     /// Closes the channel at once (end of input and close): blocked reads return `Ok(0)`, writes fail with
@@ -382,20 +382,7 @@ pub(crate) async fn run_exec(
         data_tx,
     } = req;
     let exit = pump(&handle, &opts, &shared, input_rx, &data_tx).await;
-    let exit = match exit {
-        Some(e) => e,
-        None => {
-            // Channel gone without status: if the connection is dying, report why.
-            if conn_reason.borrow().is_none() {
-                let _ =
-                    tokio::time::timeout(Duration::from_millis(500), conn_reason.changed()).await;
-            }
-            match conn_reason.borrow().clone() {
-                Some(r) => ShellExit::Disconnected(r),
-                None => ShellExit::Closed,
-            }
-        }
-    };
+    let exit = exit_or_disconnect(exit, &mut conn_reason).await;
     // Status (and stderr) before the end of stdout: a reader that sees end of input finds both.
     shared.set(ShellStatus::Exited(exit));
     drop(data_tx);

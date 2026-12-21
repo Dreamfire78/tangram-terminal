@@ -4,19 +4,16 @@
 //! exec channel, started on first use once the main helper is ready; it ends with the SSH connection.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tangram_proto::{Connection, HandshakeFault, caps};
 use tangram_ssh::ConnectionKey;
 
 use crate::exec::{Channel, ChannelCtl};
+use crate::hub::lock;
 use crate::script;
 use crate::{HelperState, Helpers};
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Why there is no session link.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +71,7 @@ pub struct SessionLinks {
 }
 
 impl SessionLinks {
+    /// The links of the helpers in `helpers`.
     pub fn new(helpers: Helpers) -> Self {
         Self {
             helpers,
@@ -82,6 +80,7 @@ impl SessionLinks {
         }
     }
 
+    /// The helpers the links belong to.
     pub fn helpers(&self) -> &Helpers {
         &self.helpers
     }

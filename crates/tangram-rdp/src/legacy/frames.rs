@@ -4,8 +4,8 @@
 //!
 //! - Slow path (TPKT + X.224 + MCS Send Data): the user data gets/loses the security header (2.2.8.1.1.2):
 //!   client → server always a Non-FIPS header with MAC and encrypted data, except licensing PDUs (optional
-//!   encryption, sent as IronRDP made them); server → client always a header, MAC + encryption only with
-//!   `SEC_ENCRYPT` (level "low" encrypts only the client's direction).
+//!   encryption, sent as IronRDP made them); server → client always a header with MAC and encrypted data, too
+//!   (see [`Incoming`] for the only exceptions).
 //! - Fast path: flag bits 6–7 of the first byte, the 8-byte MAC after the length field (2.2.8.1.2, 2.2.9.1.2).
 //!
 //! MCS PDUs are decoded and re-encoded with IronRDP's own types, so length fields stay right when the 8/12 header
@@ -135,15 +135,40 @@ impl Outgoing {
 }
 
 /// Server → client: checks and decrypts every frame.
+///
+/// Only levels "client compatible" and "high" get this far (level "low", where the server's data travels
+/// unencrypted, is refused before the user is asked: [`super::server::check_strength`]). At these levels the server
+/// encrypts **all** its data (MS-RDPBCGR 5.3.1), so a frame without encryption and MAC is refused
+/// ([`FrameError::Integrity`]) – otherwise anyone in the network could slip in pictures, pointer shapes or
+/// clipboard data without knowing the keys. The exceptions the specification names:
+///
+/// - MCS PDUs other than Send Data Indication (e.g. Disconnect Provider Ultimatum): the MCS layer is never
+///   encrypted (the security header sits inside the user data of Send Data, 2.2.8.1.1.2).
+/// - Licensing PDUs (`SEC_LICENSE_PKT`, MS-RDPBCGR 2.2.1.12, 2.2.8.1.1.2.1): encrypted only if the server
+///   chooses to (the client allows it with `SEC_LICENSE_ENCRYPT_SC`). Accepted unencrypted only while the
+///   connection is set up ([`Incoming::end_licensing`]); licensing never happens in a running session.
+/// - The Standard Security Server Redirection PDU is encrypted without `SEC_ENCRYPT` (2.2.8.1.1.2.1): decrypted
+///   and checked like any encrypted PDU.
 #[derive(Debug)]
 pub(crate) struct Incoming {
     cipher: Direction,
     channels: Channels,
+    /// Unencrypted licensing PDUs are still allowed (connection sequence).
+    licensing: bool,
 }
 
 impl Incoming {
     pub(crate) fn new(cipher: Direction, channels: Channels) -> Self {
-        Self { cipher, channels }
+        Self {
+            cipher,
+            channels,
+            licensing: true,
+        }
+    }
+
+    /// The connection sequence is over (the session runs): from now on unencrypted licensing PDUs are refused, too.
+    pub(crate) fn end_licensing(&mut self) {
+        self.licensing = false;
     }
 
     /// Turns one complete server frame into what IronRDP expects.
@@ -172,8 +197,12 @@ impl Incoming {
             self.cipher
                 .decrypt(&mut payload, signature, flags & SEC_SECURE_CHECKSUM != 0)?;
             payload
-        } else {
+        } else if self.licensing && flags & SEC_LICENSE_PKT != 0 {
+            // Licensing PDUs may stay unencrypted (MS-RDPBCGR 2.2.1.12, see `Incoming`).
             data.get(4..).unwrap_or_default().to_vec()
+        } else {
+            // Neither encrypted nor signed: not from the server we share the keys with.
+            return Err(FrameError::Integrity);
         };
         let keep_header =
             flags & TYPED_PDU_FLAGS != 0 || Some(ind.channel_id) == self.channels.message;
@@ -198,7 +227,8 @@ impl Incoming {
         let (header, body) = split_fast_path(frame)?;
         let flags = header >> 6;
         if flags & FASTPATH_ENCRYPTED == 0 {
-            return Ok(frame.to_vec());
+            // Fast-path output is always encrypted at levels "client compatible" and "high" (2.2.9.1.2).
+            return Err(FrameError::Integrity);
         }
         let signature = body.get(..8).ok_or_else(|| malformed("missing MAC"))?;
         let mut data = body.get(8..).unwrap_or_default().to_vec();
@@ -409,17 +439,64 @@ mod tests {
         assert_eq!(user_data(&back), vc);
     }
 
-    #[test]
-    fn server_level_low_header_is_removed() {
-        let (_, mut inc) = pair();
-        let plain = vec![0x10, 0, 0x17, 0, 1, 2];
-        let frame = ironrdp_core::encode_vec(&X224(SendDataIndication {
+    fn indication(channel: u16, user_data: Vec<u8>) -> Vec<u8> {
+        ironrdp_core::encode_vec(&X224(SendDataIndication {
             initiator_id: 1002,
-            channel_id: 1003,
-            user_data: Cow::Owned([vec![0, 0, 0, 0], plain.clone()].concat()),
+            channel_id: channel,
+            user_data: Cow::Owned(user_data),
         }))
+        .expect("encode")
+    }
+
+    #[test]
+    fn unencrypted_frames_are_refused_after_key_exchange() {
+        let (_, mut inc) = pair();
+        // Share Control data with a security header but without SEC_ENCRYPT (what level "low" would send).
+        let plain = vec![0x10, 0, 0x17, 0, 1, 2];
+        let frame = indication(1003, [vec![0, 0, 0, 0], plain].concat());
+        assert_eq!(inc.frame(&frame), Err(FrameError::Integrity));
+        // The same on a virtual channel (e.g. clipboard data) and on the message channel.
+        let vc = [vec![0, 0, 0, 0], vec![4, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3, 4]].concat();
+        assert_eq!(inc.frame(&indication(1004, vc)), Err(FrameError::Integrity));
+        let hb = [vec![0x00, 0x40, 0, 0], vec![5; 4]].concat();
+        assert_eq!(inc.frame(&indication(1008, hb)), Err(FrameError::Integrity));
+        // Only a checksum flag, no encryption: refused, too.
+        let sc = [vec![0x00, 0x08, 0, 0], vec![0; 8], vec![1, 2]].concat();
+        assert_eq!(inc.frame(&indication(1003, sc)), Err(FrameError::Integrity));
+        // Fast path without FASTPATH_OUTPUT_ENCRYPTED (header 0x00) and with the checksum flag only.
+        let clear = fast_path_frame(0x00, None, &[1, 2, 3]);
+        assert_eq!(inc.frame(&clear), Err(FrameError::Integrity));
+        let checksum_only = fast_path_frame(0x40, Some(&[0; 8]), &[1, 2, 3]);
+        assert_eq!(inc.frame(&checksum_only), Err(FrameError::Integrity));
+    }
+
+    #[test]
+    fn licensing_may_be_unencrypted_while_connecting_only() {
+        let (mut out, mut inc) = pair();
+        let lic = [vec![0x80, 0, 0, 0], vec![0xff, 0x03, 0x10, 0x00]].concat();
+        let back = inc
+            .frame(&indication(1003, lic.clone()))
+            .expect("licensing");
+        assert_eq!(user_data(&back), lic);
+        // Encrypted ones still work (and keep the RC4 streams in step).
+        let wire = out
+            .frame(&request(1003, vec![0x10, 0, 0x17, 0, 9, 9]))
+            .expect("out");
+        inc.frame(&as_indication(&wire)).expect("encrypted");
+        // In the running session: refused.
+        inc.end_licensing();
+        assert_eq!(
+            inc.frame(&indication(1003, lic)),
+            Err(FrameError::Integrity)
+        );
+        // MCS PDUs other than Send Data are never encrypted (e.g. Disconnect Provider Ultimatum).
+        let ultimatum = ironrdp_core::encode_vec(&X224(McsMessage::DisconnectProviderUltimatum(
+            ironrdp_pdu::mcs::DisconnectProviderUltimatum::from_reason(
+                ironrdp_pdu::mcs::DisconnectReason::UserRequested,
+            ),
+        )))
         .expect("encode");
-        assert_eq!(user_data(&inc.frame(&frame).expect("in")), plain);
+        assert_eq!(inc.frame(&ultimatum).expect("ultimatum"), ultimatum);
     }
 
     #[test]
@@ -436,9 +513,6 @@ mod tests {
             let back = inc.frame(&wire).expect("in");
             assert_eq!(back, plain, "size {size}");
         }
-        // Unencrypted server output (level low) passes unchanged.
-        let clear = fast_path_frame(0x00, None, &[1, 2, 3]);
-        assert_eq!(inc.frame(&clear).expect("in"), clear);
     }
 
     #[test]

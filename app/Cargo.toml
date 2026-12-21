@@ -17,6 +17,7 @@ tangram-pty = { workspace = true }
 tangram-layout = { workspace = true }
 tangram-config = { workspace = true }
 tangram-state = { workspace = true }
+tangram-base = { workspace = true }
 tangram-ssh = { workspace = true }
 # Remote helper per SSH connection: detect, install/update, start.
 tangram-remote = { workspace = true }
@@ -47,6 +48,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+tangram-term = { workspace = true, features = ["test-support"] }
 tangram-testutil = { workspace = true }
 # Remote views against the helper's server loop in-process over pipes (POSIX fake).
 tangram-helper = { workspace = true }

@@ -15,9 +15,12 @@ use crate::schema::{self, Kind, settings_schema};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum CursorShape {
+    /// A filled block.
     #[default]
     Block,
+    /// A line under the character.
     Underline,
+    /// A thin vertical line.
     Beam,
 }
 
@@ -25,17 +28,23 @@ pub enum CursorShape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TerminalSettings {
+    /// Name of the font family.
     pub font_family: String,
+    /// Font size in points.
     pub font_size: f32,
     /// Line height as a factor of the font size.
     pub line_height: f32,
+    /// Number of lines that can be scrolled back to.
     pub scrollback_lines: u32,
+    /// Copy the selection to the clipboard as soon as it is made.
     pub copy_on_select: bool,
     /// Ctrl+C copies the selection (and clears it); without a selection it goes to the shell.
     pub ctrl_c_copies: bool,
     /// Name of the colour scheme.
     pub theme: String,
+    /// Shape of the cursor.
     pub cursor_shape: CursorShape,
+    /// Whether the cursor blinks.
     pub cursor_blink: bool,
     /// Shell integration: report the working directory (OSC 7) from the prompt.
     pub shell_integration: bool,
@@ -74,6 +83,7 @@ pub struct ShellProfileDef {
     pub name: Option<String>,
     /// Program to start (name in PATH or full path).
     pub program: String,
+    /// Arguments of the program.
     #[serde(default)]
     pub args: Vec<String>,
     /// Start folder (default: user's home).
@@ -93,6 +103,7 @@ pub struct ShellProfileDef {
 pub struct ShellSettings {
     /// ID of the default profile.
     pub default: String,
+    /// The profiles of the user; same ID as a detected profile overrides it.
     pub profiles: Vec<ShellProfileDef>,
 }
 
@@ -115,6 +126,7 @@ pub struct WindowSettings {
     pub zoom: f32,
     /// Initial window size in pixels.
     pub width: u32,
+    /// Initial window height in pixels at 100 % scaling.
     pub height: u32,
     /// When closing a terminal block (also with its tab or window) asks first.
     pub confirm_close_terminal: CloseTerminalGuard,
@@ -173,7 +185,9 @@ pub enum UiLanguage {
     /// The language of the system (Windows display language): German → German, else English.
     #[default]
     Auto,
+    /// German.
     De,
+    /// English.
     En,
 }
 
@@ -244,7 +258,9 @@ impl Default for WindowSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SidebarSide {
+    /// On the left edge.
     Left,
+    /// On the right edge.
     #[default]
     Right,
 }
@@ -255,6 +271,7 @@ pub enum SidebarSide {
 pub struct SidebarSettings {
     /// Show the sidebar.
     pub visible: bool,
+    /// Which edge the sidebar is on.
     pub side: SidebarSide,
     /// Icon and label (`true`) or icon only (`false`).
     pub labels: bool,
@@ -299,10 +316,15 @@ impl Default for SystemSettings {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// `[terminal]`.
     pub terminal: TerminalSettings,
+    /// `[shell]`.
     pub shell: ShellSettings,
+    /// `[window]`.
     pub window: WindowSettings,
+    /// `[sidebar]`.
     pub sidebar: SidebarSettings,
+    /// `[system]`.
     pub system: SystemSettings,
     /// User key bindings: action ID to list of shortcut texts (empty list disables the action).
     pub keybindings: BTreeMap<String, Vec<String>>,

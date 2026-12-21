@@ -53,8 +53,8 @@ password is stored or only valid for this attempt. Tangram Terminal signs in wit
 password you typed in the connection form without remembering is used for the next connection attempt only and is never
 stored.
 
-If the server refuses the password, the block says "Sign-in failed: the stored password was rejected." (or the password
-from the secret, or the one typed in the form) and asks again.
+If the server refuses the password, the block asks again and says which password was rejected (the stored one, the one
+from the secret, or the one typed in the form), for example "Sign-in failed: the stored password was rejected."
 
 A block that was restored after a restart connects by itself, once, if it can do so without asking you: with a
 remembered password or a password from a secret, and a certificate that you trusted and that has not changed. Otherwise
@@ -70,7 +70,7 @@ compare it with the one the administrator gave you. Nothing is sent before you c
 the certificate in `rdp_known_hosts.toml` in the configuration folder, **Only this time** to connect without saving it,
 or **Cancel** to stop.
 
-If the certificate of a known server has **changed**, the connection stops and a warning shows the old and the new
+If the certificate of a known server has changed, the connection stops and a warning shows the old and the new
 fingerprints. Choose **Trust new certificate** only if you are sure it is genuine (a server may get a new certificate
 legitimately, for example after a renewal); otherwise, choose **Cancel**. **Forget** in the connection form removes the
 stored certificate, so that you confirm again at the next connection.
@@ -81,18 +81,22 @@ stored certificate, so that you confirm again at the next connection.
 
 ## Work in a session
 
-- **Keyboard and mouse** go to the remote desktop while the block has the focus. The server's mouse pointer is
-  shown as your real cursor on Windows; on Linux, it is drawn into the picture.
-- **System keys** such as `Win` and `Alt+Tab` go to the session while the RDP block has the focus and is connected.
-  Otherwise they stay with your own desktop. On Linux, this needs help from the desktop: under X11 the program grabs the
-  keyboard, under Wayland it asks the desktop to stop handling its own shortcuts (GNOME asks you once). Some shortcuts
-  of the desktop, such as `Win+L` or `Ctrl+Shift+Esc`, can stay with the local desktop even then.
-- **The block menu** (☰ in the block header) has **Disconnect**, **Reconnect**, **Full screen**, and **Send
-  Ctrl+Alt+Del**. Use **Send Ctrl+Alt+Del** to send that key combination to the remote host.
+- **Keyboard and mouse.** Keys and mouse go to the remote desktop while the block has the focus. The server's mouse
+  pointer is shown as your real cursor on Windows; on Linux, it is drawn into the picture.
+- **System keys.** Keys such as `Win` and `Alt+Tab` go to the session while the RDP block has the focus and is
+  connected. Otherwise they stay with your own desktop. On Linux, this needs help from the desktop: under X11 the
+  program grabs the keyboard, under Wayland it asks the desktop to stop handling its own shortcuts (GNOME asks you
+  once). Some shortcuts of the desktop, such as `Win+L` or `Ctrl+Shift+Esc`, can stay with the local desktop even then.
+- **The block menu.** The block menu (☰ in the block header) has **Disconnect**, **Reconnect**, **Full screen**, and
+  **Send Ctrl+Alt+Del**. Use **Send Ctrl+Alt+Del** to send that key combination to the remote host.
 - **Size and scaling.** The remote desktop follows the size of the block (the server must allow resizing) and the
   scaling of your monitor. The global zoom does not change a remote desktop. For the whole monitor, see
   [Full screen](#full-screen).
-- **Clipboard.** Text is shared both ways, up to 16 MB. Pictures and files are not.
+- **Clipboard.** Text is shared both ways, up to 16 MiB, but only with the session whose block has the keyboard
+  focus. When you click into an RDP block, its session gets the text on your clipboard; when the block loses the focus,
+  the session no longer gets it. Text that you copy in a session reaches your clipboard only while its block has the
+  focus; a copy made in a session without the focus is not passed on later. Menus and dialogs of Tangram Terminal do
+  not take the focus away. Pictures and files are not shared.
 - **Multiexec.** With Multiexec on in the tab, keys you type also reach RDP sessions that take part; see
   [Terminals](terminals.md).
 
@@ -172,6 +176,9 @@ exceeded", "another connection took over the session", or "signed out". Choose *
 | TLS: no common protocol version or encryption | The server only speaks very old TLS versions |
 | Licensing failed | A licensing problem on the server (Remote Desktop licensing) |
 | Server certificate not trusted – connection aborted | You canceled the certificate question |
+| The server asks for a desktop size of … × …; at most 8192 × 8192 is allowed – connection dropped | Tangram Terminal does not accept a remote desktop that is wider or taller than 8192 pixels. Set a smaller screen size on the server. |
+| Not enough memory for the server's desktop size of … × … – connection dropped | Your computer could not provide the memory for the picture of the remote desktop. Close other programs, or set a smaller screen size on the server. |
+| Integrity check failed (data changed in transit?) – connection dropped | Data from the server was changed on the way. With [insecure legacy encryption](#insecure-legacy-encryption), the same happens when the server sends data without encryption. |
 
 ## Insecure legacy encryption
 
@@ -184,8 +191,10 @@ server:
    save** to keep the key, **Only this time** to connect without saving it, or **Cancel**.
 3. While the session runs, the block carries the chip **RDP · insecure**.
 
-Only 128-bit RC4 is accepted. If a server that used TLS before suddenly offers only the old encryption, a downgrade
-warning appears, because this could be an attack. Use this option only in a network you trust.
+Only 128-bit RC4 is accepted, and the server must encrypt everything it sends once the connection is set up; if it
+sends data without encryption, the connection is dropped with "Integrity check failed (data changed in transit?)". If
+a server that used TLS before suddenly offers only the old encryption, a downgrade warning appears, because this could
+be an attack. Use this option only in a network you trust.
 
 ## Connection brokers
 

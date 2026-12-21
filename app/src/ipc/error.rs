@@ -3,6 +3,7 @@
 //! shows them. An answer of the instance carries its text as a string (resolved in the instance's language).
 
 use tangram_i18n::{Text, t};
+use tangram_proto::tt_cli::{Usage, mode_name};
 
 /// A failed request, check or transport call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,29 +169,21 @@ impl IpcError {
     }
 }
 
-/// Wrong use of the command line (exit code 2).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Usage {
-    /// `tt view --help`, or the short hint.
-    Short,
-    UnknownCommand(String),
-    MissingPath(&'static str),
-    OnePathOnly(&'static str),
-    /// `tt monitor x`: the command takes no arguments.
-    NoArguments(&'static str),
-    /// `tt view --` without a command.
-    MissingCommand,
+/// The words of a wrong use of the command line (exit code 2), in the language of this process.
+pub(crate) trait UsageText {
+    fn text(&self) -> Text;
 }
 
-impl Usage {
-    pub(crate) fn text(&self) -> Text {
+impl UsageText for Usage {
+    fn text(&self) -> Text {
         match self {
-            Self::Short => t::ipc::usage(),
-            Self::UnknownCommand(other) => t::ipc::unknown_command(help(), other),
-            Self::MissingPath(op) => t::ipc::missing_path(op, t::ipc::usage()),
-            Self::OnePathOnly(op) => t::ipc::one_path_only(op, t::ipc::usage()),
-            Self::NoArguments(op) => t::ipc::no_arguments(op, t::ipc::usage()),
-            Self::MissingCommand => t::tt_stream::usage_missing_command(),
+            Usage::Hint => t::ipc::usage(),
+            Usage::UnknownCommand { command } => t::ipc::unknown_command(command, t::ipc::usage()),
+            Usage::MissingPath { mode } => t::ipc::missing_path(mode_name(*mode), t::ipc::usage()),
+            Usage::OnePath { mode } => t::ipc::one_path_only(mode_name(*mode), t::ipc::usage()),
+            // The name as typed (`tt mon x` says `tt mon`).
+            Usage::NoArguments { command } => t::ipc::no_arguments(command, t::ipc::usage()),
+            Usage::MissingCommand => t::tt_stream::usage_missing_command(),
         }
     }
 }

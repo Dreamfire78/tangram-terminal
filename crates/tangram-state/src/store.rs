@@ -62,7 +62,8 @@ impl StateStore {
     /// dead process is taken over.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, StateError> {
         let dir = dir.into();
-        fs::create_dir_all(&dir).map_err(|e| StateError::io(IoAction::Create, &dir, e))?;
+        tangram_base::create_private_dirs(&dir)
+            .map_err(|e| StateError::io(IoAction::Create, &dir, e))?;
         let (lock, in_use_by) = match LockGuard::acquire(&dir.join(LOCK_FILE)) {
             Ok(Some(g)) => (Some(g), None),
             Ok(None) => (None, None),
@@ -264,7 +265,8 @@ impl StateStore {
     pub fn save_scrollback(&self, id: BlockId, text: &str) -> Result<(), StateError> {
         self.check_writable()?;
         let dir = self.scrollback_dir();
-        fs::create_dir_all(&dir).map_err(|e| StateError::io(IoAction::Create, &dir, e))?;
+        tangram_base::create_private_dirs(&dir)
+            .map_err(|e| StateError::io(IoAction::Create, &dir, e))?;
         let kept = truncate_oldest(text, self.scrollback_limit);
         write_atomic(&self.scrollback_path(id), kept.as_bytes())
     }
@@ -291,7 +293,11 @@ impl StateStore {
         let mut removed = 0;
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let stale = if name.ends_with(".txt.tmp") {
+            // Temporary files a crash left behind: `.<n>.txt.<random>.tangram-tmp`, or `<n>.txt.tmp` of
+            // older versions.
+            let stale = if name.ends_with(".txt.tmp")
+                || (name.starts_with('.') && name.ends_with(".tangram-tmp"))
+            {
                 true
             } else if let Some(stem) = name.strip_suffix(".txt") {
                 match stem.parse::<u64>() {

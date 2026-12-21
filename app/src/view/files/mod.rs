@@ -51,6 +51,7 @@ use super::{BlockContent, HeaderToggle, Host, KeyPress, Painted, ViewAction};
 use crate::menu::{MenuCmd, MenuRow};
 use crate::style;
 use crate::tiles::BlockGeom;
+use crate::view::ui::ButtonLook;
 
 /// Entries of the block menu.
 mod item {
@@ -597,7 +598,7 @@ impl FileBlock {
             external_load: None,
             new_file: f.new_file,
             auto_reload: f.auto_reload,
-            wrap_start: doc::start_wrap(f.wrap, host.app.config.settings.window.wrap_by_default),
+            wrap_start: doc::start_wrap(f.wrap, host.config().settings.window.wrap_by_default),
         };
         if restoring {
             v.restore = Some(f);
@@ -965,11 +966,9 @@ impl FileBlock {
         let format = self.format;
         let dark = crate::palette::is_dark();
         let external = self.external_ok;
-        let job = bg::Job::spawn("build", host.app.waker.clone(), move || {
-            match (view, delim) {
-                (FileView::Table, Some(d)) => Built::Table(Table::parse(text, Some(d), false)),
-                _ => build(view, text, &name, (&dir, style), format, dark, external),
-            }
+        let job = bg::Job::spawn("build", host.waker(), move || match (view, delim) {
+            (FileView::Table, Some(d)) => Built::Table(Table::parse(text, Some(d), false)),
+            _ => build(view, text, &name, (&dir, style), format, dark, external),
         });
         self.building = job.map(|j| (view, j));
     }
@@ -980,7 +979,7 @@ impl FileBlock {
     fn start_watch(&mut self, host: &mut Host) {
         let (tx, rx) = std::sync::mpsc::channel::<tangram_fs::FsEvent>();
         let flag = self.changed.clone();
-        let waker = host.app.waker.clone();
+        let waker = host.waker();
         let me = self.path.clone();
         let spawned = std::thread::Builder::new()
             .name("tangram-file-watch".into())
@@ -1172,7 +1171,7 @@ impl FileBlock {
             },
             Then::Navigate(p) => {
                 let name = self.style.file_name(&p).unwrap_or_default();
-                if super::log::is_log_file(&name, 0, &host.app.config.log_view) {
+                if super::log::is_log_file(&name, 0, &host.config().log_view) {
                     // A linked log opens in the log view, replacing this one.
                     self.editor = None;
                     let mut f = OpenFile::new(p);
@@ -1321,7 +1320,7 @@ impl FileBlock {
                 return;
             };
             let format = self.format;
-            let job = bg::Job::spawn("prepare", host.app.waker.clone(), move || {
+            let job = bg::Job::spawn("prepare", host.waker(), move || {
                 let (enc, le) = doc::to_editor(format);
                 Built::Editor(PreparedText::with_line_ending(&text, enc, le))
             });
@@ -1465,9 +1464,7 @@ impl FileBlock {
                     b,
                     id.with(("outside", what)),
                     &label,
-                    false,
-                    what == 1,
-                    true,
+                    ButtonLook::PLAIN.focus(what == 1),
                 ) {
                     clicked = Some(what);
                 }
@@ -1514,7 +1511,14 @@ impl FileBlock {
                     pos2(bar.max.x - 8.0 - w, bar.min.y + 4.0),
                     vec2(w, BAR_H - 8.0),
                 );
-                if ui::button(ui, &p, b, id.with("ext-pics"), &label, false, true, true) {
+                if ui::button(
+                    ui,
+                    &p,
+                    b,
+                    id.with("ext-pics"),
+                    &label,
+                    ButtonLook::PLAIN.focus(true),
+                ) {
                     self.allow_external(host, ui.ctx());
                 }
             }
@@ -1542,7 +1546,14 @@ impl FileBlock {
                 pos2(bar.max.x - 8.0 - w, bar.min.y + 4.0),
                 vec2(w, BAR_H - 8.0),
             );
-            if ui::button(ui, &p, b, id.with("raw-edit"), &label, false, true, true) {
+            if ui::button(
+                ui,
+                &p,
+                b,
+                id.with("raw-edit"),
+                &label,
+                ButtonLook::PLAIN.focus(true),
+            ) {
                 self.allow_raw_editing();
             }
         }
@@ -1556,7 +1567,17 @@ impl FileBlock {
             None => None,
         };
         if let Some((text, err)) = msg {
-            let bar = Rect::from_min_size(r.min, vec2(r.width(), BAR_H));
+            // The text wraps left of the close button; a narrow block gets a taller bar instead of a cut text.
+            let wrap =
+                (r.width() - 10.0 - if self.message.is_some() { 36.0 } else { 10.0 }).max(40.0);
+            let galley = ui.painter().layout_t(
+                &text,
+                font(13.0),
+                if err { ui::ERROR.c() } else { ui::DIM.c() },
+                wrap,
+            );
+            let bar =
+                Rect::from_min_size(r.min, vec2(r.width(), BAR_H.max(galley.size().y + 12.0)));
             r.min.y = bar.max.y;
             let p = ui.painter_at(bar);
             p.rect_filled(
@@ -1568,11 +1589,9 @@ impl FileBlock {
                     ui::PANEL.c()
                 },
             );
-            p.text_t(
-                pos2(bar.min.x + 10.0, bar.center().y),
-                Align2::LEFT_CENTER,
-                &text,
-                font(13.0),
+            p.galley(
+                pos2(bar.min.x + 10.0, bar.center().y - galley.size().y / 2.0),
+                galley,
                 if err { ui::ERROR.c() } else { ui::DIM.c() },
             );
             if self.message.is_some() {
@@ -1639,9 +1658,7 @@ impl FileBlock {
                 r,
                 Id::unique(("file-ask", self.uid, i)),
                 label,
-                danger,
-                i == 0,
-                true,
+                ButtonLook::PLAIN.danger(danger).focus(i == 0),
             ) {
                 chosen = Some(*a);
             }
@@ -1932,9 +1949,9 @@ impl BlockContent for FileBlock {
             soon(d);
         }
 
-        let keyboard = active && self.ask.is_none() && host.app.views_have_keyboard();
+        let keyboard = active && self.ask.is_none() && host.views_have_keyboard();
         let rest = self.bars(host, ui, body);
-        let scale = g.m.font_size / host.app.config.settings.terminal.font_size.max(1.0);
+        let scale = g.m.font_size / host.config().settings.terminal.font_size.max(1.0);
         let id = Id::unique(("file-view", self.uid));
 
         if self.editor_shown() {
@@ -2025,7 +2042,7 @@ impl BlockContent for FileBlock {
                     }
                 }
                 Body::Table(t) => {
-                    let wake = host.app.waker.clone();
+                    let wake = host.waker();
                     t.paint(ui, rest, id, scale, keyboard, &wake);
                     if t.busy() {
                         soon(Duration::from_millis(100));

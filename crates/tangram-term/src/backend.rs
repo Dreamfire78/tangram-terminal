@@ -5,15 +5,23 @@
 //! * [`PtyBackend`] / [`PtyStarter`]: a local program in a pseudo-terminal ([`tangram_pty`]).
 //! * [`ChannelReader`]: a blocking [`Read`] over a channel of byte chunks, for backends whose
 //!   output arrives as messages (e.g. an SSH channel running on an async runtime).
-//! * [`TestBackend`]: an in-memory backend for tests (feed output, inspect what was written).
+//! * `TestBackend`: an in-memory backend for tests (feed output, inspect what was written).
 
 use std::io::{self, Read};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::mpsc::{self, Sender};
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+#[cfg(any(test, feature = "test-support"))]
+use std::time::Instant;
 
 use tangram_pty::{CommandSpec, Pty};
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::lock;
 use crate::terminal::{ExitStatus, TermError, TermSize};
 
 /// One running session of a data source: where a [`crate::Terminal`] gets the program's output
@@ -86,11 +94,6 @@ where
     fn start(&mut self, size: TermSize) -> Result<Arc<dyn Backend>, TermError> {
         self(size)
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A poisoned lock only means another thread panicked; the data is still usable.
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 // ----- local pseudo-terminal ----------------------------------------------------------------
@@ -216,6 +219,7 @@ impl Read for ChannelReader {
 /// An in-memory backend for tests: output is fed with [`TestBackend::output`], what the
 /// terminal writes is collected ([`TestBackend::take_written`]), resizes are recorded and the
 /// session ends with [`TestBackend::end`] (or [`Backend::kill`]).
+#[cfg(any(test, feature = "test-support"))]
 pub struct TestBackend {
     absolute: bool,
     output: Mutex<Option<Sender<Vec<u8>>>>,
@@ -227,6 +231,7 @@ pub struct TestBackend {
     killed: Mutex<bool>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl TestBackend {
     /// A running session; `redraws_with_absolute_positions` answers `absolute`.
     pub fn new(absolute: bool) -> Arc<Self> {
@@ -277,6 +282,7 @@ impl TestBackend {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Backend for TestBackend {
     fn take_reader(&self) -> Result<Box<dyn Read + Send>, TermError> {
         match lock(&self.reader).take() {

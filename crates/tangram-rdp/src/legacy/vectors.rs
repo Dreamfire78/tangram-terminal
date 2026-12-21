@@ -23,11 +23,7 @@ use super::server::{parse_certificate, parse_server_security, security_exchange_
 use super::{KeyStrength, LegacyLevel, ServerKeySource};
 
 fn hex(parts: &[&str]) -> Vec<u8> {
-    let s: String = parts.concat();
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
-        .collect()
+    tangram_base::hex::decode(&parts.concat()).expect("hex")
 }
 
 const SPEC_4_1_4_CONNECT_RESPONSE: &[&str] = &[

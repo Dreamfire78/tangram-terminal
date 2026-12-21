@@ -200,7 +200,7 @@ impl TangramApp {
         };
         if t.window != self.win.id {
             // Another window: its own frame opens the block (with its sizes) and shows it.
-            if let Some(ws) = self.windows.get_mut(&t.window) {
+            if let Some(ws) = self.win_state_mut(t.window) {
                 if tab_rule {
                     ws.pending_open.push(job);
                 } else {
@@ -324,7 +324,7 @@ impl TangramApp {
     }
 
     /// Requests of `tangram view` that arrived: each goes to the most recently focused
-    /// window (start of the root frame, all windows are in `self.windows`).
+    /// window (start of the root frame, all windows are in `other_windows`).
     pub(crate) fn poll_open_requests(&mut self) {
         let mut reqs = Vec::new();
         if let Some(s) = &self.ipc {
@@ -372,6 +372,18 @@ impl TangramApp {
         found.map(|i| self.net_questions.remove(i)).is_some()
     }
 
+    /// Marks the view blocks of a restored session that show a network path of this machine
+    /// (directory, file, log, a file or log over a directory, the tabs of a file block): each
+    /// shows the question first (`view/netask.rs`), nothing touches the path before the answer.
+    /// A path typed by the user opens without it (`open_directory_from`).
+    pub(crate) fn ask_for_restored_network_blocks(&mut self) {
+        let network = crate::ipc::is_network_path;
+        for id in restored_network_blocks(&self.session, &network) {
+            self.blocks
+                .set_net_ask(id, crate::view::netask::NetAskFrom::Saved);
+        }
+    }
+
     /// The main window (not a detached one) the user worked in last; `None` without any.
     fn last_main_window(&self) -> Option<tangram_layout::WindowId> {
         let mains: Vec<_> = self
@@ -398,7 +410,7 @@ impl TangramApp {
     pub(crate) fn activate_main_window(&mut self) {
         match self.last_main_window() {
             Some(w) => {
-                if let Some(ws) = self.windows.get_mut(&w) {
+                if let Some(ws) = self.win_state_mut(w) {
                     ws.bring_to_front = true;
                 }
             }
@@ -418,7 +430,7 @@ impl TangramApp {
             .iter()
             .map(|w| w.id)
             .find(|id| !before.contains(id));
-        if let Some(ws) = new.and_then(|id| self.windows.get_mut(&id)) {
+        if let Some(ws) = new.and_then(|id| self.win_state_mut(id)) {
             ws.bring_to_front = true;
         }
     }
@@ -447,11 +459,80 @@ impl TangramApp {
             .filter_map(|w| self.win_state(w.id).map(|s| (w.id, s.focus_time)))
             .max_by_key(|(_, t)| *t)
             .map(|(id, _)| id);
-        if let Some(ws) = win.and_then(|w| self.windows.get_mut(&w)) {
+        if let Some(ws) = win.and_then(|w| self.win_state_mut(w)) {
             f(ws);
             ws.bring_to_front = true;
         }
     }
+}
+
+/// The blocks of `session` that show a network path of this machine ([`network_paths`]).
+pub(crate) fn restored_network_blocks(
+    session: &Session,
+    network: &dyn Fn(&str) -> bool,
+) -> Vec<BlockId> {
+    session
+        .windows
+        .iter()
+        .flat_map(|w| w.tabs.iter())
+        .flat_map(|t| t.blocks())
+        .filter(|id| {
+            session
+                .spec(*id)
+                .is_some_and(|s| !network_paths(s, network).is_empty())
+        })
+        .collect()
+}
+
+/// The network paths (`network`, by the text and the drive table only) of this machine that the
+/// views of `spec` would touch, each once, in the order the question names them: the shown
+/// file or log first, then the directory below it; the tabs of a file block in tab order. A
+/// remote block's path is an ordinary path there; terminals ask on their own (`netstart.rs`).
+pub(crate) fn network_paths(spec: &BlockSpec, network: &dyn Fn(&str) -> bool) -> Vec<String> {
+    fn collect<'a>(spec: &'a BlockSpec, all: &mut Vec<&'a str>) {
+        use tangram_layout::Source;
+        match spec {
+            BlockSpec::Directory {
+                path,
+                source: Source::Local,
+                ..
+            } => all.push(path),
+            BlockSpec::Log {
+                path,
+                source: Source::Local,
+                below,
+                ..
+            } => {
+                all.push(path);
+                if let Some(b) = below {
+                    collect(b, all);
+                }
+            }
+            BlockSpec::File {
+                file,
+                source: Source::Local,
+                below,
+                tabs,
+                ..
+            } => {
+                all.push(&file.path);
+                all.extend(tabs.iter().map(|t| t.path.as_str()));
+                if let Some(b) = below {
+                    collect(b, all);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut all = Vec::new();
+    collect(spec, &mut all);
+    let mut out: Vec<String> = Vec::new();
+    for p in all {
+        if !p.is_empty() && network(p) && !out.iter().any(|o| o == p) {
+            out.push(p.to_string());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -621,5 +702,80 @@ mod tests {
         // Without focus information: the first normal window.
         let t = target(&s, det, &none, &[det]).unwrap();
         assert_eq!(t.window, other.window);
+    }
+
+    #[test]
+    fn restored_view_blocks_with_a_network_path_of_this_machine_ask() {
+        use tangram_layout::{Direction, OpenFile, Source};
+        let net = r"\\fake-test-server.invalid\share";
+        let network = |p: &str| p.starts_with(r"\\");
+        let mut s = Session::new();
+        let first = s.new_window(None, BlockSpec::directory(net)).block;
+        let log = BlockSpec::log(format!(r"{net}\app.log"));
+        let file = BlockSpec::file(OpenFile::new(format!(r"{net}\a.txt")));
+        let mut asking = vec![first];
+        for (spec, asks) in [
+            // Two blocks with the same path: each asks.
+            (BlockSpec::directory(net), true),
+            (log.clone(), true),
+            (file.clone(), true),
+            (BlockSpec::directory(r"C:\local"), false),
+            (BlockSpec::directory(""), false),
+            (
+                BlockSpec::directory(net).with_source(Source::remote("srv")),
+                false,
+            ),
+            (log.clone().with_source(Source::remote("srv")), false),
+            (BlockSpec::log(r"C:\local\app.log"), false),
+            (term(), false),
+        ] {
+            let id = s.split_block(first, Direction::Right, spec).expect("split");
+            if asks {
+                asking.push(id);
+            }
+        }
+        let mut found = restored_network_blocks(&s, &network);
+        found.sort();
+        asking.sort();
+        assert_eq!(found, asking);
+        assert!(restored_network_blocks(&Session::new(), &network).is_empty());
+    }
+
+    #[test]
+    fn the_question_names_each_network_path_of_a_block_once() {
+        use tangram_layout::{OpenFile, Source};
+        let net = r"\\srv\share";
+        let network = |p: &str| p.starts_with(r"\\");
+        let open = |p: &str| OpenFile::new(p.to_string());
+        // A file over a network directory: the file first, then the directory.
+        let mut over = BlockSpec::file(open(r"\\srv\share\a.txt"));
+        if let BlockSpec::File { below, .. } = &mut over {
+            *below = Some(Box::new(BlockSpec::directory(net)));
+        }
+        assert_eq!(
+            network_paths(&over, &network),
+            vec![r"\\srv\share\a.txt".to_string(), net.to_string()]
+        );
+        // A local log over a network directory asks for the directory.
+        let mut log = BlockSpec::log(r"C:\x.log");
+        if let BlockSpec::Log { below, .. } = &mut log {
+            *below = Some(Box::new(BlockSpec::directory(net)));
+        }
+        assert_eq!(network_paths(&log, &network), vec![net.to_string()]);
+        // File tabs: the network ones, each once, the shown one first.
+        let tabs = vec![
+            open(r"C:\local.txt"),
+            open(r"\\srv\share\b.txt"),
+            open(r"\\srv\share\a.txt"),
+        ];
+        let block = BlockSpec::file_block(tabs, 2, Source::Local).expect("tabs");
+        assert_eq!(
+            network_paths(&block, &network),
+            vec![
+                r"\\srv\share\a.txt".to_string(),
+                r"\\srv\share\b.txt".to_string()
+            ]
+        );
+        assert!(network_paths(&BlockSpec::directory(r"C:\x"), &network).is_empty());
     }
 }

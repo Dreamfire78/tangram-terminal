@@ -38,6 +38,7 @@ pub enum Channel {
 }
 
 impl Channel {
+    /// The byte that stands for the channel on the wire.
     pub fn code(self) -> u8 {
         match self {
             Channel::Out => 1,
@@ -45,6 +46,7 @@ impl Channel {
         }
     }
 
+    /// The channel for a byte; `None` if it is unknown.
     pub fn from_code(c: u8) -> Option<Self> {
         match c {
             1 => Some(Channel::Out),
@@ -64,6 +66,7 @@ pub enum StreamKind {
 }
 
 impl StreamKind {
+    /// The byte that stands for the kind on the wire.
     pub fn code(self) -> u8 {
         match self {
             StreamKind::Pipe => 1,
@@ -71,6 +74,7 @@ impl StreamKind {
         }
     }
 
+    /// The kind for a byte; `None` if it is unknown.
     pub fn from_code(c: u8) -> Option<Self> {
         match c {
             1 => Some(StreamKind::Pipe),
@@ -111,6 +115,7 @@ impl StreamEnd {
         }
     }
 
+    /// Reads a stream end written by [`StreamEnd::encode`].
     pub fn decode(d: &mut Decoder<'_>) -> DecodeResult<Self> {
         Ok(match d.u8()? {
             0 => StreamEnd::Eof,
@@ -135,7 +140,12 @@ impl StreamEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame {
     /// Output (at most [`MAX_CHUNK`] bytes, raw: the receiver decodes lines).
-    Data { channel: Channel, bytes: Vec<u8> },
+    Data {
+        /// Standard output or standard error.
+        channel: Channel,
+        /// The bytes.
+        bytes: Vec<u8>,
+    },
     /// The last frame of the sender.
     End(StreamEnd),
     /// Receiver → sender: the end was received; the sender may exit.
@@ -218,10 +228,12 @@ pub struct FrameReader {
 }
 
 impl FrameReader {
+    /// An empty reader.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Adds bytes that arrived.
     pub fn push(&mut self, data: &[u8]) {
         self.buf.extend_from_slice(data);
     }

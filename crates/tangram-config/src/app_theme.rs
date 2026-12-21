@@ -1,5 +1,5 @@
 //! App designs: the colours of the user interface (not of the terminals). Built-in designs
-//! ("Tangram Dark", "Tangram Light"; the earlier names "Tide Dark", "Tide Light", "Tide Dunkel", "Tide Hell" are still
+//! ("Tangram Dark", "Tangram Light"; the German names "Tangram Dunkel", "Tangram Hell" are still
 //! read, see [`canonical_app_theme_name`]) and user files in `app-themes/<Name>.toml`.
 //!
 //! File format (colours as `#rrggbb` or, with opacity, `#rrggbbaa`):
@@ -31,9 +31,13 @@ use crate::theme::{Rgb, validate_name};
 /// A colour with opacity (not premultiplied).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgba {
+    /// Red, 0..=255.
     pub r: u8,
+    /// Green, 0..=255.
     pub g: u8,
+    /// Blue, 0..=255.
     pub b: u8,
+    /// Opacity, 0 (transparent)..=255 (opaque).
     pub a: u8,
 }
 
@@ -82,13 +86,12 @@ impl Rgba {
     pub fn from_hex(s: &str) -> Option<Self> {
         let t = s.trim();
         let h = t.strip_prefix('#')?;
-        if h.len() == 8 && h.is_ascii() {
-            let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+        if let Some(v) = crate::theme::hex_digits(h, 8) {
             return Some(Self {
-                r: byte(0)?,
-                g: byte(2)?,
-                b: byte(4)?,
-                a: byte(6)?,
+                r: (v >> 24) as u8,
+                g: (v >> 16) as u8,
+                b: (v >> 8) as u8,
+                a: v as u8,
             });
         }
         Rgb::from_hex(t).map(Self::from)
@@ -158,19 +161,33 @@ impl From<Rgb> for Rgba {
 /// Groups of colours in the editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AppColorGroup {
+    /// Window frame, title bar and separators.
     Window,
+    /// Tab bar.
     Tabs,
+    /// Sidebar.
     Sidebar,
+    /// Status bar.
     Statusbar,
+    /// Block frames and headers.
     Blocks,
+    /// Menus, popups and dialogs.
     Menus,
+    /// Notices and pop-up messages.
     Notices,
+    /// Text colours.
     Text,
+    /// Input fields.
     Inputs,
+    /// Buttons and controls.
     Controls,
+    /// Accent and selection.
     Accent,
+    /// Terminal search.
     Search,
+    /// Settings.
     Settings,
+    /// Chips.
     Chips,
 }
 
@@ -262,101 +279,197 @@ macro_rules! app_colors {
 }
 
 app_colors! {
+    /// Window background (gap between blocks).
     WindowBg => "window_bg", Window, color_window_bg, false;
+    /// Title and tab bar.
     TitlebarBg => "titlebar_bg", Window, color_titlebar_bg, false;
+    /// Window button under the pointer.
     CaptionHover => "caption_hover", Window, color_caption_hover, false;
+    /// Window button pressed.
     CaptionPress => "caption_press", Window, color_caption_press, false;
+    /// Close button under the pointer.
     CloseHover => "close_hover", Window, color_close_hover, false;
+    /// Close button pressed.
     ClosePress => "close_press", Window, color_close_press, false;
+    /// Bar separators.
     Separator => "separator", Window, color_separator, false;
+    /// Tab.
     TabBg => "tab_bg", Tabs, color_tab_bg, false;
+    /// Tab under the pointer.
     TabHover => "tab_hover", Tabs, color_tab_hover, false;
+    /// Active tab.
     TabActiveBg => "tab_active_bg", Tabs, color_tab_active_bg, false;
+    /// Background.
     SidebarBg => "sidebar_bg", Sidebar, color_sidebar_bg, false;
+    /// Item under the pointer.
     SidebarHover => "sidebar_hover", Sidebar, color_sidebar_hover, false;
+    /// Background.
     StatusbarBg => "statusbar_bg", Statusbar, color_statusbar_bg, false;
+    /// Item under the pointer.
     StatusbarHover => "statusbar_hover", Statusbar, color_statusbar_hover, false;
+    /// Text.
     StatusbarText => "statusbar_text", Statusbar, color_statusbar_text, false;
+    /// Block header.
     BlockHeaderBg => "block_header_bg", Blocks, color_block_header_bg, false;
+    /// Header of the focused block.
     BlockHeaderFocused => "block_header_focused", Blocks, color_block_header_focused, false;
+    /// Line below the block header.
     BlockHeaderLine => "block_header_line", Blocks, color_block_header_line, false;
+    /// Border of the focused block.
     BlockFocusBorder => "block_focus_border", Blocks, color_block_focus_border, false;
+    /// Connected.
     ConnUp => "conn_up", Blocks, color_conn_up, false;
+    /// Connecting.
     ConnBusy => "conn_busy", Blocks, color_conn_busy, false;
+    /// Disconnected.
     ConnDown => "conn_down", Blocks, color_conn_down, false;
+    /// Dimming while a block is magnified.
     MagnifyDim => "magnify_dim", Blocks, color_magnify_dim, true;
+    /// Multiexec (chip, frame, tab mark).
     Multiexec => "multiexec", Blocks, color_multiexec, false;
+    /// Multiexec: text on the chip.
     MultiexecText => "multiexec_text", Blocks, color_multiexec_text, false;
+    /// Menu and popup background.
     MenuBg => "menu_bg", Menus, color_menu_bg, false;
+    /// Border of menus and popups.
     MenuBorder => "menu_border", Menus, color_menu_border, false;
+    /// Item under the pointer.
     MenuHover => "menu_hover", Menus, color_menu_hover, false;
+    /// Menu separator.
     MenuSeparator => "menu_separator", Menus, color_menu_separator, false;
+    /// Surface of dialogs and connections.
     PanelBg => "panel_bg", Menus, color_panel_bg, false;
+    /// Borders and lines.
     Border => "border", Menus, color_border, false;
+    /// Shadow.
     Shadow => "shadow", Menus, color_shadow, true;
+    /// Dimming behind dialogs.
     DimOverlay => "dim_overlay", Menus, color_dim_overlay, true;
+    /// Border of warnings.
     WarnBorder => "warn_border", Menus, color_warn_border, false;
+    /// Notice.
     NoticeBg => "notice_bg", Notices, color_notice_bg, false;
+    /// Error message.
     NoticeErrorBg => "notice_error_bg", Notices, color_notice_error_bg, false;
+    /// Pop-up message (shortcuts, block numbers, dragging).
     ToastBg => "toast_bg", Notices, color_toast_bg, true;
+    /// Border of the pop-up message.
     ToastBorder => "toast_border", Notices, color_toast_border, false;
+    /// Text of the pop-up message.
     ToastText => "toast_text", Notices, color_toast_text, false;
+    /// Text.
     Text => "text", Text, color_text, false;
+    /// Secondary text.
     TextSecondary => "text_secondary", Text, color_text_secondary, false;
+    /// Dimmed text (hints, placeholders).
     TextMuted => "text_muted", Text, color_text_muted, false;
+    /// Emphasized text (under the pointer, active).
     TextStrong => "text_strong", Text, color_text_strong, false;
+    /// Error text.
     ErrorText => "error_text", Text, color_error_text, false;
+    /// Warning text.
     WarnText => "warn_text", Text, color_warn_text, false;
+    /// Success text.
     OkText => "ok_text", Text, color_ok_text, false;
+    /// Input field.
     InputBg => "input_bg", Inputs, color_input_bg, false;
+    /// Input field in popups and dialogs.
     PopupInputBg => "popup_input_bg", Inputs, color_popup_input_bg, false;
+    /// Border of the input field.
     InputBorder => "input_border", Inputs, color_input_border, false;
+    /// Border of the focused input field.
     InputFocus => "input_focus", Inputs, color_input_focus, false;
+    /// Button (block header, dialogs).
     ButtonBg => "button_bg", Controls, color_button_bg, false;
+    /// Button under the pointer.
     ButtonHover => "button_hover", Controls, color_button_hover, false;
+    /// Dangerous button (disconnect, delete).
     DangerBg => "danger_bg", Controls, color_danger_bg, false;
+    /// Button (settings).
     ControlBg => "control_bg", Controls, color_control_bg, false;
+    /// Button under the pointer (settings).
     ControlHover => "control_hover", Controls, color_control_hover, false;
+    /// Text on buttons.
     ControlText => "control_text", Controls, color_control_text, false;
+    /// Labels.
     LabelText => "label_text", Controls, color_label_text, false;
+    /// Scrollbar.
     Scrollbar => "scrollbar", Controls, color_scrollbar, false;
+    /// Accent.
     Accent => "accent", Accent, color_accent, false;
+    /// Accent as text color.
     AccentText => "accent_text", Accent, color_accent_text, false;
+    /// Accent as symbol color.
     AccentIcon => "accent_icon", Accent, color_accent_icon, false;
+    /// Selected entry.
     SelectionBg => "selection_bg", Accent, color_selection_bg, false;
+    /// Selected text and selection in lists.
     TextSelection => "text_selection", Accent, color_text_selection, false;
+    /// Text on selected text.
     SelectionText => "selection_text", Accent, color_selection_text, false;
+    /// Secondary text on the selected entry.
     TextOnSelection => "text_on_selection", Accent, color_text_on_selection, false;
+    /// Drop area while dragging.
     DropZone => "drop_zone", Accent, color_drop_zone, true;
+    /// Drop area at the tab edge.
     DropEdge => "drop_edge", Accent, color_drop_edge, true;
+    /// Match.
     SearchMatch => "search_match", Search, color_search_match, true;
+    /// Current match.
     SearchCurrent => "search_current", Search, color_search_current, true;
+    /// Border of the current match.
     SearchCurrentBorder => "search_current_border", Search, color_search_current_border, false;
+    /// Section list.
     SettingsNav => "settings_nav", Settings, color_settings_nav, false;
+    /// Row.
     SettingsRow => "settings_row", Settings, color_settings_row, false;
+    /// Chip "OK" (connected): color.
     ChipOk => "chip_ok", Chips, color_chip_ok, false;
+    /// Chip "OK" (connected): text.
     ChipOkText => "chip_ok_text", Chips, color_chip_ok_text, false;
+    /// Chip "warning" (connecting): color.
     ChipWarn => "chip_warn", Chips, color_chip_warn, false;
+    /// Chip "warning" (connecting): text.
     ChipWarnText => "chip_warn_text", Chips, color_chip_warn_text, false;
+    /// Chip "error" (disconnected): color.
     ChipErr => "chip_err", Chips, color_chip_err, false;
+    /// Chip "error" (disconnected): text.
     ChipErrText => "chip_err_text", Chips, color_chip_err_text, false;
+    /// Chip "neutral": color.
     ChipNeutral => "chip_neutral", Chips, color_chip_neutral, false;
+    /// Chip "neutral": text.
     ChipNeutralText => "chip_neutral_text", Chips, color_chip_neutral_text, false;
+    /// Chip "information": color.
     ChipInfo => "chip_info", Chips, color_chip_info, false;
+    /// Chip "information": text.
     ChipInfoText => "chip_info_text", Chips, color_chip_info_text, false;
+    /// Chip kind "Local": color.
     ChipLocal => "chip_local", Chips, color_chip_local, false;
+    /// Chip kind "Local": text.
     ChipLocalText => "chip_local_text", Chips, color_chip_local_text, false;
+    /// Chip kind "SSH": color.
     ChipSsh => "chip_ssh", Chips, color_chip_ssh, false;
+    /// Chip kind "SSH": text.
     ChipSshText => "chip_ssh_text", Chips, color_chip_ssh_text, false;
+    /// Chip kind "WSL": color.
     ChipWsl => "chip_wsl", Chips, color_chip_wsl, false;
+    /// Chip kind "WSL": text.
     ChipWslText => "chip_wsl_text", Chips, color_chip_wsl_text, false;
+    /// Orange (log rules "orange"): color.
     ChipFiles => "chip_files", Chips, color_chip_files, false;
+    /// Orange (network curve "send"): text.
     ChipFilesText => "chip_files_text", Chips, color_chip_files_text, false;
+    /// Chip source (list): color.
     ChipSource => "chip_source", Chips, color_chip_source, false;
+    /// Chip source (list): text.
     ChipSourceText => "chip_source_text", Chips, color_chip_source_text, false;
+    /// Chip shortcut: color.
     ChipKey => "chip_key", Chips, color_chip_key, false;
+    /// Chip shortcut: text.
     ChipKeyText => "chip_key_text", Chips, color_chip_key_text, false;
+    /// Opacity of the chip fill (all chips).
     ChipFillOpacity => "chip_fill_opacity", Chips, color_chip_fill_opacity, true;
+    /// Opacity of the chip border (all chips).
     ChipBorderOpacity => "chip_border_opacity", Chips, color_chip_border_opacity, true;
 }
 
@@ -408,15 +521,10 @@ pub const DEFAULT_APP_THEME: &str = "Tangram Dark";
 /// Name of the light built-in design.
 pub const LIGHT_APP_THEME: &str = "Tangram Light";
 
-/// Earlier names of the built-in designs (German names, and the names before the product was renamed),
-/// with their canonical names. Files and settings written earlier still use them.
-const APP_THEME_ALIASES: [(&str, &str); 6] = [
+/// German names of the built-in designs with their canonical names. Files and settings written earlier still use them.
+const APP_THEME_ALIASES: [(&str, &str); 2] = [
     ("Tangram Dunkel", DEFAULT_APP_THEME),
     ("Tangram Hell", LIGHT_APP_THEME),
-    ("Tide Dark", DEFAULT_APP_THEME),
-    ("Tide Light", LIGHT_APP_THEME),
-    ("Tide Dunkel", DEFAULT_APP_THEME),
-    ("Tide Hell", LIGHT_APP_THEME),
 ];
 
 /// The canonical name for `name`: an old German name of a built-in design (case-insensitive)
@@ -786,6 +894,7 @@ fn derive_readable(raw: &[Option<Rgba>; AppColor::COUNT], colors: &mut [Rgba; Ap
 /// An app design: a name, the built-in design it builds on and the colours it sets itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppTheme {
+    /// Name of the design; also the name of its file.
     pub name: String,
     /// Built-in design that supplies every colour this one does not set.
     pub base: String,

@@ -93,13 +93,16 @@ impl Secret {
     /// From 64 lowercase hex characters.
     pub fn from_hex(s: &str) -> Option<Self> {
         let mut b = Zeroizing::new([0u8; 32]);
-        decode_hex(s, &mut b[..])?;
+        decode_lower_hex(s, &mut b[..])?;
         Some(Self(b))
     }
 
     /// 64 lowercase hex characters (cleared when dropped).
     pub fn to_hex(&self) -> Zeroizing<String> {
-        Zeroizing::new(encode_hex(&self.0[..]))
+        // Written straight into the buffer that is wiped, with room reserved up front (no copy left behind).
+        let mut s = Zeroizing::new(String::with_capacity(self.0.len() * 2));
+        tangram_base::hex::encode_into(&mut s, &self.0[..]);
+        s
     }
 
     /// Compares in constant time (no early exit on the first differing byte).
@@ -137,13 +140,13 @@ impl PipeId {
     /// From 32 lowercase hex characters.
     pub fn from_hex(s: &str) -> Option<Self> {
         let mut b = [0u8; 16];
-        decode_hex(s, &mut b)?;
+        decode_lower_hex(s, &mut b)?;
         Some(Self(b))
     }
 
     /// 32 lowercase hex characters.
     pub fn to_hex(&self) -> String {
-        encode_hex(&self.0)
+        tangram_base::hex::encode(&self.0)
     }
 
     /// The local pipe `\\.\pipe\tangram-admin-<hex>`: the helper builds the name itself, it never takes a path.
@@ -152,31 +155,13 @@ impl PipeId {
     }
 }
 
-fn encode_hex(b: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(b.len() * 2);
-    for x in b {
-        s.push(char::from(DIGITS[usize::from(x >> 4)]));
-        s.push(char::from(DIGITS[usize::from(x & 15)]));
-    }
-    s
-}
-
-/// Lowercase hex of exactly `out.len()` bytes.
-fn decode_hex(s: &str, out: &mut [u8]) -> Option<()> {
-    let s = s.as_bytes();
-    if s.len() != out.len() * 2 {
+/// Lower-case hex of exactly `out.len()` bytes. The command line of the elevated helper is strict: one spelling
+/// only, so upper-case digits are refused.
+fn decode_lower_hex(s: &str, out: &mut [u8]) -> Option<()> {
+    if s.bytes().any(|c| c.is_ascii_uppercase()) {
         return None;
     }
-    let digit = |c: u8| match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        _ => None,
-    };
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = (digit(s[2 * i])? << 4) | digit(s[2 * i + 1])?;
-    }
-    Some(())
+    tangram_base::hex::decode_into(s, out)
 }
 
 // ----- command line ---------------------------------------------------------------------------------
@@ -184,9 +169,11 @@ fn decode_hex(s: &str, out: &mut [u8]) -> Option<()> {
 /// The helper's command line: `--admin-host <pipe id> <pid of Tangram> <secret>`, nothing else.
 #[derive(Debug, Clone)]
 pub struct HostArgs {
+    /// Name of the pipe the helper connects to.
     pub id: PipeId,
     /// The process that started the helper and must be the pipe's server.
     pub parent: u32,
+    /// Secret of the start, sent back in `Hello`; it proves that the helper belongs to this start.
     pub secret: Secret,
 }
 
@@ -231,15 +218,20 @@ fn parse_pid(s: &str) -> Option<u32> {
 /// What the helper should start: a shell profile's command with the block's folder, extra environment and size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartSpec {
+    /// Program to run (name in PATH or full path).
     pub program: String,
+    /// Arguments of the program.
     pub args: Vec<String>,
     /// The folder to start in; if the start fails there, [`StartSpec::alt_cwd`] is tried (an elevated session
     /// often does not see the user's network drives).
     pub cwd: Option<String>,
+    /// Folder to try if the start in `cwd` fails.
     pub alt_cwd: Option<String>,
     /// Variables added to the helper's own environment (profile, shell integration).
     pub env: Vec<(String, String)>,
+    /// Terminal height in character rows.
     pub rows: u16,
+    /// Terminal width in character columns.
     pub cols: u16,
 }
 
@@ -248,10 +240,15 @@ pub struct StartSpec {
 pub enum ToHost {
     /// The answer to `HELLO`: the same secret.
     Welcome(Secret),
+    /// Starts the shell.
     Start(StartSpec),
+    /// Bytes typed into the shell.
     Input(Vec<u8>),
+    /// The terminal changed its size.
     Resize {
+        /// New height in character rows.
         rows: u16,
+        /// New width in character columns.
         cols: u16,
     },
     /// End the shell (the helper then ends as well).
@@ -261,21 +258,28 @@ pub enum ToHost {
 /// Messages from the helper to Tangram.
 #[derive(Debug, Clone)]
 pub enum FromHost {
+    /// The helper's first message: its protocol version and the secret from its command line.
     Hello {
+        /// Protocol version the helper speaks.
         version: u16,
+        /// The secret from the helper's command line.
         secret: Secret,
     },
     /// The shell runs; its process id.
     Started {
+        /// Process ID of the shell.
         pid: u32,
     },
+    /// Bytes the shell wrote.
     Output(Vec<u8>),
     /// The shell ended (`None`: unknown code).
     Exit {
+        /// Exit code of the shell; `None` if unknown.
         code: Option<u32>,
     },
     /// The shell could not be started (English reason of the system, data).
     Failed {
+        /// English reason of the system, for the log.
         reason: String,
     },
 }

@@ -174,6 +174,7 @@ impl WidgetKind {
 /// One widget of the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetDef {
+    /// What the widget does.
     pub kind: WidgetKind,
     /// Text shown next to / below the icon. Empty: the default name of the kind ([`WidgetDef::display_label`]),
     /// in the language of the user.

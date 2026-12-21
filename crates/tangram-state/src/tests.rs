@@ -1,9 +1,9 @@
 //! Store tests (temporary folders only).
 
-use crate::testutil::TempDir;
 use crate::*;
 use std::fs;
 use tangram_layout::{BlockId, BlockSpec, Direction, Session, Source};
+use tangram_testutil::TestDir;
 
 fn sample() -> Session {
     let mut s = Session::new();
@@ -17,7 +17,7 @@ fn sample() -> Session {
 
 #[test]
 fn fresh_folder_gives_empty_session() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path().join("sub")).unwrap();
     let out = store.load_session().unwrap();
     assert_eq!(out.source, LoadSource::Fresh);
@@ -27,7 +27,7 @@ fn fresh_folder_gives_empty_session() {
 
 #[test]
 fn roundtrip_and_backup() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let a = sample();
     store.save_session(&a).unwrap();
@@ -47,7 +47,7 @@ fn roundtrip_and_backup() {
 
 #[test]
 fn broken_main_falls_back_to_backup() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let a = sample();
     store.save_session(&a).unwrap();
@@ -65,7 +65,7 @@ fn broken_main_falls_back_to_backup() {
 
 #[test]
 fn broken_main_and_backup_give_empty_session_and_keep_files() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     fs::write(dir.path().join("session.json"), b"garbage").unwrap();
     fs::write(dir.path().join("session.json.bak"), b"also garbage").unwrap();
@@ -84,7 +84,7 @@ fn broken_main_and_backup_give_empty_session_and_keep_files() {
 
 #[test]
 fn broken_main_does_not_replace_good_backup_on_save() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let a = sample();
     store.save_session(&a).unwrap();
@@ -98,7 +98,7 @@ fn broken_main_does_not_replace_good_backup_on_save() {
 
 #[test]
 fn detached_window_roundtrip_keeps_bounds_and_origin() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let mut s = sample();
     let origin = s.windows[0].tabs[0].id;
@@ -125,7 +125,7 @@ fn detached_window_roundtrip_keeps_bounds_and_origin() {
 
 #[test]
 fn directory_blocks_roundtrip_also_detached() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let mut s = sample();
     let first = s.windows[0].tabs[0].blocks()[0];
@@ -152,7 +152,7 @@ fn directory_blocks_roundtrip_also_detached() {
 fn view_sources_roundtrip_and_foreign_ones_stay_unavailable() {
     // Local blocks write no source; a source this version cannot provide (e.g. from a
     // newer version) loads as unavailable, never as local, and survives saving again.
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let mut s = sample();
     let first = s.windows[0].tabs[0].blocks()[0];
@@ -193,7 +193,7 @@ fn view_sources_roundtrip_and_foreign_ones_stay_unavailable() {
 
 #[test]
 fn remote_sources_roundtrip() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let mut s = sample();
     let first = s.windows[0].tabs[0].blocks()[0];
@@ -237,7 +237,7 @@ fn remote_sources_roundtrip() {
 #[test]
 fn session_of_an_older_version_still_loads() {
     // Written before directory blocks existed: the terminal loads as before.
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let mut s = sample();
     store.save_session(&s).unwrap();
@@ -259,7 +259,7 @@ fn session_of_an_older_version_still_loads() {
 
 #[test]
 fn load_repairs_inconsistent_session() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     let s = sample();
     let mut v: serde_json::Value = serde_json::to_value(&s).unwrap();
@@ -283,7 +283,7 @@ fn load_repairs_inconsistent_session() {
 
 #[test]
 fn scrollback_roundtrip_and_limit() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let mut store = StateStore::open(dir.path()).unwrap();
     assert_eq!(store.load_scrollback(BlockId(7)), None);
     store.save_scrollback(BlockId(7), "hello\nwörld\n").unwrap();
@@ -303,7 +303,7 @@ fn scrollback_roundtrip_and_limit() {
 
 #[test]
 fn prune_removes_only_unlisted_blocks() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let store = StateStore::open(dir.path()).unwrap();
     for i in 1..=3 {
         store.save_scrollback(BlockId(i), "x").unwrap();
@@ -318,8 +318,35 @@ fn prune_removes_only_unlisted_blocks() {
 }
 
 #[test]
+fn prune_removes_temporary_files_a_crash_left() {
+    let dir = TestDir::new("state");
+    let store = StateStore::open(dir.path()).unwrap();
+    store.save_scrollback(BlockId(1), "x").unwrap();
+    let sb = dir.path().join("scrollback");
+    fs::write(sb.join(".1.txt.0123456789abcdef.tangram-tmp"), b"half").unwrap();
+    assert_eq!(store.prune(&[BlockId(1)]).unwrap(), 1);
+    assert_eq!(tangram_testutil::entries(&sb), ["1.txt"]);
+}
+
+/// Linux: scrollback (everything that was in a terminal) and the session are only for the user; the folders the
+/// store creates are 0700.
+#[cfg(unix)]
+#[test]
+fn state_files_and_folders_are_only_for_the_user() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let dir = TestDir::new("state");
+    let root = dir.path().join("state");
+    let store = StateStore::open(&root).unwrap();
+    store.save_scrollback(BlockId(1), "secret").unwrap();
+    assert_eq!(mode(&root), 0o700);
+    assert_eq!(mode(&root.join("scrollback")), 0o700);
+    assert_eq!(mode(&root.join("scrollback").join("1.txt")), 0o600);
+}
+
+#[test]
 fn second_instance_is_read_only() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let first = StateStore::open(dir.path()).unwrap();
     assert!(first.is_writable());
     assert!(dir.path().join("session.lock").exists());
@@ -347,7 +374,7 @@ fn second_instance_is_read_only() {
 
 #[test]
 fn stale_lock_is_taken_over() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     fs::write(dir.path().join("session.lock"), b"4000000001").unwrap();
     let store = StateStore::open(dir.path()).unwrap();
     assert!(store.is_writable());
@@ -358,7 +385,7 @@ fn stale_lock_is_taken_over() {
 
 #[test]
 fn garbage_lock_is_taken_over() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     fs::write(dir.path().join("session.lock"), b"").unwrap();
     assert!(StateStore::open(dir.path()).unwrap().is_writable());
 }
@@ -367,7 +394,7 @@ fn garbage_lock_is_taken_over() {
 fn old_lock_file_of_a_reused_process_id_is_taken_over() {
     // A hard-killed instance left its id behind and Windows gave the id to another process:
     // nobody holds the file, so the lock must not count as taken.
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     fs::write(
         dir.path().join("session.lock"),
         std::process::id().to_string(),
@@ -380,7 +407,7 @@ fn old_lock_file_of_a_reused_process_id_is_taken_over() {
 
 #[test]
 fn held_lock_falls_with_the_holder() {
-    let dir = TempDir::new();
+    let dir = TestDir::new("state");
     let first = StateStore::open(dir.path()).unwrap();
     let second = StateStore::open(dir.path()).unwrap();
     assert_eq!(second.in_use_by(), Some(std::process::id()));

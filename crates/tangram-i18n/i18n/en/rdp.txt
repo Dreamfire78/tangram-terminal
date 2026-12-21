@@ -90,6 +90,8 @@ reason-legacy-rejected = Old “Standard RDP Security” not confirmed – conne
 reason-legacy-no-encryption = The server offers no encryption – connection aborted
 reason-legacy-unsupported = The server’s encryption (“Standard RDP Security”) is not supported
 reason-integrity = Integrity check failed (data changed in transit?) – connection dropped
+reason-desktop-too-large = The server asks for a desktop size of {width} × {height}; at most {max} × {max} is allowed – connection dropped
+reason-desktop-out-of-memory = Not enough memory for the server's desktop size of {width} × {height} – connection dropped
 reason-legacy-weak-bits = The server only offers RC4 with {bits} bit; Tangram Terminal accepts only 128 bit – connection aborted
 reason-legacy-weak-low = The server does not encrypt its own data (encryption level “low”) – connection aborted
 

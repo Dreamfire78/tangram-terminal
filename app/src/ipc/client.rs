@@ -8,7 +8,7 @@ use std::io::Write;
 use tangram_config::SecondStart;
 
 use super::transport::{self, SendError};
-use super::{IpcError, Op, Request, Usage, check_request, probe_limited, resolve};
+use super::{IpcError, Op, Request, Usage, UsageText, check_request, probe_limited, resolve};
 
 pub(crate) const EXIT_OK: i32 = 0;
 pub(crate) const EXIT_ERROR: i32 = 1;

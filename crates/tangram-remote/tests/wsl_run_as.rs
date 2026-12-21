@@ -16,8 +16,9 @@
 
 mod common;
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use common::{password, secret, serial};
+
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tangram_fs::FileSystem;
@@ -25,83 +26,14 @@ use tangram_proto::{ClientOptions, Connection, RemoteFs, Welcome};
 use tangram_remote::exec::{self, ChannelCtl, Exec, SshExec};
 use tangram_remote::run_as::{Auth, LaunchError, LaunchOptions, Launched, Launcher, RunAsError};
 use tangram_remote::{Catalog, HelperDir};
-use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, HostParams, IdentityAgent, PromptPolicy, Secret,
-    SshManager, StrictHostKeyChecking,
-};
+use tangram_ssh::{ConnectionKey, Secret, SshManager};
+
+fn connect(user: &str) -> (Arc<SshManager>, ConnectionKey) {
+    common::connect_with(&common::params_for("tangram-runas-wsl-", user))
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Test environment
-
-/// The tests share users and look for leftovers: one at a time, also without `--test-threads=1`.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
-
-/// Password of a test user (random per start of the test server; never printed).
-fn password(user: &str) -> String {
-    let file = if user == "tangramtest" {
-        "password.txt".to_owned()
-    } else {
-        format!("password-{user}.txt")
-    };
-    std::fs::read_to_string(test_dir().join(file))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .to_owned()
-}
-
-fn secret(user: &str) -> Secret {
-    Secret::new(password(user))
-}
-
-/// A connected manager for `user`: key login, own known_hosts, no agent, no default keys.
-fn connect(user: &str) -> (Arc<SshManager>, ConnectionKey) {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-runas-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-runas-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = format!("wsl-{user}");
-    p.user = user.into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    let m = Arc::new(SshManager::new(Arc::new(|| {})).unwrap());
-    let key = m.connect(&p, PromptPolicy::NoPrompts);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while m.state(&key) != Some(ConnState::Connected) {
-        assert!(Instant::now() < deadline, "{:?}", m.state(&key));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    (m, key)
-}
 
 /// Runs a shell line on the target and returns (exit code, stdout).
 fn sh_in(

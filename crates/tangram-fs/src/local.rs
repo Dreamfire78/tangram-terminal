@@ -15,15 +15,16 @@ use crate::{FileSystem, path};
 use std::fs::{self, Metadata};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::SystemTime;
+use tangram_base::ReplaceOptions;
 
 /// File system of this computer.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LocalFs;
 
 impl LocalFs {
+    /// Creates the file system of the machine this program runs on.
     pub fn new() -> Self {
         Self
     }
@@ -151,8 +152,6 @@ fn info_of(md: &Metadata) -> FileInfo {
     }
 }
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 /// Whether `seen` (the change time read earlier, possibly by a program on another system) is the
 /// file's change time `now`. Compared in steps of 100 ns: Windows keeps times in that unit, so a
 /// Linux time read by the program on Windows (remote helper) comes back shortened; a real
@@ -165,15 +164,6 @@ fn same_change_time(seen: SystemTime, now: SystemTime) -> bool {
         }
     }
     ticks(seen) == ticks(now)
-}
-
-fn temp_sibling(target: &Path) -> PathBuf {
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    target.with_file_name(format!(".{name}.tangram-tmp-{}-{n}", std::process::id()))
 }
 
 impl FileSystem for LocalFs {
@@ -243,8 +233,8 @@ impl FileSystem for LocalFs {
     }
 
     fn trash(&self, p: &str) -> Result<()> {
-        let md = fs::symlink_metadata(p).map_err(|e| err(&e, p))?;
-        let _ = md;
+        // The item itself must exist (also a dangling symbolic link).
+        fs::symlink_metadata(p).map_err(|e| err(&e, p))?;
         let abs = fs::canonicalize(Path::new(p).parent().unwrap_or(Path::new(".")))
             .map_err(|e| err(&e, p))?
             .join(Path::new(p).file_name().unwrap_or_default());
@@ -409,52 +399,32 @@ impl FileSystem for LocalFs {
         #[cfg(not(unix))]
         let in_place = false;
         if !in_place {
-            let tmp = temp_sibling(&target);
-            let write_tmp = || -> std::io::Result<bool> {
-                let mut f = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&tmp)?;
+            // Through a temporary file next to the target (`tangram_base::replace_file_with`): the replaced file
+            // keeps its access rights (Windows: DACL, attributes and streams via `ReplaceFileW`; Unix: group and
+            // mode, set after the owner below because chown clears setuid/setgid).
+            let owner_not_kept = std::cell::Cell::new(false);
+            let r = tangram_base::replace_file_with(&target, ReplaceOptions::document(), |f| {
                 f.write_all(&bytes)?;
-                f.sync_all()?;
+                // Keep owner/group (as root any owner; as user at most a group we belong to) and ACLs / security
+                // label, all on the open descriptor: the new owner could replace the path by a symlink meanwhile.
+                #[cfg(unix)]
                 if let Some(md) = &existing {
-                    // Keep owner/group (as root any owner; as user at most a group we belong to) ...
-                    #[cfg(unix)]
-                    {
-                        if owner::give_owner(&f, md)? == owner::Chown::NotPermitted {
-                            return Ok(false);
-                        }
-                        // ... and ACLs / security label, then the permission bits (chown clears setuid/setgid).
-                        // All on the open descriptor: the new owner could replace the path by a symlink meanwhile.
-                        owner::copy_xattrs(&target, &f);
-                        f.set_permissions(md.permissions())?;
-                        drop(f);
+                    if owner::give_owner(f, md)? == owner::Chown::NotPermitted {
+                        owner_not_kept.set(true);
+                        return Err(std::io::Error::other("owner cannot be kept"));
                     }
-                    #[cfg(not(unix))]
-                    {
-                        drop(f);
-                        // Keep permissions/attributes of the original.
-                        fs::set_permissions(&tmp, md.permissions())?;
-                    }
-                } else {
-                    drop(f);
+                    owner::copy_xattrs(&target, f);
                 }
-                fs::rename(&tmp, &target)?;
-                Ok(true)
-            };
-            match write_tmp() {
-                Ok(true) => {
-                    let md = fs::metadata(&target).map_err(|e| err(&e, p))?;
+                Ok(())
+            });
+            match r {
+                Ok(written) => {
+                    let md = fs::metadata(&written).map_err(|e| err(&e, p))?;
                     return Ok(info_of(&md));
                 }
-                Ok(false) => {
-                    // The owner cannot be kept with a new file: fall back to writing into the old one.
-                    let _ = fs::remove_file(&tmp);
-                }
-                Err(e) => {
-                    let _ = fs::remove_file(&tmp);
-                    return Err(err(&e, p));
-                }
+                // The owner cannot be kept with a new file: fall back to writing into the old one.
+                Err(_) if owner_not_kept.get() => {}
+                Err(e) => return Err(err(&e, p)),
             }
         }
         let write_in_place = || -> std::io::Result<()> {

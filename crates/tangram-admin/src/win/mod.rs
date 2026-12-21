@@ -31,9 +31,7 @@ use crate::proto::{HEADER_LEN, ProtoError, parse_header};
 
 pub use server::{AdminError, Launch, Link, LinkEvent, Listener};
 
-pub(crate) fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
+pub(crate) use tangram_base::wide::wide;
 
 pub(crate) fn last_error() -> u32 {
     // SAFETY: no arguments.
@@ -88,7 +86,9 @@ impl fmt::Display for PipeEnd {
 /// Why reading a message failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameError {
+    /// The pipe failed or ended.
     Pipe(PipeEnd),
+    /// The message was malformed.
     Proto(ProtoError),
 }
 
@@ -248,6 +248,7 @@ impl Process {
         (pid != 0).then_some(Self { handle, pid })
     }
 
+    /// Process ID of the helper.
     pub fn pid(&self) -> u32 {
         self.pid
     }

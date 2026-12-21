@@ -9,14 +9,7 @@ use windows_sys::Win32::System::Registry::{
     RegGetValueW, RegOpenKeyExW,
 };
 
-pub(crate) fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn from_wide(buf: &[u16]) -> String {
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
-}
+use tangram_base::wide::{from_wide, wide};
 
 /// An open key, closed when dropped.
 pub(crate) struct Key(HKEY);
@@ -161,7 +154,7 @@ pub(crate) mod testkey {
 
         /// Sets value `name` of subkey `sub` (created if needed).
         fn set(&self, sub: &str, name: &str, kind: u32, data: &[u8]) {
-            let full = wide(&format!(r"{}\{sub}", self.path));
+            let full = wide(format!(r"{}\{sub}", self.path));
             let name = wide(name);
             // SAFETY: the strings are NUL-terminated, `data` is readable for its length.
             let rc = unsafe {

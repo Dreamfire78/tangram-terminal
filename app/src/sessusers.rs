@@ -16,11 +16,12 @@
 //!   a session made after it), never without a list (unknown is not "gone").
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tangram_layout::{RunAs, Via};
+use tangram_state::JsonFile;
 
 /// A session a block showed this shortly before a list was asked may be missing in it (made just then).
 pub(crate) const MARGIN: Duration = Duration::from_secs(5);
@@ -28,6 +29,9 @@ pub(crate) const MARGIN: Duration = Duration::from_secs(5);
 const PRUNE_EVERY: Duration = Duration::from_secs(3);
 /// At most this many entries are kept (the daemon holds at most 64 sessions per host).
 const MAX_ENTRIES: usize = 512;
+
+/// The file in the state folder.
+const USERS_FILE: &str = "durable-run-as.json";
 
 /// One session in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +52,7 @@ impl Entry {
 /// The record (loaded on first use).
 #[derive(Default)]
 pub(crate) struct SessionUsers {
-    path: Option<PathBuf>,
+    file: Option<JsonFile<BTreeMap<String, Entry>>>,
     map: BTreeMap<String, Entry>,
     /// When a block last showed each session (this run only).
     seen: HashMap<String, Instant>,
@@ -57,32 +61,22 @@ pub(crate) struct SessionUsers {
 
 impl SessionUsers {
     fn load(&mut self, dir: &Path) {
-        if self.path.is_some() {
+        if self.file.is_some() {
             return;
         }
-        let path = dir.join("durable-run-as.json");
-        self.map = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<BTreeMap<String, Entry>>(&t).ok())
-            .unwrap_or_default();
+        let file = JsonFile::in_dir(dir, USERS_FILE);
+        self.map = file.load();
         self.map.retain(|_, e| e.run_as().is_some());
         // Loaded entries count as just seen: the first lists after a start may be older than the sessions.
         let now = Instant::now();
         self.seen = self.map.keys().map(|k| (k.clone(), now)).collect();
-        self.path = Some(path);
+        self.file = Some(file);
     }
 
     fn save(&self) {
-        let Some(path) = &self.path else { return };
-        if self.map.is_empty() {
-            let _ = std::fs::remove_file(path);
-            return;
-        }
-        if let Ok(text) = serde_json::to_string(&self.map) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, path);
-            }
+        // Best effort; an empty record removes the file.
+        if let Some(file) = &self.file {
+            let _ = file.save(&self.map);
         }
     }
 

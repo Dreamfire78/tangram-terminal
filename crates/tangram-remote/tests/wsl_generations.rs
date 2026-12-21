@@ -16,109 +16,33 @@
 
 mod common;
 
+use common::{HomeExec, input, settle, sid, wait_connected, wait_for};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use tangram_proto::session::{AttachSession, CreateSession, DEFAULT_RING};
+use tangram_proto::session::{CreateSession, DEFAULT_RING};
 use tangram_proto::{Connection, Item, Reply, Request, StreamHandle, StreamMsg};
-use tangram_remote::exec::{self, Channel, Exec, SshExec};
+use tangram_remote::exec::{self, Exec, SshExec};
 use tangram_remote::script::{self, HelperDir};
 use tangram_remote::{
     Catalog, HelperBinary, HelperEvent, HelperPolicy, HelperState, Helpers, InstallPolicy,
     NoticeKind, Options, SessionLinks, UpdatePolicy, sha256_hex,
 };
-use tangram_ssh::{
-    AuthMethod, ConnState, ConnectionKey, HostParams, IdentityAgent, PromptPolicy, SshManager,
-    StrictHostKeyChecking,
-};
-
-fn test_dir() -> PathBuf {
-    std::env::var_os("TANGRAM_SSHD_TEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("tangram-sshd-test"))
-}
+use tangram_ssh::{ConnState, ConnectionKey, HostParams, PromptPolicy, SshManager};
 
 fn params() -> HostParams {
-    let port: u16 = std::fs::read_to_string(test_dir().join("port.txt"))
-        .expect("run scripts\\test-sshd-wsl.ps1 -Action Start")
-        .trim()
-        .parse()
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("tangram-gen-wsl-{}", std::process::id()));
-    common::sweep_stale_dirs("tangram-gen-wsl-");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut known = String::new();
-    for t in ["ed25519", "ecdsa", "rsa"] {
-        let pubkey = std::fs::read_to_string(test_dir().join(format!("host_{t}.pub"))).unwrap();
-        let mut parts = pubkey.split_whitespace();
-        let (kind, b64) = (parts.next().unwrap(), parts.next().unwrap());
-        known.push_str(&format!("[127.0.0.1]:{port} {kind} {b64}\n"));
-    }
-    std::fs::write(dir.join("known_hosts"), known).unwrap();
-    let mut p = HostParams::new("127.0.0.1");
-    p.alias = "wsl-sshd".into();
-    p.user = "tangramtest".into();
-    p.port = port;
-    p.identity_files = vec![test_dir().join("id_ed25519")];
-    p.default_identity_dir = Some(dir.join("no-default-keys"));
-    p.identity_agent = IdentityAgent::None;
-    p.user_known_hosts_files = vec![dir.join("known_hosts")];
-    p.global_known_hosts_files = Vec::new();
-    p.strict_host_key_checking = StrictHostKeyChecking::Ask;
-    p.preferred_auth = vec![AuthMethod::PublicKey];
-    p.connect_timeout = Duration::from_secs(10);
-    p
-}
-
-/// Runs every command with `HOME` set to a folder of this test.
-struct HomeExec {
-    inner: SshExec,
-    home: String,
-}
-
-impl Exec for HomeExec {
-    fn exec(&self, key: &ConnectionKey, command: &str) -> Arc<dyn Channel> {
-        self.inner
-            .exec(key, &format!("env HOME={} {command}", self.home))
-    }
-}
-
-fn wait_connected(m: &SshManager, key: &ConnectionKey) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while m.state(key) != Some(ConnState::Connected) {
-        assert!(Instant::now() < deadline, "{:?}", m.state(key));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    common::params("tangram-gen-wsl-")
 }
 
 fn sh(m: &Arc<SshManager>, key: &ConnectionKey, line: &str) -> (Option<u32>, String) {
-    let ch = SshExec(Arc::clone(m)).exec(key, line);
-    let out = exec::run(&ch, None, Duration::from_secs(60)).unwrap();
-    (
-        out.code(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-    )
+    common::sh_code(m, key, line, 60)
 }
 
-fn settle(h: &Helpers, key: &ConnectionKey) -> HelperState {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let s = h.state(key);
-        if !s.is_busy() || Instant::now() > deadline {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn wait_for(what: &str, f: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !f() {
-        assert!(Instant::now() < deadline, "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+fn attach(c: &Connection, n: u8) -> (StreamHandle, mpsc::Receiver<StreamMsg>) {
+    common::attach(c, n, None)
 }
 
 /// Kills every process whose binary lies under our home or whose environment has our `HOME`, then removes it.
@@ -164,10 +88,6 @@ fn helper_b() -> &'static [u8] {
     Box::leak(bytes.into_boxed_slice())
 }
 
-fn sid(n: u8) -> String {
-    format!("{n:x}").repeat(32)
-}
-
 fn create(c: &Connection, n: u8) {
     match c
         .request(&Request::SessionCreate(CreateSession {
@@ -185,26 +105,6 @@ fn create(c: &Connection, n: u8) {
         Reply::Pid(_) => {}
         r => panic!("{r:?}"),
     }
-}
-
-fn attach(c: &Connection, n: u8) -> (StreamHandle, mpsc::Receiver<StreamMsg>) {
-    c.stream_channel(&Request::SessionAttach(AttachSession {
-        id: sid(n),
-        from: None,
-        cols: 100,
-        rows: 30,
-        window: 8,
-        orphan_timeout_s: Some(600),
-    }))
-    .unwrap()
-}
-
-fn input(c: &Connection, n: u8, text: &str) {
-    c.request(&Request::SessionInput {
-        id: sid(n),
-        bytes: text.as_bytes().to_vec(),
-    })
-    .unwrap();
 }
 
 /// Output until `want` appears (credited as it comes).
