@@ -6,138 +6,171 @@
 
 <p align="center">
 <strong>A terminal by admins, for admins.</strong><br>
-Local shells (also as administrator), SSH, RDP, remote files and monitoring as tiled blocks in one window.<br>
-Windows and Linux, one portable binary, written in Rust.
+SSH, RDP, local shells, remote files, logs, and system monitoring, side by side in one window.<br>
+For Windows and Linux. One portable program file, open source, no telemetry.
 </p>
 
 <p align="center">
-<a href="../../releases/latest">Download the latest release</a>
+<a href="../../releases/latest"><strong>Download</strong></a> ·
+<a href="manual/README.md">User manual</a> ·
+<a href="CHANGELOG.md">Changelog</a> ·
+<a href="#status-and-limits">Status and limits</a>
 </p>
 
-![One tab with an SSH terminal, remote files, system charts, processes and a remote desktop](docs/images/overview.png)
+![One tab with an SSH terminal, remote files, system charts, processes, and a remote desktop](docs/images/overview.png)
 
-## Why Tangram Terminal
+Tangram Terminal is for people who look after servers. If your day is an SSH client, a file transfer tool, a remote
+desktop client, and an editor in separate windows, it puts them into one: each is a **block**, and you split, move,
+magnify, and undock the blocks as the job requires.
 
-- **Everything an admin needs in one window.** Local shells, SSH terminals, RDP desktops, remote files and remote
-  monitoring (system charts and processes) sit side by side as tiles in one tab. No juggling of five tools.
-- **Switch user in the file browser and in terminals.** "Run as" (sudo / su) works for the directory block and for
-  terminals on remote hosts, so you browse and edit `/etc` as root next to your own session.
-- **Shells as administrator** (Windows). Start any local shell elevated after a UAC prompt. Only that shell is
-  elevated, marked by a red chip; Tangram Terminal itself keeps running without admin rights.
-- **Edit remote files in place.** Open a file on an SSH host in the built-in editor (syntax highlighting, search and
-  replace) and save it back to the server. Nothing to copy by hand.
-- **Log views that follow a file.** Like `tail -F`, on this computer or on a remote host: filter by level, show or hide
-  lines by text or regular expression with lines of context, and keywords in color. The highlighting rules are yours
-  to change in `logview.toml`.
-- **Bring your sessions along.** Sessions saved in PuTTY and SuperPuTTY show up right away, and an import takes over
-  sessions of MobaXterm, PuTTY and SuperPuTTY; PuTTY keys (`.ppk`) work as they are.
-- **Share connections in a team.** Link connection files from a network drive or a synchronized folder: everyone
-  sees the same hosts, each file in a block of its own, and keeps user name, key and colors to themselves. Passwords
-  are never taken from such a file.
-- **One binary, on purpose.** A single program file, no installer and nothing else to install: easy to drop onto a
-  jump server, an admin PC or a USB stick. The remote helper is inside it and is copied to a server only when you
-  agree to it.
-- **Portable mode.** Put an empty `portable.txt` next to the program and all data stays in the folder beside it.
-- **Windows and Linux.** The same operation on both; on Linux with Wayland and X11.
-- **Private by design.** No telemetry, no update check, only connections you open yourself. It works in isolated
-  networks without waiting for the internet.
+## What it does for you
 
-## Why "Tangram"?
-
-A tangram is the old Chinese puzzle in which seven pieces are arranged into ever new figures. Tangram Terminal does
-the same with your tools: terminals, files, monitoring and remote desktops are blocks that the built-in tiling layout
-fits together into one workplace. You split, move, resize and undock them as the job requires.
-
-## Features in detail
-
-- **Tiled blocks and tabs.** Split, resize, move by drag and drop, magnify, undock into their own window, and arrange
-  automatically. The layout survives a restart. Several windows and tabs with colors and icons. Save a whole
-  workspace (all tabs of a window) or a single tab under a name and open it again later.
-- **Terminals** on ConPTY (Windows) or a Unix pseudo-terminal (Linux): scrollback, search, selection and clipboard, Unicode and box drawing, configurable shells
-  (PowerShell, Command Prompt, Git Bash, WSL and your own on Windows; your login shell and the shells of
-  `/etc/shells` on Linux), color schemes, key bindings, paste protection and typing
-  into all terminals of a tab at once (Multiexec).
-- **SSH** with password, key or agent, a connection manager with tags (`#prod` filters, "Open all" opens every
-  connection with a tag), `~/.ssh/config` support, jump hosts and host key checks.
-- **Remote helper** (installed on request, per host): remote directory, system and process views, file transfer in
-  both directions, the `tt view` / `tt edit` command in remote shells, and **durable sessions** that survive a lost
-  connection or a restart.
-- **`command | tt view`** shows the output of a command live in a log view, locally and on SSH hosts;
-  `tt view -- command` shows stdout and stderr in different colors.
-- **Shells as administrator** (Windows): start any local shell elevated after a UAC prompt, marked by a red
-  chip, while Tangram Terminal itself keeps running without admin rights.
-- **Linux desktop**: Wayland and X11, passwords in the Secret Service of your desktop, the file dialog of your
-  desktop, system keys in RDP blocks where the desktop allows it.
-- **Run as another user** (sudo / su) for terminals and file access on remote hosts.
-- **RDP** blocks with a native client: NLA/TLS sign-in, keyboard, mouse, text clipboard, scaling, certificate pinning.
-- **Directory block** with sorting, history, create, rename and delete, folder upload and download with progress and
-  conflict handling.
-- **Editor and viewers**: syntax highlighting, search and replace, Markdown preview, image view, CSV table view and
-  a **log view** that follows a file, with a level filter, show/hide patterns and color rules. All of them also work
-  on files of SSH hosts (with the helper); the editor saves back to the server. Besides UTF-8 and UTF-16 it reads
-  and writes Windows-1252 and ISO-8859-1/-15 text files in their own encoding. A file block holds several files as
-  tabs, and changed files can reload automatically.
-- **System block** with CPU, memory, network and disk charts (total, one device or all devices) and a process list,
-  locally and on remote hosts; `tt monitor` (`tt mon`) and `tt procs` (`tt ps`) open them from a shell.
-- **Settings tab**, German and English interface, themes and fonts.
-
-## Screenshots
-
-![One tab with an SSH terminal, remote files, system charts, processes and a remote desktop](docs/images/overview.png)
-
-*Everything in one tab: SSH shell, remote files, system charts and processes of the server, and a remote desktop.*
-
-![A terminal as a normal user and as root, and a file browser as root](docs/images/run-as.png)
-
-*Switch user: the same server as a normal user (top left, permission denied), as root (below) and a directory block as
-root (right). The "as root" chips show who is who.*
-
-![An editor with a shell script and a log view with a level filter](docs/images/editor-log.png)
-
-*A script on the server in the editor and a log view that follows a file, filtered to errors and warnings, with colored
-keywords.*
-
-![Two local PowerShell blocks, one marked as administrator](docs/images/admin.png)
-
-*Shells as administrator on Windows: the red "Administrator" chip marks the elevated shell, the rest stays normal.*
-
-| SSH with remote blocks | RDP |
+| When you … | Tangram Terminal … |
 |---|---|
-| ![A terminal, files and system information of a remote host](docs/images/ssh.png) | ![A remote desktop in a block](docs/images/rdp.png) |
+| need to edit a file in `/etc` that belongs to `root` | opens the folder and the editor [as `root`](manual/remote-helper.md#run-as-another-user) through `sudo` or `su`, next to your own session |
+| lose the VPN in the middle of a long job | keeps the shell running on the server and [attaches to it again](manual/remote-helper.md#durable-sessions) |
+| look for one error in a busy log | [follows the file](manual/editor-and-viewers.md#the-log-view), filters by level or text, and colors what matters |
+| run the same check on ten servers | opens all connections [with a tag](manual/connections.md#open-many-connections-at-once) and [types into all of them](manual/terminals.md#typing-into-several-terminals-multiexec) |
+| manage Windows and Linux servers | shows [remote desktops](manual/rdp.md) and SSH terminals in the same window |
+| have years of sessions in PuTTY, SuperPuTTY, or MobaXterm | [lists or imports them](manual/connections.md#import-connections) and uses `.ppk` keys as they are |
+| share a server list with your team | [links a connection file](manual/connections.md#connection-files-for-a-team) from a network drive or a Git folder; passwords are never in it |
+| work in a network without internet | runs without an installer, an account, or any online service |
 
-![The settings](docs/images/settings.png)
+Remote files, monitoring, durable sessions, and switching the user need a small helper on the SSH host. It is installed
+only if you agree; see [What runs on your servers](#what-runs-on-your-servers).
 
-## Download and installation
+## See it at work
 
-1. Download the file for your system from the [Releases](../../releases) page and check it against the SHA256
-   value in the release notes.
+### Work as root without signing in as root
+
+![A terminal as a normal user, a terminal as root, and a Directory block as root, all on the same server](docs/images/run-as.png)
+
+The same server three times: your own shell (permission denied), a shell as `root`, and `/etc` in a Directory block as
+`root`. A chip in the header shows which block runs as whom. In a durable session, `tt sudo` or `tt su` switches the
+shell you are in, and `tt edit /etc/nginx/nginx.conf` then opens the editor as that user.
+
+![An animation: tt sudo turns the shell into a root shell, and tt edit opens nginx.conf in the editor as root](docs/images/tt-sudo.gif)
+
+### Keep working when the connection drops
+
+![An animation: an import runs in a durable session, the connection is interrupted, and the block reconnects while the import has gone on](docs/images/durable-reconnect.gif)
+
+In a durable session, the shell and everything started in it keep running on the server. When the connection is
+back, the block connects again and shows what happened in the meantime.
+
+### Edit files and follow logs on the server
+
+![A shell script in the editor and a log view filtered to errors and warnings](docs/images/editor-log.png)
+
+The editor saves back to the server, and no copy is left on your computer. The log view follows a file like `tail -F`;
+you can add your own highlighting rules and levels. Command output works too: type `journalctl -f | tt view` in a
+durable session.
+
+### Elevate one shell, not the whole program
+
+![Two PowerShell blocks, one of them marked with the red Administrator chip](docs/images/admin.png)
+
+On Windows, any local shell can start as administrator after a UAC prompt. Tangram Terminal itself keeps running
+without admin rights.
+
+## Download
+
+1. Get the file for your system from the [latest release](../../releases/latest) and compare it with the SHA256 value in
+   the release notes.
 2. **Windows**: unpack the ZIP anywhere and run `tangram.exe`.
-   **Linux (x64)**: unpack the archive and run the program:
+
+   **Linux**: unpack the archive and run the program:
 
    ```
    tar xzf tangram-<version>-x86_64-linux.tar.gz
    ./tangram
    ```
 
-There is no installer. For a portable setup, put an empty file called `portable.txt` next to the program; all data
-then stays in a `data` folder beside it. Details: [Installation](docs/installation.md).
+3. Press `Alt+G` and type `user@host`, or choose one of the hosts from your `~/.ssh/config`.
 
-64-bit Windows (tested on Windows 11) and Linux x64 (glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or newer; Wayland
-or X11) are supported. On Linux the program was tested on Kubuntu (KDE Plasma, Wayland) and in WSLg; GNOME has not
-been tested yet.
+| System | Requirements |
+|---|---|
+| Windows | 64-bit; tested on Windows 11 |
+| Linux | x64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, or newer), Wayland or X11; tested on Kubuntu (KDE Plasma, Wayland) and in WSLg, GNOME not tested yet |
+
+**Portable mode:** put an empty file called `portable.txt` next to the program, and settings, connections, and layout
+stay in a `data` folder beside it. To update, replace the program file. Details:
+[Installation and portable mode](docs/installation.md).
+
+## Security and privacy
+
+- **No telemetry, no update check, no account.** Tangram Terminal connects only to the SSH and RDP targets that you
+  open.
+- **Passwords** are stored only if you ask for it, in the Windows Credential Manager or, on Linux, in the Secret Service
+  (keyring) of your desktop, never in a configuration file.
+- **Host keys and certificates are checked.** SSH uses your `known_hosts`, and a changed key stops the connection. RDP
+  certificates are confirmed once and compared from then on.
+- **Your files stay yours.** `~/.ssh/config` and the sessions of PuTTY and SuperPuTTY are only read, never changed.
+- **The downloads are not code-signed.** Compare the SHA256 value, or [build the program yourself](#building-from-source).
+
+Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+### What runs on your servers
+
+Without the helper, an SSH connection is a plain terminal, and nothing is installed. The helper adds remote files,
+system charts and processes, durable sessions, the `tt` command, and switching the user:
+
+- It is one file of about 1.6 MB in `~/.tangram`, for Linux hosts on x86-64 and ARM64, copied only after you
+  agree. After that, it is updated together with the program; you can choose to be asked before every update.
+- It needs no `root` rights, opens no network port, and talks to Tangram Terminal only through your SSH connection.
+- **Remove helper …** in the menu of the connection deletes it again and names anything that could not be removed.
+
+A durable session keeps running until you end it or the server restarts, unless you set a time limit. That includes a
+`root` shell opened with `tt sudo`, so leave it with `exit`. The manual explains this and other
+[things to know](manual/remote-helper.md#what-to-know-before-you-use-it).
+
+## Status and limits
+
+Version 0.x: the program is usable, but the configuration format and the command line may still change between
+releases. Such changes are listed in the [changelog](CHANGELOG.md).
+
+What it does not do:
+
+- **SSH:** no port forwarding (tunnels), no agent or X11 forwarding, no host certificates. Jump hosts (`ProxyJump`)
+  work.
+- **RDP:** no sound, no drive or printer redirection, no file transfer through the clipboard, one monitor per session.
+- **Other protocols:** no VNC, Telnet, or serial connections.
+- **Helper:** Linux hosts only. Other SSH hosts and WSL distributions get terminals.
+- **macOS:** there is no version for it.
+
+More in [Known limits](manual/troubleshooting.md#known-limits).
+
+## All features
+
+- **Blocks, tabs, and windows.** Split, resize, drag, magnify, and undock blocks, or arrange them automatically. The
+  layout survives a restart; save a tab or a whole workspace under a name and open it again later.
+- **Terminals.** PowerShell, Command Prompt, Git Bash, and WSL on Windows, your login shell and the shells of
+  `/etc/shells` on Linux, and your own shell profiles. Scrollback, search, color schemes, and protection against
+  pasting several lines by accident.
+- **SSH.** Password, key, agent, and one-time codes; `~/.ssh/config`, jump hosts, tags, and named secrets.
+- **RDP.** Built-in client with TLS and Network Level Authentication, scaling, full screen, and a shared text clipboard.
+- **Files.** Browse, create, rename, and delete; copy files and folders by dragging between your computer and SSH hosts,
+  with progress and conflict handling.
+- **Editor and viewers.** Syntax highlighting, search and replace, Markdown preview, CSV tables, pictures, and log
+  files. UTF-8, UTF-16, Windows-1252, and ISO-8859-1/-15.
+- **System and processes.** CPU, memory, network, and disk charts and a process list, locally and on SSH hosts.
+- **The `tt` command.** `tt view`, `tt edit`, `tt mon`, and `tt ps` open blocks from local shells with shell integration
+  and from durable sessions on SSH hosts.
+- **Settings.** A settings tab with search, editable keyboard shortcuts, themes, and fonts. The interface is available
+  in English and German.
 
 ## Documentation
 
-The **[user manual](manual/README.md)** explains every feature from the user's point of view, with pictures. It is
-also published as a website; the link is in the "About" box of this repository.
+The **[user manual](manual/README.md)** explains every feature, with pictures. It is also published as a website; the link
+is in the "About" box of this repository. Good places to start:
 
-Short introductions:
+- [Getting started](manual/getting-started.md)
+- [Use cases](manual/use-cases.md), step by step
+- [Switch from PuTTY or MobaXterm](manual/use-cases.md#switch-from-putty-or-mobaxterm)
+- [Keyboard shortcuts](manual/keyboard-shortcuts.md)
 
-- [Installation and portable mode](docs/installation.md)
-- [Blocks and tabs](docs/blocks-and-tabs.md)
-- [SSH and the remote helper](docs/ssh.md)
-- [RDP](docs/rdp.md)
-- [Settings and keyboard shortcuts](docs/settings-and-shortcuts.md)
+Short introductions: [blocks and tabs](docs/blocks-and-tabs.md), [SSH and the remote helper](docs/ssh.md),
+[RDP](docs/rdp.md), [settings and shortcuts](docs/settings-and-shortcuts.md).
 
 ## Building from source
 
@@ -173,21 +206,17 @@ remote hosts.
 Before sending changes, run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo test --workspace`.
 
-## Privacy
+## Contributing
 
-There is no telemetry and no update check. Tangram Terminal connects only to the SSH and RDP targets that you open.
-Passwords are stored only if you ask for it, in the Windows Credential Manager or, on Linux, in the Secret Service of your desktop.
+Bug reports, ideas, and questions are welcome as [issues](../../issues). Pull requests only after agreeing in an issue
+first; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Status
+## Why "Tangram"?
 
-Version 0.x: the program is usable, but the configuration format and the command line may still change between
-releases; such changes are listed in [CHANGELOG.md](CHANGELOG.md).
-
-## Contributing and security
-
-Issues are welcome. Pull requests only after agreeing in an issue first, see [CONTRIBUTING.md](CONTRIBUTING.md).
-Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+A tangram is the old Chinese puzzle in which seven pieces are arranged into ever new figures. Tangram Terminal does the
+same with your tools.
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Licenses of the dependencies: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+GPL-3.0-or-later, see [LICENSE](LICENSE). Licenses of the dependencies:
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
