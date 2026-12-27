@@ -25,6 +25,9 @@ fn shell_command(first: Option<&str>, rest: &[String]) -> Option<ExitCode> {
     }
     match first? {
         "tt" => Some(unix::run_tt(rest)),
+        // `tt sudo` / `tt su`: the helper of the other user's shell, and the way to it.
+        "tt-shell" => Some(tangram_helper::tt::target::main(rest)),
+        "bridge" => Some(tangram_helper::tt::bridge::main(rest)),
         "shell" => Some(unix::launch_shell()),
         "shell-env" => Some(unix::launch_shell_env()),
         _ => None,

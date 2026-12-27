@@ -139,6 +139,13 @@ impl Streams {
         Some(conn)
     }
 
+    /// The time to take stream `id` starts now (announcing it took long).
+    pub fn announced(&self, id: u64, now: Instant) {
+        if let Some((_, t)) = self.lock().waiting.get_mut(&id) {
+            *t = now;
+        }
+    }
+
     /// A taken stream ended.
     pub fn done(&self) {
         let mut s = self.lock();
@@ -201,6 +208,7 @@ pub fn offer_stream(
         title,
     };
     if emit(event.to_bytes()) {
+        streams.announced(id, Instant::now());
         Ok(())
     } else {
         if let Some(mut c) = streams.take(id) {
@@ -505,7 +513,7 @@ pub mod unix {
         super::super::unix::check_peer(&conn).map_err(|e| TtError::ForeignSocket {
             detail: e.to_string(),
         })?;
-        conn.set_read_timeout(Some(super::super::IO_TIMEOUT))
+        conn.set_read_timeout(Some(super::super::unix::reply_limit()))
             .and_then(|()| conn.set_write_timeout(Some(super::super::IO_TIMEOUT)))
             .map_err(|e| TtError::NoSocket {
                 detail: e.to_string(),

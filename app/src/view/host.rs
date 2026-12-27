@@ -635,7 +635,7 @@ impl TangramApp {
             None => {}
             Some(true) => {
                 if let Some(plan) = self.close_after_save.take() {
-                    self.close_now(plan);
+                    self.close_or_ask_sessions(plan);
                 }
             }
             Some(false) => {

@@ -91,6 +91,21 @@ pub(crate) fn ago(secs: u64) -> Text {
     }
 }
 
+/// How long a machine has been up: "12 T 3 h" from one day on, "3 h 12 min" from one hour on,
+/// below that "12 min". The smaller unit is cut off, not rounded.
+pub(crate) fn uptime(secs: u64) -> Text {
+    let days = secs / 86_400;
+    let hours = secs % 86_400 / 3600;
+    let minutes = secs % 3600 / 60;
+    if days > 0 {
+        t::sys::uptime_days(days, hours)
+    } else if hours > 0 {
+        t::sys::uptime_hours(hours, minutes)
+    } else {
+        t::sys::uptime_minutes(minutes)
+    }
+}
+
 /// A "nice" upper limit for an axis: 1, 2 or 5 times a power of ten in the unit of `v`
 /// (binary steps between units).
 pub(crate) fn nice_max(v: f64) -> f64 {
@@ -132,6 +147,22 @@ mod tests {
         assert_eq!(de(bytes(-5.0)), "0 B");
         assert_eq!(de(bytes(f64::NAN)), "0 B");
         assert_eq!(de(rate(1.5 * 1024.0 * 1024.0)), "1,5 MB/s");
+    }
+
+    #[test]
+    fn uptime_at_the_limits() {
+        assert_eq!(de(uptime(0)), "0 min");
+        assert_eq!(de(uptime(59)), "0 min");
+        assert_eq!(de(uptime(60)), "1 min");
+        assert_eq!(de(uptime(3599)), "59 min");
+        assert_eq!(de(uptime(3600)), "1 h 0 min");
+        assert_eq!(de(uptime(3 * 3600 + 12 * 60 + 59)), "3 h 12 min");
+        assert_eq!(de(uptime(86_399)), "23 h 59 min");
+        assert_eq!(de(uptime(86_400)), "1 T 0 h");
+        assert_eq!(de(uptime(12 * 86_400 + 3 * 3600 + 3599)), "12 T 3 h");
+        assert_eq!(en(uptime(12 * 86_400 + 3 * 3600)), "12 d 3 h");
+        assert_eq!(en(uptime(3 * 3600 + 12 * 60)), "3 h 12 min");
+        assert_eq!(en(uptime(12 * 60)), "12 min");
     }
 
     #[test]

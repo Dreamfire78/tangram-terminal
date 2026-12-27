@@ -14,12 +14,18 @@ pub struct EchoPty {
     out: Arc<Output>,
     pid: u32,
     log: Mutex<Vec<String>>,
+    typed: Mutex<Vec<u8>>,
 }
 
 impl EchoPty {
     /// What it was asked besides input (`resize CxR`, `redraw`, `hangup`).
     pub fn log(&self) -> Vec<String> {
         lock(&self.log).clone()
+    }
+
+    /// All input so far: keystrokes and the terminal's answers to queries.
+    pub fn typed(&self) -> Vec<u8> {
+        lock(&self.typed).clone()
     }
 
     /// Output as if the program wrote it.
@@ -36,6 +42,7 @@ impl Pty for EchoPty {
         "-echo".into()
     }
     fn input(&self, bytes: Vec<u8>) {
+        lock(&self.typed).extend_from_slice(&bytes);
         if let Some(code) = std::str::from_utf8(&bytes)
             .ok()
             .and_then(|s| s.strip_prefix("exit "))
@@ -65,6 +72,8 @@ pub struct EchoSpawner {
     made: Mutex<Vec<(SpawnSpec, Arc<EchoPty>)>>,
     /// While set, `spawn` does not return (a daemon that hangs); clear it to let it go.
     pub hang: AtomicBool,
+    /// What every new "shell" writes at once, before anybody can be attached.
+    pub greeting: Mutex<Vec<u8>>,
 }
 
 impl EchoSpawner {
@@ -86,7 +95,9 @@ impl Spawner for EchoSpawner {
             out,
             pid: 1000 + made.len() as u32,
             log: Mutex::new(Vec::new()),
+            typed: Mutex::new(Vec::new()),
         });
+        pty.write_output(&lock(&self.greeting));
         made.push((spec.clone(), Arc::clone(&pty)));
         Ok(pty)
     }

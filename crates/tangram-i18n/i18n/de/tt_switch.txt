@@ -1,0 +1,19 @@
+# `tt sudo` / `tt su`: eine Shell als anderer Benutzer in einer dauerhaften Sitzung
+# (crates/tangram-helper/src/tt/switch.rs). Ausgegeben in der Sprache der entfernten Shell.
+
+usage = Aufruf:\n  tt sudo [-u <benutzer>]   Shell als anderer Benutzer über sudo (ohne -u: root)\n  tt su [<benutzer>]        Shell als anderer Benutzer über su (ohne Benutzer: root)\ntt view und tt edit gehen auch in dieser Shell.
+only-remote = tt sudo und tt su gehen nur in dauerhaften Sitzungen auf einem Server.
+
+sudo-prompt = [sudo] Passwort für {user}:
+
+not-durable = tt sudo und tt su gehen nur in dauerhaften Sitzungen von Tangram Terminal.
+no-terminal = tt sudo und tt su brauchen ein Terminal für Eingabe und Ausgabe.
+hidden-processes = Dieser Server verbirgt die Prozesse anderer Benutzer (hidepid). Tangram Terminal kann die Shell des anderen Benutzers nicht prüfen, deshalb gehen tt sudo und tt su hier nicht. Der Wechsel von Hand geht, dort ohne tt.
+no-folder = Kein Ordner für den Helfer des anderen Benutzers, er braucht einen, in dem Programme laufen dürfen: {detail}
+not-started = {program} lässt sich nicht starten: {detail}
+sudo-limited = sudo erlaubt hier nur bestimmte Befehle oder fragt jedes Mal nach dem Passwort. tt sudo braucht das Recht, eine Shell als {user} zu starten. Der Wechsel von Hand geht, dort ohne tt.
+sudo-refused = sudo hat den Wechsel abgelehnt.
+su-refused = su hat den Wechsel abgelehnt.
+su-unsupported = Das su dieses Servers wird nicht unterstützt (--session-command fehlt). Versuche tt sudo oder wechsle von Hand, dort ohne tt.
+no-login-shell = {user} hat keine Shell für die Anmeldung.
+no-sockets = Der Helfer kann als dieser Benutzer nicht starten: {detail}

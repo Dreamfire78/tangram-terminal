@@ -22,6 +22,7 @@ use tangram_pty::{CommandSpec, Pty};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::lock;
+use crate::replay::Replay;
 use crate::terminal::{ExitStatus, TermError, TermSize};
 
 /// One running session of a data source: where a [`crate::Terminal`] gets the program's output
@@ -56,6 +57,12 @@ pub trait Backend: Send + Sync {
 
     /// Process id of a local program, if any.
     fn process_id(&self) -> Option<u32> {
+        None
+    }
+
+    /// Says which parts of the output are old output played again; the terminal shows them but does not answer
+    /// the queries in them. `None`: the source never replays anything.
+    fn replay(&self) -> Option<Arc<Replay>> {
         None
     }
 

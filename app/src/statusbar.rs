@@ -1,6 +1,6 @@
 //! The status bar at the bottom of every window. First area: the connections (green
 //! plug and the number of open connections, grey without); a click opens the connections popup
-//! (the content of the connections block, drawn by `connui.rs`). Further areas (helpers, durable sessions) are added next to it later.
+//! (the content of the connections block, drawn by `connui.rs`). Next to it: durable sessions no block shows (`sesswatch.rs`).
 //!
 //! The bar draws only when its window draws (no timers of its own). All texts come from the catalog area
 //! `statusbar` (the first area converted to `tangram-i18n`, an example for the others).
@@ -93,8 +93,44 @@ impl TangramApp {
             let cr = style::paint_chip(&p, cx, r.center().y, text, *tone);
             cx = cr.max.x + style::CHIP_GAP;
         }
+        cx = cx.max(r.max.x + 6.0);
+        // Durable sessions that run on without a block.
+        let free = crate::sesswatch::free_count(&self.remote.watch.free);
+        let mut free_clicked = None;
+        if free > 0 {
+            let text = Text::data(free.to_string());
+            let w = style::chip_width_icon(&p, &text);
+            let cr = style::paint_chip_right_icon(
+                &p,
+                cx + w,
+                bar.center().y,
+                "infinity",
+                &text,
+                if crate::sesswatch::root_among(&self.remote.watch.free) {
+                    Tone::Warn
+                } else {
+                    Tone::Neutral
+                },
+            );
+            let hit = Rect::from_min_max(pos2(cr.min.x, bar.min.y), pos2(cr.max.x, bar.max.y));
+            let resp = ui
+                .interact(
+                    hit,
+                    Id::unique(("status-free-sessions", self.win.id.0)),
+                    Sense::CLICK,
+                )
+                .on_hover_t(crate::sesswatch::chip_tip(&self.remote.watch.free));
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                p.rect_filled(cr, style::RADIUS, egui::Color32::from_white_alpha(28));
+            }
+            if resp.clicked() {
+                free_clicked = Some(cr);
+            }
+            cx = cr.max.x + 6.0;
+        }
         // Multiexec of the active tab: count, "Paste to all", "End".
-        cx = self.paint_multiexec_status(ui, &p, bar, cx.max(r.max.x + 6.0));
+        cx = self.paint_multiexec_status(ui, &p, bar, cx);
         // Right side: shell of the focused block and the global zoom.
         let mut right = bar.max.x - 6.0;
         let mut right_chips: Vec<(&str, Text, bool)> = Vec::new();
@@ -130,6 +166,9 @@ impl TangramApp {
                 }
                 zoom_reset |= resp.clicked();
             }
+        }
+        if let Some(chip) = free_clicked {
+            self.click_free_sessions(chip);
         }
         if zoom_reset {
             self.set_global_zoom(1.0);

@@ -3,7 +3,7 @@
 //! session never overtake each other); every attach stream runs on its own thread. Platform-neutral: the Unix
 //! daemon calls it per accepted connection, tests over pipes.
 
-use super::core::{AttachCtl, Table, lock};
+use super::core::{AttachCtl, Reader, Table, lock};
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -119,6 +119,37 @@ fn respond(outbox: &Outbox, id: u64, r: &Response) {
     outbox.send(Kind::Response, id, encode_response(r));
 }
 
+/// Waits for the prompt (up to `wait_ms`) on a thread of its own, so input and other sessions go on.
+fn secret_later(
+    table: &Arc<Table>,
+    outbox: &Outbox,
+    id: u64,
+    session: String,
+    secret: tangram_proto::SecretBytes,
+    reader: Reader,
+    wait_ms: u32,
+) {
+    let (t, o) = (Arc::clone(table), outbox.clone());
+    let wait = std::time::Duration::from_millis(u64::from(wait_ms));
+    let spawned = std::thread::Builder::new()
+        .name("tangram-daemon-secret".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let r = t
+                .secret(&session, secret, reader, wait)
+                .map(|()| Reply::Unit)
+                .map_err(session_err);
+            respond(&o, id, &r);
+        });
+    if spawned.is_err() {
+        respond(
+            outbox,
+            id,
+            &Err(RemoteError::Internal("no thread for the secret".into())),
+        );
+    }
+}
+
 fn request(
     table: &Arc<Table>,
     outbox: &Outbox,
@@ -157,32 +188,18 @@ fn request(
         Request::SessionClose { id: sid } => {
             table.close(&sid).map(|()| Reply::Unit).map_err(session_err)
         }
-        // Waits for the prompt (up to `wait_ms`): on its own thread, so input and other sessions go on.
         Request::SessionSecret {
             id: sid,
             secret,
             wait_ms,
-        } => {
-            let (t, o) = (Arc::clone(table), outbox.clone());
-            let wait = std::time::Duration::from_millis(u64::from(wait_ms));
-            let spawned = std::thread::Builder::new()
-                .name("tangram-daemon-secret".into())
-                .stack_size(128 * 1024)
-                .spawn(move || {
-                    let r = t
-                        .secret(&sid, secret, wait)
-                        .map(|()| Reply::Unit)
-                        .map_err(session_err);
-                    respond(&o, id, &r);
-                });
-            if spawned.is_err() {
-                respond(
-                    outbox,
-                    id,
-                    &Err(RemoteError::Internal("no thread for the secret".into())),
-                );
-            }
-            return;
+        } => return secret_later(table, outbox, id, sid, secret, Reader::OwnProcess, wait_ms),
+        Request::SessionSwitchSecret(s) => {
+            let reader = Reader::Switch {
+                via: s.via,
+                target: s.target,
+                asker: s.asker,
+            };
+            return secret_later(table, outbox, id, s.id, s.secret, reader, s.wait_ms);
         }
         Request::SessionAttach(a) => {
             let ctl = Arc::new(AttachCtl::default());

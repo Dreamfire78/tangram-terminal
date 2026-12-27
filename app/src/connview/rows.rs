@@ -250,9 +250,16 @@ pub(crate) struct SessionRow {
     pub ended: bool,
     /// The user it runs as when not the login user (chip as on the block, attached the same way).
     pub run_as: Option<tangram_layout::RunAs>,
+    /// The user of the innermost shell of `tt sudo` / `tt su` in it (only for the chip).
+    pub shell: Option<tangram_layout::RunAs>,
 }
 
 impl SessionRow {
+    /// The user the chip names.
+    pub fn user(&self) -> Option<&tangram_layout::RunAs> {
+        self.shell.as_ref().or(self.run_as.as_ref())
+    }
+
     /// The text of the row: "top", or "bash (ended)". The title is data.
     pub fn text(&self) -> Text {
         if self.ended {
@@ -299,11 +306,14 @@ pub(crate) fn since_text(secs: u64) -> Text {
     }
 }
 
+/// The title of a session whose program is not known by name.
+pub(crate) const SHELL_TITLE: &str = "Shell";
+
 /// What the program in a session is called when no block shows it: `-bash` (a login shell) is "bash".
 pub(crate) fn program_title(command: &str) -> String {
     let t = command.trim().trim_start_matches('-');
     if t.is_empty() {
-        "Shell".to_owned()
+        SHELL_TITLE.to_owned()
     } else {
         t.to_owned()
     }

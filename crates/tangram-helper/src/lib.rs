@@ -77,6 +77,28 @@ pub struct ServeOptions {
     /// Offer `tt` to the shells of the connection (Unix only): listen on a socket in `~/.tangram/run` and
     /// pass `tt view|edit` as `EVENT` messages. The binary turns this on; tests with fake file systems keep it off.
     pub shell_commands: bool,
+    /// This connection is a bridge to the shell of another user (`tt sudo`): its `tt` outlives the connection.
+    pub bridge: Option<Bridge>,
+}
+
+/// Called once per bridge: the way to the program, and `HELLO.accepts`.
+pub type AttachBridge = Arc<dyn Fn(Outbox, &[String]) + Send + Sync>;
+
+/// What a bridge connection shares with the shell behind it ([`tt::target`]).
+#[derive(Clone)]
+pub struct Bridge {
+    /// Output streams of `tt view` in that shell.
+    pub streams: Arc<tt::stream::Streams>,
+    /// The handshake is done: the way to the program, and what the program takes (`HELLO.accepts`).
+    pub attach: AttachBridge,
+    /// The program got the event with this ID (`SHELL_ACK`).
+    pub ack: Arc<dyn Fn(u64) + Send + Sync>,
+}
+
+impl fmt::Debug for Bridge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Bridge").finish_non_exhaustive()
+    }
 }
 
 impl Default for ServeOptions {
@@ -89,6 +111,7 @@ impl Default for ServeOptions {
             poll: Duration::from_millis(50),
             sessions: None,
             shell_commands: false,
+            bridge: None,
         }
     }
 }
@@ -167,19 +190,24 @@ pub fn capabilities() -> Vec<String> {
         caps::SYS,
         caps::SYS_SUBSCRIBE,
         caps::SYS_DISKS,
+        caps::SYS_BOOT,
     ]
     .iter()
     .map(|c| (*c).to_owned())
     .collect()
 }
 
-/// Capabilities of a session with these options (`shell.commands` and `shell.stream` only where `tt` is
-/// offered).
+/// Capabilities of a session with these options (`shell.commands`, `shell.stream` and `shell.switch` only where
+/// `tt` is offered, `shell.ack` only over a bridge).
 pub fn capabilities_for(opts: &ServeOptions) -> Vec<String> {
     let mut caps = capabilities();
-    if opts.shell_commands && cfg!(unix) {
+    if (opts.shell_commands || opts.bridge.is_some()) && cfg!(unix) {
         caps.push(caps::SHELL_COMMANDS.to_owned());
         caps.push(caps::SHELL_STREAM.to_owned());
+        caps.push(caps::SHELL_SWITCH.to_owned());
+    }
+    if opts.bridge.is_some() {
+        caps.push(caps::SHELL_ACK.to_owned());
     }
     caps
 }

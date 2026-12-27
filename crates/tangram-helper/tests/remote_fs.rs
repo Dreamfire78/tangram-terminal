@@ -165,6 +165,13 @@ fn remote_system_over_the_helper() {
         procs.iter().any(|p| p.pid == h.child.id()),
         "helper itself is listed"
     );
+    // Boot time (`sys.boot`): in every sample, before the sample itself.
+    assert!(h.fs.connection().has(tangram_proto::caps::SYS_BOOT));
+    assert!(
+        s.boot_time > 0 && s.uptime_secs().is_some(),
+        "{}",
+        s.boot_time
+    );
     // Disk usage (`sys.disks`) and disk I/O at the end of every sample.
     assert!(h.fs.connection().has(tangram_proto::caps::SYS_DISKS));
     let disks = sys.disks().unwrap();

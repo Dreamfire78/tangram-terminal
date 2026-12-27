@@ -26,9 +26,10 @@ Multiexec, and the rest work the same. Its header carries the chip **WSL**, and 
 
 ![A WSL terminal block with the chip WSL in its header](images/wsl-block.png)
 
-The block menu (☰ in the block header) of a WSL terminal has only **Disconnect** and **Reconnect**. A WSL terminal
-counts as a connection in the status bar and appears in the **Open** section of the Connections block with the number of
-its blocks. You can open further terminals in it with **Open in new block**.
+Apart from the [commands that every block has](interface.md#the-block-menu), the block menu (☰ in the block header) of a
+WSL terminal has only **Disconnect** and **Reconnect**. A WSL terminal counts as a connection in the status bar and
+appears in the **Open** section of the Connections block with the number of its blocks. You can open further terminals
+in it with **Open in new block**.
 
 > **Note**
 > A distribution that is not running yet is started by Windows when you open a terminal in it, which can take a few

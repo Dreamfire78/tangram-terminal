@@ -1,6 +1,6 @@
 //! The command line of `tt`, the same for the local `tt` (the program, Windows and Linux) and the remote `tt`
 //! (the helper in a remote shell): `view|edit <path>`, `view -- command …`, `command | tt view`, `monitor|mon`,
-//! `procs|ps`, help and version.
+//! `procs|ps`, `sudo`/`su`, help and version.
 //!
 //! * Only the grammar lives here: [`parse`] gives a neutral [`Cli`] without any text. Each side words the result
 //!   in its own language catalog, resolves the path with its own rules (Windows paths locally, POSIX paths
@@ -9,6 +9,7 @@
 //!   would have to be a new, visible parameter of [`parse`].
 
 use crate::shell::{OpenMode, PanelKind};
+use crate::switch::SwitchVia;
 
 /// What a `tt` call does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +32,13 @@ pub enum Cli {
     },
     /// `tt monitor|mon`, `tt procs|ps`: open the system or process block.
     Panel(PanelKind),
+    /// `tt sudo [-u <user>]`, `tt su [<user>]`: a shell as another user (only in durable sessions on a server).
+    Switch {
+        /// sudo or su.
+        via: SwitchVia,
+        /// The target user as typed; `root` without one.
+        target: String,
+    },
     /// Wrong use, exit code 2.
     Usage(Usage),
 }
@@ -62,6 +70,8 @@ pub enum Usage {
         /// The command name as typed.
         command: String,
     },
+    /// `tt sudo` / `tt su` with other arguments than a user.
+    Switch,
 }
 
 /// Whether `arg` asks for the help (`help`, `-h`, `--help`, `-?`, `/?`), as the first argument or after a command
@@ -84,6 +94,25 @@ fn panel_of(command: &str) -> Option<PanelKind> {
         "monitor" | "mon" => Some(PanelKind::System),
         "procs" | "ps" => Some(PanelKind::Processes),
         _ => None,
+    }
+}
+
+/// The user of a switch: not empty, never read as an option by sudo or su.
+fn is_user(s: &str) -> bool {
+    !s.trim().is_empty() && !s.starts_with('-') && !s.contains(char::is_control)
+}
+
+/// `tt sudo [-u <user>]` / `tt su [<user>]`.
+fn switch(via: SwitchVia, rest: &[String]) -> Cli {
+    let target = match (via, rest) {
+        (_, []) => "root",
+        (SwitchVia::Sudo, [u, target]) if u == "-u" && is_user(target) => target,
+        (SwitchVia::Su, [target]) if is_user(target) && !is_help(target) => target,
+        _ => return Cli::Usage(Usage::Switch),
+    };
+    Cli::Switch {
+        via,
+        target: target.to_owned(),
     }
 }
 
@@ -110,6 +139,8 @@ pub fn parse(args: &[String], piped: &dyn Fn() -> bool) -> Cli {
         };
     }
     let mode = match first.as_str() {
+        "sudo" => return switch(SwitchVia::Sudo, rest),
+        "su" => return switch(SwitchVia::Su, rest),
         "view" => OpenMode::View,
         "edit" => OpenMode::Edit,
         other => {
@@ -156,6 +187,7 @@ mod tests {
             Cli::Stream { command: Some(c) } => format!("stream cmd {}", c.join("|")),
             Cli::Panel(PanelKind::System) => "panel system".into(),
             Cli::Panel(PanelKind::Processes) => "panel processes".into(),
+            Cli::Switch { via, target } => format!("switch {} {target}", via.name()),
             Cli::Usage(u) => match u {
                 Usage::Hint => "usage hint".into(),
                 Usage::UnknownCommand { command } => format!("usage unknown {command}"),
@@ -163,6 +195,7 @@ mod tests {
                 Usage::OnePath { mode } => format!("usage one-path {}", mode_name(*mode)),
                 Usage::MissingCommand => "usage missing-command".into(),
                 Usage::NoArguments { command } => format!("usage no-args {command}"),
+                Usage::Switch => "usage switch".into(),
             },
         }
     }

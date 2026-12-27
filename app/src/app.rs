@@ -86,6 +86,25 @@ pub(crate) struct Notice {
     pub text: Text,
     /// Removed by itself at this time (brief messages); `None`: until closed.
     pub expires: Option<Instant>,
+    /// Its button, next to the text.
+    pub action: Option<NoticeAction>,
+    /// A chip next to the button that highlights what matters in the text.
+    pub chip: Option<(Text, crate::style::Tone)>,
+}
+
+/// What the button of a notice does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NoticeAction {
+    /// "Show": the durable sessions of a connection.
+    ShowSessions { name: String, key: ConnectionKey },
+}
+
+impl NoticeAction {
+    pub(crate) fn label(&self) -> Text {
+        match self {
+            Self::ShowSessions { .. } => t::sesswatch::show(),
+        }
+    }
 }
 
 pub struct TangramApp {
@@ -567,12 +586,27 @@ impl TangramApp {
     /// Shows a notice in every window until it is closed. `text` is resolved when drawn, so it follows a
     /// language switch.
     pub(crate) fn notify(&mut self, source: NoticeSource, error: bool, text: Text) {
-        self.push_notice(source, error, text, None);
+        self.push_notice(source, error, text, None, None);
     }
 
     /// A short message that goes away by itself after `shown` (e.g. "helper updated").
     pub(crate) fn notify_brief(&mut self, source: NoticeSource, text: Text, shown: Duration) {
-        self.push_notice(source, false, text, Some(Instant::now() + shown));
+        self.push_notice(source, false, text, Some(Instant::now() + shown), None);
+    }
+
+    /// A message about a connection with a button (and a chip); it goes away by itself after `shown`.
+    pub(crate) fn notify_action(
+        &mut self,
+        text: Text,
+        chip: Option<(Text, crate::style::Tone)>,
+        shown: Duration,
+        action: NoticeAction,
+    ) {
+        let expires = Some(Instant::now() + shown);
+        self.push_notice(NoticeSource::Connection, false, text, expires, Some(action));
+        if let Some(n) = self.notices.last_mut() {
+            n.chip = chip;
+        }
     }
 
     fn push_notice(
@@ -581,6 +615,7 @@ impl TangramApp {
         error: bool,
         text: Text,
         expires: Option<Instant>,
+        action: Option<NoticeAction>,
     ) {
         let id = self.next_notice;
         self.next_notice += 1;
@@ -590,6 +625,8 @@ impl TangramApp {
             error,
             text,
             expires,
+            action,
+            chip: None,
         });
     }
 
@@ -689,6 +726,8 @@ impl TangramApp {
             self.set_global_zoom(self.config.settings.window.zoom);
         }
         self.config_warnings();
+        // A deleted connection takes its last known sessions with it.
+        self.drop_gone_last_sessions();
         self.sync_helper_policies();
         // A changed `window.language` takes effect with the repaint below (texts resolve when drawn).
         crate::lang::apply(&self.config);
@@ -2124,7 +2163,7 @@ impl TangramApp {
         if blocks > 0 {
             let n = keys.len();
             self.win.disconnect = Some(crate::window::DisconnectConfirm {
-                text: t::app::disconnect_all(blocks, t::window::cancel(), n),
+                text: disconnect_all_text(n, blocks),
                 keys,
                 open_many: None,
                 seen: false,
@@ -2189,6 +2228,10 @@ impl TangramApp {
     /// terminals that ask (`window.confirm_close_terminal`), unsaved files or detached
     /// windows that close along, a question is shown in that window first.
     pub(crate) fn request_close(&mut self, target: CloseTarget) {
+        // The program quits as soon as the durable sessions ended (`sessquit.rs`).
+        if self.remote.quit_end.is_some() {
+            return;
+        }
         let Some(plan) = closing::plan(&self.session, target) else {
             return;
         };
@@ -2207,6 +2250,8 @@ impl TangramApp {
                     durable: Vec::new(),
                     transfers,
                     detached_choice: false,
+                    quit: None,
+                    root: None,
                 });
                 return;
             }
@@ -2229,6 +2274,8 @@ impl TangramApp {
                     durable: Vec::new(),
                     transfers: 0,
                     detached_choice: true,
+                    quit: None,
+                    root: None,
                 });
                 return;
             }
@@ -2240,14 +2287,15 @@ impl TangramApp {
         // Durable sessions: their own question; their programs keep running if wanted.
         let live = self.live_durable(&plan.blocks);
         let durable = if closing::asks_durable(&plan, &live) {
-            live
+            live.clone()
         } else {
             Vec::new()
         };
         let terminals: Vec<closing::TermEntry> = self
             .terminal_entries(&plan.blocks)
             .into_iter()
-            .filter(|e| closing::asks(mode, &e.activity) && !durable.contains(&e.block))
+            // The programs of a durable session do not end with its block or the program.
+            .filter(|e| closing::asks(mode, &e.activity) && !live.contains(&e.block))
             .collect();
         if !unsaved.is_empty() || !terminals.is_empty() || lists_detached || !durable.is_empty() {
             let mut busy_text = match (&terminals[..], plan.target) {
@@ -2270,6 +2318,24 @@ impl TangramApp {
                     Some(b) => closing::paragraphs(b, d),
                     None => d,
                 });
+            }
+            // Without unsaved files the question about sessions that run on is part of this one.
+            if plan.quits && unsaved.is_empty() {
+                let servers = self.sessions_running_on();
+                if !servers.is_empty() {
+                    let s = crate::sessquit::sessions_text(&servers);
+                    let root = crate::sessquit::root_text(&servers);
+                    let text = match busy_text {
+                        Some(b) => closing::paragraphs(b, s),
+                        None => s,
+                    };
+                    let mut plan = plan;
+                    plan.sessions_asked = true;
+                    // Programs end: a stray Enter must not do it.
+                    let cursor = if terminals.is_empty() { 0 } else { 2 };
+                    self.ask_sessions_on_quit(plan, (text, root), cursor);
+                    return;
+                }
             }
             let text = if unsaved.is_empty() {
                 busy_text.unwrap_or_else(|| Text::data(""))
@@ -2296,11 +2362,13 @@ impl TangramApp {
                     durable,
                     transfers: 0,
                     detached_choice: false,
+                    quit: None,
+                    root: None,
                 });
                 return;
             }
         }
-        self.close_now(plan);
+        self.close_or_ask_sessions(plan);
     }
 
     /// The terminal blocks among `blocks` with what they are doing (for the close question).
@@ -2456,6 +2524,10 @@ impl TangramApp {
             }
             MenuCmd::DurableToggle(b) => {
                 self.request_durable_toggle(b);
+                return;
+            }
+            MenuCmd::DurableServer(i) => {
+                self.choose_free_sessions(i);
                 return;
             }
             MenuCmd::AdminTerminalHere(b) => {
@@ -2866,6 +2938,14 @@ impl eframe::App for TangramApp {
             );
         }
 
+        // Durable sessions without a block: the message when connecting and the chip of the status bar.
+        if let Some(t) = self.poll_session_watch() {
+            ctx.request_repaint_after_for(
+                t.saturating_duration_since(Instant::now()),
+                ViewportId::ROOT,
+            );
+        }
+
         let session = &self.session;
         self.transfers.poll(|b| session.locate_block(b).is_some());
         let ids: Vec<WindowId> = self.session.windows.iter().map(|w| w.id).collect();
@@ -2986,6 +3066,11 @@ impl TangramApp {
     }
 
     fn save_for_exit(&mut self) {
+        self.drop_gone_last_sessions();
+        let dir = self.config.paths.state_dir.clone();
+        self.remote
+            .watch
+            .leave_all(&dir, std::time::SystemTime::now());
         self.persist.shutdown(
             &self.session,
             terms(self.blocks.terms()),
@@ -3014,6 +3099,15 @@ fn disconnect_text(key: &ConnectionKey, terminals: usize, views: usize) -> Text 
         t::app::connect(),
         key,
         users_text(terminals, views),
+    )
+}
+
+/// The question "Disconnect all": `connections` live ones, used by `blocks` blocks.
+fn disconnect_all_text(connections: usize, blocks: usize) -> Text {
+    t::app::disconnect_all(
+        connections,
+        t::app::blocks_used(blocks),
+        t::window::cancel(),
     )
 }
 
@@ -3082,6 +3176,31 @@ mod tests {
     }
 
     #[test]
+    fn disconnect_all_counts_connections_and_blocks() {
+        let text = |c, b, l| disconnect_all_text(c, b).resolve_in(l);
+        let one = text(1, 1, Lang::En);
+        assert!(
+            one.starts_with("Disconnect 1 connection?\nUsed by 1 block;"),
+            "{one}"
+        );
+        let many = text(2, 3, Lang::En);
+        assert!(
+            many.starts_with("Disconnect all 2 connections?\nUsed by 3 blocks;"),
+            "{many}"
+        );
+        let one = text(1, 3, Lang::De);
+        assert!(
+            one.starts_with("1 Verbindung trennen?\nGenutzt von 3 Blöcken;"),
+            "{one}"
+        );
+        let many = text(2, 1, Lang::De);
+        assert!(
+            many.starts_with("Alle 2 Verbindungen trennen?\nGenutzt von 1 Block;"),
+            "{many}"
+        );
+    }
+
+    #[test]
     fn notices_follow_the_language() {
         // A stored notice is resolved when drawn: switching the language changes it too.
         let n = Notice {
@@ -3090,6 +3209,8 @@ mod tests {
             error: false,
             text: fonts::missing_font_warning("Nope", Some("Consolas")),
             expires: None,
+            action: None,
+            chip: None,
         };
         let en = tangram_i18n::with_language(Lang::En, || n.text.resolve());
         let de = tangram_i18n::with_language(Lang::De, || n.text.resolve());

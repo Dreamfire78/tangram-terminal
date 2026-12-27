@@ -29,7 +29,7 @@ This manual explains every feature from the user's point of view. If you are new
 7. [WSL](wsl.md): Windows Subsystem for Linux distributions.
 8. [Remote desktop (RDP)](rdp.md): Windows desktops in a block or in full screen.
 9. [Remote helper](remote-helper.md): the helper on SSH hosts and how to remove it, the `tt` command, durable sessions
-   (open, list, and end them), and Run as.
+   (open, list, and end them), Run as, and switching the user in a shell.
 10. [Files](files.md): the Directory block and file transfers.
 11. [Editor and viewers](editor-and-viewers.md): file blocks, the editor, Markdown, tables, pictures, logs, and command
     output.

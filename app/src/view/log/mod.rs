@@ -1473,18 +1473,22 @@ impl BlockContent for LogView {
                 None if s.feed.is_some() => Chip {
                     label: t::log::chip_stream_running(),
                     tone: Tone::Ok,
+                    tip: None,
                 },
                 Some(StreamEnd::Exit(0) | StreamEnd::Eof) => Chip {
                     label: t::log::chip_stream_ended(),
                     tone: Tone::Neutral,
+                    tip: None,
                 },
                 Some(StreamEnd::Exit(c)) => Chip {
                     label: t::log::chip_stream_exit(Text::data(c.to_string())),
                     tone: Tone::Err,
+                    tip: None,
                 },
                 _ => Chip {
                     label: t::log::chip_stream_ended(),
                     tone: Tone::Warn,
+                    tip: None,
                 },
             });
         }
@@ -1492,11 +1496,13 @@ impl BlockContent for LogView {
             Chip {
                 label: t::log::chip_following(),
                 tone: Tone::Ok,
+                tip: None,
             }
         } else {
             Chip {
                 label: t::log::chip_paused(),
                 tone: Tone::Warn,
+                tip: None,
             }
         })
     }

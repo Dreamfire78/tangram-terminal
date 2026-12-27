@@ -126,7 +126,7 @@ ssh-font-family = Font family for this connection only.
 ssh-font-size = Font size for this connection only.
 ssh-theme = Color scheme for this connection only.
 ssh-durable = Durable sessions: shells keep running on the remote host when the connection drops or Tangram Terminal exits (needs the helper). Not set or true = on, false = normal shells.
-ssh-durable-orphan = A durable session without an attached block ends after: "never", "1d" (default), "7d", "30d".
+ssh-durable-orphan = A durable session without an attached block ends after: "never" (default), "1d", "7d", "30d".
 ssh-helper = Helper on the remote host (files, system, durable sessions): true = use it and install/update it (consent given), false = never for this host, not set = ask when connecting.
 ssh-helper-update = Other version of the helper on the remote host: "auto" = replace it automatically after consent (default), "ask" = ask every time.
 ssh-password-secret = Name of a stored secret with the sign-in password (the password itself is never in this file).

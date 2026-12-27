@@ -6,6 +6,7 @@
 use std::ops::{Deref, DerefMut};
 
 use tangram_layout::Direction;
+use tangram_remote::HelperState;
 use tangram_ssh::HostParams;
 use tangram_testutil::TestDir;
 
@@ -903,4 +904,384 @@ fn a_shell_folder_question_is_kept_for_the_next_start() {
     assert!(again.create_view(b));
     assert!(asks(&mut again, b));
     assert_eq!(again.blocks.net_ask(&b), Some(NetAskFrom::Saved));
+}
+
+/// Notes a durable session on connection `web`, as last listed there.
+fn note_durable_session(app: &mut TestApp) {
+    let dir = app.config.paths.state_dir.clone();
+    std::fs::create_dir_all(&dir).expect("state folder");
+    let session = tangram_proto::SessionInfo {
+        id: "s1".into(),
+        state: tangram_proto::session::SessionState::Running,
+        attached: false,
+        pid: 1,
+        command: "bash".into(),
+        created: std::time::UNIX_EPOCH,
+        detached_since: None,
+        cols: 80,
+        rows: 24,
+        written: 0,
+        oldest: 0,
+    };
+    app.remote
+        .watch
+        .last
+        .note(&dir, "web", &[session], std::time::UNIX_EPOCH);
+}
+
+fn quit_question(app: &TestApp, wid: WindowId) -> Option<crate::sessquit::QuitStep> {
+    app.win_state(wid)?.confirm.as_ref()?.quit
+}
+
+#[test]
+fn quitting_asks_every_time_while_durable_sessions_run() {
+    let mut app = test_app();
+    app.no_close_questions();
+    let wid = app.first_window();
+    app.two_blocks(wid);
+    note_durable_session(&mut app);
+    for target in [CloseTarget::App(wid), CloseTarget::Window(wid)] {
+        app.in_frame(wid, |app| app.request_close(target));
+        assert!(!app.quitting, "{target:?}");
+        assert_eq!(
+            quit_question(&app, wid),
+            Some(crate::sessquit::QuitStep::Ask)
+        );
+        // "Cancel" is the third button, the one Esc presses; the next time it asks again.
+        app.in_frame(wid, |app| {
+            let c = app.win.confirm.take().expect("question");
+            assert_eq!(c.buttons(), 3);
+        });
+    }
+    // "Keep running" quits; the state is kept.
+    app.in_frame(wid, |app| app.request_close(CloseTarget::App(wid)));
+    app.in_frame(wid, |app| {
+        let c = app.win.confirm.take().expect("question");
+        assert_eq!(c.cursor, 0, "Enter keeps them running");
+        app.close_now(c.plan);
+    });
+    assert!(app.quitting);
+    assert_eq!(app.sessions_running_on().len(), 1);
+}
+
+#[test]
+fn terminals_that_ask_and_durable_sessions_are_one_question() {
+    let mut app = test_app();
+    let wid = app.first_window();
+    app.two_blocks(wid);
+    note_durable_session(&mut app);
+    app.config.settings.window.confirm_close_terminal = tangram_config::CloseTerminalGuard::Always;
+    app.in_frame(wid, |app| app.request_close(CloseTarget::App(wid)));
+    let c = app
+        .win_state(wid)
+        .and_then(|w| w.confirm.clone())
+        .expect("question");
+    assert!(c.plan.sessions_asked && c.quit.is_some());
+    assert_eq!(c.cursor, 2, "programs end: Enter cancels");
+    assert!(
+        c.text
+            .resolve_in(tangram_i18n::Lang::En)
+            .contains("web: 1 session")
+    );
+}
+
+#[test]
+fn ending_sessions_of_an_unreachable_host_waits_for_the_next_connect() {
+    let mut app = test_app();
+    app.no_close_questions();
+    let wid = app.first_window();
+    note_durable_session(&mut app);
+    app.in_frame(wid, |app| {
+        app.request_close(CloseTarget::App(wid));
+        let c = app.win.confirm.take().expect("question");
+        app.end_all_and_quit(c.plan);
+    });
+    assert!(app.quitting);
+    let dir = app.config.paths.state_dir.clone();
+    assert_eq!(app.remote.durable_close.take(&dir, "web"), ["s1"]);
+    // Told to end: no longer asked about.
+    assert!(app.sessions_running_on().is_empty());
+    // A new block does not take up what is about to end.
+    assert!(!app.leaving_sessions().is_empty());
+}
+
+#[test]
+fn closing_a_window_that_does_not_quit_asks_nothing_about_sessions_elsewhere() {
+    let mut app = test_app();
+    app.no_close_questions();
+    let wid = app.first_window();
+    note_durable_session(&mut app);
+    app.action(wid, Action::NewWindow);
+    let second = app.window_ids()[1];
+    app.in_frame(second, |app| app.request_close(CloseTarget::Window(second)));
+    assert_eq!(app.window_ids(), [wid]);
+    assert!(!app.quitting);
+}
+
+/// Reloads the configuration with `connections.toml` holding `text`.
+fn with_connections(app: &mut TestApp, text: &str) {
+    let file = app.config.paths.connections_file();
+    std::fs::create_dir_all(&app.config.paths.config_dir).expect("config folder");
+    std::fs::write(file, text).expect("connections.toml");
+    let config = Config::load(&app.config.paths).expect("configuration");
+    app.config = config;
+}
+
+const WEB: &str = "[[ssh]]\nname = \"web\"\nhost = \"web.example.test\"\nuser = \"u\"\n";
+
+fn web_key(app: &TestApp) -> ConnectionKey {
+    let r = app.config.connections.resolve_ssh("web").expect("web");
+    ConnectionKey::of(&crate::remote::host_params(&r, None))
+}
+
+/// The connections block shows the last known sessions only while the connection is not up, and nothing without a
+/// known state.
+#[test]
+fn last_sessions_are_shown_while_the_connection_is_down() {
+    let mut app = test_app();
+    with_connections(&mut app, WEB);
+    assert!(app.last_sessions().is_empty(), "no state yet");
+    note_durable_session(&mut app);
+    let last = app.last_sessions();
+    assert_eq!((last["web"].running, last["web"].until), (1, None));
+    let key = web_key(&app);
+    app.remote.states.insert(key.clone(), ConnState::Connected);
+    assert!(app.last_sessions().is_empty(), "the real list counts");
+    app.remote.states.insert(key, ConnState::Connecting);
+    assert_eq!(app.last_sessions().len(), 1, "not up yet");
+    // A time limit of the connection gives the latest end; here it passed long ago.
+    with_connections(&mut app, &format!("{WEB}durable_orphan = \"1d\"\n"));
+    let web = &app.last_sessions()["web"];
+    assert!(web.until.is_some() && web.expired);
+}
+
+/// Sessions whose time limit passed while the connection was down still make quitting ask, named as expired;
+/// without any session it does not ask.
+#[test]
+fn quitting_asks_about_expired_sessions_too() {
+    let mut app = test_app();
+    app.no_close_questions();
+    let wid = app.first_window();
+    with_connections(&mut app, &format!("{WEB}durable_orphan = \"1d\"\n"));
+    note_durable_session(&mut app);
+    let servers = app.sessions_running_on();
+    assert!(servers[0].ids.is_empty());
+    assert_eq!(servers[0].expired, ["s1"]);
+    // Connected, the limit does not count (the daemon does).
+    let key = web_key(&app);
+    app.remote.states.insert(key.clone(), ConnState::Connected);
+    assert_eq!(app.sessions_running_on()[0].ids, ["s1"]);
+    app.remote.states.remove(&key);
+    app.in_frame(wid, |app| app.request_close(CloseTarget::App(wid)));
+    assert!(!app.quitting);
+    let c = app.win_state(wid).and_then(|w| w.confirm.clone());
+    let text = c.expect("question").text.resolve_in(tangram_i18n::Lang::En);
+    assert!(text.contains("have probably ended"), "{text}");
+    assert!(text.contains("time limit passed"), "{text}");
+    // "End all" marks them for the next connect.
+    app.in_frame(wid, |app| {
+        let c = app.win.confirm.take().expect("question");
+        app.end_all_and_quit(c.plan);
+    });
+    assert!(app.quitting);
+    let dir = app.config.paths.state_dir.clone();
+    assert_eq!(app.remote.durable_close.take(&dir, "web"), ["s1"]);
+}
+
+#[test]
+fn quitting_without_sessions_asks_nothing() {
+    let mut app = test_app();
+    app.no_close_questions();
+    let wid = app.first_window();
+    with_connections(&mut app, &format!("{WEB}durable_orphan = \"1d\"\n"));
+    assert!(app.sessions_running_on().is_empty());
+    app.in_frame(wid, |app| app.request_close(CloseTarget::App(wid)));
+    assert!(app.quitting);
+}
+
+#[test]
+fn a_deleted_connection_takes_its_last_sessions_with_it() {
+    let mut app = test_app();
+    with_connections(&mut app, WEB);
+    note_durable_session(&mut app);
+    let dir = app.config.paths.state_dir.clone();
+    app.drop_gone_last_sessions();
+    assert_eq!(app.remote.watch.last.servers(&dir).len(), 1);
+    // A file that cannot be read says nothing about what was deleted.
+    with_connections(&mut app, "[[ssh]\n");
+    app.drop_gone_last_sessions();
+    assert_eq!(app.remote.watch.last.servers(&dir).len(), 1);
+    with_connections(&mut app, "");
+    app.drop_gone_last_sessions();
+    assert!(app.remote.watch.last.servers(&dir).is_empty());
+    assert!(!dir.join("durable-seen.json").exists(), "written");
+}
+
+/// A connected app that knows session `s1` with a root shell on `web`; block 1 waits for a click with it (restored),
+/// block 2 looks for it. A second connection has its own session.
+fn app_before_removal() -> (TestApp, ConnectionKey, BlockId, BlockId) {
+    let mut app = test_app();
+    app.no_close_questions();
+    let wid = app.first_window();
+    let (waits, looks) = app.two_blocks(wid);
+    let other = "[[ssh]]\nname = \"db\"\nhost = \"db.example.test\"\nuser = \"u\"\n";
+    with_connections(&mut app, &format!("{WEB}{other}"));
+    let key = web_key(&app);
+    let dir = app.config.paths.state_dir.clone();
+    let root = tangram_layout::RunAs::new("root", tangram_layout::Via::Sudo);
+    let shells = app.remote.watch.last.shells(&dir);
+    shells.restore("web", "s1", vec![root], Instant::now());
+    note_durable_session(&mut app);
+    for b in [waits, looks] {
+        let spec = app.session.spec_mut(b).expect("block");
+        *spec = BlockSpec::ssh_terminal("web")
+            .with_durable(Some(tangram_layout::DurableRef { id: "s1".into() }));
+    }
+    let view = app.waiting_to_connect(waits).expect("waits for a click");
+    app.blocks.set_term(waits, view);
+    let slot = SshSlot::new(
+        crate::remote::host_params(
+            &app.config.connections.resolve_ssh("web").expect("web"),
+            None,
+        ),
+        PromptPolicy::NoPrompts,
+    );
+    let state = crate::durable::Durable::unreachable("s1");
+    app.blocks.term_mut(&looks).expect("terminal block").ssh = Some(SshView {
+        slot,
+        name: "web".into(),
+        cwd: None,
+        durable: Some(Arc::new(std::sync::Mutex::new(Some(state)))),
+        run_as: None,
+    });
+    app.remote.durable_close.add(&dir, "web", "s0".into());
+    app.remote.durable_close.add(&dir, "db", "d1".into());
+    let free = |name: &str, key: ConnectionKey| crate::sesswatch::Free {
+        name: name.into(),
+        key,
+        running: 1,
+        ended: 0,
+        oldest: std::time::UNIX_EPOCH,
+        shells: Vec::new(),
+    };
+    let db = ConnectionKey::new("db", "u", "db.example.test", 22);
+    app.remote.watch.free = vec![free("web", key.clone()), free("db", db)];
+    (app, key, waits, looks)
+}
+
+fn spec_session(app: &TestApp, b: BlockId) -> Option<String> {
+    match app.session.spec(b) {
+        Some(BlockSpec::Terminal { durable, .. }) => durable.as_ref().map(|d| d.id.clone()),
+        _ => None,
+    }
+}
+
+/// After the helper and all sessions were removed the program knows no session of that connection any more, and no
+/// block looks for one; other connections keep theirs.
+#[test]
+fn removing_the_helper_forgets_the_sessions_of_the_connection() {
+    let left = tangram_remote::RemoveKind::Left {
+        dir: "~/.tangram".into(),
+    };
+    let err = |kind| tangram_remote::RemoveError {
+        host: "web".into(),
+        kind,
+    };
+    for result in [Ok(tangram_remote::Removed::default()), Err(err(left))] {
+        let (mut app, key, waits, looks) = app_before_removal();
+        let dir = app.config.paths.state_dir.clone();
+        app.helper_removed(key, "web".into(), result);
+        assert_eq!(spec_session(&app, waits), None, "starts with a new one");
+        let d = app.blocks.term(&looks).and_then(|v| v.durable());
+        assert!(d.expect("durable").closing(), "ends instead of retrying");
+        assert!(app.remote.watch.last.servers(&dir).is_empty());
+        assert!(!dir.join("durable-seen.json").exists(), "also on disk");
+        assert!(app.remote.watch.last.known_shells().is_empty());
+        assert_eq!(app.remote.durable_close.all(&dir), ["d1"]);
+        let free = &app.remote.watch.free;
+        assert_eq!(free.len(), 1);
+        assert_eq!(free[0].name, "db");
+        // The worker of the block ended: nothing is left to ask about.
+        app.blocks.term_mut(&looks).expect("block").ssh = None;
+        assert!(app.sessions_running_on().is_empty());
+        assert!(app.last_sessions().is_empty());
+    }
+}
+
+/// When the removal failed, sessions may still run: everything stays as it was.
+#[test]
+fn a_failed_removal_keeps_what_is_known() {
+    for kind in [
+        tangram_remote::RemoveKind::Timeout,
+        tangram_remote::RemoveKind::Busy { sessions: 1 },
+        tangram_remote::RemoveKind::Processes { pids: vec![7] },
+    ] {
+        let (mut app, key, waits, looks) = app_before_removal();
+        let dir = app.config.paths.state_dir.clone();
+        let host = "web".into();
+        app.helper_removed(
+            key,
+            "web".into(),
+            Err(tangram_remote::RemoveError { host, kind }),
+        );
+        assert_eq!(spec_session(&app, waits).as_deref(), Some("s1"));
+        let d = app.blocks.term(&looks).and_then(|v| v.durable());
+        assert!(!d.expect("durable").closing());
+        let servers = app.sessions_running_on();
+        assert_eq!(servers[0].ids, ["s1"]);
+        assert_eq!(servers[0].shells, ["root"]);
+        assert_eq!(app.remote.durable_close.take(&dir, "web"), ["s0"]);
+        assert_eq!(app.remote.watch.free.len(), 2);
+    }
+}
+
+/// What is told about the durable sessions of a connection needs the login user's helper. A block that only looks
+/// at the machine as another user is enough to start it, but only one that is installed, accepted and not running.
+#[test]
+fn a_view_as_another_user_starts_the_login_users_helper() {
+    let mut app = test_app();
+    let wid = app.first_window();
+    let (term, _) = app.two_blocks(wid);
+    let accepted = format!("{WEB}helper = true\n");
+    with_connections(&mut app, &accepted);
+    let key = web_key(&app);
+    let as_root = tangram_layout::RunAs::new("root", tangram_layout::Via::Sudo);
+    let source = tangram_layout::Source::remote("web").with_run_as(Some(as_root));
+    let view = app
+        .session
+        .split_block(
+            term,
+            Direction::Down,
+            BlockSpec::directory("/").with_source(source),
+        )
+        .expect("split");
+    // Nothing connects in a test: the view waits for "Connect".
+    app.saved.defer.insert(view);
+    app.spawn_block(view, TermSize::default());
+    assert!(app.blocks_on(&key).is_empty(), "no terminal");
+    assert_eq!(app.view_blocks_on(&key), [view]);
+
+    let idle = |_: &ConnectionKey| HelperState::Idle;
+    assert_eq!(app.helpers_to_start(idle), [key]);
+    for state in [
+        HelperState::NotConnected,
+        HelperState::Off,
+        HelperState::NeedsInstall { update: false },
+        HelperState::NeedsInstall { update: true },
+        HelperState::Starting,
+        HelperState::Ready { generation: 1 },
+    ] {
+        assert!(
+            app.helpers_to_start(|_| state.clone()).is_empty(),
+            "{state:?}"
+        );
+    }
+    // Not accepted (or not answered yet) on this connection.
+    for text in [WEB.to_owned(), format!("{WEB}helper = false\n")] {
+        with_connections(&mut app, &text);
+        assert!(app.helpers_to_start(idle).is_empty(), "{text}");
+    }
+    with_connections(&mut app, &accepted);
+    app.close_block_now(view);
+    assert!(app.helpers_to_start(idle).is_empty(), "no block uses it");
 }

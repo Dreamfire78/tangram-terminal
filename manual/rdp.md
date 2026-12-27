@@ -5,6 +5,8 @@ can split it, move it, magnify it, and undock it, and keep it next to your termi
 other program. This chapter explains how to create a connection, sign in, and trust a server, and what the keyboard,
 mouse, and clipboard do in a session.
 
+The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
+
 ## Create an RDP connection
 
 There are three ways to create a connection:
@@ -13,8 +15,6 @@ There are three ways to create a connection:
   picker offers **Connect via RDP**.
 - **Use the form.** In the [Connections block](connections.md#manage), **Manage** section, click **+ RDP**.
 - **Edit `connections.toml` manually.** See [RDP entries in `connections.toml`](#rdp-entries-in-connectionstoml) below.
-
-The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
 ![The form for a new RDP connection with the groups Connection (Host, User, Port, Name, Tags), Sign-in, and the folded group Advanced](images/rdp-form.png)
 
@@ -84,8 +84,8 @@ stored certificate, so that you confirm again at the next connection.
 - **Keyboard and mouse.** Keys and mouse go to the remote desktop while the block has the focus. The server's mouse
   pointer is shown as your real cursor on Windows; on Linux, it is drawn into the picture.
 - **System keys.** Keys such as `Win` and `Alt+Tab` go to the session while the RDP block has the focus and is
-  connected. Otherwise they stay with your own desktop. On Linux, this needs help from the desktop: under X11 the
-  program grabs the keyboard, under Wayland it asks the desktop to stop handling its own shortcuts (GNOME asks you
+  connected. Otherwise they stay with your own desktop. On Linux, this needs help from the desktop: under X11,
+  the program grabs the keyboard; under Wayland, it asks the desktop to stop handling its own shortcuts (GNOME asks you
   once). Some shortcuts of the desktop, such as `Win+L` or `Ctrl+Shift+Esc`, can stay with the local desktop even then.
 - **The block menu.** The block menu (☰ in the block header) has **Disconnect**, **Reconnect**, **Full screen**, and
   **Send Ctrl+Alt+Del**. Use **Send Ctrl+Alt+Del** to send that key combination to the remote host.
@@ -152,7 +152,7 @@ Two ways to change that:
 
 - **Per connection.** Switch on **Navigation keys** (**Send Ctrl+Shift/Alt to the session**) so that the keys for moving
   between blocks and tabs also go to the session.
-- **Per action.** In *Settings › Keyboard shortcuts* every action has a switch **RDP: session** or **RDP: Tangram
+- **Per action.** In *Settings › Keyboard shortcuts*, every action has a switch **RDP: session** or **RDP: Tangram
   Terminal**; see [Keyboard shortcuts](keyboard-shortcuts.md). A choice there takes precedence over the connection's
   switch. It is stored in the section `[rdp_shortcuts]` of `settings.toml` (`"session"` or `"local"` per action).
 
@@ -240,11 +240,11 @@ supported. Pictures, keyboard, mouse, and the text clipboard are.
 
 ## Example
 
-You manage a Windows file server and a few Linux servers. Put the RDP connection of the file server into
-the same tab as your SSH terminals: press `Alt+Shift+G`, choose the connection under **Manage**, and press `Enter`.
-Magnify the desktop with `Alt+M` when you need the full space, un-magnify it with `Alt+M`, and use `Ctrl+Shift+Left` to
-jump back to the terminal next to it. Copy the output of a PowerShell command in the remote desktop and paste it into
-your terminal: the clipboard is shared.
+You manage a Windows file server and a few Linux servers and want the desktop of the file server in the same tab as your
+SSH terminals. Set **Open new blocks** of the RDP connection to **Next to the active block**. Then click into a
+terminal, press `Alt+G`, choose the connection, and press `Enter`. Magnify the desktop with `Alt+M` when you need the
+full space, un-magnify it with `Alt+M`, and use `Ctrl+Shift+Left` to jump back to the terminal next to it. Copy the
+output of a PowerShell command in the remote desktop and paste it into your terminal: the clipboard is shared.
 
 ## See also
 

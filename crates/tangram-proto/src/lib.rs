@@ -5,6 +5,7 @@
 //! * `frame`: length-prefixed frames with a size limit, fragmentation, reassembly and the writer thread
 //!   (`Outbox`) that interleaves large messages with small ones.
 //! * `tt_cli`: the command line of `tt`, shared by the program and the helper.
+//! * `switch`: `tt sudo` / `tt su`: the marker in the terminal output and the bridge to the target user's helper.
 //! * `client`: `Connection` over any `Read`/`Write` pair (SSH exec channel, pipes of a child process) and the
 //!   blocking trait implementations `RemoteFs` (`tangram_fs::FileSystem`) and `RemoteSystem`
 //!   (`tangram_sys::SystemSource`). Like the local implementations they block; run them on worker threads.
@@ -22,6 +23,7 @@ pub mod msg;
 pub mod pipe;
 pub mod session;
 pub mod shell;
+pub mod switch;
 pub mod tt_cli;
 pub mod wire;
 

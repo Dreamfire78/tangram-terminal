@@ -195,7 +195,7 @@ impl EditForm {
             id: FieldId::DurableOrphan,
             label: t::conn::label_orphan(),
             value: String::new(),
-            placeholder: t::conn::ph_orphan_day(),
+            placeholder: t::conn::ph_orphan_never(),
             error: None,
             choices: Some(orphan_choices()),
             switch: None,

@@ -1,0 +1,23 @@
+# `tt sudo` / `tt su`: a shell as another user in a durable session (crates/tangram-helper/src/tt/switch.rs). Printed
+# in the language of the remote shell.
+
+# Wrong use (exit code 2).
+usage = Usage:\n  tt sudo [-u <user>]   shell as another user with sudo (without -u: root)\n  tt su [<user>]        shell as another user with su (without a user: root)\ntt view and tt edit work in that shell too.
+# The local `tt` (exit code 2).
+only-remote = tt sudo and tt su work only in durable sessions on a server.
+
+# The prompt of sudo; {user} is filled in by sudo.
+sudo-prompt = [sudo] password for {user}:
+
+# Errors, printed after “tt: ”.
+not-durable = tt sudo and tt su work only in durable sessions of Tangram Terminal.
+no-terminal = tt sudo and tt su need a terminal for input and output.
+hidden-processes = This server hides the processes of other users (hidepid). Tangram Terminal cannot check the shell of the other user, so tt sudo and tt su do not work here. You can switch by hand; tt is not available there.
+no-folder = No folder for the helper of the other user, it needs one that allows running programs: {detail}
+not-started = {program} cannot be started: {detail}
+sudo-limited = sudo allows only certain commands here, or asks for the password every time. tt sudo needs the right to start a shell as {user}. You can switch by hand; tt is not available there.
+sudo-refused = sudo refused the switch.
+su-refused = su refused the switch.
+su-unsupported = The su of this server is not supported (it lacks --session-command). Try tt sudo, or switch by hand; tt is not available there.
+no-login-shell = {user} has no shell for logging in.
+no-sockets = The helper cannot start as this user: {detail}

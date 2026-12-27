@@ -33,13 +33,13 @@ use tangram_proto::session::{
     SessionErrorKind,
 };
 use tangram_proto::{Connection, Item, RemoteError, Reply, Request, SessionInfo, StreamMsg, caps};
-use tangram_remote::{HelperState, SessionLinkError};
+use tangram_remote::{HelperState, MarkFilter, SessionLinkError};
 use tangram_ssh::{ConnState, DisconnectReason, NeedsInput};
 
 use crate::durable_pick::{Offer, Pick};
 use crate::remote_text;
 use crate::sync::lock;
-use tangram_term::{Backend, ExitStatus, TermError, TermSize, Waker};
+use tangram_term::{Backend, ExitStatus, Replay, TermError, TermSize, Waker};
 
 /// Why a durable block is in the state it shows. The words are made when drawn (so they follow the language);
 /// [`Why::text`] words it. Compared in tests, never parsed.
@@ -302,6 +302,10 @@ pub(crate) trait DurableEnv: Send + Sync {
     }
     /// Ends session `id` on the target (blocks; failures are ignored: the list is asked again).
     fn end_session(&self, _id: &str) {}
+    /// The output of session `id` has the marker of a shell of `tt sudo` / `tt su`. Never blocks.
+    fn shell_switched(&self, _id: &str, _ready: tangram_proto::switch::Ready) {}
+    /// `tt sudo` / `tt su` in session `id` asks for a password. Never blocks.
+    fn password_asked(&self, _id: &str, _prompt: tangram_proto::switch::Prompt) {}
 }
 
 /// The program's [`DurableEnv`]: the block's SSH connection, its session link and a normal shell (the answer
@@ -379,6 +383,18 @@ impl DurableEnv for SshEnv {
             Duration::from_secs(5),
         );
     }
+
+    fn shell_switched(&self, id: &str, ready: tangram_proto::switch::Ready) {
+        self.links
+            .helpers()
+            .shell_switched(&self.slot.key(), id, ready);
+    }
+
+    fn password_asked(&self, id: &str, prompt: tangram_proto::switch::Prompt) {
+        self.links
+            .helpers()
+            .password_asked(&self.slot.key(), id, prompt);
+    }
 }
 
 /// `CREATE` entries of the program (the helper adds the environment of the SSH login).
@@ -455,6 +471,18 @@ impl Durable {
             cv: Condvar::new(),
             waker,
         })
+    }
+
+    /// The state of a block that looks for session `id` and does not reach it, without a worker.
+    #[cfg(test)]
+    pub fn unreachable(id: &str) -> Arc<Self> {
+        let d = Self::new(Some(id.into()), None, TermSize::default(), Arc::new(|| {}));
+        d.set_phase(Phase::Disconnected {
+            reason: Why::NotConnected,
+            retry_at: None,
+            needs_input: false,
+        });
+        d
     }
 
     fn update(&self, f: impl FnOnce(&mut St)) {
@@ -666,6 +694,33 @@ impl Durable {
         }
     }
 
+    /// Hands `password` to the daemon for the `tt sudo` / `tt su` (`to`: kind and target) that asks in session `id`
+    /// (see [`tangram_proto::Connection::switch_password`]). Blocks up to `wait` and longer: not for the UI thread.
+    pub fn send_switch_password(
+        &self,
+        id: &str,
+        password: &tangram_proto::SecretBytes,
+        wait: Duration,
+        to: (tangram_proto::switch::SwitchVia, &str),
+        asker: Option<&str>,
+    ) -> Result<(), RemoteError> {
+        let conn = {
+            let st = lock(&self.st);
+            let attached = matches!(st.phase, Some(Phase::Attached));
+            let same = attached && st.id.as_deref() == Some(id);
+            st.conn.clone().filter(|_| same)
+        };
+        match conn {
+            Some(c) => c.switch_password(id, password, wait, to.0, to.1, asker),
+            None => Err(RemoteError::Session(
+                tangram_proto::session::SessionError::new(
+                    SessionErrorKind::NotFound,
+                    "not attached",
+                ),
+            )),
+        }
+    }
+
     /// "Beenden" was chosen and the worker has not ended yet: it still closes the session on the target (the
     /// connection must stay until then).
     pub fn closing(&self) -> bool {
@@ -808,13 +863,16 @@ impl tangram_term::Starter for DurableStarter {
         let d = Durable::new(cfg.id.clone(), hint, size, Arc::clone(&self.waker));
         *lock(&self.current) = Some(Arc::clone(&d));
         let (tx, rx) = mpsc::sync_channel(OUT_QUEUE);
+        let replay = Arc::new(Replay::default());
         let w = Arc::clone(&d);
         let env = Arc::clone(&self.env);
+        let told = Arc::clone(&replay);
         std::thread::Builder::new()
             .name("tangram-durable".into())
             .spawn(move || {
                 let out = Out {
                     tx,
+                    replay: told,
                     d: Arc::clone(&w),
                 };
                 let end = run(&w, &*env, &cfg, &out);
@@ -832,6 +890,7 @@ impl tangram_term::Starter for DurableStarter {
                 pending: Vec::new(),
                 pos: 0,
             })),
+            replay,
         }))
     }
 }
@@ -840,6 +899,7 @@ impl tangram_term::Starter for DurableStarter {
 pub(crate) struct DurableBackend {
     d: Arc<Durable>,
     reader: Mutex<Option<OutReader>>,
+    replay: Arc<Replay>,
 }
 
 struct OutReader {
@@ -870,6 +930,10 @@ impl Read for OutReader {
 }
 
 impl Backend for DurableBackend {
+    fn replay(&self) -> Option<Arc<Replay>> {
+        Some(Arc::clone(&self.replay))
+    }
+
     fn take_reader(&self) -> Result<Box<dyn Read + Send>, TermError> {
         lock(&self.reader)
             .take()
@@ -980,14 +1044,23 @@ impl Backend for DurableBackend {
 /// Output towards the terminal (bounded: a slow terminal slows the session down through the credits).
 struct Out {
     tx: SyncSender<Vec<u8>>,
+    /// Told about every piece before it is sent (the terminal answers no queries of a replay).
+    replay: Arc<Replay>,
     d: Arc<Durable>,
 }
 
 impl Out {
-    fn send(&self, mut bytes: Vec<u8>) -> bool {
+    /// Live output, or a line of the program.
+    fn send(&self, bytes: Vec<u8>) -> bool {
+        self.send_as(bytes, false)
+    }
+
+    /// `replayed`: old output of the session played again.
+    fn send_as(&self, mut bytes: Vec<u8>, replayed: bool) -> bool {
         if bytes.is_empty() {
             return true;
         }
+        self.replay.announce(bytes.len(), replayed);
         loop {
             match self.tx.try_send(bytes) {
                 Ok(()) => return true,
@@ -1076,6 +1149,11 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
     let mut created = cfg.id.is_some();
     // After a restart of the program the emulator is empty: replay everything held.
     let mut offset: Option<u64> = None;
+    // The session was made just now: what it wrote before the first attach is no replay, a new shell waits for
+    // the answers to its first queries.
+    let mut fresh = false;
+    // Lives as long as the offset: it may hold back the last bytes of a lost attach.
+    let mut marks = MarkFilter::default();
     let mut connected_once = false;
     let mut asked = false;
     // A new block connects with the block's policy; reconnects never ask.
@@ -1333,9 +1411,20 @@ fn run(d: &Durable, env: &dyn DurableEnv, cfg: &DurableConfig, out: &Out) -> Exi
                 }
             }
             offset = Some(0);
+            fresh = true;
         }
         // 4. Attach and stream.
-        match attach(d, &conn, cfg, out, &mut offset, &mut backoff) {
+        match attach(
+            d,
+            env,
+            &conn,
+            cfg,
+            out,
+            &mut offset,
+            std::mem::take(&mut fresh),
+            &mut marks,
+            &mut backoff,
+        ) {
             Attach::Exited(status) => {
                 if let Some(id) = d.id() {
                     let _ = conn.request_async(&Request::SessionClose { id }, |_| {});
@@ -1601,13 +1690,18 @@ fn run_plain(
         .unwrap_or_else(|| ExitStatus::exited(None))
 }
 
-/// One attach: replay from `offset` (or all after a restart), then follow. Credits every item.
+/// One attach: replay from `offset` (or all after a restart), then follow. Credits every item. `fresh`: the first
+/// attach right after the session was made, nothing of it is a replay.
+#[allow(clippy::too_many_arguments)]
 fn attach(
     d: &Durable,
+    env: &dyn DurableEnv,
     conn: &Connection,
     cfg: &DurableConfig,
     out: &Out,
     offset: &mut Option<u64>,
+    fresh: bool,
+    marks: &mut MarkFilter,
     backoff: &mut Backoff,
 ) -> Attach {
     let (id, size) = {
@@ -1616,7 +1710,7 @@ fn attach(
     };
     let from = *offset;
     let req = Request::SessionAttach(AttachSession {
-        id,
+        id: id.clone(),
         from,
         cols: size.cols,
         rows: size.rows,
@@ -1628,6 +1722,8 @@ fn attach(
         Err(e) => return Attach::Broken(Why::Remote(e)),
     };
     let mut exit: Option<ExitStatus> = None;
+    // Output before this offset is a replay.
+    let mut live_from = 0;
     loop {
         if d.stopping() {
             // Dropping the handle cancels the stream: detached, the shell runs on.
@@ -1655,6 +1751,8 @@ fn attach(
                     out.line(&t::term_end::durable_output_gap().resolve());
                 }
                 *offset = Some(s.start);
+                marks.attached(s.start, s.written);
+                live_from = if fresh { 0 } else { s.written };
                 backoff.reset();
                 d.update(|st| {
                     st.conn = Some(conn.clone());
@@ -1681,8 +1779,27 @@ fn attach(
                 let end = o + bytes.len() as u64;
                 if end > have {
                     let skip = usize::try_from(have.saturating_sub(o)).unwrap_or(0);
-                    if !out.send(bytes[skip.min(bytes.len())..].to_vec()) {
-                        return Attach::Stopped;
+                    let new = &bytes[skip.min(bytes.len())..];
+                    let at = o.max(have);
+                    // One item can hold the end of the replay and the first live output.
+                    let old = usize::try_from(live_from.saturating_sub(at)).unwrap_or(usize::MAX);
+                    let (old, live) = new.split_at(old.min(new.len()));
+                    let live_at = at + old.len() as u64;
+                    for (at, piece, replayed) in [(at, old, true), (live_at, live, false)] {
+                        if piece.is_empty() {
+                            continue;
+                        }
+                        let new = marks.feed(at, piece.to_vec());
+                        // Before the output: that may wait for the terminal, the markers are good for seconds only.
+                        for ready in new.ready {
+                            env.shell_switched(&id, ready);
+                        }
+                        for prompt in new.prompts {
+                            env.password_asked(&id, prompt);
+                        }
+                        if !out.send_as(new.bytes, replayed) {
+                            return Attach::Stopped;
+                        }
                     }
                     *offset = Some(end);
                 }
@@ -1695,6 +1812,7 @@ fn attach(
             StreamMsg::End(Ok(Reply::SessionEnd(r))) => {
                 return match r {
                     EndReason::Exited => {
+                        out.send(marks.finish());
                         Attach::Exited(exit.unwrap_or_else(|| ExitStatus::exited(None)))
                     }
                     EndReason::Closed => Attach::Closed,

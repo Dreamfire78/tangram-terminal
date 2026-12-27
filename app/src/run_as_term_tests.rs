@@ -65,6 +65,7 @@ struct FakeStage {
     rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
     exit: Mutex<Option<ExitStatus>>,
     shell: Mutex<bool>,
+    replay: Arc<Replay>,
 }
 
 impl FakeStage {
@@ -78,10 +79,14 @@ impl FakeStage {
             rx: Mutex::new(Some(rx)),
             exit: Mutex::new(None),
             shell: Mutex::new(false),
+            replay: Arc::default(),
         });
         let Some(start) = start else {
             // An attach: the ring's replay holds an old prompt of another start; the shell runs.
-            s.out(&marker("PW", "0badc0de"));
+            let old = marker("PW", "0badc0de");
+            s.replay.announce(old.len() + 3, true);
+            s.out(&old);
+            s.out(b"old");
             s.out(b"root-shell$ ");
             *lock(&s.shell) = true;
             return s;
@@ -105,6 +110,7 @@ impl FakeStage {
         s
     }
 
+    /// Live output (an attach announced its replay before).
     fn out(&self, b: &[u8]) {
         if let Some(tx) = lock(&self.tx).as_ref() {
             let _ = tx.send(b.to_vec());
@@ -124,6 +130,10 @@ impl FakeStage {
 }
 
 impl Backend for FakeStage {
+    fn replay(&self) -> Option<Arc<Replay>> {
+        Some(Arc::clone(&self.replay))
+    }
+
     fn take_reader(&self) -> Result<Box<dyn Read + Send>, TermError> {
         let rx = lock(&self.rx).take().unwrap();
         Ok(Box::new(OutReader {
@@ -552,6 +562,22 @@ fn attaching_a_restored_session_never_sends_and_hides_old_prompts() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!h.seen().contains("TANGRAM-RUNAS"), "{}", h.seen());
+}
+
+/// The terminal learns which output is a replay also through the filter that takes the markers out.
+#[test]
+fn the_replay_of_a_restored_session_is_passed_on() {
+    let mut h = harness(Via::Sudo, Cfg::default(), true, true, true);
+    let b = h.start();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !h.seen().contains("root-shell$ ") {
+        assert!(Instant::now() < deadline, "{}", h.seen());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let replay = b.replay().unwrap();
+    let seen = h.seen();
+    let parts: Vec<_> = split_replay(Some(&replay), seen.as_bytes()).collect();
+    assert_eq!(parts, [(&b"old"[..], true), (&b"root-shell$ "[..], false)]);
 }
 
 /// A block the tree of sessions attaches (a new block, not a restore) to a session that runs as another

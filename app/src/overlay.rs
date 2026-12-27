@@ -8,14 +8,14 @@ use eframe::egui::{
     self, Align2, FontFamily, FontId, Id, Rect, Sense, Stroke, StrokeKind, ViewportId, pos2, vec2,
 };
 
-use crate::app::TangramApp;
+use crate::app::{NoticeAction, TangramApp};
 use crate::palette::{AppColor, Tok};
 use crate::picker::PickerOutcome;
 use crate::render::Metrics;
 use crate::search::BarClick;
 use crate::style;
 use crate::tiles::{BlockGeom, Icon, paint_icon};
-use crate::view::ui::{ACCENT, BTN_HOVER, DIM, NOTICE, NOTICE_ERROR, STRONG};
+use crate::view::ui::{ACCENT, BTN_HOVER, ButtonLook, DIM, NOTICE, NOTICE_ERROR, STRONG};
 use tangram_i18n::t;
 use tangram_i18n_egui::{PainterText, ResponseText};
 
@@ -62,11 +62,26 @@ impl TangramApp {
         let width = (area.width() - 24.0).clamp(100.0, 900.0);
         let mut y = area.max.y - 8.0;
         let mut close = Vec::new();
+        let mut run = None;
         let painter = ui.painter();
         for n in self.notices.iter().rev().take(5) {
             // Resolved now: a language switch also changes the notices already shown.
-            let galley = painter.layout_t(&n.text, font.clone(), STRONG.c(), width - 40.0);
-            let h = galley.size().y + 12.0;
+            let action = n.action.as_ref().map(|a| {
+                let label = a.label();
+                let w = crate::view::ui::button_width(painter, &label);
+                (a, label, w)
+            });
+            let action_w = action.as_ref().map_or(0.0, |(_, _, w)| w + 10.0);
+            // In a narrow window the text needs the room (it says the same).
+            let chip = n
+                .chip
+                .as_ref()
+                .map(|c| (c, style::chip_width(painter, &c.0)));
+            let chip = chip.filter(|(_, w)| width - 40.0 - action_w - w >= 260.0);
+            let chip_w = chip.map_or(0.0, |(_, w)| w + 10.0);
+            let text_w = (width - 40.0 - action_w - chip_w).max(60.0);
+            let galley = painter.layout_t(&n.text, font.clone(), STRONG.c(), text_w);
+            let h = (galley.size().y + 12.0).max(if n.action.is_some() { 32.0 } else { 0.0 });
             let r = Rect::from_min_size(pos2(area.center().x - width / 2.0, y - h), vec2(width, h));
             y -= h + 6.0;
             painter.rect_filled(
@@ -80,7 +95,33 @@ impl TangramApp {
                 Stroke::new(1.0, Tok(AppColor::ToastBorder)),
                 StrokeKind::Inside,
             );
-            painter.galley(r.min + vec2(10.0, 6.0), galley, STRONG.c());
+            let text_y = if n.action.is_some() {
+                (h - galley.size().y) / 2.0
+            } else {
+                6.0
+            };
+            painter.galley(r.min + vec2(10.0, text_y), galley, STRONG.c());
+            if let Some(((text, tone), _)) = chip {
+                let right = r.max.x - 34.0 - action_w;
+                style::paint_chip_right(painter, right, r.center().y, text, *tone);
+            }
+            if let Some((a, label, w)) = &action {
+                let b = Rect::from_min_size(
+                    pos2(r.max.x - 34.0 - w, r.center().y - 12.0),
+                    vec2(*w, 24.0),
+                );
+                if crate::view::ui::button(
+                    ui,
+                    painter,
+                    b,
+                    Id::unique(("notice-action", n.id)),
+                    label,
+                    ButtonLook::PLAIN,
+                ) {
+                    run = Some((*a).clone());
+                    close.push(n.id);
+                }
+            }
             // The close button sits on the last line: when the notice below is closed and this one slides down, its button
             // is where the other one was, so a second click closes the next one instead of hitting what lies behind.
             let b = Rect::from_min_size(pos2(r.max.x - 26.0, r.max.y - 24.0), vec2(20.0, 20.0));
@@ -99,6 +140,10 @@ impl TangramApp {
         }
         self.notices.retain(|n| !close.contains(&n.id));
         self.win.overlays = overlays;
+        match run {
+            Some(NoticeAction::ShowSessions { name, key }) => self.show_sessions_of(name, key),
+            None => {}
+        }
     }
 
     /// Runs the search of the open bar if needed (before drawing, so a jump to a match is
@@ -150,6 +195,13 @@ impl TangramApp {
     ) {
         let keys = self.win.focused && self.views_have_keyboard();
         let Some(picker) = self.win.picker.as_mut() else {
+            // Only if nobody else has taken the keyboard meanwhile.
+            if let Some(id) = self.win.picker_focus_return.take()
+                && ui.memory(|m| m.focused()).is_none()
+            {
+                ui.memory_mut(|m| m.request_focus(id));
+                ui.ctx().request_repaint();
+            }
             return;
         };
         // The list is anchored at the top of the window area.

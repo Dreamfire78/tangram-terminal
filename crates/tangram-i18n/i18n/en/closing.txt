@@ -92,3 +92,20 @@ durable = {what}\n“{end}” ends the shell on the remote host. “{keep}” ke
 close-all = Close all
 quit-button = Quit
 close = Close
+
+# Durable sessions when the program quits (app/src/sessquit.rs): a line per connection, then the hint.
+sentences = {first} {second}
+sessions-head = Durable sessions keep running:
+sessions-head-expired = These durable sessions have probably ended:
+sessions-entry[one] = • {name}: {n} session
+sessions-entry[other] = • {name}: {n} sessions
+sessions-entry-seen[one] = • {name}: {n} session (not connected, last seen {seen})
+sessions-entry-seen[other] = • {name}: {n} sessions (not connected, last seen {seen})
+sessions-entry-offline[one] = • {name}: {n} session (not connected)
+sessions-entry-offline[other] = • {name}: {n} sessions (not connected)
+sessions-entry-expired[one] = • {name}: {n} session (not connected, time limit passed)
+sessions-entry-expired[other] = • {name}: {n} sessions (not connected, time limit passed)
+sessions-hint = “{keep}” only quits {app}. “{end}” ends the sessions first; their shells and all programs in them are lost.
+sessions-hint-offline = Sessions without a connection then end the next time you connect.
+sessions-ending = Ending the durable sessions, then {app} quits …
+sessions-not-quit = {app} stays open because of this.

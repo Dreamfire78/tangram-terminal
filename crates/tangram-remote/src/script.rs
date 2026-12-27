@@ -8,6 +8,7 @@
 use std::fmt;
 
 use crate::issue::{RemoveError, RemoveKind, ScriptEnd};
+use crate::switch_shells::{self, SwitchShells};
 
 /// Folder of the helper on the target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -453,26 +454,129 @@ pub mod remove_code {
     pub const NOT_OWN: u32 = 42;
     /// The folder is still there after `rm` (no rights, busy file system).
     pub const LEFT: u32 = 43;
+    /// Processes of this program could not be ended: nothing is removed.
+    pub const PROCESSES: u32 = 44;
+    /// No `/proc`: the files are removed, but processes could not be looked for.
+    pub const UNCHECKED: u32 = 45;
 }
 
-/// Command that removes the helper: ends the given helper processes (only
-/// those that really are a `tangram-helper`) and deletes the helper's folder with everything below it, including
-/// the session daemon's socket folder. Refuses a folder that is not an absolute path, is a symbolic link, is not a
-/// directory or belongs to someone else; `rm -rf` never follows links inside it. Also removes the daemon's
-/// fall-back folder `/tmp/tangram-<uid>` under the same checks. A folder that is not there counts as removed.
-/// `pids`: processes of this program on the target (helper, session links, session daemon).
-pub fn remove_command(dir: &HelperDir, pids: &[u32]) -> String {
-    let d = dir.word();
+/// How the script of a start as another user ([`crate::run_as`]) begins on its command line. [`remove_command`]
+/// finds such starts by it (and by [`crate::run_as`]'s stage marker); its own script begins differently.
+pub(crate) const RUN_AS_SCRIPT_START: &str = "LC_ALL=C; export LC_ALL; umask 077; t=";
+
+/// Folders in which a start as another user puts its `tangram-runas.*` folder.
+pub(crate) const RUN_AS_DIRS: [&str; 3] = ["/tmp", "/var/tmp", "/dev/shm"];
+
+/// Statements that define the functions finding this user's processes of this program (`$d` is set before):
+///
+/// - `$u`: our uid; `$D`: the helper's folder without links in its parents (as the kernel names it in
+///   `/proc/<pid>/exe`; the folder itself may be gone already).
+/// - `own <pid>`: the process has our uid and runs in our PID namespace (root also sees containers, whose
+///   processes show the same paths).
+/// - `helpers`: PIDs that run `$D/bin/tangram-helper`, also of a deleted or replaced file (` (deleted)`, on NFS
+///   `.nfs…`), and those of `pids` that run a `…/bin/tangram-helper`. The kernel's link decides, never a name.
+/// - `starts`: PIDs of the login user's scripts that hold a helper as another user.
+///
+/// One `ls`/`grep` looks at all processes; only its few hits are checked one by one.
+fn process_functions(pids: &[u32], proc_dir: &str) -> Vec<String> {
     let list = pids
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(" ");
-    // Remove `$x` if it is a real folder of ours (never through a link).
-    let own = "if [ -L \"$x\" ]; then :; elif [ -d \"$x\" ]; then \
-         o=$(ls -ldn \"$x\" | tr -s \" \" | cut -d \" \" -f 3); \
-         if [ \"$o\" = \"$(id -u)\" ]; then rm -rf \"$x\"; fi; fi";
-    sh(&[
+    vec![
+        "u=$(id -u)".into(),
+        "D=$(cd \"${d%/*}\" 2>/dev/null && pwd -P)".into(),
+        "D=\"${D:-${d%/*}}\"; D=\"${D%/}/${d##*/}\"".into(),
+        format!("R=\"{proc_dir}\""),
+        format!("K=\" {list} \""),
+        "N=$(readlink \"$R/$$/ns/pid\" 2>/dev/null)".into(),
+        "own() { [ \"$(sed -n \"s/^Uid:[^0-9]*\\([0-9]*\\).*/\\1/p\" \"$R/$1/status\" 2>/dev/null)\" = \"$u\" ] && \
+         [ \"$(readlink \"$R/$1/ns/pid\" 2>/dev/null)\" = \"$N\" ]; }"
+            .into(),
+        "helper() { case \"$(readlink \"$R/$1/exe\" 2>/dev/null)\" in \
+         \"$D/bin/tangram-helper\"|\"$D/bin/tangram-helper (deleted)\"|\"$D/bin/.nfs\"*) return 0;; \
+         */bin/tangram-helper|*/bin/tangram-helper\" (deleted)\") \
+         case \"$K\" in *\" $1 \"*) return 0;; esac;; esac; return 1; }"
+            .into(),
+        "helpers() { for p in $(ls -ldn \"$R\"/[0-9]*/exe 2>/dev/null | \
+         sed -n -e \"s|^.*/\\([0-9][0-9]*\\)/exe -> .*/tangram-helper.*|\\1|p\" \
+         -e \"s|^.*/\\([0-9][0-9]*\\)/exe -> .*/bin/[.]nfs.*|\\1|p\"); do \
+         if own \"$p\" && helper \"$p\"; then echo \"$p\"; fi; done; }"
+            .into(),
+        format!(
+            "starts() {{ for p in $(grep -l TANGRAM-RUNAS-STAGE \"$R\"/[0-9]*/cmdline 2>/dev/null | \
+             sed -n \"s|^.*/\\([0-9][0-9]*\\)/cmdline\\$|\\1|p\"); do \
+             if own \"$p\"; then case \"$(tr \"\\000\" \" \" < \"$R/$p/cmdline\" 2>/dev/null)\" in \
+             \"sh -c {RUN_AS_SCRIPT_START}\"*) echo \"$p\";; esac; fi; done; }}"
+        ),
+    ]
+}
+
+/// Command that removes everything this program left on the target for the login user:
+///
+/// 1. Ends the processes of [`process_functions`] (helpers, session links, session daemons of every generation, also
+///    of a deleted file; `pids`: those the caller knows of) and the starts as another user. SIGTERM first, SIGKILL
+///    after 3 s. A daemon that stayed would make its socket folder again. A helper as another user cannot be
+///    signalled by the login user: it ends by itself once the script that holds it is gone (its stdin ends). The
+///    same holds for the shells of other users of `tt sudo` / `tt su` ([`crate::switch_shells`]): they are noted
+///    before step 1 and waited for after it.
+/// 2. Only when all are gone: deletes the helper's folder with everything below it (also the daemon's socket
+///    folder), the daemon's fall-back folder `/tmp/tangram-<uid>`, the `tangram-runas.*` folders and the unused
+///    `tangram-tt.*` folders of `tt sudo` / `tt su`. Only real folders of ours; `rm -rf` never follows links
+///    inside. Then 1 and 2 once more, for a process that a connected program started in between.
+///
+/// Shells of other users that did not end, folders of theirs that stayed and folders in use are named in the
+/// result ([`Removed`]); they do not fail the removal.
+///
+/// Refuses a folder that is not an absolute path, is a symbolic link, is not a directory or belongs to someone else.
+/// A folder that is not there counts as removed. The jobs users started in their shells are not touched.
+/// Without `/proc` nothing can be ended; the files are removed and the result says so
+/// ([`RemoveKind::Unchecked`]).
+pub fn remove_command(dir: &HelperDir, pids: &[u32]) -> String {
+    remove_command_with_proc(dir, pids, PROC)
+}
+
+/// [`remove_command`] also waiting for the shells of other users the caller found before it ended their sessions
+/// ([`switch_scan_command`]).
+pub fn remove_command_after(dir: &HelperDir, pids: &[u32], switched: &SwitchShells) -> String {
+    remove_script(dir, pids, switched, PROC)
+}
+
+/// Command that looks for the shells of other users of `tt sudo` / `tt su` this program started. Changes nothing.
+/// Result: [`parse_switch_scan`].
+pub fn switch_scan_command(dir: &HelperDir) -> String {
+    let mut s = vec![
+        "LC_ALL=C".into(),
+        "export LC_ALL".into(),
+        format!("d={}", dir.word()),
+    ];
+    s.extend(process_functions(&[], PROC));
+    s.extend(switch_shells::functions(&SwitchShells::default()));
+    s.extend(["scan".into(), switch_shells::report()]);
+    sh(&s)
+}
+
+/// What [`switch_scan_command`] found (nothing if it did not run).
+pub fn parse_switch_scan(out: &crate::exec::Output) -> SwitchShells {
+    SwitchShells::parse(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The kernel's process folder.
+const PROC: &str = "/proc";
+
+/// [`remove_command`] looking at the processes in `proc_dir` instead of `/proc` (tests).
+#[doc(hidden)]
+pub fn remove_command_with_proc(dir: &HelperDir, pids: &[u32], proc_dir: &str) -> String {
+    remove_script(dir, pids, &SwitchShells::default(), proc_dir)
+}
+
+fn remove_script(dir: &HelperDir, pids: &[u32], switched: &SwitchShells, proc_dir: &str) -> String {
+    let d = dir.word();
+    let run_as = RUN_AS_DIRS
+        .map(|b| format!("{b}/tangram-runas.*"))
+        .join(" ");
+    let mut s: Vec<String> = vec![
         "LC_ALL=C".into(),
         "export LC_ALL".into(),
         format!("d={d}"),
@@ -484,40 +588,185 @@ pub fn remove_command(dir: &HelperDir, pids: &[u32]) -> String {
             "if [ -L \"$d\" ]; then echo \"TANGRAM-REMOVE symlink\"; exit {}; fi",
             remove_code::SYMLINK
         ),
+        // A real folder (no link) of ours.
+        "mydir() { [ -L \"$1\" ] && return 1; [ -d \"$1\" ] && \
+         [ \"$(ls -ldn \"$1\" | tr -s \" \" | cut -d \" \" -f 3)\" = \"$(id -u)\" ]; }"
+            .into(),
         format!(
-            "if [ -e \"$d\" ]; then if [ -d \"$d\" ]; then :; else exit {}; fi; \
-             o=$(ls -ldn \"$d\" | tr -s \" \" | cut -d \" \" -f 3); \
-             if [ \"$o\" = \"$(id -u)\" ]; then :; else exit {}; fi; fi",
-            remove_code::NOT_OWN,
+            "if [ -e \"$d\" ]; then mydir \"$d\" || exit {}; fi",
             remove_code::NOT_OWN
         ),
+    ];
+    s.extend(process_functions(pids, proc_dir));
+    s.extend(switch_shells::functions(switched));
+    s.extend(switch_shells::copy_functions());
+    s.extend([
+        // Helpers as another user that run from our folders (their command line is readable for everybody).
         format!(
-            "for p in {list}; do e=$(readlink \"/proc/$p/exe\" 2>/dev/null); \
-             case \"$e\" in */bin/tangram-helper|*/bin/tangram-helper\" (deleted)\") kill \"$p\" 2>/dev/null;; esac; done"
+            "others() {{ for x in {run_as}; do if mydir \"$x\"; then \
+             grep -l \"^$x/tangram-helper\" \"$R\"/[0-9]*/cmdline 2>/dev/null; fi; done | \
+             sed -n \"s|^.*/\\([0-9][0-9]*\\)/cmdline\\$|\\1|p\"; }}"
         ),
-        "x=\"$d\"".into(),
-        own.into(),
-        "x=\"/tmp/tangram-$(id -u)\"".into(),
-        own.into(),
         format!(
-            "if [ -e \"$d\" ] || [ -L \"$d\" ]; then echo \"TANGRAM-REMOVE left\"; exit {}; fi",
-            remove_code::LEFT
+            "stop() {{ i=0; while :; do P=$(helpers; starts); O=$(others); \
+             [ -z \"$P$O\" ] && return 0; \
+             if [ $i -ge 30 ]; then echo {LEFT_PROCS} $P $O; exit {}; fi; \
+             if [ $i -ge 15 ]; then kill -s KILL $P; else kill -s TERM $P; fi 2>/dev/null; \
+             sleep 0.2 2>/dev/null || sleep 1; i=$((i+1)); done; }}",
+            remove_code::PROCESSES
         ),
+        format!(
+            "clear() {{ for x in \"$d\" \"/tmp/tangram-$u\" {run_as}; do \
+             if mydir \"$x\"; then rm -rf \"$x\"; fi; done; copies; }}"
+        ),
+        format!(
+            "if [ -r \"$R/$$/status\" ]; then scan; stop; {}; clear; stop; clear; else clear; fi",
+            switch_shells::wait()
+        ),
+        // What is left (no rights, busy file system).
+        "l=0".into(),
+        format!("if [ -e \"$d\" ] || [ -L \"$d\" ]; then echo \"{LEFT_DIR}\"; l=1; fi"),
+        format!(
+            "for x in \"/tmp/tangram-$u\" {run_as}; do \
+             if mydir \"$x\"; then echo \"{LEFT_DIR} $x\"; l=1; fi; done"
+        ),
+        format!("if [ $l = 1 ]; then exit {}; fi", remove_code::LEFT),
+        format!(
+            "if [ -r \"$R/$$/status\" ]; then :; else exit {}; fi",
+            remove_code::UNCHECKED
+        ),
+        // What `tt sudo` / `tt su` could not take along.
+        "n=0; for p in $M; do n=$((n+1)); done".into(),
+        format!("echo \"{SHELLS} $n\""),
+        format!("if [ -n \"$W\" ]; then echo \"{RUNNING}$W\"; fi"),
+        format!("for x in $F $(used); do if [ -d \"$x\" ]; then echo \"{KEPT} $x\"; fi; done"),
         format!("echo \"{REMOVED}\""),
-    ])
+    ]);
+    sh(&s)
+}
+
+/// Lines about shells of other users in the result.
+const SHELLS: &str = "TANGRAM-REMOVE shells";
+const RUNNING: &str = "TANGRAM-REMOVE running";
+const KEPT: &str = "TANGRAM-REMOVE keeps";
+
+/// What a removal did beyond deleting the helper's things: the shells of other users (`tt sudo` / `tt su`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Removed {
+    /// How many such shells ran and were ended with the removal.
+    pub shells: usize,
+    /// Processes of those shells that did not end (they belong to another user).
+    pub running: Vec<u32>,
+    /// Folders that stayed: of another user, or in use.
+    pub kept: Vec<String>,
+}
+
+impl Removed {
+    fn parse(text: &str) -> Self {
+        let mut r = Self::default();
+        for l in text.lines().map(str::trim) {
+            if let Some(n) = l.strip_prefix(SHELLS) {
+                r.shells = n.trim().parse().unwrap_or(0);
+            } else if let Some(p) = l.strip_prefix(RUNNING) {
+                r.running = p
+                    .split_whitespace()
+                    .filter_map(|p| p.parse().ok())
+                    .collect();
+            } else if let Some(f) = l.strip_prefix(KEPT) {
+                let f = f.trim().to_owned();
+                if !r.kept.contains(&f) {
+                    r.kept.push(f);
+                }
+            }
+        }
+        r
+    }
+}
+
+/// Prefix of the line with the processes that could not be ended.
+const LEFT_PROCS: &str = "TANGRAM-REMOVE procs";
+/// Prefix of the lines with the folders that could not be deleted (nothing after it: the helper's folder).
+const LEFT_DIR: &str = "TANGRAM-REMOVE left";
+
+/// Command that lists the session daemons of this user that hold at least one shell and are not `known` (the
+/// daemon the helper talks to): daemons of another generation or without a reachable socket, whose sessions nobody
+/// can list. Changes nothing. Result: [`parse_other_daemons`].
+pub fn other_daemons_command(dir: &HelperDir, known: Option<u32>) -> String {
+    let known = known.map(|p| p.to_string()).unwrap_or_default();
+    let mut s = vec![
+        "LC_ALL=C".into(),
+        "export LC_ALL".into(),
+        format!("d={}", dir.word()),
+    ];
+    s.extend(process_functions(&[], PROC));
+    s.extend([
+        format!(
+            "for p in $(helpers); do if [ \"$p\" = \"{known}\" ]; then continue; fi; \
+             case \"$(tr \"\\000\" \" \" < \"$R/$p/cmdline\" 2>/dev/null)\" in *\" session-daemon \"*) \
+             if grep -q \"^PPid:[^0-9]*$p\\$\" \"$R\"/[0-9]*/status 2>/dev/null; \
+             then echo \"{OTHER_DAEMON} $p\"; fi;; esac; done"
+        ),
+        format!("echo \"{OTHER_DAEMON} end\""),
+    ]);
+    sh(&s)
+}
+
+const OTHER_DAEMON: &str = "TANGRAM-DAEMON";
+
+/// The PIDs [`other_daemons_command`] found; `None`: it did not run to its end.
+pub fn parse_other_daemons(out: &crate::exec::Output) -> Option<Vec<u32>> {
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut pids = Vec::new();
+    for l in text.lines() {
+        match l.trim().strip_prefix(OTHER_DAEMON).map(str::trim) {
+            Some("end") => return Some(pids),
+            Some(p) => pids.extend(p.parse::<u32>()),
+            None => {}
+        }
+    }
+    None
 }
 
 /// Reads the removal script's result: `Err` says what happened (`host`: the target's name, `dir`: the folder as
 /// shown).
-pub fn parse_remove(out: &crate::exec::Output, host: &str, dir: &str) -> Result<(), RemoveError> {
+pub fn parse_remove(
+    out: &crate::exec::Output,
+    host: &str,
+    dir: &str,
+) -> Result<Removed, RemoveError> {
     let text = String::from_utf8_lossy(&out.stdout);
     let dir = dir.to_owned();
     let kind = match out.code() {
-        Some(0) if text.lines().any(|l| l.trim() == REMOVED) => return Ok(()),
+        Some(0) if text.lines().any(|l| l.trim() == REMOVED) => return Ok(Removed::parse(&text)),
         Some(remove_code::BAD_DIR) => RemoveKind::BadDir { dir },
         Some(remove_code::SYMLINK) => RemoveKind::Symlink { dir },
         Some(remove_code::NOT_OWN) => RemoveKind::NotOwn { dir },
-        Some(remove_code::LEFT) => RemoveKind::Left { dir },
+        Some(remove_code::LEFT) => {
+            let left: Vec<&str> = text
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix(LEFT_DIR))
+                .map(|x| match x.trim() {
+                    "" => dir.as_str(),
+                    x => x,
+                })
+                .collect();
+            RemoveKind::Left {
+                dir: if left.is_empty() {
+                    dir
+                } else {
+                    left.join(", ")
+                },
+            }
+        }
+        Some(remove_code::PROCESSES) => RemoveKind::Processes {
+            pids: text
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix(LEFT_PROCS))
+                .flat_map(str::split_whitespace)
+                .filter_map(|p| p.parse().ok())
+                .collect(),
+        },
+        Some(remove_code::UNCHECKED) => RemoveKind::Unchecked { dir },
         Some(c) => RemoveKind::Other(ScriptEnd::Code {
             code: c,
             stderr: tangram_proto::handshake::sanitize_output(out.stderr.as_bytes()),
@@ -541,6 +790,24 @@ pub fn start_sessions_command(dir: &HelperDir) -> String {
     sh(&[format!("exec {}/bin/tangram-helper --sessions", dir.word())])
 }
 
+/// Runs the installed helper as the way to the shell of a switch (`tt sudo` / `tt su`): `session` is the PID of the
+/// shell of the durable session. The secret of the marker goes over stdin, never here. `None`: not a socket the helper
+/// names.
+pub(crate) fn bridge_command(
+    dir: &HelperDir,
+    ready: &tangram_proto::switch::Ready,
+    session: u32,
+) -> Option<String> {
+    tangram_proto::switch::is_bridge_socket(&ready.socket).then(|| {
+        sh(&[format!(
+            "exec {}/bin/tangram-helper bridge {} {} {session}",
+            dir.word(),
+            ready.socket,
+            ready.uid
+        )])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +818,20 @@ mod tests {
         let d = HelperDir::default();
         assert!(start_sessions_command(&d).contains("tangram-helper --sessions"));
         assert!(!start_command(&d).contains("--sessions"));
+    }
+
+    #[test]
+    fn the_bridge_command_has_no_secret_and_takes_only_sockets_of_the_helper() {
+        let mut r = tangram_proto::switch::Ready {
+            socket: "/tmp/tangram-tts.0123456789abcdef/b.sock".into(),
+            uid: 1001,
+            secret: "ab".repeat(32),
+        };
+        let c = bridge_command(&HelperDir::default(), &r, 77).unwrap();
+        assert!(c.ends_with(&format!("tangram-helper bridge {} 1001 77'", r.socket)));
+        assert!(!c.contains("abab"));
+        r.socket = "/tmp/$(id)/b.sock".into();
+        assert_eq!(bridge_command(&HelperDir::default(), &r, 77), None);
     }
 
     const SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -574,6 +855,9 @@ mod tests {
                 start_command(d),
                 remove_command(d, &[]),
                 remove_command(d, &[12, 3456]),
+                other_daemons_command(d, Some(12)),
+                switch_scan_command(d),
+                remove_command_after(d, &[1], &SwitchShells::default()),
             ] {
                 let s = script_of(&c);
                 assert!(!s.contains(['\'', '!', '\n', '\r']), "{s}");
@@ -651,6 +935,7 @@ mod tests {
             (remove_code::NOT_OWN, RemoveKind::NotOwn { dir: dir() }),
             (remove_code::LEFT, RemoveKind::Left { dir: dir() }),
             (remove_code::BAD_DIR, RemoveKind::BadDir { dir: dir() }),
+            (remove_code::UNCHECKED, RemoveKind::Unchecked { dir: dir() }),
             (
                 1,
                 RemoveKind::Other(ScriptEnd::Code {
@@ -663,8 +948,70 @@ mod tests {
             assert_eq!(e.kind, kind);
             assert_eq!(e.host, "h");
         }
+        // What is left is named.
+        let e = parse_remove(
+            &out(remove_code::PROCESSES, "TANGRAM-REMOVE procs 12 345\n"),
+            "h",
+            "~/.tangram",
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.kind,
+            RemoveKind::Processes {
+                pids: vec![12, 345]
+            }
+        );
+        let e = parse_remove(
+            &out(
+                remove_code::LEFT,
+                "TANGRAM-REMOVE left\nTANGRAM-REMOVE left /tmp/tangram-runas.abc\n",
+            ),
+            "h",
+            "~/.tangram",
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.kind,
+            RemoveKind::Left {
+                dir: "~/.tangram, /tmp/tangram-runas.abc".into()
+            }
+        );
+        let r = parse_remove(
+            &out(
+                0,
+                "TANGRAM-REMOVE shells 2\nTANGRAM-REMOVE running 5 6\nTANGRAM-REMOVE keeps /tmp/a\n\
+                 TANGRAM-REMOVE keeps /tmp/a\nTANGRAM-REMOVE ok\n",
+            ),
+            "h",
+            "~/.tangram",
+        );
+        assert_eq!(
+            r,
+            Ok(Removed {
+                shells: 2,
+                running: vec![5, 6],
+                kept: vec!["/tmp/a".into()],
+            })
+        );
         // Exit 0 without the confirmation is no success.
         assert!(parse_remove(&out(0, ""), "h", "~/.tangram").is_err());
+    }
+
+    #[test]
+    fn other_daemons_are_read_to_the_end() {
+        let out = |t: &str| Output {
+            stdout: t.as_bytes().to_vec(),
+            exit: Some(Exit::Code(0)),
+            stderr: String::new(),
+            input_failed: false,
+        };
+        let p = parse_other_daemons(&out("motd\nTANGRAM-DAEMON 77\nTANGRAM-DAEMON end\n"));
+        assert_eq!(p, Some(vec![77]));
+        assert_eq!(
+            parse_other_daemons(&out("TANGRAM-DAEMON end\n")),
+            Some(Vec::new())
+        );
+        assert_eq!(parse_other_daemons(&out("TANGRAM-DAEMON 77\n")), None);
     }
 
     #[test]

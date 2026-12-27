@@ -4,7 +4,8 @@
 //!
 //! - Only views are opened: a directory, a log, a file (editor on `tt edit`). Nothing is run or written.
 //! - The connection of the new block is the one the event arrived on (`key` → its name in the configuration),
-//!   never anything the shell said. The payload only carries what the helper found with its own `stat`.
+//!   never anything the shell said. From a shell of `tt sudo` / `tt su` the block works as that user, whom the hub
+//!   names. The payload only carries what the helper found with its own `stat`.
 //! - The program checks again: an absolute POSIX path of reasonable length, no NUL.
 
 use std::time::Duration;
@@ -12,6 +13,7 @@ use std::time::Duration;
 use tangram_fs::PathStyle;
 use tangram_layout::{BlockSpec, FileView, OpenFile, Source};
 use tangram_proto::shell::{MAX_PATH, OpenMode, PanelKind, ShellEvent};
+use tangram_remote::TargetShell;
 use tangram_ssh::ConnectionKey;
 
 use tangram_i18n::{Text, t};
@@ -86,16 +88,40 @@ pub(crate) fn spec_for_shell(
     Ok(spec.with_source(source))
 }
 
+/// `spec` as the user of the shell the command came from (`None`: the login user).
+fn as_target(spec: BlockSpec, target: Option<&TargetShell>) -> BlockSpec {
+    match target {
+        Some(t) => as_user(spec, &t.run_as),
+        None => spec,
+    }
+}
+
+fn as_user(spec: BlockSpec, user: &tangram_remote::RunAs) -> BlockSpec {
+    match spec.source().cloned() {
+        Some(source) => {
+            let user = crate::view::remote_app::block_run_as(user);
+            spec.with_source(source.with_run_as(Some(user)))
+        }
+        None => spec,
+    }
+}
+
 impl TangramApp {
     /// A command of a shell of connection `key` (from [`tangram_remote::Helpers::drain_events`]).
-    pub(crate) fn open_from_shell(&mut self, key: &ConnectionKey, event: &ShellEvent) {
+    /// `target`: the shell of `tt sudo` / `tt su` it came from.
+    pub(crate) fn open_from_shell(
+        &mut self,
+        key: &ConnectionKey,
+        event: &ShellEvent,
+        target: Option<&TargetShell>,
+    ) {
         if let ShellEvent::Stream {
             stream,
             kind,
             title,
         } = event
         {
-            self.open_remote_stream(key, *stream, *kind, title.clone());
+            self.open_remote_stream(key, *stream, *kind, title.clone(), target);
             return;
         }
         let name = self.helper_name(key);
@@ -104,7 +130,7 @@ impl TangramApp {
             crate::view::log::is_log_file(n, s, cfg)
         });
         match spec {
-            Ok(spec) => self.queue_spec_routed(spec),
+            Ok(spec) => self.queue_spec_routed(as_target(spec, target)),
             Err(text) => self.notify_brief(NoticeSource::Connection, text, BRIEF),
         }
     }
@@ -148,6 +174,22 @@ mod tests {
             matches!(&file, BlockSpec::File { file, .. } if file.path == "/srv/a.txt" && file.view == FileView::Auto)
         );
         assert_eq!(file.source(), Some(&remote("web")));
+    }
+
+    #[test]
+    fn views_from_a_shell_of_another_user_work_as_that_user() {
+        let run_as = tangram_remote::RunAs::new("oracle", tangram_remote::Via::Su);
+        let sys = ShellEvent::Panel {
+            kind: PanelKind::System,
+        };
+        for event in [ev(OpenMode::Edit, "/srv/a", false, 1), sys] {
+            let spec = spec_for_shell("web", &event, &no_log).unwrap();
+            let source = as_user(spec.clone(), &run_as).source().cloned().unwrap();
+            assert_eq!(source.remote_connection(), Some("web"));
+            let user = source.run_as().unwrap();
+            assert_eq!(crate::view::remote_app::run_as_of(user), run_as);
+            assert_eq!(as_target(spec.clone(), None), spec);
+        }
     }
 
     #[test]

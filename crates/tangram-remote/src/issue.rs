@@ -116,8 +116,18 @@ pub enum RemoveKind {
         /// The folder as given to the script.
         dir: String,
     },
-    /// The folder could not be removed completely.
+    /// Folders could not be removed completely; no process of the program runs any more.
     Left {
+        /// The folders that are left (`, ` between them).
+        dir: String,
+    },
+    /// Processes of this program could not be ended; nothing was removed.
+    Processes {
+        /// The processes that still run.
+        pids: Vec<u32>,
+    },
+    /// The target has no `/proc`: the folder was removed, but whether processes still run is not known.
+    Unchecked {
         /// The folder as given to the script.
         dir: String,
     },
@@ -154,6 +164,15 @@ impl fmt::Display for RemoveError {
             }
             RemoveKind::Left { dir } => {
                 write!(f, "{dir} on {host} could not be removed completely")
+            }
+            RemoveKind::Processes { pids } => {
+                write!(f, "processes {pids:?} on {host} could not be ended")
+            }
+            RemoveKind::Unchecked { dir } => {
+                write!(
+                    f,
+                    "{dir} on {host} removed, processes not checked (no /proc)"
+                )
             }
             RemoveKind::Other(e) => write!(f, "removing the helper on {host} failed ({e})"),
             RemoveKind::Busy { sessions } => {

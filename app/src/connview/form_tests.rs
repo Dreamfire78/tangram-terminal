@@ -427,6 +427,34 @@ fn durable_setting_has_three_choices() {
 }
 
 #[test]
+fn every_orphan_timeout_shows_and_saves_as_itself() {
+    use tangram_config::DurableOrphan as O;
+    for v in [
+        None,
+        Some(O::Never),
+        Some(O::Day),
+        Some(O::Week),
+        Some(O::Month),
+    ] {
+        let mut c = connections();
+        c.own.ssh[0].durable_orphan = v;
+        let name = c.own.ssh[0].name.clone();
+        let it = items(&c);
+        let entry = &it.iter().find(|i| i.entry.id == name).unwrap().entry;
+        let mut f = EditForm::edit(entry, &c);
+        assert_eq!(f.value(FieldId::DurableOrphan).is_empty(), v.is_none());
+        assert_eq!(f.validate(&vctx()).unwrap().durable_orphan, v);
+        let field = f
+            .fields
+            .iter()
+            .find(|x| x.id == FieldId::DurableOrphan)
+            .unwrap();
+        assert_eq!(field.placeholder.de(), "Nie (Standard)");
+        assert_eq!(field.choices.as_ref().map(Vec::len), Some(5));
+    }
+}
+
+#[test]
 fn helper_update_switch_keeps_empty_empty() {
     // Untouched stays as in the file (empty, auto, ask); a click writes.
     for v in [

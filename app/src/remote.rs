@@ -427,8 +427,15 @@ pub(crate) struct Remote {
     helpers: Option<tangram_remote::Helpers>,
     /// Durable sessions ended while offline, closed at the next connect.
     pub durable_close: crate::durable_ui::CloseLater,
+    /// The passwords handed to `tt sudo` / `tt su` in durable sessions.
+    pub tt_passwords: crate::tt_password::TtPasswords,
     /// Who durable sessions of this program run as, for the tree.
     pub durable_users: crate::sessusers::SessionUsers,
+    /// Durable sessions no block shows, and the last known state of every connection.
+    pub watch: crate::sesswatch::Watch,
+    /// "End all" before quitting, while it works; `quit_runs` numbers them.
+    pub quit_end: Option<crate::sessquit::Ending>,
+    pub quit_runs: u64,
     /// Helper connections only for durable sessions, made with the helpers.
     sessions: Option<tangram_remote::SessionLinks>,
     /// Name of each connection in the configuration (the SSH block's connection, an entry of

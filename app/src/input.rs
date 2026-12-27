@@ -297,6 +297,12 @@ impl TangramApp {
         }
     }
 
+    /// Esc closed the connection list: the field it took the keyboard from gets it back (in
+    /// [`Self::paint_picker`], once the views are drawn).
+    fn close_picker_by_key(&mut self) {
+        self.win.picker_focus_return = self.win.picker.take().and_then(|p| p.taken_from());
+    }
+
     /// Keys for the shell picker and the search bar of this window. Returns `true` if the key
     /// is used up (it then never reaches the terminal).
     #[allow(clippy::too_many_arguments)]
@@ -351,7 +357,7 @@ impl TangramApp {
                         self.win.picker = None;
                         self.picker_choose(target, &choice, area, m, ppp);
                     }
-                    PickerOutcome::Close => self.win.picker = None,
+                    PickerOutcome::Close => self.close_picker_by_key(),
                     PickerOutcome::Fold { id, folded } => self.fold_linked_file(&id, folded),
                     PickerOutcome::None => {}
                 }
@@ -373,7 +379,7 @@ impl TangramApp {
                     self.picker_choose(target, &choice, area, m, ppp);
                 }
                 PickerOutcome::Close => {
-                    self.win.picker = None;
+                    self.close_picker_by_key();
                     self.win.suppress_text = true;
                 }
                 PickerOutcome::Fold { id, folded } => self.fold_linked_file(&id, folded),

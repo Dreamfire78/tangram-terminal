@@ -28,10 +28,10 @@ where they are stored, for example "connections.toml" or "ssh/config + connectio
 the block of a connection file to fold or unfold it. The tags of a connection appear as chips in front of the target
 when the row is wide enough.
 
-Choose with `Up` and `Down` and press `Enter`, or click an entry. The new connection opens as a new block next to the
-focused block. Pressing `Alt+G` always opens a new block; it never changes a block that already exists. The shell that
-`Alt+N` and new tabs start is marked **Default**, and so is the default WSL distribution. A line at the bottom names the
-keys.
+Choose with `Up` and `Down` and press `Enter`, or click an entry. The new connection opens as a new block, by default in
+the tab of its connection; see [Where new blocks open](#where-new-blocks-open). Pressing `Alt+G` always opens a new
+block; it never changes a block that already exists. The shell that `Alt+N` and new tabs start is marked **Default**,
+and so is the default WSL distribution. A line at the bottom names the keys.
 
 Typing filters the list: type any part of a name or an address. More ways to use the text field:
 
@@ -74,8 +74,8 @@ Each open connection is one row with a colored dot and its state:
 | **Disconnected** | The connection was lost or ended; blocks stay and can reconnect |
 | **Ended** | The connection was closed on purpose |
 
-The row also tells how many blocks use the connection ("1 block", "no block"), for how long it has been open ("for 26
-s", "for 3 min"), and whether file transfers or the installation of the [remote helper](remote-helper.md) are running.
+The row also tells how many blocks use the connection ("1 block", "no block"), for how long it has been open ("26 s",
+"3 min 20 s"), and whether file transfers or the installation of the [remote helper](remote-helper.md) are running.
 Click the arrow in front of a row to fold or unfold its blocks; each block of the connection is listed below it (a
 terminal, a Directory block, a System block …). Durable sessions are listed as well; see
 [Remote helper](remote-helper.md#durable-sessions). Hover over a row for details.
@@ -87,10 +87,11 @@ The buttons at the bottom work on the selected row:
 | **Open in new block** | Opens another terminal on this connection |
 | **Go to block** | For a block row: jumps to that block, even in another tab or window |
 | **Reconnect** | Connects again |
-| **Disconnect** | Closes the connection; the blocks stay in place with the state "disconnected" |
+| **Disconnect** | Closes the connection; the blocks stay in place with the state "disconnected". Ordinary sessions end, durable sessions keep running. Asks first if several blocks use the connection. |
 | **End session** | For a durable session: ends its shell on the remote host (asks first) |
 | **Cancel transfer** / **Cancel installation** | Stops running file transfers or the helper installation |
-| **Disconnect all** | Disconnects every open connection |
+| **Disconnect all** | Disconnects every open connection in the same way; asks first if any block uses one |
+| **Connect and show** | Only for a host that is not connected and had durable sessions: connects and shows their list (see below) |
 | **Distribute connections onto tabs** | Moves the blocks of the window into one tab per connection (see below) |
 
 If no connection is open, the section says so and offers the button **Open a connection …**, which opens the picker.
@@ -100,6 +101,27 @@ A right-click on the row of an SSH connection opens a menu with **Open in new bl
 menu of the **Manage** section, so you can use them for a connection that is not open; see
 [Show the durable sessions of a connection](remote-helper.md#show-the-durable-sessions-of-a-connection). A right-click
 on a durable session offers **End …**.
+
+### Durable sessions of hosts that are not connected
+
+[Durable sessions](remote-helper.md#durable-sessions) keep running on a remote host while you are not connected to it.
+For such a host, its row in **Manage** and **Open** shows the sign ∞ and what Tangram Terminal saw there last, for
+example "2 running · last seen 2026-12-26 14:43". Tangram Terminal does not contact the host for this, so what has
+happened there since then is not known. A narrow row shows a shorter text; hover over it for the full one.
+
+![The row of demo-server in the Manage section with the text ∞ 2 running (shell as root) · last seen 2026-12-27 05:37](images/connections-last-seen.png)
+
+| Text | Meaning |
+|---|---|
+| 2 running | Sessions that were running |
+| 1 ended (unread) | Sessions that had ended, but whose last output you have not read yet |
+| latest end … | The connection has a time limit (**End orphaned session**); the sessions end at this time at the latest |
+| Time limit passed, probably ended | This time has passed; whether the sessions have really ended shows only when you connect |
+| (shell as root) | In one of the sessions, a shell of this user from [`tt sudo` or `tt su`](remote-helper.md#switch-the-user-with-tt-sudo-and-tt-su) was running |
+
+To connect and open the [list of the sessions](remote-helper.md#show-the-durable-sessions-of-a-connection), click the
+text or the button **Connect and show**, or choose **Connect and show** in the context menu. As soon as the connection
+is up, the text disappears.
 
 ### Manage
 
@@ -195,7 +217,7 @@ itself when one of its fields has a value or an error.
 | **Helper** | **Ask when connecting**, **Use (installing/updating allowed)**, or **Never for this remote host**; see [Remote helper](remote-helper.md) |
 | **Update helper** | Switch on **Ask before every update** to be asked before each helper update |
 | **Durable sessions** | **Ask for every new shell**, **Always durable**, or **Always normal**; see [Remote helper](remote-helper.md#durable-sessions) |
-| **End orphaned session** | When a durable session without a block ends: after 1 day (default), 7 days, 30 days, or never |
+| **End orphaned session** | When a durable session without a block ends: **Never (default)**, after 1 day, 7 days, or 30 days |
 | **Open new blocks** | **As in the settings**, **In a new tab**, or **Next to the active block**; see [Where new blocks open](#where-new-blocks-open) |
 
 > **Note**
@@ -220,7 +242,7 @@ way: you can tag a host of `~/.ssh/config` without touching that file.
 
 ### Select several connections
 
-In **Manage** you can change or delete several connections in one go. Select them as in Windows Explorer:
+In **Manage**, you can change or delete several connections in one go. Select them as in Windows Explorer:
 
 | To … | Do this |
 |---|---|
@@ -348,7 +370,8 @@ Tags group connections. A connection can have any number of tags; tags work for 
   unfold a section.
 - A word starting with `#` in the search field of **Manage** or in the picker filters by tag: `#pr` matches `prod`.
   Several tags match connections that have any of them; other words must match as well.
-- Tags show as small chips next to the connections.
+- Tags show as small chips next to the connections. If a row has no room for all of them, a chip such as **+2** counts
+  the tags that are not shown; hover over it to see them.
 
 ![The picker filtered by the tag prod: its first entry opens all three matches](images/connections-picker-tag.png)
 
@@ -363,8 +386,8 @@ Use **Open all** to start a group of connections together:
   other search that finds several connections.
 
 Tangram Terminal first asks in which tab the blocks should open: choose a tab of this window or **New tab**, then press
-`Enter` (`Esc` cancels). It opens one block per connection and arranges them. With more than eight connections it asks
-for confirmation first; connections that need a password or a host key confirmation wait for you in their blocks.
+`Enter` (`Esc` cancels). It opens one block per connection and arranges them. With more than eight connections, it
+asks for confirmation first; connections that need a password or a host key confirmation wait for you in their blocks.
 
 ![The question "Open 3 connections in which tab?" with the active tab and New tab](images/connections-open-all.png)
 
@@ -386,20 +409,23 @@ connection", "3 connections", and "n connecting …" in yellow for those being s
 are open. Disconnected connections are not counted, even when blocks still show them. A WSL distribution counts as a
 connection while one of its terminals is open; plain local shells do not count.
 
-Click the chip to open the connection overview, the same list as in the **Open** section with its buttons. `Esc` or a
-second click closes it.
+Next to it, the sign ∞ and a number appear while durable sessions without a block are running on connected hosts; see
+[Sessions that keep running](remote-helper.md#sessions-that-keep-running).
+
+Click the connections chip to open the connection overview, the same list as in the **Open** section with its buttons.
+`Esc` or a second click closes it.
 
 ![The connection overview from the status bar with the open connection demo-server](images/connections-popup.png)
 
 ## Where new blocks open
 
-By default, a new block (a terminal, a Directory block, a System block, and so on) opens next to the focused block. With
-the setting **Always open new blocks in tabs** (`window.new_blocks_in_tabs` in *Settings › Window*; see
-[Always open new blocks in tabs](blocks-tabs-windows.md#always-open-new-blocks-in-tabs)), new blocks open in the tab of
-their connection: in a tab that already holds blocks of that connection, otherwise in a new tab named after it
-(**Local** for this computer). Splitting a block still splits. A connection can decide for itself with **Open new
-blocks** in its form: **In a new tab** or **Next to the active block**; **As in the settings** follows the global
-setting.
+By default, a new block (a terminal, a Directory block, a System block, and so on) opens in the tab of its connection:
+in a tab that already holds blocks of that connection, otherwise in a new tab named after it (**Local** for this
+computer). Splitting a block still splits. If you turn off the setting **Always open new blocks in tabs**
+(`window.new_blocks_in_tabs` in *Settings › Window*; see
+[Always open new blocks in tabs](blocks-tabs-windows.md#always-open-new-blocks-in-tabs)), new blocks open next to the
+focused block instead. A connection can decide for itself with **Open new blocks** in its form: **In a new tab** or
+**Next to the active block**; **As in the settings** follows the global setting.
 
 ## What happens when blocks close
 
@@ -723,7 +749,7 @@ the values it sets):
 | `helper` | `true`: use the helper; `false`: never; not set: ask |
 | `helper_update` | `"auto"` (default) or `"ask"` |
 | `durable` | `true`: always durable; `false`: always normal shells; not set: ask for every new shell |
-| `durable_orphan` | `"never"`, `"1d"` (default), `"7d"`, or `"30d"` |
+| `durable_orphan` | `"never"` (default), `"1d"`, `"7d"`, or `"30d"` |
 | `tags` | A list of tags, for example `["customerA", "prod"]` |
 | `open_in_tab` | `"tab"` or `"beside"`; not set: as in the settings |
 

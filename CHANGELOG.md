@@ -8,6 +8,49 @@ and the command line may still change; such changes are listed here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+### Added
+- Connection picker and connections list: a "+N" chip shows how many tags do not fit into a row.
+
+- Durable sessions that keep running without a block are shown: a notice when connecting, a chip in the status bar,
+  and a question every time the program is quit (keep running, end all, cancel).
+- The Connections block shows the durable sessions last seen on hosts that are not connected, with "Connect and
+  show". Sessions whose time limit has passed are shown as expired; the question when quitting names them as
+  probably ended.
+
+- The System block shows the uptime of the machine as a chip in its header, with the start time in the tooltip.
+
+- `tt sudo` and `tt su` in durable sessions: the shell switches to the other user, and `tt` commands from that
+  shell (views, editor, streams) run as that user. A chip shows the user, the password remembered for "Run as" is
+  entered once per switch, and notice, status bar and the question when quitting name sessions with such a shell.
+
+- Removing the helper also ends the shells started with `tt sudo` and `tt su` and reports what could not be removed.
+
+### Changed
+
+- New blocks open in the tab of their connection by default (`window.new_blocks_in_tabs` is on). A value set
+  explicitly in the settings stays as it is.
+- Orphaned durable sessions never end by default. A time limit per connection can still be selected.
+
+### Fixed
+- A connection with only "Run as" views and no terminal now shows the notice, the count and the question about durable
+  sessions as well.
+- Session lists show the title of a `tt sudo` / `tt su` shell instead of "tt"; the questions for "Disconnect" say that
+  durable sessions keep running.
+
+- The help of `tt` says that SSH hosts have `tt` only in durable sessions.
+- After a restart or a reconnect, a durable session no longer gets the answers to old terminal queries typed into
+  its shell (seen as fragments like `rgb:cccc/...` in the input line, for example after `tmux`).
+- After "End all and remove", the program no longer lists sessions of that host, and a block that was not yet
+  connected starts a new shell instead of reconnecting endlessly.
+- The Markdown preview no longer turns empty when a fallback font is loaded.
+- The connection picker takes the keyboard focus also when a search field or the file editor had it.
+
+- Removing the helper program from a remote host no longer leaves a session daemon behind that keeps running from
+  a deleted file and creates its folder again. Removal now ends every process of the program that belongs to the
+  user on that host, including helpers started as another user, and deletes the program's temporary folders.
+
 ## [0.4.5] - 2026-12-20
 
 ### Added

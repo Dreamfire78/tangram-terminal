@@ -46,6 +46,8 @@ pub mod caps {
     pub const SYS_SUBSCRIBE: &str = "sys.subscribe";
     /// Disk usage (`DISKS`). The disk I/O fields at the end of a sample need no capability (absent = empty).
     pub const SYS_DISKS: &str = "sys.disks";
+    /// Samples carry the boot time of the machine (field appended to them; absent = unknown).
+    pub const SYS_BOOT: &str = "sys.boot";
     /// Durable sessions: only on Unix with a working PTY.
     pub const SESSION: &str = "session";
     /// Commands from the remote shell (`tt`): the helper sends `EVENT` messages.
@@ -61,6 +63,14 @@ pub mod caps {
     /// `ShellEvent::Panel` / `ShellEvent::OpenNew`. A capability of the **program** (in `HELLO`): only then does
     /// the helper accept these commands (an older program would drop the events, and `tt` would say "ok").
     pub const SHELL_PANELS: &str = "shell.panels";
+    /// `tt sudo` / `tt su`: the program (in `HELLO`) reads the markers of a switch in the output of durable sessions
+    /// and opens the bridge ([`crate::switch`]). Only then does `tt` start a switch. Also a capability of the helper.
+    pub const SHELL_SWITCH: &str = "shell.switch";
+    /// Events of a bridge carry an ID and the program acknowledges each of them (`SHELL_ACK`). Named by both sides
+    /// of a bridge; a normal connection has neither IDs nor acknowledgements.
+    pub const SHELL_ACK: &str = "shell.ack";
+    /// The helper forwards `SESSION_SWITCH_SECRET`. The session daemon may still be older and refuse it.
+    pub const SESSION_SWITCH_SECRET: &str = "session.switch_secret";
 }
 
 /// The client's promise in `HELLO`: it sends something (at least a `PING`) every `interval`, so the helper
@@ -346,8 +356,12 @@ pub mod op {
     pub const SESSION_STATUS: u16 = 0x86;
     /// A password for the session's own process, written only while it reads one.
     pub const SESSION_SECRET: u16 = 0x87;
+    /// A password for a `tt sudo` / `tt su` of a session (capability `session.switch_secret`).
+    pub const SESSION_SWITCH_SECRET: u16 = 0x88;
     /// The output stream of a `tt view` in a shell of this connection (capability `shell.stream`).
     pub const SHELL_STREAM: u16 = 0xA0;
+    /// The program got an event of a bridge (capability `shell.ack`).
+    pub const SHELL_ACK: u16 = 0xA1;
 }
 
 /// A request from the client. Stream requests (`Watch`, `Follow`, `ReadStream`, `Subscribe`) answer with
@@ -596,6 +610,10 @@ pub enum Request {
         /// Longest wait for the prompt, in milliseconds (at most [`crate::session::MAX_SECRET_WAIT_MS`]).
         wait_ms: u32,
     },
+    /// `SESSION_SWITCH_SECRET`: a password for a running `tt sudo` / `tt su`. The daemon writes it only when it has
+    /// seen itself that exactly this switch waits for it. Answer `Reply::Unit` when written; an older daemon answers
+    /// an error and writes nothing. [`crate::Connection::switch_password`] sends it.
+    SessionSwitchSecret(crate::session::SwitchSecret),
     /// `SHELL_STREAM`: take the stream `stream` the helper announced (`ShellEvent::Stream`). A stream with credits
     /// (`window` at first, one `CREDIT` per further chunk): `Item::Started`, `Item::ShellData`s, then
     /// `Reply::ShellEnd`. `CANCEL` closes the stream (the `tt` process ends, its command too).
@@ -604,6 +622,11 @@ pub enum Request {
         stream: u64,
         /// Number of chunks the helper may send before the first `CREDIT`.
         window: u32,
+    },
+    /// `SHELL_ACK`: the program got the `EVENT` with this ID (only over a bridge, [`crate::switch`]).
+    ShellAck {
+        /// ID of the `EVENT` message.
+        event: u64,
     },
 }
 
@@ -648,7 +671,9 @@ impl Request {
             Request::SessionClose { .. } => op::SESSION_CLOSE,
             Request::SessionStatus => op::SESSION_STATUS,
             Request::SessionSecret { .. } => op::SESSION_SECRET,
+            Request::SessionSwitchSecret(_) => op::SESSION_SWITCH_SECRET,
             Request::ShellStream { .. } => op::SHELL_STREAM,
+            Request::ShellAck { .. } => op::SHELL_ACK,
         }
     }
 
@@ -828,10 +853,12 @@ impl Wire for Request {
                 e.bytes(secret.expose());
                 e.u32(*wait_ms);
             }
+            Request::SessionSwitchSecret(s) => crate::session::encode_switch_secret(s, e),
             Request::ShellStream { stream, window } => {
                 e.u64(*stream);
                 e.u32(*window);
             }
+            Request::ShellAck { event } => e.u64(*event),
         }
     }
 
@@ -956,10 +983,14 @@ impl Wire for Request {
                 secret: crate::session::SecretBytes::new(d.bytes()?),
                 wait_ms: d.u32()?,
             },
+            op::SESSION_SWITCH_SECRET => {
+                Request::SessionSwitchSecret(crate::session::decode_switch_secret(d)?)
+            }
             op::SHELL_STREAM => Request::ShellStream {
                 stream: d.u64()?,
                 window: d.u32()?,
             },
+            op::SHELL_ACK => Request::ShellAck { event: d.u64()? },
             other => {
                 return Err(DecodeError::UnknownTag {
                     what: "op",
@@ -1623,10 +1654,19 @@ mod tests {
                 ),
                 wait_ms: 5000,
             },
+            Request::SessionSwitchSecret(crate::session::SwitchSecret {
+                id: "7".repeat(32),
+                secret: crate::session::SecretBytes::new(b"not-a-real-one\n".to_vec()),
+                wait_ms: 5000,
+                via: crate::switch::SwitchVia::Su,
+                target: "oracle".into(),
+                asker: "web".into(),
+            }),
             Request::ShellStream {
                 stream: u64::MAX,
                 window: 8,
             },
+            Request::ShellAck { event: u64::MAX },
         ]
     }
 
@@ -1657,6 +1697,7 @@ mod tests {
                     | Request::SessionClose { .. }
                     | Request::SessionStatus
                     | Request::SessionSecret { .. }
+                    | Request::SessionSwitchSecret(_)
             );
             assert_eq!(r.is_session(), session, "{r:?}");
         }

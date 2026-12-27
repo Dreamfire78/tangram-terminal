@@ -1,8 +1,9 @@
 //! The vocabulary of the block's state: sections, keyboard focus, buttons, the data of one frame (`ListCtx`) and what the app has to do afterwards (`ConnCmd`).
 
 use super::{
-    FileHead, ManageItem, OpenRow, RemoveMode, Target, ValidateCtx, multi, tags, team_file,
+    FileHead, Link, ManageItem, OpenRow, RemoveMode, Target, ValidateCtx, multi, tags, team_file,
 };
+use crate::sesslast::{LastMap, LastSessions, name_key};
 use crate::sessmanage::Purpose;
 use crate::tabchoice::{OpenWhat, TabDest};
 use tangram_config::{Connections, OwnSsh, TeamKind};
@@ -92,6 +93,8 @@ pub(crate) enum BtnAct {
     ClearSelection,
     /// "In Verbindungsdatei kopieren …" of own connections.
     CopyToFile,
+    /// "Verbinden und anzeigen": the durable sessions last seen on a connection that is not up.
+    ConnectShow,
 }
 
 impl BtnAct {
@@ -128,9 +131,21 @@ pub(crate) struct Btn {
     pub tip: Option<Text>,
 }
 
+impl<'a> ListCtx<'a> {
+    /// The sessions last seen on the connection of an "Open" row that is not up.
+    pub fn last_of(&self, row: &OpenRow) -> Option<&'a LastSessions> {
+        match &row.target {
+            Target::Ssh { name, .. } if row.link != Link::Up => self.last.get(&name_key(name)),
+            _ => None,
+        }
+    }
+}
+
 /// The data the lists show this frame.
 pub(crate) struct ListCtx<'a> {
     pub open: &'a [OpenRow],
+    /// The durable sessions last seen on connections that are not up.
+    pub last: &'a LastMap,
     pub manage: &'a [ManageItem],
     /// Indices into `manage` that match the search.
     pub visible: &'a [usize],

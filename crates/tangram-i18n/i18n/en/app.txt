@@ -29,9 +29,13 @@ views[other] = {n} views
 users-both = {terminals} and {views}
 no-block = No block
 connect = Connect
-disconnect-one[one] = Disconnect {key}?\n{users} uses this connection; the sessions end. The content stays, Enter in the terminal and “{connect}” in the view connect again.\n“{cancel}” leaves everything as it is.
-disconnect-one[other] = Disconnect {key}?\n{users} use this connection; the sessions end. The content stays, Enter in the terminal and “{connect}” in the view connect again.\n“{cancel}” leaves everything as it is.
-disconnect-all = Disconnect all {n} connections?\n{blocks} blocks use them; their sessions end. The content stays, Enter in the block connects again.\n“{cancel}” leaves everything as it is.
+disconnect-one[one] = Disconnect {key}?\n{users} uses this connection; ordinary sessions end, durable sessions keep running. The content stays, Enter in the terminal and “{connect}” in the view connect again.\n“{cancel}” leaves everything as it is.
+disconnect-one[other] = Disconnect {key}?\n{users} use this connection; ordinary sessions end, durable sessions keep running. The content stays, Enter in the terminal and “{connect}” in the view connect again.\n“{cancel}” leaves everything as it is.
+# The blocks in the question "disconnect all".
+blocks-used[one] = {n} block
+blocks-used[other] = {n} blocks
+disconnect-all[one] = Disconnect {n} connection?\nUsed by {blocks}; ordinary sessions end, durable sessions keep running. The content stays, Enter in the block connects again.\n“{cancel}” leaves everything as it is.
+disconnect-all[other] = Disconnect all {n} connections?\nUsed by {blocks}; ordinary sessions end, durable sessions keep running. The content stays, Enter in the block connects again.\n“{cancel}” leaves everything as it is.
 
 # Opening blocks (opening.rs) and commands from a remote shell (`tt`, shellcmd.rs).
 block-open-failed = The block could not be opened ({e}).

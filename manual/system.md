@@ -11,8 +11,9 @@ target: right-click the sidebar entry and pick the target from the list. The lis
 every connection that is open at the moment, for example "demo-server". A remote block has the name of the
 connection in its title ("demo-server: System").
 
-In a terminal, you can also type `tt monitor` (or `tt mon`) to open the System block and `tt procs` (or `tt ps`) to
-open the Processes block for the computer or SSH host on which the terminal runs. See [Remote helper](remote-helper.md).
+In a local terminal or a durable session on an SSH host, you can also type `tt monitor` (or `tt mon`) to open the System
+block and `tt procs` (or `tt ps`) to open the Processes block for the computer or SSH host on which the shell runs. See
+[The `tt` command](remote-helper.md#the-tt-command).
 
 > **Note**
 > Remote System and Processes blocks need the helper on the remote host. Without it, the block tells you so.
@@ -20,7 +21,7 @@ open the Processes block for the computer or SSH host on which the terminal runs
 
 ## The System block
 
-![The System block of demo-server with the panels CPU, Memory, Network, Disks, and Disk I/O](images/system-block.png)
+![The System block of demo-server with the uptime chip in its header and the panels CPU, Memory, Network, Disks, and Disk I/O](images/system-block.png)
 
 The block shows five panels. Move the mouse over a chart to see the exact values for that moment in a line at the
 top of the panel.
@@ -38,6 +39,14 @@ label at the top line of a chart gives its scale, for example "max 100%" or "max
 without room for its title shows title and value in one line, for example "CPU 25%". The charts show the last
 minute. Right after the start, the block says "Collecting measurements …" until there is enough data.
 
+### How long the computer has been running
+
+A gray chip in the block header shows how long the computer has been running since its last start, for example
+"12 d 3 h", "3 h 12 min", or "12 min". Hover over it to see when the computer started: "Running since 2026-12-26 14:04".
+The chip appears for this computer and for SSH hosts, even when the block runs as another user. In a narrow block, it
+moves into the **+N** chip; see [A narrow block header](interface.md#a-narrow-block-header). The chip is missing if the
+helper on the SSH host is an older version that does not report the time.
+
 ### Show and hide curves
 
 Right-click in the block and use the entries under **Show …** to switch single curves or whole panels on and off. If
@@ -52,7 +61,7 @@ legend appears when you hover. If a device you chose earlier is gone, the entry 
 ### The disk list
 
 Every drive or mounted file system has a bar with the percentage used and, to the right, how much is used of the total
-size (for example "4.8 / 1006.9 GB"). The bar turns yellow at 80% and red at 90%. You can change these limits with
+size (for example "1.9 / 1006.9 GB"). The bar turns yellow at 80% and red at 90%. You can change these limits with
 **Disk warning level (%)** (`system.disk_warn`) and **Disk error level (%)** (`system.disk_crit`) in the
 [settings](settings.md). If there are more drives than fit into the panel, the list scrolls with the mouse wheel or
 its scroll bar at the right edge; the scroll bar grows with the zoom of the block.

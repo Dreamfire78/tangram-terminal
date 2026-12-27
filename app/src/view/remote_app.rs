@@ -49,6 +49,15 @@ pub(crate) fn run_as_of(r: &tangram_layout::RunAs) -> tangram_remote::RunAs {
     tangram_remote::RunAs::new(r.user.clone(), via)
 }
 
+/// The block's form of the hub's user.
+pub(crate) fn block_run_as(r: &tangram_remote::RunAs) -> tangram_layout::RunAs {
+    let via = match r.via {
+        tangram_remote::Via::Sudo => tangram_layout::Via::Sudo,
+        tangram_remote::Via::Su => tangram_layout::Via::Su,
+    };
+    tangram_layout::RunAs::new(r.user.clone(), via)
+}
+
 fn link_for(
     name: &str,
     run_as: Option<tangram_remote::RunAs>,

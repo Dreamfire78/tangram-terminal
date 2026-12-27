@@ -13,17 +13,19 @@
 //! - **End all**: asks (how many, programs are lost), then ends every session, also those that blocks of this or
 //!   other windows or programs show (they show "beendet" as usual).
 //! - **Remove the helper**: only while no session runs. With sessions the question offers "Alle beenden und
-//!   entfernen"; if it cannot be told (the helper does not start) the question says so. The removal itself asks
-//!   the target again (`Helpers::remove_helper_when_idle`).
+//!   entfernen"; if it cannot be told (the helper does not start, or a daemon runs shells that it cannot ask) the
+//!   question says so. Without sessions the removal asks the target again (`Helpers::remove_helper_when_idle`).
+//!   Every way ends all processes of this program on the target and deletes its folders there.
+//!   Once it worked the program knows no session of the connection any more, also blocks that wait for a click.
 
 use crate::blockstate::ConnHost;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use tangram_i18n::{Text, t};
-use tangram_layout::BlockId;
+use tangram_layout::{BlockId, BlockSpec, Connection};
 use tangram_proto::SessionInfo;
-use tangram_remote::{HelperState, ManageError, RemoveError};
+use tangram_remote::{HelperState, ManageError, RemoveError, RemoveKind, Removed};
 use tangram_ssh::{ConnState, ConnectionKey, PromptPolicy};
 
 use crate::app::{NoticeSource, TangramApp};
@@ -160,11 +162,53 @@ pub(crate) fn ended_text(name: &str, total: usize, failed: usize) -> (Text, bool
     }
 }
 
-fn manage_text(e: &ManageError) -> Text {
+/// The message after the helper was removed; `true`: something of `tt sudo` / `tt su` stayed (it stays visible).
+pub(crate) fn removed_text(name: &str, done: &Removed) -> (Text, bool) {
+    let n = || Text::data(name.to_owned());
+    let mut lines = vec![if done.shells == 0 {
+        t::sesstree::removed(n())
+    } else {
+        t::sesstree::removed_with_shells(done.shells, n())
+    }];
+    if !done.running.is_empty() {
+        let pids: Vec<String> = done.running.iter().map(u32::to_string).collect();
+        lines.push(t::sesstree::shells_still_run(
+            n(),
+            Text::data(pids.join(", ")),
+        ));
+    }
+    if !done.kept.is_empty() {
+        lines.push(t::sesstree::folders_kept(
+            Text::data(done.kept.join(", ")),
+            n(),
+        ));
+    }
+    let left = lines.len() > 1;
+    let mut lines = lines.into_iter();
+    let first = lines.next().unwrap_or_else(|| t::sesstree::removed(n()));
+    (lines.fold(first, t::sesstree::two_lines), left)
+}
+
+/// Whether no durable session runs on the target after removing the helper with `result`: also when only folders
+/// stayed, or when the target cannot tell about processes (the sessions cannot be reached any more). After any other
+/// failure some may still run.
+fn no_session_left(result: &Result<Removed, RemoveError>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(e) => matches!(
+            e.kind,
+            RemoveKind::Left { .. } | RemoveKind::Unchecked { .. }
+        ),
+    }
+}
+
+pub(crate) fn manage_text(e: &ManageError) -> Text {
     match e {
         ManageError::Helper(s) => crate::remote_text::helper_state(s),
         // The helper protocol's own message.
         ManageError::Remote(m) => Text::data(m.clone()),
+        // Only asked for before removing the helper, where it leads to the question.
+        ManageError::OtherDaemon => t::conn::running_unknown(),
     }
 }
 
@@ -337,7 +381,10 @@ impl TangramApp {
             .name("tangram-durable-list".into())
             .spawn(move || {
                 let _hold = hold;
-                let result = helpers.list_sessions(&key, HELPER_WAIT);
+                let result = match purpose {
+                    Purpose::Remove => helpers.list_sessions_for_removal(&key, HELPER_WAIT),
+                    Purpose::Show | Purpose::EndAll => helpers.list_sessions(&key, HELPER_WAIT),
+                };
                 lock(&notes).push(Note::Listed {
                     block,
                     name,
@@ -367,8 +414,17 @@ impl TangramApp {
         result: Result<Vec<SessionInfo>, ManageError>,
     ) {
         self.remote.tree.survey = None;
+        let dir = self
+            .remote
+            .helpers_if_running()
+            .map(|h| h.dir_display())
+            .unwrap_or_default();
         let list = match result {
             Ok(l) => l,
+            // Sessions run that nobody can list: ask with that said.
+            Err(ManageError::OtherDaemon) => {
+                return self.survey_confirm(block, Confirm::remove_helper(&name, &key, &dir, None));
+            }
             Err(e) => {
                 return self.survey_info(
                     block,
@@ -377,21 +433,15 @@ impl TangramApp {
                 );
             }
         };
-        let dir = self
-            .remote
-            .helpers_if_running()
-            .map(|h| h.dir_display())
-            .unwrap_or_default();
         let titles = |l: &[SessionInfo]| -> Vec<String> {
-            crate::sesstree::tree_rows(
+            let mut rows = crate::sesstree::tree_rows(
                 l,
                 &self.open_titles(),
                 |id| self.known_session_user(id),
                 SystemTime::now(),
-            )
-            .iter()
-            .map(|r| r.text().resolve())
-            .collect()
+            );
+            self.add_tt_shells(&mut rows);
+            rows.iter().map(|r| r.text().resolve()).collect()
         };
         match answer(purpose, &name, &key, &dir, list, titles) {
             Answer::Message(text) => self.survey_info(block, text, false),
@@ -415,6 +465,7 @@ impl TangramApp {
             SystemTime::now(),
             |t| crate::view::dir::format::modified_cell(Some(t)),
         );
+        self.add_tt_shells(p.rows.iter_mut().map(|r| &mut r.row));
         p.cursor = p.cursor.min(p.rows.len().saturating_sub(1));
     }
 
@@ -545,10 +596,8 @@ impl TangramApp {
                 let _hold = hold;
                 let result = match mode {
                     RemoveMode::IfIdle => helpers.remove_helper_when_idle(&key, HELPER_WAIT),
-                    RemoveMode::EndAll => {
-                        let _ = helpers.close_all_sessions(&key, HELPER_WAIT);
-                        helpers.remove_helper_when_idle(&key, HELPER_WAIT)
-                    }
+                    // The user agreed to end them all.
+                    RemoveMode::EndAll => helpers.remove_helper_ending_sessions(&key, HELPER_WAIT),
                     RemoveMode::Force => {
                         if let Some(l) = &links {
                             l.disconnected(&key);
@@ -571,33 +620,101 @@ impl TangramApp {
         }
     }
 
+    /// No durable session of connection `key`, called `name`, runs any more (the helper was removed): the program
+    /// knows none either. Blocks that still have one end like after "End session"; blocks that wait for a click
+    /// start with a new one instead of looking for theirs forever.
+    fn sessions_gone(&mut self, key: &ConnectionKey, name: &str) {
+        let with_session: Vec<BlockId> = self
+            .blocks_on(key)
+            .into_iter()
+            .filter(|b| {
+                let d = self.blocks.term(b).and_then(|v| v.durable());
+                d.is_some_and(|d| d.id().is_some())
+            })
+            .collect();
+        self.end_durable(&with_session);
+        let ssh_dir = self.ssh_dir();
+        let waiting: Vec<BlockId> = self
+            .session
+            .blocks
+            .iter()
+            .filter(|(b, _)| self.blocks.term(b).is_none_or(|v| v.durable().is_none()))
+            .filter(|(_, s)| match s {
+                BlockSpec::Terminal {
+                    connection: Connection::Ssh { name: n },
+                    durable,
+                    resume,
+                    ..
+                } if durable.is_some() || resume.is_some() => {
+                    let resolved = self.config.connections.resolve_ssh(n);
+                    resolved.is_ok_and(|r| {
+                        ConnectionKey::of(&crate::remote::host_params(&r, ssh_dir.as_ref())) == *key
+                    })
+                }
+                _ => false,
+            })
+            .map(|(b, _)| *b)
+            .collect();
+        for b in waiting {
+            if let Some(BlockSpec::Terminal {
+                durable, resume, ..
+            }) = self.session.spec_mut(b)
+            {
+                (*durable, *resume) = (None, None);
+            }
+        }
+        let dir = self.config.paths.state_dir.clone();
+        // What a block kept under its own name of the connection is the same one.
+        let own = self.helper_name(key);
+        for n in [name, own.as_str()] {
+            self.remote.durable_close.forget(&dir, n);
+            self.remote.watch.last.forget(&dir, n);
+        }
+        self.remote.watch.free.retain(|f| f.key != *key);
+    }
+
     /// The result of removing the helper.
     pub(crate) fn helper_removed(
         &mut self,
         key: ConnectionKey,
         name: String,
-        result: Result<(), RemoveError>,
+        result: Result<Removed, RemoveError>,
     ) {
+        // Removed, but without `/proc` nobody knows whether processes still run there.
+        let unchecked = match &result {
+            Err(e) if matches!(e.kind, RemoveKind::Unchecked { .. }) => {
+                Some(crate::remote_text::remove_error(e))
+            }
+            _ => None,
+        };
+        if no_session_left(&result) {
+            self.sessions_gone(&key, &name);
+        }
         match result {
-            Ok(()) => {
-                let dir = self.config.paths.state_dir.clone();
-                let _ = self.remote.durable_close.take(&dir, &name);
+            Err(e) if unchecked.is_none() => self.notify(
+                NoticeSource::Connection,
+                true,
+                crate::remote_text::remove_error(&e),
+            ),
+            _ => {
                 self.remote.helper_asked.remove(&key);
                 // Next time it asks again: the stored "yes" or "never" is dropped.
                 if self.helper_settings(&name).helper.is_some() {
                     self.store_helper_choice(&key, None);
                 }
-                self.notify_brief(
-                    NoticeSource::Connection,
-                    t::sesstree::removed(Text::data(name.as_str())),
-                    BRIEF,
-                );
+                match unchecked {
+                    Some(text) => self.notify(NoticeSource::Connection, true, text),
+                    None => {
+                        let done = result.unwrap_or_default();
+                        match removed_text(&name, &done) {
+                            (text, false) => {
+                                self.notify_brief(NoticeSource::Connection, text, BRIEF)
+                            }
+                            (text, true) => self.notify(NoticeSource::Connection, true, text),
+                        }
+                    }
+                }
             }
-            Err(e) => self.notify(
-                NoticeSource::Connection,
-                true,
-                crate::remote_text::remove_error(&e),
-            ),
         }
     }
 }
@@ -609,6 +726,41 @@ mod tests {
     use tangram_i18n::Lang;
     use tangram_proto::session::SessionState;
     use tangram_remote::Unsupported;
+
+    #[test]
+    fn the_message_names_the_shells_of_other_users_and_what_stayed() {
+        let (text, left) = removed_text("web", &Removed::default());
+        assert!(
+            !left
+                && text
+                    .resolve_in(Lang::En)
+                    .starts_with("Helper on web removed.")
+        );
+        let done = Removed {
+            shells: 2,
+            ..Removed::default()
+        };
+        let (text, left) = removed_text("web", &done);
+        assert!(!left);
+        assert!(
+            text.resolve_in(Lang::En)
+                .contains("2 shells of other users")
+        );
+        assert!(
+            text.resolve_in(Lang::De)
+                .contains("2 Shells anderer Benutzer")
+        );
+        let done = Removed {
+            shells: 1,
+            running: vec![7, 8],
+            kept: vec!["/tmp/tangram-tts.x".into()],
+        };
+        let (text, left) = removed_text("web", &done);
+        let text = text.resolve_in(Lang::En);
+        assert!(left);
+        assert!(text.contains("PID 7, 8") && text.contains("/tmp/tangram-tts.x"));
+        assert_eq!(text.lines().count(), 3, "{text}");
+    }
 
     fn key() -> ConnectionKey {
         ConnectionKey::new("web", "u", "web", 22)

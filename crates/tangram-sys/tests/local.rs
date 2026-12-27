@@ -62,6 +62,36 @@ fn exited(child: &mut Child) -> bool {
 }
 
 #[test]
+fn boot_time_lies_in_the_past_and_stays_put() {
+    let sys = LocalSystem::new();
+    let a = sys.sample().expect("sample");
+    let b = sys.sample().expect("sample");
+    let up = a.uptime_secs().expect("uptime");
+    // The test itself has been running for a moment, and no machine has been up for twenty years.
+    assert!(up > 0 && up < 20 * 365 * 86_400, "{up}");
+    // Windows derives it from "now minus tick count", so it may move by a second.
+    assert!(
+        a.boot_time.abs_diff(b.boot_time) <= 1,
+        "{} {}",
+        a.boot_time,
+        b.boot_time
+    );
+}
+
+#[test]
+fn uptime_needs_a_plausible_boot_time() {
+    let s = |timestamp_ms, boot_time| SystemSample {
+        timestamp_ms,
+        boot_time,
+        ..SystemSample::default()
+    };
+    assert_eq!(s(10_000, 0).uptime_secs(), None, "unknown");
+    assert_eq!(s(10_000, 11).uptime_secs(), None, "after the sample");
+    assert_eq!(s(10_999, 10).uptime_secs(), Some(0));
+    assert_eq!(s(100_000, 10).uptime_secs(), Some(90));
+}
+
+#[test]
 fn sample_is_plausible_and_counters_monotonic() {
     let sys = LocalSystem::new();
     let a = sys.sample().expect("sample");

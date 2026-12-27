@@ -77,6 +77,7 @@ impl TangramApp {
             // The sessions of PuTTY and SuperPuTTY are read again in the background.
             self.refresh_foreign();
         }
+        let last = self.last_sessions();
         let mut open = self.open_rows();
         // The durable sessions below each connection (asked in the background, never blocks).
         self.add_session_tree(&mut open);
@@ -128,6 +129,7 @@ impl TangramApp {
         };
         let cx = ListCtx {
             open: &open,
+            last: &last,
             manage: &manage,
             visible: &visible,
             validate: &validate,

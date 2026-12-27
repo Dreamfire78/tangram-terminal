@@ -109,6 +109,9 @@ impl TangramApp {
             ConnState::Disconnected(_) | ConnState::NeedsInput(_) => {
                 self.remote.helper_asked.remove(key);
                 helpers.disconnected(key);
+                let dir = self.config.paths.state_dir.clone();
+                let shells = self.remote.watch.last.shells(&dir);
+                shells.disconnected(key, std::time::Instant::now());
                 if let Some(s) = self.remote.sessions_if_running() {
                     s.disconnected(key);
                 }
@@ -157,30 +160,51 @@ impl TangramApp {
                     // The helper is there: durable sessions follow, for the connection and its blocks.
                     self.enable_durable_after_install(&key);
                 }
-                HelperEvent::Shell { key, event } => self.open_from_shell(&key, &event),
+                HelperEvent::Shell { key, event, target } => {
+                    self.open_from_shell(&key, &event, target.as_ref());
+                }
+                // Views opened from such a shell follow by themselves: their source is the user, and the hub serves
+                // it over the bridge or as another user.
+                HelperEvent::Target { key, shell, change } => {
+                    let new = self.tt_shell_changed(&key, &shell, change);
+                    self.tt_switch_done(&shell, change, new);
+                }
+                HelperEvent::Prompt {
+                    key,
+                    session,
+                    prompt,
+                } => self.tt_password_asked(&key, &session, &prompt),
             }
         }
         self.start_helpers_for_shells(&helpers);
     }
 
-    /// `tt` in the durable sessions of a connection needs its helper running: start it for connections that
-    /// accepted the helper (`helper = true`) and show an SSH block. Starts only an installed helper that is
-    /// `Idle`; a helper that keeps ending is left `Failed` by `Helpers` itself.
+    /// `tt` in the durable sessions of a connection and what is told about its sessions (`sesswatch.rs`) need the
+    /// helper of the login user running: start it for [`Self::helpers_to_start`]. A helper that keeps ending is left
+    /// `Failed` by `Helpers` itself.
     fn start_helpers_for_shells(&mut self, helpers: &tangram_remote::Helpers) {
-        let keys: Vec<(ConnectionKey, String)> = self
-            .remote
+        for key in self.helpers_to_start(|k| helpers.state(k)) {
+            helpers.ensure(&key);
+        }
+    }
+
+    /// The connections whose helper is to be started: it is installed and not running (`Idle`, so the connection is
+    /// up), the user accepted it (`helper = true`), and a block uses the connection. A view counts as well as a
+    /// terminal: one as another user has a helper of its own and never starts that of the login user.
+    pub(crate) fn helpers_to_start(
+        &self,
+        state: impl Fn(&ConnectionKey) -> HelperState,
+    ) -> Vec<ConnectionKey> {
+        self.remote
             .helper_names
             .iter()
-            .map(|(k, n)| (k.clone(), n.clone()))
-            .collect();
-        for (key, name) in keys {
-            if helpers.state(&key) == HelperState::Idle
-                && self.helper_settings(&name).helper == Some(true)
-                && !self.blocks_on(&key).is_empty()
-            {
-                helpers.ensure(&key);
-            }
-        }
+            .filter(|(key, name)| {
+                state(key) == HelperState::Idle
+                    && self.helper_settings(name).helper == Some(true)
+                    && !(self.blocks_on(key).is_empty() && self.view_blocks_on(key).is_empty())
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// Writes `helper` of the connection into `connections.toml` (its update setting stays).

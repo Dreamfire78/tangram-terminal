@@ -259,3 +259,12 @@ pub fn input(c: &Connection, n: u8, text: &str) {
     })
     .unwrap();
 }
+
+/// Runs `line` as root in the test distribution, without SSH (only to look, and to signal processes of the test).
+pub fn root(line: &str) -> String {
+    let o = std::process::Command::new("wsl.exe")
+        .args(["-d", "kali-linux", "-u", "root", "--exec", "sh", "-c", line])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_owned()
+}

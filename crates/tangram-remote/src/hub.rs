@@ -23,12 +23,15 @@ use crate::delegate::{HelperFs, HelperSys};
 use crate::embedded::Catalog;
 use crate::exec::{self, Channel, ChannelCtl, Exec, Exit, SshExec};
 use crate::issue::{HelperFailure, NoticeKind, ProbeFault, RemoveError, RemoveKind, Unsupported};
-use crate::script::{self, HelperDir, Probe};
+use crate::script::{self, HelperDir, Probe, Removed};
 use crate::state::{HelperEvent, HelperPolicy, HelperState, InstallPolicy, Offer};
+use crate::switch_shells::SwitchShells;
 
 mod as_user;
+mod target;
 pub(crate) use as_user::Blocked;
 pub use as_user::{HelperKey, PasswordOutcome, RunAs, RunAsState, SubmitError, Via};
+pub use target::{TargetShell, TargetShellChange, TargetShellId};
 
 /// Commands from shells that wait for the program at most (more are dropped).
 const MAX_SHELL_EVENTS: usize = 32;
@@ -113,6 +116,8 @@ struct Slot {
     defer_noticed: bool,
     /// The helpers of this connection as other users.
     as_users: HashMap<RunAs, as_user::AsSlot>,
+    /// The shells of `tt sudo` / `tt su` on this connection, oldest first.
+    shells: Vec<target::Shell>,
 }
 
 impl Slot {
@@ -131,6 +136,7 @@ impl Slot {
             consent_pending: false,
             defer_noticed: false,
             as_users: HashMap::new(),
+            shells: Vec::new(),
         }
     }
 
@@ -140,10 +146,13 @@ impl Slot {
         }
     }
 
-    /// The helpers as other users are gone (connection ended or again, helpers off or removed).
+    /// The helpers as other users and the bridges are gone (connection ended or again, helpers off or removed).
     fn reset_as_users(&mut self) {
         for a in self.as_users.values_mut() {
             a.reset();
+        }
+        for s in &mut self.shells {
+            s.drop_link();
         }
     }
 }
@@ -162,6 +171,8 @@ pub(crate) struct Inner {
     daemons: Mutex<HashMap<ConnectionKey, DaemonEntry>>,
     /// Starting helpers as other users, remembered passwords and their latches.
     as_user: as_user::Shared,
+    /// Markers of `tt sudo` / `tt su` that wait for their bridge.
+    waiting: target::Waiting,
 }
 
 /// The session daemon of one connection as last asked (`SESSION_STATUS`), and the PIDs of the program's session
@@ -257,6 +268,7 @@ impl Helpers {
                 nonce: AtomicU64::new(seed ^ u64::from(std::process::id())),
                 daemons: Mutex::new(HashMap::new()),
                 as_user: as_user::Shared::new(Arc::clone(&exec)),
+                waiting: target::Waiting::default(),
                 exec,
             }),
         }
@@ -585,6 +597,7 @@ impl Helpers {
     /// The SSH connection ended: the helper is gone with it.
     pub fn disconnected(&self, key: &ConnectionKey) {
         lock(&self.inner.daemons).remove(key);
+        self.inner.waiting.forget(key);
         let mut slots = lock(&self.inner.slots);
         if let Some(slot) = slots.get_mut(key) {
             slot.epoch += 1;
@@ -675,13 +688,14 @@ impl Helpers {
     }
 
     /// Removes the helper from the target ("Hilfsprogramm entfernen"): lets go of the local link, ends the
-    /// processes of this program there (helper, session links, daemon) and deletes the helper's folder
-    /// ([`script::remove_command`]). The caller closes the durable sessions first. Afterwards the connection is
+    /// processes of this program there (helpers, session links, session daemons with their sessions, helpers as
+    /// another user; also those nobody here knows of) and deletes its folders ([`script::remove_command`]). The
+    /// caller has asked the user about running sessions. Afterwards the connection is
     /// as after "Nicht jetzt": the helper is offered again when it connects next; the install setting is "ask".
     /// Blocks until the script ended (at most [`Options::install_timeout`]); not on the UI thread. `Err` says why
     /// (the program words it); the state is then checked again.
-    pub fn remove_helper(&self, key: &ConnectionKey) -> Result<(), RemoveError> {
-        self.remove_helper_with(key, &[])
+    pub fn remove_helper(&self, key: &ConnectionKey) -> Result<Removed, RemoveError> {
+        self.remove_helper_with(key, &[], &SwitchShells::default())
     }
 
     /// [`Helpers::remove_helper`], also ending `extra` (processes of this program the caller just learned of,
@@ -690,7 +704,8 @@ impl Helpers {
         &self,
         key: &ConnectionKey,
         extra: &[u32],
-    ) -> Result<(), RemoveError> {
+        switched: &SwitchShells,
+    ) -> Result<Removed, RemoveError> {
         let host = key.display_name().to_owned();
         let mut pids = self.own_pids(key);
         pids.extend_from_slice(extra);
@@ -717,10 +732,10 @@ impl Helpers {
         lock(&self.inner.daemons).remove(key);
         self.inner.changed.notify_all();
         self.inner.wake();
-        let ch = self
-            .inner
-            .exec
-            .exec(key, &script::remove_command(&self.inner.dir, &pids));
+        let ch = self.inner.exec.exec(
+            key,
+            &script::remove_command_after(&self.inner.dir, &pids, switched),
+        );
         let res = match exec::run(&ch, None, self.inner.opts.install_timeout) {
             Ok(out) => script::parse_remove(&out, &host, &self.inner.dir.display()),
             Err(_) => Err(RemoveError {
@@ -732,7 +747,11 @@ impl Helpers {
         if let Some(slot) = slots.get_mut(key)
             && !matches!(slot.state, HelperState::NotConnected)
         {
-            if res.is_ok() {
+            let removed = match &res {
+                Ok(_) => true,
+                Err(e) => matches!(e.kind, RemoveKind::Unchecked { .. }),
+            };
+            if removed {
                 slot.epoch += 1;
                 slot.starts.clear();
                 slot.consent_pending = false;
@@ -804,21 +823,32 @@ impl Inner {
         let Ok(event) = ShellEvent::from_bytes(payload) else {
             return;
         };
-        {
-            let mut q = lock(&self.events);
-            let waiting = q
-                .iter()
-                .filter(|e| matches!(e, HelperEvent::Shell { .. }))
-                .count();
-            if waiting >= MAX_SHELL_EVENTS {
-                return;
-            }
-            q.push_back(HelperEvent::Shell {
-                key: key.clone(),
-                event,
-            });
+        if self.queue_shell_event(key, event, None) {
+            self.wake();
         }
-        self.wake();
+    }
+
+    /// Queues a command from a shell for the program; `false`: too many wait already.
+    fn queue_shell_event(
+        &self,
+        key: &ConnectionKey,
+        event: ShellEvent,
+        target: Option<TargetShell>,
+    ) -> bool {
+        let mut q = lock(&self.events);
+        let waiting = q
+            .iter()
+            .filter(|e| matches!(e, HelperEvent::Shell { .. }))
+            .count();
+        if waiting >= MAX_SHELL_EVENTS {
+            return false;
+        }
+        q.push_back(HelperEvent::Shell {
+            key: key.clone(),
+            event,
+            target,
+        });
+        true
     }
 
     /// Starts looking (or `Off`), as after a new connection.
@@ -1088,6 +1118,8 @@ impl Inner {
             accepts: vec![
                 tangram_proto::caps::SHELL_STREAM.to_owned(),
                 tangram_proto::caps::SHELL_PANELS.to_owned(),
+                // Markers in the output of durable sessions become bridges (`target`).
+                tangram_proto::caps::SHELL_SWITCH.to_owned(),
             ],
             ..self.opts.client_options()
         };

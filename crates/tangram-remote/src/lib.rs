@@ -18,6 +18,11 @@
 //! [`Helpers`] runs such helpers per [`HelperKey`] (connection and [`RunAs`]): [`Helpers::run_as_state`]
 //! → [`RunAsState`], [`Helpers::file_system_of`] / [`Helpers::system_of`], and for the user
 //! [`Helpers::submit_password`], [`Helpers::retry_run_as`], [`Helpers::cancel`], [`Helpers::forget_password`].
+//!
+//! **Shells of `tt sudo` / `tt su`**: the program runs the output of every durable session through a [`MarkFilter`]
+//! and gives the markers it finds to [`Helpers::shell_switched`]. The hub opens a bridge per shell ([`TargetShell`],
+//! [`HelperEvent::Target`]); commands from there carry the shell, and [`HelperKey::as_user`] works over the bridge
+//! while there is one.
 
 #![warn(missing_docs)]
 
@@ -28,23 +33,27 @@ pub mod exec;
 mod hub;
 mod issue;
 mod manage;
+mod marks;
 pub mod run_as;
 pub mod script;
 mod sessions;
 mod state;
+mod switch_shells;
 pub mod term_as;
 
 pub use decide::{Decision, decide};
 pub use embedded::{Catalog, HelperBinary, normalize_arch, sha256_hex};
 pub use hub::{
     DAEMON_STATUS_TTL, HelperKey, Helpers, Options, PasswordOutcome, RunAs, RunAsState,
-    SubmitError, Via, Waker,
+    SubmitError, TargetShell, TargetShellChange, TargetShellId, Via, Waker,
 };
 pub use issue::{
     ForgetError, HelperFailure, NoticeKind, ProbeFault, RemoveError, RemoveKind, ScriptEnd,
     Unsupported,
 };
 pub use manage::{ManageError, session_is_running};
-pub use script::{HelperDir, InstallError, Probe, Verified};
+pub use marks::{Filtered, MarkFilter};
+pub use script::{HelperDir, InstallError, Probe, Removed, Verified};
 pub use sessions::{SessionLinkError, SessionLinks, shell_session_argv};
 pub use state::{HelperEvent, HelperPolicy, HelperState, InstallPolicy, Offer, UpdatePolicy};
+pub use switch_shells::SwitchShells;

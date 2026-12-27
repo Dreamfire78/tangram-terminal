@@ -335,3 +335,24 @@ fn only_this_users_bound_daemon_sockets_count() {
     let p = script::parse_probe(&out.stdout).unwrap();
     assert_eq!(p.daemons, vec![1], "{out:?}");
 }
+
+#[test]
+fn without_proc_the_files_go_and_the_result_says_so() {
+    let Some((d, _)) = setup("no-proc") else {
+        return;
+    };
+    let dir = format!("{}/h", d.path);
+    let hd = HelperDir::absolute(&dir).unwrap();
+    let out = run(&d.sh, &format!("mkdir -p \"{dir}/bin\""), None);
+    assert_eq!(out.exit, Some(Exit::Code(0)), "{out:?}");
+    let cmd = script::remove_command_with_proc(&hd, &[1], &format!("{}/none", d.path));
+    let out = run(&d.sh, &cmd, None);
+    let e = script::parse_remove(&out, "h", &dir).unwrap_err();
+    assert_eq!(
+        e.kind,
+        tangram_remote::RemoveKind::Unchecked { dir: dir.clone() },
+        "{out:?}"
+    );
+    let out = run(&d.sh, &format!("test -e \"{dir}\" || echo gone"), None);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "gone");
+}

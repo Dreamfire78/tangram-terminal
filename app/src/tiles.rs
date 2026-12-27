@@ -183,6 +183,8 @@ struct HeaderChip {
     kind: Option<crate::block::BlockKind>,
     /// The connection of a view block's location chip.
     name: Option<String>,
+    /// Tooltip of a view chip that does nothing on click, or what the one of the user chip starts with.
+    tip: Option<Text>,
 }
 
 impl HeaderChip {
@@ -196,6 +198,7 @@ impl HeaderChip {
             multi: None,
             kind: None,
             name: None,
+            tip: None,
         }
     }
 }
@@ -657,7 +660,9 @@ impl TangramApp {
             None if !running => Some((t::block::ended(), Tone::Neutral)),
             None => None,
         };
-        let switchable = content.is_some() || self.block_helper_key(id).is_some();
+        let tt_shell = self.tt_shell_user(id);
+        let switchable =
+            content.is_some() || tt_shell.is_some() || self.block_helper_key(id).is_some();
         let mut chips: Vec<HeaderChip> = Vec::new();
         if let Some(v) = view {
             // Where a terminal runs: Lokal, SSH, WSL.
@@ -689,7 +694,9 @@ impl TangramApp {
             chips.push(c);
         }
         if let Some(chip) = content.as_ref().and_then(|c| c.chip.clone()) {
-            chips.push(HeaderChip::new(chip.label, chip.tone, ChipRank::Extra));
+            let mut c = HeaderChip::new(chip.label, chip.tone, ChipRank::Extra);
+            c.tip = chip.tip;
+            chips.push(c);
         }
         // The zoom of the block, when it is not 100 %; a click resets it (for this block, not the focused one).
         let percent = self.block_percent(id);
@@ -702,6 +709,7 @@ impl TangramApp {
         if let Some((text, tone)) = self.run_as_chip(id) {
             let mut c = HeaderChip::new(text, tone, ChipRank::User);
             c.click = switchable.then_some(ChipClick::User);
+            c.tip = self.tt_shell_chain(id);
             chips.push(c);
         }
         // The link chip opens its menu for terminals that have one (SSH, WSL); the waiting state has none.
@@ -904,9 +912,15 @@ impl TangramApp {
                 }
                 Some(ChipClick::User) => {
                     button_rects.push(hit);
+                    let click = t::block::switch_user();
+                    // Nested switches of `tt sudo` / `tt su`: the chain first.
+                    let tip = match &c.tip {
+                        Some(chain) => t::closing::lines(chain.clone(), click),
+                        None => click,
+                    };
                     let resp = ui
                         .interact(hit, Id::unique(("hdr-user", id)), Sense::CLICK)
-                        .on_hover_t(t::block::switch_user());
+                        .on_hover_t(tip);
                     if resp.hovered() && self.drag.is_none() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
@@ -947,6 +961,11 @@ impl TangramApp {
                     if let Some(name) = &c.name {
                         ui.interact(hit, Id::unique(("hdr-loc", id)), Sense::hover())
                             .on_hover_t(Text::data(name.clone()));
+                    }
+                    // A view chip that does nothing on click explains itself (hover only, too).
+                    if let Some(tip) = &c.tip {
+                        ui.interact(hit, Id::unique(("hdr-tip", id, i)), Sense::hover())
+                            .on_hover_t(tip.clone());
                     }
                 }
             }

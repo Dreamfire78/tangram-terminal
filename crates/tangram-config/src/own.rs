@@ -48,7 +48,7 @@ pub struct OwnSsh {
     /// Durable sessions: not set = ask at every new SSH shell whether it runs as a
     /// durable session (when the helper can run one), `true` = always durable, `false` = always normal shells.
     pub durable: Option<bool>,
-    /// When a durable session nobody is attached to ends on the target; not set = one day.
+    /// When a durable session nobody is attached to ends on the target; not set = never.
     pub durable_orphan: Option<DurableOrphan>,
     /// Remote helper: `true` = the user agreed (install/update allowed), `false` = never for this
     /// host ("Nie für diesen Rechner"), not set = ask when connecting.
@@ -74,11 +74,11 @@ pub struct OwnSsh {
 /// `durable_orphan` of an SSH connection: how long a detached durable session lives on the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 pub enum DurableOrphan {
-    /// Such a session is never ended automatically.
+    /// Such a session is never ended automatically (the default).
+    #[default]
     #[serde(rename = "never")]
     Never,
-    /// One day (the default).
-    #[default]
+    /// One day.
     #[serde(rename = "1d")]
     Day,
     /// Seven days.
@@ -1245,6 +1245,27 @@ mod tests {
                 group: Some("Kunde A/Dev".into()),
                 open_in_tab: Some(OpenInTab::Tab),
             }],
+        }
+    }
+
+    /// Without a value a durable session never ends by itself; every value of the file stays as it is.
+    #[test]
+    fn orphaned_sessions_never_end_unless_the_file_says_so() {
+        let read = |line: &str| {
+            let text = format!("[[ssh]]\nname = \"web\"\n{line}");
+            let own = OwnConnections::parse(&text, Path::new("c.toml")).unwrap();
+            own.ssh[0].durable_orphan
+        };
+        assert_eq!(read(""), None);
+        assert_eq!(DurableOrphan::default().seconds(), None);
+        for (value, secs) in [
+            ("never", None),
+            ("1d", Some(86_400)),
+            ("7d", Some(7 * 86_400)),
+            ("30d", Some(30 * 86_400)),
+        ] {
+            let got = read(&format!("durable_orphan = \"{value}\"")).unwrap();
+            assert_eq!((got.as_str(), got.seconds()), (value, secs));
         }
     }
 

@@ -98,8 +98,29 @@ impl Item {
     }
 }
 
+/// Which fonts (and font atlas) a layout was made with. Galleys kept across frames point into
+/// the atlas of those fonts; after a change (substitute font loaded, font setting, a full atlas)
+/// they draw nothing or garbage and have to be laid out again. egui has no counter for that, so
+/// a probe text is laid out every frame: egui hands out the same `Arc` while its galley cache is
+/// valid and a new one once the fonts or the atlas were rebuilt.
+#[derive(Clone)]
+struct FontStamp(Arc<Galley>);
+
+impl FontStamp {
+    fn now(p: &egui::Painter) -> Self {
+        Self(p.layout_no_wrap_data("A", FontId::proportional(13.0), Color32::WHITE))
+    }
+}
+
+impl PartialEq for FontStamp {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct Key {
+    fonts: FontStamp,
     width: u32,
     scale: u32,
     dark: bool,
@@ -346,6 +367,7 @@ impl Preview {
         let width = col_w.min(MAX_COLUMN * scale);
         let x0 = view.min.x + PAD + ((col_w - width) / 2.0).max(0.0);
         let key = Key {
+            fonts: FontStamp::now(&p),
             width: width.round() as u32,
             scale: (scale * 100.0).round() as u32,
             dark: crate::palette::is_dark(),
@@ -1012,5 +1034,38 @@ impl Lay<'_> {
             y0 += row_h;
         }
         y0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stamp(ctx: &egui::Context) -> FontStamp {
+        let mut stamp = None;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            stamp = Some(FontStamp::now(ui.painter()));
+        });
+        out.textures_delta.clear();
+        stamp.expect("the frame ran")
+    }
+
+    #[test]
+    fn the_font_stamp_changes_only_with_the_fonts() {
+        let ctx = egui::Context::default();
+        let mut defs = crate::fonts::definitions("Hack Nerd Font Mono", &[]).defs;
+        ctx.set_fonts(defs.clone());
+        stamp(&ctx); // egui loads the fonts at the start of a frame
+        let first = stamp(&ctx);
+        assert!(first == stamp(&ctx), "nothing changed: keep the layout");
+        // As after loading a substitute font: a family gets one face more.
+        let again = defs.families[&FontFamily::Proportional][0].clone();
+        if let Some(family) = defs.families.get_mut(&FontFamily::Proportional) {
+            family.push(again);
+        }
+        ctx.set_fonts(defs);
+        let rebuilt = stamp(&ctx);
+        assert!(first != rebuilt, "new fonts: lay out again");
+        assert!(rebuilt == stamp(&ctx));
     }
 }

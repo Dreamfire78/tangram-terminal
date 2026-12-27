@@ -490,14 +490,22 @@ fn second_start_is_saved_and_refused_when_unknown() {
 }
 
 #[test]
-fn new_blocks_in_tabs_defaults_off_and_is_saved() {
+fn new_blocks_in_tabs_defaults_on_and_is_saved() {
     let (_d, paths) = setup("blocks-in-tabs", Some("[window]\nzoom = 1.0\n"));
-    assert!(!load(&paths).window.new_blocks_in_tabs);
-    set_setting(&paths, "window", "new_blocks_in_tabs", true).unwrap();
     assert!(load(&paths).window.new_blocks_in_tabs);
-    assert!(read(&paths).contains("new_blocks_in_tabs = true"));
-    reset_setting(&paths, "window", "new_blocks_in_tabs").unwrap();
+    set_setting(&paths, "window", "new_blocks_in_tabs", false).unwrap();
     assert!(!load(&paths).window.new_blocks_in_tabs);
+    assert!(read(&paths).contains("new_blocks_in_tabs = false"));
+    reset_setting(&paths, "window", "new_blocks_in_tabs").unwrap();
+    assert!(load(&paths).window.new_blocks_in_tabs);
+}
+
+#[test]
+fn an_explicit_new_blocks_in_tabs_off_is_kept() {
+    let toml = "[window]\nnew_blocks_in_tabs = false\n";
+    let (_d, paths) = setup("blocks-beside", Some(toml));
+    assert!(!load(&paths).window.new_blocks_in_tabs);
+    assert_eq!(read(&paths), toml);
 }
 
 #[test]

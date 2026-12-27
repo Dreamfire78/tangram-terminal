@@ -93,10 +93,13 @@ mod run_as_ui;
 mod saved;
 mod search;
 mod secrets;
+mod sesslast;
 mod sesslist;
 mod sessmanage;
+mod sessquit;
 mod sesstree;
 mod sessusers;
+mod sesswatch;
 mod settings;
 mod shellcmd;
 mod sidebar;
@@ -115,6 +118,8 @@ mod termsig;
 mod tiles;
 mod transfers;
 mod trustguard;
+mod tt_password;
+mod tt_shells;
 mod uiwait;
 mod undock;
 mod version;
@@ -238,6 +243,10 @@ fn main() {
         }
         ipc::Cli::Usage(usage) => {
             ipc::client::say_usage(&usage);
+            std::process::exit(ipc::client::EXIT_USAGE)
+        }
+        ipc::Cli::Switch { .. } => {
+            ipc::client::say_usage(&ipc::Usage::Switch);
             std::process::exit(ipc::client::EXIT_USAGE)
         }
         ipc::Cli::Gui { open } => open,

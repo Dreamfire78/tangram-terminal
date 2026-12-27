@@ -30,7 +30,7 @@ means the action has no key by default; you can assign one, or reach it through 
 
 | Keys | Action |
 |---|---|
-| `Alt+N` | **New block**: a terminal next to the active block (a local terminal passes on its folder) |
+| `Alt+N` | **New block**: a terminal on the connection of the active block (a local terminal passes on its folder) |
 | `Alt+D` or `Ctrl+Shift+S` then `Right` | **Split: right** |
 | `Alt+Shift+D` or `Ctrl+Shift+S` then `Down` | **Split: below** |
 | `Ctrl+Shift+S` then `Left` | **Split: left** |
@@ -86,7 +86,7 @@ means the action has no key by default; you can assign one, or reach it through 
 | Keys | Action |
 |---|---|
 | none | **End session**: ends the SSH session of this block only; the connection stays |
-| none | **Disconnect**: disconnects the SSH connection of this block, so the sessions in all its blocks end; the blocks stay |
+| none | **Disconnect**: disconnects the SSH connection of this block, so the sessions in all its blocks end, except durable sessions; the blocks stay |
 
 These two actions are also behind the plug button in the block header; see [SSH](ssh.md).
 
@@ -106,7 +106,7 @@ Some keys belong to the place where you use them. They are not in the shortcut e
 | `Ctrl`+click, `Shift`+click, `Ctrl+Space`, `Shift+Up`, `Shift+Down`, `Ctrl+A`, `Del`, `Esc` | **Manage** in the Connections block | Selects several connections (in a search field with text, `Ctrl+A` selects the text and a second `Ctrl+A` selects the connections found; `Del` there edits the text), deletes them, or clears the selection; see [Select several connections](connections.md#select-several-connections) |
 | `Ctrl+Space` | Form **Edit n connections** | Checks or clears the **Overwrite for all** box of the field with the focus |
 | `Ctrl` + mouse wheel | Block | Block zoom |
-| `Enter`, `Esc`, `Tab` | Dialogs | `Enter` chooses the default button, `Esc` cancels or keeps, `Tab` moves to the other button; the line under the buttons says which is which |
+| `Enter`, `Esc`, `Tab` | Dialogs | `Enter` chooses the default button, `Esc` cancels or keeps, `Tab` moves to the other button; a line in the dialog says which is which |
 | `Up`, `Down`, `Enter`, `Esc` | Lists such as `Alt+G` | Move, choose, close |
 | `F2`, `Enter`, `Esc` | Tab name | Rename, accept, cancel |
 

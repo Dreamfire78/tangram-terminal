@@ -58,7 +58,7 @@ has them all. Without a graphics driver, it draws in software. Two optional serv
   program remember, and
 - `xdg-desktop-portal` for the file dialogs of your desktop (upload, download, and save as).
 
-Without a keyring the program asks for passwords every time; without the portal it reports that file dialogs are
+Without a keyring, the program asks for passwords every time; without the portal, it reports that file dialogs are
 not available.
 
 > **Note**
@@ -77,8 +77,8 @@ login shell. A few keys get you going:
 
 | Keys | Action |
 |---|---|
-| `Alt+N` | Open a terminal; in a tab with a terminal, the new one opens next to it (in the same folder, if that terminal is local) |
-| `Alt+G` | Choose a shell or connection (local shells, WSL, SSH, and RDP) for a new block |
+| `Alt+N` | Open a terminal; if a terminal is active, the new one uses the same connection (and the same folder, if that terminal is local) |
+| `Alt+G` | Choose a shell or connection (local shells, WSL, SSH, and RDP) for a new block; each remote connection gets a tab of its own |
 | `Alt+T` | Open a new tab |
 | `Ctrl+,` | Open the settings |
 | `Ctrl+Shift+Left` / `Right` / `Up` / `Down` | Move the focus to the block next to the current one |
@@ -106,8 +106,8 @@ it), the setting **Start while Tangram Terminal is running** (`window.second_sta
 ## Choose the language
 
 The interface, the error messages, and the output on the command line are available in English and German. At the
-first start Tangram Terminal follows the display language of Windows: German if Windows shows German, English in
-every other case. On Linux it follows the language of your session (`LC_ALL`, `LC_MESSAGES`, or `LANG`).
+first start, Tangram Terminal follows the display language of Windows: German if Windows shows German, English in
+every other case. On Linux, it follows the language of your session (`LC_ALL`, `LC_MESSAGES`, or `LANG`).
 
 To choose the language yourself:
 
@@ -148,14 +148,14 @@ keeps the last valid configuration until you fix the file. See [Troubleshooting]
 
 ## Portable mode
 
-In portable mode Tangram Terminal keeps all its data next to the program, for example on a USB stick, and does not
+In portable mode, Tangram Terminal keeps all its data next to the program, for example on a USB stick, and does not
 touch the folders of your user account.
 
 1. Create an empty file called `portable.txt` in the folder of the program (next to `tangram.exe` on Windows,
    next to `tangram` on Linux).
 2. Start the program.
 
-From then on it uses a folder called `data` next to the program file (`data/config` and `data/state`). The About
+From then on, it uses a folder called `data` next to the program file (`data/config` and `data/state`). The About
 dialog says "Portable mode" and shows the data folder.
 
 What changes in portable mode:
@@ -174,14 +174,14 @@ To go back to the normal mode, delete `portable.txt`. The data in `data` is not 
 Tangram Terminal never checks for updates on its own and never downloads anything. To update:
 
 1. Download the new version as described in [Download and installation](#download-and-installation).
-2. Quit Tangram Terminal (*☰ menu › Quit*; ☰ is the app menu in the tab bar).
+2. Quit Tangram Terminal (*☰ menu › Quit*).
 3. Replace the program file (`tangram.exe` or `tangram`) with the new one.
 4. Start the program again.
 
 Your settings, connections, and the last session stay, because they are kept outside the program file. In portable
-mode keep `portable.txt` and the `data` folder next to the new program file.
+mode, keep `portable.txt` and the `data` folder next to the new program file.
 
-The helper on your SSH hosts is part of the program. After an update Tangram Terminal notices the other version on
+The helper on your SSH hosts is part of the program. After an update, Tangram Terminal notices the other version on
 each host the next time you connect and replaces it (or asks first, depending on the connection settings); see
 [Remote helper](remote-helper.md).
 

@@ -443,6 +443,7 @@ impl Wire for SystemSample {
         e.f64(self.disk_read_per_sec);
         e.f64(self.disk_write_per_sec);
         e.list(&self.disk_io, |e, x| e.nested(|e| x.encode(e)));
+        e.u64(self.boot_time);
     }
     fn decode(d: &mut Decoder<'_>) -> DecodeResult<Self> {
         Ok(Self {
@@ -464,6 +465,8 @@ impl Wire for SystemSample {
             } else {
                 Vec::new()
             },
+            // Capability `sys.boot`; older helpers do not send it.
+            boot_time: if d.remaining() > 0 { d.u64()? } else { 0 },
         })
     }
 }
@@ -791,6 +794,7 @@ pub(crate) mod tests {
                 },
                 DiskIo::default(),
             ],
+            boot_time: 1_700_000_000,
         });
         for state in [DiskState::Ok, DiskState::Unreachable, DiskState::Error] {
             roundtrip(&DiskUsage {
@@ -861,12 +865,13 @@ mod disk_tests {
             ..SystemSample::default()
         };
         let full = s.to_bytes();
-        // Old layout = new layout without the three appended fields.
+        // Old layout = new layout without the appended fields (disk I/O, then the boot time).
         let tail = {
             let mut e = Encoder::new();
             e.f64(9.0);
             e.f64(9.0);
             e.list(&s.disk_io, |e, x| e.nested(|e| x.encode(e)));
+            e.u64(s.boot_time);
             e.into_bytes().len()
         };
         let old = &full[..full.len() - tail];
@@ -881,6 +886,29 @@ mod disk_tests {
         let mut newer = full.clone();
         newer.extend_from_slice(&[1, 2, 3]);
         assert_eq!(SystemSample::from_bytes(&newer).unwrap(), s);
+    }
+
+    /// `sys.boot`: a helper without it sends samples that end after the disk I/O; a program without
+    /// it sees the boot time only as surplus bytes, which the protocol ignores.
+    #[test]
+    fn boot_time_is_compatible_in_both_directions() {
+        let s = SystemSample {
+            timestamp_ms: 1_700_000_100_000,
+            boot_time: 1_700_000_000,
+            ..SystemSample::default()
+        };
+        let full = s.to_bytes();
+        assert_eq!(SystemSample::from_bytes(&full).unwrap(), s);
+        assert_eq!(s.uptime_secs(), Some(100));
+        let boot_len = {
+            let mut e = Encoder::new();
+            e.u64(s.boot_time);
+            e.into_bytes().len()
+        };
+        let old = SystemSample::from_bytes(&full[..full.len() - boot_len]).unwrap();
+        assert_eq!(old.boot_time, 0);
+        assert_eq!(old.uptime_secs(), None, "no chip with an older helper");
+        assert_eq!(old, SystemSample { boot_time: 0, ..s });
     }
 
     #[test]

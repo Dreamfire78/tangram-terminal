@@ -354,7 +354,7 @@ static SCHEMA: &[SettingDef] = &[
         key: "window.new_blocks_in_tabs",
         label: s::window_new_blocks_in_tabs,
         kind: Kind::Bool,
-        default: DefaultValue::Bool(false),
+        default: DefaultValue::Bool(true),
         description: s::window_new_blocks_in_tabs_desc,
     },
     SettingDef {

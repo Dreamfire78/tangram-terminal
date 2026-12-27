@@ -1,0 +1,13 @@
+# Shells anderer Benutzer aus `tt sudo` / `tt su` in dauerhaften Sitzungen (app/src/tt_shells.rs).
+
+# Tooltip des Chips bei verschachtelten Wechseln: Login-Benutzer, dann die Shells von außen nach innen.
+chain = Benutzer in diesem Terminal: {users}
+
+# Zusatz in der Meldung beim Verbinden, in der Statusleiste und in der Frage beim Beenden.
+notice = {text} Dabei ist eine Shell als {users}.
+server = {text} – mit Shell als {users}
+quit-root = Eine Shell als root läuft auf: {names}
+
+# Verbindungen-Block, nicht verbundener Server (app/src/sesslast.rs).
+last = {running} (Shell als {users})
+tip-last = Zuletzt mit Shell als {users}

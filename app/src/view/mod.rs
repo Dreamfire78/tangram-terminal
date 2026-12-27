@@ -89,6 +89,8 @@ use crate::tiles::BlockGeom;
 pub(crate) struct Chip {
     pub label: Text,
     pub tone: Tone,
+    /// Tooltip of the chip.
+    pub tip: Option<Text>,
 }
 
 /// Header data of a view block (see `Host::view_header`).

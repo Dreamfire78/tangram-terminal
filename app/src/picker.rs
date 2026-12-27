@@ -620,6 +620,8 @@ pub struct ConnPicker {
     rdp_only: bool,
     /// The linked connection files: after the own connections each has a block with a head.
     files: Vec<crate::connview::FileHead>,
+    /// The widget that had egui's keyboard focus when the picker took it; gets it back on Esc.
+    taken_from: Option<Id>,
 }
 
 impl ConnPicker {
@@ -638,6 +640,7 @@ impl ConnPicker {
             first: 0,
             seen: None,
             wheel: 0.0,
+            taken_from: None,
             rdp_only: false,
             files: Vec::new(),
         }
@@ -647,6 +650,27 @@ impl ConnPicker {
     pub fn with_files(mut self, files: Vec<crate::connview::FileHead>) -> Self {
         self.files = files;
         self
+    }
+
+    /// Puts the keyboard on the filter field `fid`, also when another field has it: the picker
+    /// is modal, but forms only take the focus from their own fields
+    /// ([`crate::inputs::sync_focus`]), so the search field of a connections view (and the
+    /// like) would keep it and get what is typed. A drop-down or menu of a field stays open.
+    fn take_keyboard(&mut self, ctx: &egui::Context, fid: Id) {
+        if crate::inputs::popup_open(ctx) {
+            return;
+        }
+        let Some(other) = ctx.memory(|m| m.focused()).filter(|&f| f != fid) else {
+            return;
+        };
+        self.taken_from.get_or_insert(other);
+        ctx.memory_mut(|m| m.request_focus(fid));
+        ctx.request_repaint();
+    }
+
+    /// The widget [`Self::take_keyboard`] took the focus from, for giving it back.
+    pub(crate) fn taken_from(&self) -> Option<Id> {
+        self.taken_from
     }
 
     /// The list of the widget "RDP": only RDP targets, no typed target.
@@ -885,6 +909,9 @@ impl ConnPicker {
         if resp.changed() {
             self.selected = 0;
         }
+        if active {
+            self.take_keyboard(ui.ctx(), fid);
+        }
         let want = if active {
             crate::inputs::Want::Field(fid)
         } else {
@@ -1020,13 +1047,7 @@ impl ConnPicker {
                 left,
                 right,
             );
-            let shown = |text: &str, room: f32, f: &FontId| {
-                if width(text, f) <= room {
-                    text.to_owned()
-                } else {
-                    crate::view::status::ellipsize(text, room, &|t| width(t, f))
-                }
-            };
+            let shown = |text: &str, room: f32, f: &FontId| cut_to(text, room, &|t| width(t, f));
             p.with_clip_rect(r).text_t(
                 pos2(left, r.center().y),
                 Align2::LEFT_CENTER,
@@ -1050,13 +1071,17 @@ impl ConnPicker {
                 } else {
                     right
                 };
-                crate::connui::paint_tag_chips(
+                let chips = crate::connui::paint_tag_chips(
                     &p.with_clip_rect(r),
                     tags_right,
                     r.center().y,
                     &item.tags,
                     left + fit.name + ROW_GAP,
                 );
+                if let Some((chip, hidden)) = chips.more {
+                    let id = Id::unique(("conn-picker-tags", (), k));
+                    crate::connui::more_tags_tip(ui, chip, id, &item.tags[..hidden]);
+                }
             }
             if resp.clicked() {
                 outcome = match &item.head {
@@ -1140,8 +1165,8 @@ struct RowFit {
 
 /// The name keeps its whole width (cut only when it alone does not fit), the tag chips (`tags_w` together)
 /// come next, the detail (right-aligned) gets what is left: cut with "…", left out below [`MIN_DETAIL`]. The
-/// same order as the rows of the connections block. Tags that still do not fit are left out by
-/// `paint_tag_chips`.
+/// same order as the rows of the connections block. Tags that still do not fit are counted by the chip "+N"
+/// (`paint_tag_chips`).
 fn fit_row(name_w: f32, detail_w: f32, tags_w: f32, left: f32, right: f32) -> RowFit {
     let name = name_w.min(right - left).max(0.0);
     let free = right - left - name - ROW_GAP;
@@ -1155,9 +1180,50 @@ fn fit_row(name_w: f32, detail_w: f32, tags_w: f32, left: f32, right: f32) -> Ro
     RowFit { name, detail }
 }
 
+/// `text` cut with "…" to `room`; nothing where not even the "…" fits, so that it never reaches under the
+/// chips of a very narrow row.
+fn cut_to(text: &str, room: f32, measure: &dyn Fn(&str) -> f32) -> String {
+    let cut = crate::view::status::ellipsize(text, room, measure);
+    if measure(&cut) <= room {
+        cut
+    } else {
+        String::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_is_cut_or_left_out_but_never_wider_than_its_room() {
+        let m = |t: &str| t.chars().count() as f32 * 10.0;
+        assert_eq!(cut_to("server", 60.0, &m), "server");
+        assert_eq!(cut_to("server", 40.0, &m), "ser…");
+        assert_eq!(cut_to("server", 10.0, &m), "…");
+        assert_eq!(cut_to("server", 9.0, &m), "");
+        assert_eq!(cut_to("server", -30.0, &m), "");
+    }
+
+    #[test]
+    fn name_tags_and_detail_never_share_space() {
+        for row in (0..600).step_by(7).map(|w| w as f32) {
+            for name in [0.0, 40.0, 200.0, 800.0] {
+                for detail in [0.0, 30.0, 300.0] {
+                    for tags in [0.0, 44.0, 260.0] {
+                        let fit = fit_row(name, detail, tags, 0.0, row);
+                        assert!(fit.name <= row && fit.detail <= detail);
+                        // The name is cut only when it does not fit the row by itself.
+                        assert_eq!(fit.name, name.min(row));
+                        if fit.detail > 0.0 {
+                            let tags = if tags > 0.0 { tags + ROW_GAP } else { 0.0 };
+                            assert!(fit.name + ROW_GAP + tags + fit.detail <= row);
+                        }
+                    }
+                }
+            }
+        }
+    }
     use std::collections::BTreeMap;
     use tangram_i18n::Lang;
 
@@ -1901,5 +1967,32 @@ mod tests {
                 detail: 0.0
             }
         );
+    }
+
+    #[test]
+    fn the_picker_takes_the_keyboard_from_another_field() {
+        let ctx = egui::Context::default();
+        let other = Id::unique("some-search-field");
+        let fid = Id::unique(("picker-filter", ()));
+        let mut picker = ConnPicker::new(PickerTarget::NewBlock { cwd: None }, None, Vec::new());
+        let mut text = String::new();
+        let mut frame = |picker: &mut ConnPicker, open: bool, focus_other: bool| {
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                let resp = ui.add(egui::TextEdit::singleline(&mut text).id(other));
+                if focus_other {
+                    resp.request_focus();
+                }
+                if open {
+                    picker.paint(ui, area, area, true);
+                }
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut picker, false, true);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(other));
+        frame(&mut picker, true, false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(fid));
+        assert_eq!(picker.taken_from(), Some(other));
     }
 }

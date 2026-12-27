@@ -233,6 +233,11 @@ pub(crate) enum Cli {
     Version,
     /// Wrong use: this text, exit code 2.
     Usage(Usage),
+    /// `tt sudo|su`: exists only in durable sessions on a server. A line that says so, exit code 2.
+    Switch {
+        via: tangram_proto::switch::SwitchVia,
+        target: String,
+    },
 }
 
 /// Internal switch the shell command `tt` puts in front of its arguments: without further
@@ -299,7 +304,13 @@ pub(crate) fn parse_args_piped(args: &[String], piped: &dyn Fn() -> bool) -> Cli
             path: String::new(),
         },
         // Without `--tt` an unknown argument starts the program, never an error.
-        tt_cli::Cli::Usage(Usage::UnknownCommand { .. }) if !tt => Cli::Gui { open: None },
+        tt_cli::Cli::Usage(Usage::UnknownCommand { .. } | Usage::Switch)
+        | tt_cli::Cli::Switch { .. }
+            if !tt =>
+        {
+            Cli::Gui { open: None }
+        }
+        tt_cli::Cli::Switch { via, target } => Cli::Switch { via, target },
         tt_cli::Cli::Usage(u) => Cli::Usage(u),
     }
 }

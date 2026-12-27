@@ -12,6 +12,8 @@ use tangram_proto::ClientOptions;
 use tangram_term::{Starter, TestBackend};
 
 struct FakeEnv {
+    /// Sessions and uids of the markers of `tt sudo` / `tt su` the blocks reported.
+    switched: Mutex<Vec<(String, u32)>>,
     ssh: Mutex<Option<ConnState>>,
     link: Mutex<Option<(Connection, Cut)>>,
     daemon: Arc<FakeDaemon>,
@@ -82,6 +84,7 @@ fn helper(d: &Arc<FakeDaemon>) -> (Connection, Cut) {
 impl FakeEnv {
     fn new(no_helper: bool) -> Arc<Self> {
         Arc::new(Self {
+            switched: Mutex::default(),
             ssh: Mutex::new(None),
             link: Mutex::new(None),
             daemon: Arc::new(FakeDaemon::new()),
@@ -117,6 +120,9 @@ impl FakeEnv {
 }
 
 impl DurableEnv for FakeEnv {
+    fn shell_switched(&self, id: &str, ready: tangram_proto::switch::Ready) {
+        lock(&self.switched).push((id.to_owned(), ready.uid));
+    }
     fn ssh_state(&self) -> Option<ConnState> {
         lock(&self.ssh).clone()
     }
@@ -440,6 +446,47 @@ fn new_block_creates_a_session_and_survives_a_drop() {
     r.d().close_session();
     r.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
     assert!(env.daemon.table().is_empty());
+}
+
+#[test]
+fn markers_of_tt_sudo_are_taken_out_and_reported_only_while_the_block_is_attached() {
+    let marker = |uid| {
+        tangram_proto::switch::Ready {
+            socket: "/tmp/tangram-tts.0123456789abcdef/b.sock".into(),
+            uid,
+            secret: "a".repeat(64),
+        }
+        .to_marker()
+    };
+    let env = FakeEnv::new(false);
+    env.up();
+    let b = start(&env, None);
+    b.wait_phase(|p| *p == Phase::Attached);
+    let id = b.d().id().unwrap();
+    let pty = env.daemon.spawner().made()[0].1.clone();
+    // Cut in the middle.
+    let first = marker(1);
+    pty.write_output(format!("one {}", &first[..60]).as_bytes());
+    b.wait_text("one ");
+    pty.write_output(format!("{}two ", &first[60..]).as_bytes());
+    b.wait_text("one two ");
+    assert_eq!(*lock(&env.switched), [(id.clone(), 1)]);
+
+    // Written while nobody was attached: a replay, like everything a restored block gets first.
+    env.down();
+    b.wait_phase(|p| matches!(p, Phase::Disconnected { .. }));
+    pty.write_output(format!("{}three ", marker(2)).as_bytes());
+    env.up();
+    b.d().retry_now(false);
+    b.wait_text("one two three ");
+    pty.write_output(format!("{}four ", marker(3)).as_bytes());
+    b.wait_text("one two three four ");
+    b.backend.kill();
+    b.wait_for("end", |b| b.ended.load(Ordering::SeqCst));
+    let restored = start(&env, Some(id.clone()));
+    restored.wait_text("one two three four ");
+    assert_eq!(*lock(&env.switched), [(id.clone(), 1), (id, 3)]);
+    restored.d().close_session();
 }
 
 /// A new block of a PuTTY session says first what connecting leaves out; a restored one does not repeat it.
@@ -1331,4 +1378,91 @@ fn the_list_can_end_a_session_make_a_new_one_or_leave_the_block_unconnected() {
     c.wait_for("end", |c| c.ended.load(Ordering::SeqCst));
     assert!(c.d().id().is_none());
     assert_eq!(env.daemon.spawner().made().len(), 3);
+}
+
+/// What programs ask the terminal: device attributes, cursor position, colours, text area, a mode.
+const QUERIES: &[u8] = b"\x1b[c\x1b[>c\x1b[6n\x1b[5n\x1b]10;?\x07\x1b]11;?\x07\x1b[14t\x1b[?2004$p";
+
+/// The block with the real emulator, as in the program.
+fn terminal(env: &Arc<FakeEnv>, id: Option<String>) -> tangram_term::Terminal {
+    let starter = DurableStarter {
+        env: env.clone(),
+        cfg: cfg(id),
+        waker: Arc::new(|| {}),
+        current: Arc::default(),
+    };
+    tangram_term::Terminal::with_backend(
+        starter,
+        size(),
+        tangram_term::TermOptions::default(),
+        Arc::new(|| {}),
+        &tangram_term::History::default(),
+    )
+    .unwrap()
+}
+
+fn until(what: &str, f: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !f() {
+        assert!(Instant::now() < deadline, "timeout waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn shows(t: &tangram_term::Terminal, text: &str) {
+    until(text, || t.export_text(1000).contains(text));
+}
+
+/// Queries in the replayed output are old; answers would end up in the shell's input line.
+#[test]
+fn replayed_queries_are_not_answered_and_live_ones_are() {
+    let env = FakeEnv::new(false);
+    env.up();
+    let id = left_running(&env, "$ ");
+    let pty = env.daemon.spawner().made()[0].1.clone();
+    let before = pty.typed();
+    pty.write_output(QUERIES);
+    pty.write_output(b"replayed");
+
+    // The program was restarted: the whole ring is replayed.
+    let t = terminal(&env, Some(id));
+    shows(&t, "replayed");
+    // Answers leave in order, so the one to a live query shows that none went before it.
+    pty.write_output(b"\r\x1b[6n");
+    until("answer", || pty.typed().len() > before.len());
+    let mut want = before;
+    want.extend_from_slice(b"\x1b[1;1R");
+    assert_eq!(
+        pty.typed().escape_ascii().to_string(),
+        want.escape_ascii().to_string()
+    );
+
+    // The connection drops and comes back in the same run: only what was missed is replayed.
+    env.down();
+    until("drop", || {
+        !env.daemon.table().list().iter().any(|s| s.attached)
+    });
+    pty.write_output(QUERIES);
+    pty.write_output(b"missed");
+    env.up();
+    shows(&t, "missed");
+    pty.write_output(b"\r\n\x1b[6n");
+    until("answer", || pty.typed().len() > want.len());
+    want.extend_from_slice(b"\x1b[2;1R");
+    assert_eq!(
+        pty.typed().escape_ascii().to_string(),
+        want.escape_ascii().to_string()
+    );
+}
+
+/// What a new shell asks before the block is attached to its session is no replay: it waits for the answer.
+#[test]
+fn a_new_shell_gets_the_answers_to_its_first_queries() {
+    let env = FakeEnv::new(false);
+    *lock(&env.daemon.spawner().greeting) = b"\x1b[6n".to_vec();
+    env.up();
+    let _t = terminal(&env, None);
+    until("shell", || !env.daemon.spawner().made().is_empty());
+    let pty = env.daemon.spawner().made()[0].1.clone();
+    until("answer", || pty.typed() == b"\x1b[1;1R");
 }

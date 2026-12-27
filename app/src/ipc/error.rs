@@ -184,6 +184,7 @@ impl UsageText for Usage {
             // The name as typed (`tt mon x` says `tt mon`).
             Usage::NoArguments { command } => t::ipc::no_arguments(command, t::ipc::usage()),
             Usage::MissingCommand => t::tt_stream::usage_missing_command(),
+            Usage::Switch => t::tt_switch::only_remote(),
         }
     }
 }

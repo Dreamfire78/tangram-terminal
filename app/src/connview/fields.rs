@@ -186,8 +186,9 @@ pub(super) const HELPER_NEVER: &str = "never";
 /// Values of the durable fields (empty = default: ask at every new shell).
 pub(super) const DURABLE_ALWAYS: &str = "always";
 pub(super) const DURABLE_NEVER: &str = "never";
-pub(super) const ORPHAN_CHOICES: [(&str, tangram_config::DurableOrphan); 3] = [
+pub(super) const ORPHAN_CHOICES: [(&str, tangram_config::DurableOrphan); 4] = [
     ("never", tangram_config::DurableOrphan::Never),
+    ("day", tangram_config::DurableOrphan::Day),
     ("week", tangram_config::DurableOrphan::Week),
     ("month", tangram_config::DurableOrphan::Month),
 ];
@@ -281,6 +282,7 @@ pub(super) fn orphan_choices() -> Vec<FieldChoice> {
     vec![
         FieldChoice::none(),
         FieldChoice::keyed("never", t::conn::orphan_never()),
+        FieldChoice::keyed("day", t::conn::orphan_day()),
         FieldChoice::keyed("week", t::conn::orphan_week()),
         FieldChoice::keyed("month", t::conn::orphan_month()),
     ]

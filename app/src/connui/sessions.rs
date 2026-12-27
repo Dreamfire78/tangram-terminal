@@ -118,7 +118,7 @@ pub(super) fn paint_sessions(
             let chip = style::paint_chip_right(&lp, right, cy, &m, Tone::Info);
             right = chip.min.x - sc(8.0);
         }
-        if let Some((text, tone)) = crate::run_as_ui::chip_for(row.row.run_as.as_ref()) {
+        if let Some((text, tone)) = crate::run_as_ui::chip_for(row.row.user()) {
             let chip = style::paint_chip_right(&lp, right, cy, &text, tone);
             right = chip.min.x - sc(8.0);
         }

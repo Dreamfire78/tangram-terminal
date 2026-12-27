@@ -84,6 +84,8 @@ pub(crate) struct Session {
     pub(crate) poll: Duration,
     /// Output streams of `tt view` waiting for the client (`SHELL_STREAM`).
     pub(crate) streams: Arc<tt::stream::Streams>,
+    /// The connection is a bridge to another user's shell.
+    pub(crate) bridge: Option<Bridge>,
 }
 
 impl Session {
@@ -210,6 +212,7 @@ where
             let mut c = capabilities_for(&opts);
             if opts.sessions.is_some() {
                 c.push(caps::SESSION.to_owned());
+                c.push(caps::SESSION_SWITCH_SECRET.to_owned());
             }
             if idle_limit.is_some() {
                 c.push(caps::KEEPALIVE.to_owned());
@@ -245,7 +248,10 @@ where
         )?),
         None => None,
     };
-    let streams = Arc::new(tt::stream::Streams::new());
+    let streams = match &opts.bridge {
+        Some(b) => Arc::clone(&b.streams),
+        None => Arc::new(tt::stream::Streams::new()),
+    };
     let session = Arc::new(Session {
         outbox,
         fs,
@@ -256,14 +262,17 @@ where
         client_max: usize::try_from(hello.max_message).unwrap_or(usize::MAX),
         poll: opts.poll,
         streams: Arc::clone(&streams),
+        bridge: opts.bridge.clone(),
     });
+    if let Some(b) = &opts.bridge {
+        (b.attach)(session.outbox.clone(), &hello.accepts);
+    }
     // `tt` of the shells of this connection; the socket goes away when the session ends. Output streams only
     // for a client that takes them (an older program would drop their announcement).
     #[cfg(unix)]
     let _tt = if opts.shell_commands {
-        let accepts = hello.accepts.iter().any(|a| a == caps::SHELL_STREAM);
-        let panels = hello.accepts.iter().any(|a| a == caps::SHELL_PANELS);
-        tt::unix::listen(tt_fs, session.outbox.clone(), accepts, panels, streams)
+        let accepts = tt::Accepts::of(&hello.accepts);
+        tt::unix::listen(tt_fs, session.outbox.clone(), accepts, streams)
     } else {
         None
     };

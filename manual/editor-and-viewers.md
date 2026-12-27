@@ -35,9 +35,9 @@ and everything else in the editor. In the block menu, **Open as text (editor)**,
 **Open as table (CSV)**, **Open as image**, and **Open as log** let you choose another view for the same file.
 
 > **Tip**
-> In a Directory block, a double-click opens a file as a tab of the file block of that connection (a new one next to
-> it if there is none yet). If you would rather reuse the Directory block, use **Open in the same block**. After
-> that, **Back** (or `Alt+Left`) takes you back to the folder. See [Files](files.md).
+> In a Directory block, a double-click opens a file as a tab of the file block of that connection (a new one if there is
+> none yet). If you would rather reuse the Directory block, use **Open in the same block**. After that, **Back** (or
+> `Alt+Left`) takes you back to the folder. See [Files](files.md).
 
 The block menu of a file view also contains **Open with default program** and **Show in Explorer** for local files,
 and **Reload**.
@@ -75,10 +75,10 @@ shortcut editor. Only the three zoom keys are shortcuts of the app, so you can c
 
 `Ctrl+F` opens the search bar at the top of the editor. Type the text; the matches are highlighted and the bar shows how
 many there are (for example "3 matches"). The current match is orange, the others are yellow, in dark and in light
-app themes. Use the arrow buttons or `F3` and `Shift+F3` to jump between matches. **Aa**
-switches **Match case** on and off, **.\*** switches **Regular expression** on and off (a switch that is on has a
-colored background), and `Esc` or the **×** at the right closes the bar. In a narrow block, the bar uses several lines:
-the search field and its buttons, then the number of matches with **Replace**, then the replacement.
+app themes. Use the arrow buttons or `F3` and `Shift+F3` to jump between matches. **Aa** switches **Match case** on and
+off, **.\*** switches **Regular expression** on and off (a switch that is on has a colored background), and `Esc` or the
+**×** at the right closes the bar. In a narrow block, the bar uses several lines: the search field and its buttons, then
+the number of matches with **Replace**, then the replacement.
 
 Click **Replace ▾** (or press `Ctrl+H`) to show the second line. Enter the replacement text and click **Replace**
 for the current match or **Replace all** for every match.
@@ -306,8 +306,8 @@ rule further up takes precedence. If a regular expression contains a group, only
 
 ## Command output in a log view
 
-Output of commands can be shown in a log view with the `tt` command (see [Remote helper](remote-helper.md) for `tt`
-on remote hosts). In a terminal block:
+The `tt` command shows the output of commands in a log view. It works in local terminals and, on an SSH host, in durable
+sessions; see [The `tt` command](remote-helper.md#the-tt-command). In a terminal block:
 
 ```
 tt view -- ping -n 4 127.0.0.1

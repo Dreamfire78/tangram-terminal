@@ -42,6 +42,7 @@ use crate::input::{
 };
 use crate::osc7::Osc7Scanner;
 use crate::osc133::{Osc133Scanner, PromptMark, PromptState};
+use crate::replay::{Replay, split_replay};
 use crate::search::{self, SearchMatch, SearchQuery, SearchResult, Viewport};
 use crate::snapshot::{CursorShape, Snapshot};
 
@@ -783,6 +784,21 @@ impl OutputParser {
         let marks = self.osc133.scan(bytes);
         self.vt.advance(term, bytes);
         (cwd, marks)
+    }
+
+    /// Like [`Self::advance`] for old output played again: nobody waits for answers to the queries in it, they
+    /// are dropped.
+    fn advance_replayed(
+        &mut self,
+        term: &mut Emulator,
+        bytes: &[u8],
+        shared: &Shared,
+    ) -> (Option<String>, Vec<PromptMark>) {
+        let r = self.advance(term, bytes);
+        // An open synchronized update holds bytes back: queries among them must not come out later as live ones.
+        self.vt.stop_sync(term);
+        lock(&shared.replies).clear();
+        r
     }
 }
 
@@ -1583,6 +1599,7 @@ fn start_session(
         .map_err(TermError::Thread)?;
 
     let ctx = ParserCtx {
+        replay: backend.replay(),
         backend: Arc::clone(&backend),
         term: Arc::clone(term),
         shared: Arc::clone(shared),
@@ -1620,6 +1637,8 @@ fn read_loop(reader: &mut dyn std::io::Read, tx: SyncSender<Chunk>) {
 
 struct ParserCtx {
     backend: Arc<dyn Backend>,
+    /// Which output is a replay ([`Backend::replay`]).
+    replay: Option<Arc<Replay>>,
     term: Arc<FairMutex<Emulator>>,
     shared: Arc<Shared>,
     waker: Waker,
@@ -1673,11 +1692,19 @@ impl ParserCtx {
                 while let Some(chunk) = pending.take() {
                     match chunk {
                         Chunk::Data(bytes) => {
-                            let (dir, found) = parser.advance(&mut t, &bytes);
-                            if dir.is_some() {
-                                cwd = dir;
+                            for (piece, replayed) in split_replay(self.replay.as_deref(), &bytes) {
+                                let (dir, found) = if replayed {
+                                    // Answers to what came before the replay are still wanted.
+                                    flush_replies(&t, &self.shared, &self.to_pty);
+                                    parser.advance_replayed(&mut t, piece, &self.shared)
+                                } else {
+                                    parser.advance(&mut t, piece)
+                                };
+                                if dir.is_some() {
+                                    cwd = dir;
+                                }
+                                marks.extend(found);
                             }
-                            marks.extend(found);
                             parsed += bytes.len();
                         }
                         Chunk::Eof => {
@@ -1801,6 +1828,24 @@ mod tests {
         let bg = out.find("\x1b]11;rgb:0c0c/0c0c/0c0c").unwrap();
         let da = out.find("\x1b[?6c").unwrap();
         assert!(bg < da, "{out:?}");
+    }
+
+    #[test]
+    fn replayed_queries_get_no_answer_even_when_a_sync_update_holds_them_back() {
+        let (t, rx) = detached(5, 20);
+        let mut p = OutputParser::default();
+        let replay = |p: &mut OutputParser, bytes: &[u8]| {
+            p.advance_replayed(&mut t.term.lock(), bytes, &t.shared);
+        };
+        replay(&mut p, b"old\x1b[6n\x1b[c\x1b]11;?\x07\x1b[14t");
+        // The replay ends inside a synchronized update; its end arrives live.
+        replay(&mut p, b"\x1b[?2026hheld\x1b[6n");
+        feed(&t, &mut p, b"\x1b[?2026l");
+        assert_eq!(sent(&rx), b"");
+        assert_eq!(t.export_text(5), "oldheld");
+        // Live again.
+        feed(&t, &mut p, b"\x1b[6n");
+        assert_eq!(sent(&rx), b"\x1b[1;8R");
     }
 
     #[test]

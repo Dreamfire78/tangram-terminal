@@ -11,16 +11,18 @@ words *app menu* (☰ in the tab bar) and *block menu* (☰ in the block header)
 
 | To … | Do this |
 |---|---|
-| Open a terminal next to the active block, on the same connection (in the same folder for a local terminal) | `Alt+N` |
+| Open a terminal on the connection of the active block (in the same folder for a local terminal) | `Alt+N` |
 | Choose a shell or a connection for a new block | `Alt+G` (see [Terminals](terminals.md#choose-a-shell)) |
 | Open the Connections block | `Alt+Shift+G`, the **Connections** widget, or *☰ menu › Open › Connections* |
 | Open a Directory, System, or Processes block | The widgets in the sidebar, or *☰ menu › Open › Directory*, *System*, or *Processes* |
 | Open a Directory block for the connection of a block | *block menu › Open directory here* |
 | Open System or Processes for the connection of a block | *block menu › System of this computer* or *Processes of this computer* (for an SSH terminal, the entries name the host, for example **System of demo-server**) |
 
-A new block takes space from the active block: it opens next to it, or below it when the active block is taller than it
-is wide. A new tab starts empty and offers start actions: **New terminal**, **Shell or connection …**, **Connections**,
-**Directory**, and **Settings**, each with its key. Click one or press the key.
+A new block opens in the tab of its connection: blocks of this computer share a tab, and each remote host and each WSL
+distribution gets its own. You can change this; see
+[Always open new blocks in tabs](#always-open-new-blocks-in-tabs). A new tab starts empty and offers start actions:
+**New terminal**, **Shell or connection …**, **Connections**, **Directory**, and **Settings**, each with its key. Click
+one or press the key.
 
 ### Split a block
 
@@ -39,16 +41,24 @@ status bar shows "Ctrl+Shift+S … (Esc cancels)" until you press the second key
 
 ### Always open new blocks in tabs
 
-If you like tabs better than tiles, turn on **Always open new blocks in tabs** (`window.new_blocks_in_tabs`, off by
-default). A new block then does not split the active block. Instead, it goes into the tab of its connection:
+The setting **Always open new blocks in tabs** (`window.new_blocks_in_tabs`, on by default) keeps the blocks of each
+connection together. A new block does not split the active block; it goes into the tab of its connection:
 
-- If a tab of the window already shows blocks of that connection, the block goes there. If several tabs do, Tangram
-  Terminal asks "Open in which tab?" (`Esc` cancels and opens nothing).
+- If a tab of the window already shows blocks of that connection, the block goes there, and Tangram Terminal arranges
+  the blocks of that tab automatically. If several tabs do, it asks "Open in which tab?"; the active tab is selected if
+  it is one of them (`Enter` chooses, `Esc` cancels and opens nothing).
 - Otherwise a new tab opens, named after the connection (**Local** for this computer).
 - An empty tab that you just created takes the first block itself.
 
-This applies to widgets, `Alt+N`, the connection picker (`Alt+G`), the Connections block, and **Open directory here**.
-Splitting, dragging blocks, and restoring a session work as always.
+This applies to widgets, `Alt+N`, the connection picker (`Alt+G`), the Connections block, **Open directory here**, and
+the [`tt` command](remote-helper.md#the-tt-command). Splitting, dragging blocks, and restoring a session work as always.
+
+If you like tiles better than tabs, turn the setting off. A new block then takes space from the active block, whatever
+its connection: it opens next to the active block, or below it if the active block is taller than it is wide.
+
+To see blocks of different connections side by side while the setting is on, for example to copy files between two
+Directory blocks, merge their tabs (see [Select several tabs](#select-several-tabs)) or choose **Next to the active
+block** for the connection, as described below.
 
 A single connection can override the setting with its field **Open new blocks** (**As in the settings**, **In a new
 tab**, or **Next to the active block**); see [Connections](connections.md).
@@ -221,6 +231,10 @@ block menu, or drag the block onto a window, to put it back.
 When you close the last main window while undocked windows are open, the program asks whether to **Close all windows**
 or **Keep undocked windows open**. If you keep them, the program runs until the last undocked window is closed; at the
 next start they come back in one window.
+
+If [durable sessions](remote-helper.md#durable-sessions) are running when the program quits, whether from the app menu
+or because the last window closes, it asks whether they should keep running; see
+[Sessions that keep running](remote-helper.md#sessions-that-keep-running).
 
 ### Network paths (Windows)
 

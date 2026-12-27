@@ -59,6 +59,7 @@ mod popup;
 mod rows;
 mod save;
 mod sessions;
+mod tagchips;
 mod team_ui;
 pub(crate) mod team_write;
 
@@ -67,10 +68,10 @@ use form::*;
 use keys::*;
 use list::*;
 use paint::*;
-pub(crate) use rows::paint_tag_chips;
 use rows::*;
 use sessions::*;
 pub(crate) use sessions::{ChoicePainted, paint_choice};
+pub(crate) use tagchips::{more_tags_tip, paint_tag_chips};
 
 const TAB_H: f32 = 28.0;
 /// Gap between the section tabs.

@@ -124,6 +124,7 @@ pub(super) struct Fx {
     pub(super) it: Vec<ManageItem>,
     pub(super) vis: Vec<usize>,
     pub(super) open: Vec<OpenRow>,
+    pub(super) last: crate::sesslast::LastMap,
     v: ValidateCtx,
     secrets: Vec<String>,
     pub(super) flat: bool,
@@ -139,6 +140,7 @@ impl Fx {
             it,
             vis,
             open: vec![open_row(true, true), open_row(false, true)],
+            last: Default::default(),
             v: vctx(),
             secrets: vec!["db-pw".into(), "key".into()],
             flat: false,
@@ -148,6 +150,7 @@ impl Fx {
     pub(super) fn cx(&self) -> ListCtx<'_> {
         ListCtx {
             open: &self.open,
+            last: &self.last,
             manage: &self.it,
             visible: &self.vis,
             validate: &self.v,

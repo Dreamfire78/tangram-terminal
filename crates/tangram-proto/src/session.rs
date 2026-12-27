@@ -4,6 +4,7 @@
 //! The program talks to the helper of its SSH connection; the helper forwards session requests almost 1:1 to the
 //! daemon of the user on that host over a Unix socket, with the same framing and encoding.
 
+use crate::switch::SwitchVia;
 use crate::wire::{DecodeError, DecodeResult, Decoder, Encoder, Wire};
 use std::fmt;
 use std::time::SystemTime;
@@ -126,6 +127,56 @@ impl fmt::Debug for SecretBytes {
 pub const MAX_SECRET: usize = 1024;
 /// Longest wait of `SESSION_SECRET` for the prompt.
 pub const MAX_SECRET_WAIT_MS: u32 = 60_000;
+
+/// `SESSION_SWITCH_SECRET`: a password for the `tt sudo` / `tt su` that waits for one in a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchSecret {
+    /// ID of the session.
+    pub id: String,
+    /// The password as typed, with the line end.
+    pub secret: SecretBytes,
+    /// Longest wait for the prompt, in milliseconds (at most [`MAX_SECRET_WAIT_MS`]).
+    pub wait_ms: u32,
+    /// The kind of switch the password is for.
+    pub via: SwitchVia,
+    /// The target user the password is for, as in the command.
+    pub target: String,
+    /// For sudo: the user it asks, whose password this is. Empty: the login user; in the shell of another user that
+    /// one. su asks for the password of the target, whoever calls it.
+    pub asker: String,
+}
+
+pub(crate) fn encode_switch_secret(s: &SwitchSecret, e: &mut Encoder) {
+    e.str(&s.id);
+    e.bytes(s.secret.expose());
+    e.u32(s.wait_ms);
+    e.u8(match s.via {
+        SwitchVia::Sudo => 1,
+        SwitchVia::Su => 2,
+    });
+    e.str(&s.target);
+    e.str(&s.asker);
+}
+
+pub(crate) fn decode_switch_secret(d: &mut Decoder<'_>) -> DecodeResult<SwitchSecret> {
+    Ok(SwitchSecret {
+        id: d.str()?,
+        secret: SecretBytes::new(d.bytes()?),
+        wait_ms: d.u32()?,
+        via: match d.u8()? {
+            1 => SwitchVia::Sudo,
+            2 => SwitchVia::Su,
+            other => {
+                return Err(DecodeError::UnknownTag {
+                    what: "switch",
+                    tag: other.into(),
+                });
+            }
+        },
+        target: d.str()?,
+        asker: d.str()?,
+    })
+}
 
 /// `SESSION_ATTACH` (stream): replay from `from` and follow the output. A second attach takes over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,6 +439,19 @@ pub enum SessionErrorKind {
     /// `SESSION_SECRET`: the session's own process did not wait for a password (no-echo line input in the
     /// foreground) within the time given; nothing was written.
     NoPrompt,
+    /// `SESSION_SWITCH_SECRET`: a `tt sudo` / `tt su` waits, but of another kind or for another target; nothing was
+    /// written.
+    OtherSwitch,
+    /// `SESSION_SWITCH_SECRET`: the daemon cannot make sure who would read the password (a switch in the shell of
+    /// another user that does not answer, processes it may not look at), or the password is one of the login user and
+    /// the shell another user's; nothing was written.
+    Unverified,
+    /// `SESSION_SWITCH_SECRET`: this switch got a password already (it was wrong if it asks again); nothing was
+    /// written.
+    AlreadySent,
+    /// `SESSION_SWITCH_SECRET`: sudo waits, but asks another user than the one the password is of (the shell is not
+    /// the one the program thinks); nothing was written.
+    OtherAsker,
     /// Any other failure.
     Other,
 }
@@ -402,6 +466,10 @@ impl SessionErrorKind {
             SessionErrorKind::Unsafe => 5,
             SessionErrorKind::Daemon => 6,
             SessionErrorKind::NoPrompt => 7,
+            SessionErrorKind::OtherSwitch => 8,
+            SessionErrorKind::Unverified => 9,
+            SessionErrorKind::AlreadySent => 10,
+            SessionErrorKind::OtherAsker => 11,
             SessionErrorKind::Other => 0,
         }
     }
@@ -415,6 +483,10 @@ impl SessionErrorKind {
             5 => SessionErrorKind::Unsafe,
             6 => SessionErrorKind::Daemon,
             7 => SessionErrorKind::NoPrompt,
+            8 => SessionErrorKind::OtherSwitch,
+            9 => SessionErrorKind::Unverified,
+            10 => SessionErrorKind::AlreadySent,
+            11 => SessionErrorKind::OtherAsker,
             _ => SessionErrorKind::Other,
         }
     }
@@ -634,7 +706,15 @@ mod tests {
     }
 
     #[test]
-    fn no_prompt_kind_roundtrips() {
-        roundtrip(&SessionError::new(SessionErrorKind::NoPrompt, "no prompt"));
+    fn password_error_kinds_roundtrip() {
+        for kind in [
+            SessionErrorKind::NoPrompt,
+            SessionErrorKind::OtherSwitch,
+            SessionErrorKind::Unverified,
+            SessionErrorKind::AlreadySent,
+            SessionErrorKind::OtherAsker,
+        ] {
+            roundtrip(&SessionError::new(kind, "why"));
+        }
     }
 }

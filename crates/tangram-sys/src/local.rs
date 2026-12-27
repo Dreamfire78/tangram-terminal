@@ -200,6 +200,8 @@ impl SystemSource for LocalSystem {
             disk_read_per_sec: disk_read,
             disk_write_per_sec: disk_write,
             disk_io,
+            // Asked with every sample: it then belongs to the same clock reading as `timestamp_ms`.
+            boot_time: System::boot_time().unwrap_or(0),
         })
     }
 

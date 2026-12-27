@@ -110,6 +110,18 @@ fn disks_through_the_helper() {
         "virtual block devices left out"
     );
 
+    // Boot time (`sys.boot`): the uptime agrees with what the target itself reports.
+    let ch = SshExec(Arc::clone(&m)).exec(&key, "cat /proc/uptime");
+    let out = exec::run(&ch, None, Duration::from_secs(20)).unwrap();
+    let theirs: f64 = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse().ok())
+        .expect("/proc/uptime");
+    let ours = s.uptime_secs().expect("boot time arrives") as f64;
+    eprintln!("uptime: sample {ours} s, /proc/uptime {theirs} s");
+    assert!((ours - theirs).abs() < 30.0, "{ours} {theirs}");
+
     // The sampler fetches the usage on its own thread.
     let sampler = Sampler::new(
         sys,

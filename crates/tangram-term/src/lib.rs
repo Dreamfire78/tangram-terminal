@@ -24,6 +24,7 @@
 //! * `color` – [`Rgb`] and the colour scheme [`Palette`].
 //! * `osc7` – OSC 7 (working directory) detection, see [`parse_osc7_uri`].
 //! * `osc133` – OSC 133 prompt marks (is a command running?), see [`PromptState`].
+//! * `replay` – [`Replay`]: which output is old and played again (its queries get no answer).
 //! * `shell_integration` – what a local shell needs to report its folder and prompt marks and to run `tt`: start
 //!   arguments, environment variables and start files per shell ([`shell_integration::apply`]).
 //! * `search` – [`SearchQuery`], [`SearchResult`], [`SearchMatch`]: search
@@ -71,6 +72,7 @@ mod color;
 mod input;
 mod osc133;
 mod osc7;
+mod replay;
 mod search;
 pub mod shell_integration;
 mod snapshot;
@@ -86,6 +88,7 @@ pub use input::{
 };
 pub use osc7::parse_osc7_uri;
 pub use osc133::{PromptMark, PromptState};
+pub use replay::{Replay, split_replay};
 pub use search::{BufferPos, SearchError, SearchMatch, SearchQuery, SearchResult, Viewport};
 pub use snapshot::{Cell, CellAttrs, Cursor, CursorShape, Snapshot, Underline};
 /// Re-exported from [`tangram_pty`]: what to start in the terminal.

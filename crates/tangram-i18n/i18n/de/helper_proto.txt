@@ -30,6 +30,10 @@ err-sys = Der Helfer konnte die Systemdaten nicht lesen ({detail})
 session-not-found = Die Sitzung gibt es auf dem entfernten Rechner nicht mehr
 session-exists = Die Sitzung gibt es auf dem entfernten Rechner schon
 session-no-prompt = Die Sitzung hat nicht auf ein Passwort gewartet; nichts wurde gesendet
+session-other-switch = Im Terminal wartet ein anderer Benutzerwechsel auf ein Passwort; nichts wurde gesendet
+session-unverified = Es ließ sich nicht sicher feststellen, wer im Terminal nach dem Passwort fragt; nichts wurde gesendet
+session-already-sent = Dieser Benutzerwechsel hat schon ein Passwort bekommen; nichts wurde gesendet
+session-other-asker = Im Terminal fragt sudo nach dem Passwort eines anderen Benutzers; nichts wurde gesendet
 session-other = Der Sitzungsdienst auf dem entfernten Rechner meldet einen Fehler ({detail})
 
 run-as-crash-loop = Der Helfer als {user} auf {host} hat sich mehrmals hintereinander beendet.

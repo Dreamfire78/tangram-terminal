@@ -126,7 +126,7 @@ ssh-font-family = Schriftfamilie nur für diese Verbindung.
 ssh-font-size = Schriftgröße nur für diese Verbindung.
 ssh-theme = Farbschema nur für diese Verbindung.
 ssh-durable = Dauerhafte Sitzungen: Shells laufen auf dem entfernten Rechner weiter, wenn die Verbindung abreißt oder Tangram Terminal beendet wird (braucht das Hilfsprogramm). Nicht gesetzt oder true = an, false = normale Shells.
-ssh-durable-orphan = Dauerhafte Sitzung ohne angehängten Block endet nach: "never" (nie), "1d" (Standard), "7d", "30d".
+ssh-durable-orphan = Dauerhafte Sitzung ohne angehängten Block endet nach: "never" (nie, Standard), "1d", "7d", "30d".
 ssh-helper = Hilfsprogramm auf dem entfernten Rechner (Dateien, System, dauerhafte Sitzungen): true = verwenden und installieren/aktualisieren (Zustimmung erteilt), false = nie für diesen Rechner, nicht gesetzt = beim Verbinden fragen.
 ssh-helper-update = Andere Version des Hilfsprogramms auf dem entfernten Rechner: "auto" = nach der Zustimmung automatisch ersetzen (Standard), "ask" = jedes Mal fragen.
 ssh-password-secret = Name eines gespeicherten Geheimnisses mit dem Anmelde-Passwort (das Passwort selbst steht nie in dieser Datei).

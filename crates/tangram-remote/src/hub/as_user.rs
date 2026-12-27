@@ -25,6 +25,7 @@ use tangram_proto::{Connection, HandshakeFault};
 use tangram_secrets::{SecretKey, SecretStore};
 use tangram_ssh::{ConnectionKey, Secret};
 
+use super::target::bridge_of;
 use super::{Helpers, Inner, Link, Slot, lock, note_start};
 use crate::exec::{Channel, ChannelCtl};
 use crate::issue::ForgetError;
@@ -358,7 +359,13 @@ pub(crate) struct AsSlot {
 }
 
 impl AsSlot {
-    fn new() -> Self {
+    /// The number for something new that serves this user: a start of its helper, or a bridge.
+    pub(super) fn next_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
+    pub(super) fn new() -> Self {
         Self {
             state: RunAsState::Idle,
             epoch: 0,
@@ -373,6 +380,13 @@ impl AsSlot {
         if let Some(l) = self.link.take() {
             l.channel.close();
         }
+    }
+
+    /// Its helper, while that runs.
+    fn running(&self) -> Option<&Link> {
+        self.link
+            .as_ref()
+            .filter(|l| self.state.is_ready() && !l.conn.is_closed())
     }
 
     /// PID of the running helper (from its `WELCOME`).
@@ -456,7 +470,7 @@ impl Helpers {
                 s => RunAsState::Login(s.clone()),
             };
         };
-        effective(slot, slot.as_users.get(r))
+        effective(slot, r)
     }
 
     /// Starts the helper of `key` now if it waits for its first use (else nothing). Never blocks.
@@ -467,6 +481,7 @@ impl Helpers {
         let mut slots = lock(&self.inner.slots);
         if let Some(slot) = slots.get_mut(&key.conn)
             && login_usable(&slot.state)
+            && bridge_of(slot, r).is_none()
         {
             let a = slot.as_users.entry(r.clone()).or_insert_with(AsSlot::new);
             self.inner.kick_as(key, a);
@@ -494,6 +509,9 @@ impl Helpers {
         };
         if !login_usable(&slot.state) {
             return Err(SubmitError::Blocked(slot.state.clone()));
+        }
+        if bridge_of(slot, r).is_some() {
+            return Err(SubmitError::Ready);
         }
         let a = slot.as_users.entry(r.clone()).or_insert_with(AsSlot::new);
         match &a.state {
@@ -640,10 +658,10 @@ impl Helpers {
         let Some(r) = &key.run_as else {
             return self.home(&key.conn);
         };
-        lock(&self.inner.slots)
-            .get(&key.conn)
-            .and_then(|s| s.as_users.get(r))
-            .and_then(|a| a.home.clone())
+        let slots = lock(&self.inner.slots);
+        let slot = slots.get(&key.conn)?;
+        let own = slot.as_users.get(r).and_then(|a| a.home.clone());
+        own.or_else(|| bridge_of(slot, r)?.conn.welcome().home.clone())
     }
 
     /// PID of `key`'s running helper (`None` while none runs). Never blocks.
@@ -652,11 +670,9 @@ impl Helpers {
             return self.helper_pid(&key.conn);
         };
         let slots = lock(&self.inner.slots);
-        let a = slots.get(&key.conn)?.as_users.get(r)?;
-        match (&a.state, &a.link) {
-            (RunAsState::Ready { .. }, Some(l)) => Some(l.conn.welcome().pid),
-            _ => None,
-        }
+        let slot = slots.get(&key.conn)?;
+        let own = slot.as_users.get(r).and_then(AsSlot::pid);
+        own.or_else(|| Some(bridge_of(slot, r)?.conn.welcome().pid))
     }
 
     /// The connection of `key`'s helper, started if needed (as another user: the automatic start only),
@@ -677,15 +693,11 @@ impl Helpers {
         loop {
             // A running helper as another user is used whatever the login user's side says (as in
             // `effective`: it was copied already).
-            let live = slots
-                .get(&key.conn)
-                .and_then(|s| s.as_users.get(r))
-                .and_then(|a| match (&a.state, &a.link) {
-                    (RunAsState::Ready { .. }, Some(l)) if !l.conn.is_closed() => {
-                        Some(l.conn.clone())
-                    }
-                    _ => None,
-                });
+            // Without one, the bridge to a shell of that user serves it.
+            let live = slots.get(&key.conn).and_then(|s| {
+                let own = s.as_users.get(r).and_then(AsSlot::running);
+                own.or_else(|| bridge_of(s, r)).map(|l| l.conn.clone())
+            });
             if let Some(c) = live {
                 return Ok(c);
             }
@@ -738,16 +750,17 @@ impl Helpers {
     }
 }
 
-/// The state of a helper as another user from the connection's slot and its own.
-fn effective(slot: &Slot, a: Option<&AsSlot>) -> RunAsState {
+/// The state of the helper as `r` from the connection's slot and its own.
+fn effective(slot: &Slot, r: &RunAs) -> RunAsState {
+    let a = slot.as_users.get(r);
+    // A running helper as another user survives a failing check of the login user's (it was copied), and so does a
+    // bridge, which serves the key as long as it has no helper of its own.
+    if let Some(l) = a.and_then(AsSlot::running).or_else(|| bridge_of(slot, r)) {
+        return RunAsState::Ready {
+            generation: l.generation,
+        };
+    }
     if !login_usable(&slot.state) {
-        // A running helper as another user survives a failing check of the login user's (it was copied).
-        if let Some(a) = a
-            && let (RunAsState::Ready { .. }, Some(l)) = (&a.state, &a.link)
-            && !l.conn.is_closed()
-        {
-            return a.state.clone();
-        }
         return RunAsState::Login(slot.state.clone());
     }
     match a {
@@ -977,8 +990,7 @@ impl Inner {
         let home = conn.welcome().home.clone();
         let mut generation = 0;
         let stored = self.finish_as(key, epoch, |a| {
-            a.generation += 1;
-            generation = a.generation;
+            generation = a.next_generation();
             a.home = home;
             a.link = Some(Link {
                 conn,

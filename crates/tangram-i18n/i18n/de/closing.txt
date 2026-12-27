@@ -92,3 +92,20 @@ durable = {what}\n„{end}“ beendet die Shell auf dem entfernten Rechner. „{
 close-all = Alle schließen
 quit-button = Beenden
 close = Schließen
+
+# Dauerhafte Sitzungen beim Beenden des Programms (app/src/sessquit.rs): eine Zeile je Verbindung, dann der Hinweis.
+sentences = {first} {second}
+sessions-head = Dauerhafte Sitzungen laufen weiter:
+sessions-head-expired = Diese dauerhaften Sitzungen sind vermutlich beendet:
+sessions-entry[one] = • {name}: {n} Sitzung
+sessions-entry[other] = • {name}: {n} Sitzungen
+sessions-entry-seen[one] = • {name}: {n} Sitzung (nicht verbunden, zuletzt gesehen {seen})
+sessions-entry-seen[other] = • {name}: {n} Sitzungen (nicht verbunden, zuletzt gesehen {seen})
+sessions-entry-offline[one] = • {name}: {n} Sitzung (nicht verbunden)
+sessions-entry-offline[other] = • {name}: {n} Sitzungen (nicht verbunden)
+sessions-entry-expired[one] = • {name}: {n} Sitzung (nicht verbunden, Frist abgelaufen)
+sessions-entry-expired[other] = • {name}: {n} Sitzungen (nicht verbunden, Frist abgelaufen)
+sessions-hint = „{keep}“ beendet nur {app}. „{end}“ beendet zuerst die Sitzungen; ihre Shells und alle Programme darin gehen verloren.
+sessions-hint-offline = Sitzungen ohne Verbindung enden dann beim nächsten Verbinden.
+sessions-ending = Dauerhafte Sitzungen werden beendet, danach endet {app} …
+sessions-not-quit = {app} bleibt deshalb geöffnet.

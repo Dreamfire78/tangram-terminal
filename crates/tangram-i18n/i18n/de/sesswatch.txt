@@ -1,0 +1,40 @@
+# Dauerhafte Sitzungen, die ohne Block weiterlaufen: Meldung beim Verbinden und Statusleiste (app/src/sesswatch.rs).
+
+# Meldung beim Verbinden, mit Knopf.
+connect[one] = {n} dauerhafte Sitzung läuft auf {name}, seit {since}.
+connect[other] = {n} dauerhafte Sitzungen laufen auf {name}, älteste seit {since}.
+connect-ended[one] = {n} beendete dauerhafte Sitzung auf {name}, gestartet {since}: Ihre letzte Ausgabe wurde noch nicht gelesen.
+connect-ended[other] = {n} beendete dauerhafte Sitzungen auf {name}, älteste gestartet {since}: Ihre letzte Ausgabe wurde noch nicht gelesen.
+connect-both[one] = {running} Dazu {n} beendete, deren letzte Ausgabe noch nicht gelesen wurde.
+connect-both[other] = {running} Dazu {n} beendete, deren letzte Ausgabe noch nicht gelesen wurde.
+show = Anzeigen
+
+# Tooltip des Chips in der Statusleiste, eine Zeile je Verbindung; dieselbe Zeile im Auswahlmenü.
+chip-tip = Dauerhafte Sitzungen ohne Block
+server[one] = {name}: {n}, seit {since}
+server[other] = {name}: {n}, älteste seit {since}
+chip-click = Klick: Liste anzeigen
+
+# Verbindungen-Block: letzter bekannter Stand eines nicht verbundenen Servers (app/src/sesslast.rs).
+last-running[one] = {n} läuft
+last-running[other] = {n} laufen
+last-ended[one] = {n} beendet (ungelesen)
+last-ended[other] = {n} beendet (ungelesen)
+last-both = {running}, {ended}
+last-seen = {counts} · zuletzt gesehen {when}
+last-until = {text} · spätestes Ende {when}
+last-short = zuletzt {counts}
+last-expired = Frist abgelaufen, vermutlich beendet
+last-expired-both[one] = {ended}, {n} vermutlich beendet (Frist abgelaufen)
+last-expired-both[other] = {ended}, {n} vermutlich beendet (Frist abgelaufen)
+last-expired-short = Frist abgelaufen
+last-expired-tiny = abgelaufen
+tip-last = Dauerhafte Sitzungen, zuletzt gesehen {when}
+tip-last-running[one] = {n} laufende Sitzung
+tip-last-running[other] = {n} laufende Sitzungen
+tip-last-ended[one] = {n} beendete Sitzung, letzte Ausgabe noch nicht gelesen
+tip-last-ended[other] = {n} beendete Sitzungen, letzte Ausgabe noch nicht gelesen
+tip-last-until = Laufende Sitzungen: spätestes Ende {when}
+tip-last-expired = Frist abgelaufen, vermutlich beendet (spätestes Ende war {when})
+tip-last-click = Klick: verbinden und anzeigen
+connect-show = Verbinden und anzeigen

@@ -6,6 +6,8 @@ across dropped connections. This chapter explains where connections come from, h
 checked, and what happens when a connection breaks. Finding and managing connections is covered in
 [Connections](connections.md).
 
+The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
+
 ## Where SSH connections come from
 
 Five sources feed the connection picker; all of them look the same once they are listed.
@@ -27,8 +29,6 @@ Five sources feed the connection picker; all of them look the same once they are
 - **Typed targets.** Type `user@host:port` in the picker and press `Enter`. After a successful connection, the target is
   remembered and appears in the list from then on. A plain host name that matches nothing in the list connects as
   well, but is not remembered.
-
-The keys named in this chapter are the defaults; to change them, see [Keyboard shortcuts](keyboard-shortcuts.md).
 
 A connection of your own with the same name as a host in `~/.ssh/config` is an override: only the values you set replace
 those of the file. You can also switch off `~/.ssh/config` for a single connection with `ignore_ssh_config = true` in
@@ -62,8 +62,9 @@ the connection is up, the chip turns to **connected** and your shell starts.
 ![The header of an SSH terminal block with the chips SSH, durable, and connected, and the plug button](images/block-header.png)
 
 The block header of an SSH terminal shows the chips **SSH** (hover for the connection name), **durable** when the shell
-is a [durable session](remote-helper.md#durable-sessions), **as root** or **as *user*** when it runs as another user,
-and the state. The plug button at the right leads to **End this session** and **Disconnect**; see
+is a [durable session](remote-helper.md#durable-sessions), **as root** or **as *user*** when it runs as another user or
+you switched the user with [`tt sudo` or `tt su`](remote-helper.md#switch-the-user-with-tt-sudo-and-tt-su), and the
+state. The plug button at the right leads to **End this session** and **Disconnect**; see
 [Disconnect and reconnect](#disconnect-and-reconnect).
 
 A block that cannot connect without you shows **waiting for input**, together with a dialog or the line
@@ -249,8 +250,8 @@ What the program does when a connection ends depends on how it ended. Blocks alw
   on this block.
 - **The plug button.** The plug button in the block header offers **End this session** (closes this shell on the remote
   host; the connection and other blocks stay) and **Disconnect** (closes the whole connection; the sessions in all its
-  blocks end, and the blocks stay). There are also the buttons **Disconnect** and **Disconnect all** in the
-  [Connections block](connections.md#open).
+  blocks end, except durable sessions, which keep running on the remote host; the blocks stay). There are also the
+  buttons **Disconnect** and **Disconnect all** in the [Connections block](connections.md#open).
 - **Closing a block.** When the last block of a connection closes, the connection closes too.
 
 Blocks that were open when you quit the program connect again by themselves after the restart if they can do so
@@ -264,7 +265,7 @@ or a host key confirmation comes back as **waiting for input** instead: "Connect
 
 ### What the messages mean
 
-| Message | What to check |
+| Message | Meaning |
 |---|---|
 | Host “…” not found – check the name | A typo in the host name, or no DNS for it |
 | Host …:22 not reachable – is an SSH server running there? | The server is off, the port is wrong, or a firewall blocks it |

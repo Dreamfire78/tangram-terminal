@@ -1,8 +1,9 @@
 //! Error logs in the state folder (release builds have no console):
 //! - `crash.log`: every panic (time, thread, location, message, backtrace);
 //! - `gpu-errors.log`: wgpu errors that would otherwise panic (see [`install_gpu_error_handler`]).
+//! - `tt-switch.log`: why no password was inserted for `tt sudo` / `tt su` (`tt_password.rs`; never the password).
 //!
-//! Both files are appended to and start over once they grow past [`LOG_CAP`].
+//! The files are appended to and start over once they grow past [`LOG_CAP`].
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,11 @@ fn append(path: &Path, text: &str) {
     if let Ok(mut f) = opts.open(path) {
         let _ = f.write_all(text.as_bytes());
     }
+}
+
+/// Appends one line about `what` to the log at `path`.
+pub fn note(path: &Path, what: &str) {
+    append(path, &header(local_now(), unix_now(), what));
 }
 
 /// Every panic is written to `path` (`<state>\crash.log`), then the default hook runs.

@@ -160,7 +160,7 @@ pub struct WindowSettings {
     /// What starting the program does while it already runs.
     pub second_start: SecondStart,
     /// New blocks open in the tab of their connection instead of next to the active block
-    /// (a connection can override this, `open_in_tab` of `connections.toml`).
+    /// On by default; a connection can override this (`open_in_tab` of `connections.toml`).
     pub new_blocks_in_tabs: bool,
     /// Opening, editing and "Als Log öffnen" in a directory block put the file into a file block of
     /// the connection (as a tab) instead of on top of the directory in the same block.
@@ -244,7 +244,7 @@ impl Default for WindowSettings {
             background_opacity: schema::DEFAULT_BACKGROUND_OPACITY,
             background_blur: false,
             second_start: SecondStart::Focus,
-            new_blocks_in_tabs: false,
+            new_blocks_in_tabs: true,
             files_in_new_block: true,
             wrap_by_default: true,
             connections_flat: false,

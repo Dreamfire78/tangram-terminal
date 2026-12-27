@@ -13,9 +13,12 @@
 //!   it polls output (only as much as [`Output::room`] allows), writes queued input, applies resizes and does the
 //!   hangup, so no other thread ever touches the descriptor.
 
-use super::core::{Output, Pty, SpawnSpec, Spawner, Table, lock};
+use super::core::{Output, Pty, Reader, SpawnSpec, Spawner, Table, lock};
 use super::paths::{LOG_NAME, MAX_SOCKET_PATH, lock_name, sanitize_host, socket_name};
 use super::router::{DaemonConnector, DaemonIo};
+use super::switch_prompt::{self, NO_PROMPT, Offer, Proc, ProcessKey, Refusal};
+use crate::tt::bridge::user_id;
+use crate::tt::line::Line;
 use std::collections::VecDeque;
 use std::ffi::{CStr, OsString};
 use std::fs::{DirBuilder, File, OpenOptions};
@@ -29,6 +32,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tangram_proto::session::{SessionError, SessionErrorKind, WARN_KILL_USER_PROCESSES};
+use tangram_proto::switch::SwitchVia;
 
 /// The daemon ends this long after its last session and connection.
 pub const IDLE_EXIT: Duration = Duration::from_secs(60);
@@ -760,15 +764,80 @@ struct Ctl {
     resize: Option<(u16, u16)>,
     redraw: bool,
     hangup: bool,
-    /// A password waiting for the prompt of the session's own process; at most one.
+    /// A password waiting for its prompt; at most one.
     secret: Option<PendingSecret>,
 }
 
-/// `SESSION_SECRET` on its way: written by the pump only at a password prompt, or dropped at `deadline`.
+/// [`Reader`] with the users looked up.
+enum Wanted {
+    OwnProcess,
+    Switch {
+        via: SwitchVia,
+        target: String,
+        /// See [`Offer`].
+        asker: u32,
+        to_login: bool,
+    },
+}
+
+impl Wanted {
+    /// May take a while (users of the network): not for the pump.
+    fn of(reader: Reader) -> Result<Self, Refusal> {
+        let Reader::Switch { via, target, asker } = reader else {
+            return Ok(Self::OwnProcess);
+        };
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let login = unsafe { libc::geteuid() };
+        let asker = if via == SwitchVia::Su || asker.is_empty() {
+            login
+        } else {
+            user_id(&asker).ok_or(Refusal::OtherAsker)?
+        };
+        Ok(Self::Switch {
+            to_login: via == SwitchVia::Su && user_id(&target) == Some(login),
+            via,
+            target,
+            asker,
+        })
+    }
+}
+
+/// A password on its way: written by the pump only while `reader` waits for it, or dropped at `deadline`.
 struct PendingSecret {
     bytes: tangram_proto::SecretBytes,
+    reader: Wanted,
     deadline: Instant,
-    done: std::sync::mpsc::Sender<bool>,
+    done: std::sync::mpsc::Sender<Result<(), SessionError>>,
+}
+
+impl PendingSecret {
+    /// One look at the terminal `fd` of the session process `pid`: writes the password, gives up, or keeps it for the
+    /// next look. `served`: the switch that got the last password.
+    fn try_write(
+        self,
+        fd: RawFd,
+        pid: u32,
+        eof: bool,
+        served: &mut Option<ProcessKey>,
+    ) -> Option<Self> {
+        let answer = match self.reader.waits(fd, pid, *served) {
+            Ok(switch) => {
+                // Also when the write fails: a part of it may have arrived.
+                *served = switch.or(*served);
+                if write_all_fd(fd, self.bytes.expose()) {
+                    Ok(())
+                } else {
+                    Err(daemon_err("writing to the terminal failed"))
+                }
+            }
+            Err(r) if r.may_change() && !eof && Instant::now() < self.deadline => {
+                return Some(self);
+            }
+            Err(r) => Err(r.error()),
+        };
+        let _ = self.done.send(answer);
+        None
+    }
 }
 
 /// How often the pump looks at the terminal while a password waits for its prompt.
@@ -780,17 +849,57 @@ const SECRET_POLL: Duration = Duration::from_millis(20);
 /// (no `ICANON`), a shell without it (echo on) and every program a shell started in its own group (job control)
 /// fail it; so does a prompt whose echo is not off yet (PAM prints the prompt before switching echo off).
 fn at_password_prompt(fd: RawFd, pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    // SAFETY: plain calls on a valid descriptor; `t` is a valid, writable termios.
-    unsafe {
-        let mut t: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(fd, &mut t) != 0 {
-            return false;
+    Line::of(fd) == Some(Line::Quiet) && front_of(fd) == Some(pid)
+}
+
+/// The foreground process group of the terminal `fd`.
+fn front_of(fd: RawFd) -> Option<u32> {
+    // SAFETY: plain call; a bad descriptor only fails.
+    let front = unsafe { libc::tcgetpgrp(fd) };
+    u32::try_from(front).ok().filter(|f| *f > 0)
+}
+
+impl Wanted {
+    /// Whether this reader waits for a password on the terminal `fd` of the session process `pid` right now. For a
+    /// switch: which one.
+    fn waits(
+        &self,
+        fd: RawFd,
+        pid: u32,
+        served: Option<ProcessKey>,
+    ) -> Result<Option<ProcessKey>, Refusal> {
+        match self {
+            Self::OwnProcess if at_password_prompt(fd, pid) => Ok(None),
+            Self::OwnProcess => Err(NO_PROMPT),
+            Self::Switch {
+                via,
+                target,
+                asker,
+                to_login,
+            } => {
+                let procs = Proc {
+                    on_disk: launcher(),
+                };
+                let reader = || {
+                    let line = Line::of(fd).ok_or(NO_PROMPT)?;
+                    let front = front_of(fd).ok_or(NO_PROMPT)?;
+                    switch_prompt::reader(&procs, line, front)
+                };
+                let front = reader()?;
+                let offer = Offer {
+                    via: *via,
+                    target,
+                    asker: *asker,
+                    to_login: *to_login,
+                };
+                let switch = switch_prompt::check(&procs, pid, front, offer, served)?;
+                // The look at the processes took a moment.
+                if reader()? != front {
+                    return Err(NO_PROMPT);
+                }
+                Ok(Some(switch))
+            }
         }
-        let quiet_line = t.c_lflag & libc::ECHO == 0 && t.c_lflag & libc::ICANON != 0;
-        quiet_line && libc::tcgetpgrp(fd) == pid
     }
 }
 
@@ -882,23 +991,36 @@ impl Pty for UnixPty {
     fn wake(&self) {
         self.poke();
     }
-    fn secret(&self, secret: tangram_proto::SecretBytes, wait: Duration) -> bool {
+    fn secret(
+        &self,
+        secret: tangram_proto::SecretBytes,
+        reader: Reader,
+        wait: Duration,
+    ) -> Result<(), SessionError> {
+        let none = |why: &str| SessionError::new(SessionErrorKind::NoPrompt, why);
+        let deadline = Instant::now() + wait;
+        let reader = Wanted::of(reader).map_err(Refusal::error)?;
+        if Instant::now() > deadline + Duration::from_secs(2) {
+            // The caller may have given up, and the user types.
+            return Err(none("looking up the user took too long"));
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         {
             let mut c = lock(&self.ctl);
             if c.secret.is_some() || c.hangup {
-                return false;
+                return Err(none("another password waits, or the session ends"));
             }
             c.secret = Some(PendingSecret {
                 bytes: secret,
-                deadline: Instant::now() + wait,
+                reader,
+                deadline,
                 done: tx,
             });
         }
         self.poke();
         // The pump answers by the deadline; a pump that ended drops the sender (nothing written).
         rx.recv_timeout(wait + Duration::from_secs(2))
-            .unwrap_or(false)
+            .unwrap_or_else(|_| Err(none("the session has ended")))
     }
 }
 
@@ -1080,6 +1202,7 @@ fn pump(pty: &UnixPty, master: OwnedFd, wake_r: &OwnedFd, out: &Output) {
     let mut status: Option<(Option<i32>, Option<String>)> = None;
     let mut last_reap = Instant::now();
     let mut secret: Option<PendingSecret> = None;
+    let mut served: Option<ProcessKey> = None;
     loop {
         let (resize, redraw, hangup) = {
             let mut c = lock(&pty.ctl);
@@ -1092,17 +1215,8 @@ fn pump(pty: &UnixPty, master: OwnedFd, wake_r: &OwnedFd, out: &Output) {
         if hangup {
             break;
         }
-        // A password: only at the prompt of the session's own process, never echoed.
-        if let Some(s) = secret.take() {
-            if at_password_prompt(fd, pty.pid) {
-                let ok = write_all_fd(fd, s.bytes.expose());
-                let _ = s.done.send(ok);
-            } else if Instant::now() >= s.deadline || eof {
-                let _ = s.done.send(false);
-            } else {
-                secret = Some(s);
-            }
-        }
+        // A password: only at the prompt it is for, never echoed.
+        secret = secret.and_then(|s| s.try_write(fd, pty.pid, eof, &mut served));
         if let Some((cols, rows)) = resize {
             let ws = libc::winsize {
                 ws_row: rows,
@@ -1214,9 +1328,8 @@ fn pump(pty: &UnixPty, master: OwnedFd, wake_r: &OwnedFd, out: &Output) {
             break;
         }
     }
-    if let Some(s) = secret.take() {
-        let _ = s.done.send(false);
-    }
+    // A password still waiting is dropped with its sender: `UnixPty::secret` reports the end.
+    drop(secret);
     if status.is_none() && !eof {
         // Hangup ("Diese Sitzung beenden", orphan timeout): the shell leads its own group (setsid). Not reaped yet,
         // so the pid is still ours.
@@ -1274,23 +1387,29 @@ mod tests {
     #[test]
     fn a_secret_waits_for_a_quiet_line_of_the_own_process() {
         use tangram_proto::SecretBytes;
+        let no_prompt = |r: &Result<(), SessionError>| matches!(r, Err(e) if e.kind == SessionErrorKind::NoPrompt);
         // Echo off, line input (what sudo/PAM do at a prompt): written, not echoed.
         let (pty, out) = spawn_sh("stty -echo; printf 'P:'; read x; printf 'len=%s\\n' ${#x}");
         read_output_until(&out, b"P:");
-        assert!(pty.secret(
-            SecretBytes::new(b"s3cr3t-x\n".to_vec()),
-            Duration::from_secs(5)
-        ));
+        assert_eq!(
+            Ok(()),
+            pty.secret(
+                SecretBytes::new(b"s3cr3t-x\n".to_vec()),
+                Reader::OwnProcess,
+                Duration::from_secs(5)
+            )
+        );
         let got = read_output_until(&out, b"len=8");
         assert!(got.windows(5).any(|w| w == b"len=8"), "{got:?}");
         assert!(!got.windows(6).any(|w| w == b"s3cr3t"), "echoed: {got:?}");
         // Echo on: nothing is written within the wait.
         let (pty, out) = spawn_sh("printf 'Q:'; read x; printf 'got=%s\\n' \"$x\"");
         read_output_until(&out, b"Q:");
-        assert!(!pty.secret(
+        assert!(no_prompt(&pty.secret(
             SecretBytes::new(b"s3cr3t-y\n".to_vec()),
+            Reader::OwnProcess,
             Duration::from_millis(300)
-        ));
+        )));
         pty.input(b"plain\n".to_vec());
         let got = read_output_until(&out, b"got=plain");
         assert!(!got.windows(6).any(|w| w == b"s3cr3t"), "{got:?}");
@@ -1298,10 +1417,33 @@ mod tests {
         let (pty, out) =
             spawn_sh("set -m; (stty -echo; printf 'R:'; read x; printf 'len=%s\\n' ${#x}); true");
         read_output_until(&out, b"R:");
-        assert!(!pty.secret(
+        assert!(no_prompt(&pty.secret(
             SecretBytes::new(b"s3cr3t-z\n".to_vec()),
+            Reader::OwnProcess,
             Duration::from_millis(300)
-        ));
+        )));
+        // Nor does a quiet line alone do for a switch, whoever reads it.
+        for script in [
+            "stty -echo; printf 'S:'; read x; printf 'len=%s\\n' ${#x}",
+            "set -m; (stty -echo; printf 'S:'; read x; printf 'len=%s\\n' ${#x}); true",
+        ] {
+            let (pty, out) = spawn_sh(script);
+            read_output_until(&out, b"S:");
+            let reader = Reader::Switch {
+                via: tangram_proto::switch::SwitchVia::Sudo,
+                target: "root".into(),
+                asker: String::new(),
+            };
+            let secret = SecretBytes::new(b"s3cr3t-s\n".to_vec());
+            assert!(no_prompt(&pty.secret(
+                secret,
+                reader,
+                Duration::from_millis(300)
+            )));
+            pty.input(b"abc\n".to_vec());
+            let got = read_output_until(&out, b"len=3");
+            assert!(got.windows(5).any(|w| w == b"len=3"), "{got:?}");
+        }
         pty.hangup();
     }
 
@@ -1446,7 +1588,12 @@ mod tests {
         assert!(!look_at_name(&mut name, true, || run.make(), &mut failed));
         // It ended before binding (e.g. idle): the name is free again, the old daemon takes it.
         drop(theirs);
-        assert!(look_at_name(&mut name, true, || run.make(), &mut failed));
+        // A child another test is just starting may still hold the lock until its `exec`.
+        let until = Instant::now() + Duration::from_secs(5);
+        while !look_at_name(&mut name, true, || run.make(), &mut failed) {
+            assert!(Instant::now() < until, "the name is not free");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(!failed);
         assert!(reaches(&name));
         // A folder that fails its checks is never used.

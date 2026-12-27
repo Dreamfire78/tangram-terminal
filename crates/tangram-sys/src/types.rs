@@ -44,6 +44,20 @@ pub struct SystemSample {
     pub disk_write_per_sec: f64,
     /// Per physical disk, sorted by name; empty if unknown.
     pub disk_io: Vec<DiskIo>,
+    /// When the machine was booted, in seconds since the Unix epoch, on the clock that also stamps
+    /// `timestamp_ms`; 0 if unknown (not readable, or an older helper).
+    pub boot_time: u64,
+}
+
+impl SystemSample {
+    /// Seconds the machine had been running when the sample was taken; `None` if the boot time is
+    /// unknown or lies after the sample.
+    pub fn uptime_secs(&self) -> Option<u64> {
+        if self.boot_time == 0 {
+            return None;
+        }
+        (self.timestamp_ms / 1000).checked_sub(self.boot_time)
+    }
 }
 
 /// One process of the snapshot.

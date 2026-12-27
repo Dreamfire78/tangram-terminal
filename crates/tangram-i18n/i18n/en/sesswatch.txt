@@ -1,0 +1,40 @@
+# Durable sessions that run on without a block: message when connecting and status bar (app/src/sesswatch.rs).
+
+# Message when connecting, with a button.
+connect[one] = {n} durable session is running on {name}, since {since}.
+connect[other] = {n} durable sessions are running on {name}, the oldest since {since}.
+connect-ended[one] = {n} ended durable session on {name}, started {since}: its last output has not been read yet.
+connect-ended[other] = {n} ended durable sessions on {name}, the oldest started {since}: their last output has not been read yet.
+connect-both[one] = {running} Also {n} ended one whose last output has not been read yet.
+connect-both[other] = {running} Also {n} ended ones whose last output has not been read yet.
+show = Show
+
+# Tooltip of the chip in the status bar, a line per connection; the same line in the menu to choose from.
+chip-tip = Durable sessions without a block
+server[one] = {name}: {n}, since {since}
+server[other] = {name}: {n}, the oldest since {since}
+chip-click = Click: show the list
+
+# Connections block: the last known state of a server that is not connected (app/src/sesslast.rs).
+last-running[one] = {n} running
+last-running[other] = {n} running
+last-ended[one] = {n} ended (unread)
+last-ended[other] = {n} ended (unread)
+last-both = {running}, {ended}
+last-seen = {counts} · last seen {when}
+last-until = {text} · latest end {when}
+last-short = last {counts}
+last-expired = Time limit passed, probably ended
+last-expired-both[one] = {ended}, {n} probably ended (time limit passed)
+last-expired-both[other] = {ended}, {n} probably ended (time limit passed)
+last-expired-short = Time limit passed
+last-expired-tiny = expired
+tip-last = Durable sessions, last seen {when}
+tip-last-running[one] = {n} running session
+tip-last-running[other] = {n} running sessions
+tip-last-ended[one] = {n} ended session, last output not read yet
+tip-last-ended[other] = {n} ended sessions, last output not read yet
+tip-last-until = Running sessions: latest end {when}
+tip-last-expired = Time limit passed, probably ended (latest end was {when})
+tip-last-click = Click: connect and show
+connect-show = Connect and show

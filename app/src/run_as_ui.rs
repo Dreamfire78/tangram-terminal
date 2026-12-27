@@ -303,9 +303,11 @@ impl TangramApp {
         }
     }
 
-    /// The chip of block `id`'s user: text and tone (`None`: the login user).
+    /// The chip of block `id`'s user: text and tone (`None`: the login user). A terminal in whose session
+    /// `tt sudo` / `tt su` runs shows the user of the innermost shell.
     pub(crate) fn run_as_chip(&self, id: BlockId) -> Option<(Text, Tone)> {
-        chip_for(self.block_run_as_spec(id).as_ref())
+        let user = self.tt_shell_user(id);
+        chip_for(user.or_else(|| self.block_run_as_spec(id)).as_ref())
     }
 
     /// "Benutzer wechseln …" for the menu of remote view blocks with a helper and of SSH terminals.
@@ -359,7 +361,9 @@ impl TangramApp {
         let login = key.conn.user.clone();
         let choices = user_choices(&login, current.as_ref().map(|r| r.user.as_str()), &recent);
         let labels: Vec<Text> = choices.iter().map(UserChoice::label).collect();
-        let now = current.as_ref().map_or(login.as_str(), |r| r.user.as_str());
+        let shell = self.tt_shell_user(id);
+        let now = shell.as_ref().or(current.as_ref());
+        let now = now.map_or(login.as_str(), |r| r.user.as_str());
         let terminal = self.ssh_terminal_conn(id).is_some();
         let (host_text, now_text) = (Text::data(host.as_str()), Text::data(now));
         let what = if terminal {

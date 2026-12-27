@@ -9,6 +9,8 @@
 use tangram_config::{ConnectionKind, ConnectionSource};
 use tangram_i18n::{Text, t};
 
+use crate::sesslast::name_key;
+
 use super::multi::{DeleteMany, editable};
 use super::{Btn, BtnAct, ConnView, ListCtx, MRow, team_file};
 
@@ -181,6 +183,10 @@ impl ConnView {
                     true,
                 )
             });
+        }
+        // To the durable sessions last seen on a connection that is not up.
+        if ssh && item.is_some_and(|i| cx.last.contains_key(&name_key(&i.entry.id))) {
+            v.push(btn(t::sesswatch::connect_show(), BtnAct::ConnectShow, true));
         }
         if (ssh || rdp) && item.is_some_and(|i| i.remembered) {
             v.push(btn(t::conn::btn_forget(), BtnAct::ForgetPassword, true));

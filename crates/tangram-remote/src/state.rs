@@ -153,5 +153,30 @@ pub enum HelperEvent {
         key: tangram_ssh::ConnectionKey,
         /// What the user asked for.
         event: tangram_proto::shell::ShellEvent,
+        /// The shell of `tt sudo` / `tt su` it came from: the view works as that user
+        /// ([`crate::HelperKey::as_user`]), and an output stream is taken over its bridge
+        /// ([`crate::Helpers::target_connection`]). `None`: a shell of the login user.
+        target: Option<crate::TargetShell>,
+    },
+    /// A shell of `tt sudo` / `tt su` in a durable session came or went ([`crate::Helpers::target_shells`] lists
+    /// those with a bridge).
+    Target {
+        /// The connection of the session.
+        key: tangram_ssh::ConnectionKey,
+        /// The shell.
+        shell: crate::TargetShell,
+        /// What happened.
+        change: crate::TargetShellChange,
+    },
+    /// `tt sudo` / `tt su` in a durable session asks for a password (seen in the live output). Only a claim of the output:
+    /// the session daemon checks kind and target before it writes a password. The same `nonce` again: sudo refused
+    /// the one before.
+    Prompt {
+        /// The connection of the session.
+        key: tangram_ssh::ConnectionKey,
+        /// ID of the session.
+        session: String,
+        /// Kind and target.
+        prompt: tangram_proto::switch::Prompt,
     },
 }

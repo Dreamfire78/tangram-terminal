@@ -25,7 +25,17 @@ use tangram_i18n::{Text, t};
 use tangram_proto::shell::{MAX_PATH, OpenMode, PanelKind, ShellEvent};
 use tangram_proto::wire::{DecodeResult, Decoder, Encoder, Wire};
 
+#[cfg(unix)]
+pub mod bridge;
+#[cfg(unix)]
+pub(crate) mod line;
+#[cfg(unix)]
+pub(crate) mod proc;
 pub mod stream;
+#[cfg(unix)]
+pub mod switch;
+#[cfg(unix)]
+pub mod target;
 #[cfg(unix)]
 pub mod unix;
 
@@ -58,6 +68,7 @@ impl UsageText for Usage {
             Usage::MissingPath { mode } => Some(t::tt::usage_missing_path(mode_name(*mode))),
             Usage::OnePath { mode } => Some(t::tt::usage_one_path(mode_name(*mode))),
             Usage::MissingCommand => Some(t::tt_stream::usage_missing_command()),
+            Usage::Switch => return t::tt_switch::usage().resolve(),
             // The name as typed (`tt mon x` says `tt mon`).
             Usage::NoArguments { command, .. } => {
                 Some(t::tt::usage_no_arguments(Text::data(command.as_str())))
@@ -484,6 +495,44 @@ impl PanelRequest {
     }
 }
 
+/// Mode byte of the question of `tt sudo` / `tt su`: does the program know how to follow a switch?
+pub const MODE_SWITCH: u8 = 5;
+
+/// The question before a switch: version and mode, nothing else.
+pub fn switch_question() -> Vec<u8> {
+    vec![VERSION, MODE_SWITCH]
+}
+
+/// What the connected program takes (`HELLO.accepts`): `tt` refuses the rest instead of losing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accepts {
+    /// Output streams (`shell.stream`).
+    pub streams: bool,
+    /// Panels and new files (`shell.panels`).
+    pub panels: bool,
+    /// Shells of another user (`shell.switch`).
+    pub switch: bool,
+}
+
+impl Accepts {
+    /// Everything this helper knows.
+    pub const ALL: Self = Self {
+        streams: true,
+        panels: true,
+        switch: true,
+    };
+
+    /// From the capabilities the program named.
+    pub fn of(named: &[String]) -> Self {
+        let has = |c: &str| named.iter().any(|a| a == c);
+        Self {
+            streams: has(tangram_proto::caps::SHELL_STREAM),
+            panels: has(tangram_proto::caps::SHELL_PANELS),
+            switch: has(tangram_proto::caps::SHELL_SWITCH),
+        }
+    }
+}
+
 /// The helper's answer: `Ok(())` or why not.
 pub type Reply = Result<(), TtError>;
 
@@ -666,14 +715,21 @@ pub fn handle_request(
     limiter: &mut Limiter,
     bytes: &[u8],
     emit: &dyn Fn(Vec<u8>) -> bool,
-    accepts_panels: bool,
+    accepts: Accepts,
 ) -> Reply {
+    if bytes == switch_question() {
+        return if accepts.switch {
+            Ok(())
+        } else {
+            Err(TtError::ProgramTooOld)
+        };
+    }
     if let Some(panel) = PanelRequest::from_bytes(bytes) {
         let panel = panel.map_err(|e| TtError::BadRequest {
             detail: e.to_string(),
         })?;
         // An older program would drop the event, and `tt` would say "ok".
-        if !accepts_panels {
+        if !accepts.panels {
             return Err(TtError::ProgramTooOld);
         }
         if !limiter.allow(Instant::now()) {
@@ -706,7 +762,7 @@ pub fn handle_request(
                 is_dir: false,
                 size,
             },
-            EditTarget::New if accepts_panels => ShellEvent::OpenNew { path: req.path },
+            EditTarget::New if accepts.panels => ShellEvent::OpenNew { path: req.path },
             EditTarget::New => return Err(TtError::ProgramTooOld),
         }
     } else {
@@ -732,6 +788,13 @@ mod tests {
     use std::cell::RefCell;
     use tangram_i18n::{Lang, with_language};
 
+    /// What a program names that knows none of the later commands.
+    const OLD: Accepts = Accepts {
+        streams: false,
+        panels: false,
+        switch: false,
+    };
+
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()
     }
@@ -749,6 +812,7 @@ mod tests {
             Cli::Stream { command: Some(c) } => format!("stream cmd {}", c.join("|")),
             Cli::Panel(PanelKind::System) => "panel system".into(),
             Cli::Panel(PanelKind::Processes) => "panel processes".into(),
+            Cli::Switch { via, target } => format!("switch {} {target}", via.name()),
             Cli::Usage(u) => match u {
                 Usage::Hint => "usage hint".into(),
                 Usage::UnknownCommand { command } => format!("usage unknown {command}"),
@@ -756,8 +820,25 @@ mod tests {
                 Usage::OnePath { mode: m } => format!("usage one-path {}", mode(m)),
                 Usage::MissingCommand => "usage missing-command".into(),
                 Usage::NoArguments { command, .. } => format!("usage no-args {command}"),
+                Usage::Switch => "usage switch".into(),
             },
         }
+    }
+
+    #[test]
+    fn a_switch_is_refused_for_a_program_that_cannot_follow_it() {
+        let (_dir, fs) = temp_tree("switch");
+        let mut lim = Limiter::new(1, Duration::from_secs(1));
+        let none = |_: Vec<u8>| -> bool { panic!("no event for a question") };
+        let mut ask = |accepts| handle_request(&fs, &mut lim, &switch_question(), &none, accepts);
+        assert_eq!(ask(Accepts::of(&[])), Err(TtError::ProgramTooOld));
+        let new = Accepts::of(&["shell.switch".to_owned()]);
+        assert_eq!(ask(new), Ok(()));
+        assert_eq!(ask(new), Ok(()), "a question does not count as a request");
+        // An older helper answers a bad request, which `tt` words as "too old".
+        assert!(Request::from_bytes(&switch_question()).is_err());
+        assert!(PanelRequest::from_bytes(&switch_question()).is_none());
+        assert!(stream::StreamRequest::from_bytes(&switch_question()).is_none());
     }
 
     #[test]
@@ -833,7 +914,7 @@ mod tests {
         assert!(with_language(Lang::En, || u.text()).starts_with("tt edit: exactly one path"));
         assert_eq!(
             with_language(Lang::En, || Usage::Hint.text()),
-            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  tt monitor        open the System block (also: tt mon)\n  tt procs          open the Processes block (also: tt ps)\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\nMore: tt help"
+            "Usage:\n  tt view <path>    open a folder or file in Tangram Terminal\n  tt edit <file>    open a file in the editor\n  tt monitor        open the System block (also: tt mon)\n  tt procs          open the Processes block (also: tt ps)\n  command | tt view show the output of a pipe\n  tt view -- command show the output of a command\n  tt sudo, tt su    open a shell as another user with sudo or su\nMore: tt help"
         );
     }
 
@@ -889,6 +970,10 @@ mod tests {
         // Short forms are named in the help: `tt mon` and `tt ps`.
         assert!(de.contains("(auch: tt mon)") && de.contains("(auch: tt ps)"));
         assert!(en.contains("(also: tt mon)") && en.contains("(also: tt ps)"));
+        assert!(
+            de.contains("\n  tt sudo [-u <benutzer>]\n") && de.contains("\n  tt su [<benutzer>]\n")
+        );
+        assert!(en.contains("\n  tt sudo [-u <user>]\n") && en.contains("\n  tt su [<user>]\n"));
         // The descriptions of the commands start in column 20 in both languages.
         for text in [&de, &en] {
             let rows: Vec<&str> = text
@@ -1099,7 +1184,7 @@ mod tests {
                 mode,
                 path: path.to_owned(),
             };
-            handle_request(&fs, lim, &r.to_bytes(), &emit, true)
+            handle_request(&fs, lim, &r.to_bytes(), &emit, Accepts::ALL)
         };
         // The test runs on Windows too, where `/…` paths are not absolute for LocalFs; only the checks that do
         // not depend on the host are run through real paths below.
@@ -1143,7 +1228,7 @@ mod tests {
             assert!(call(&mut lim, OpenMode::View, bad).is_err(), "{bad:?}");
         }
         assert!(
-            handle_request(&fs, &mut lim, b"\x01\x07x", &emit, true).is_err(),
+            handle_request(&fs, &mut lim, b"\x01\x07x", &emit, Accepts::ALL).is_err(),
             "garbage is refused"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1215,11 +1300,14 @@ mod tests {
         .to_bytes();
         // An older program would drop the event while `tt` said "ok": the helper refuses instead.
         assert_eq!(
-            handle_request(&fs, &mut lim, &bytes, &emit, false),
+            handle_request(&fs, &mut lim, &bytes, &emit, OLD),
             Err(TtError::ProgramTooOld)
         );
         assert!(sent.borrow().is_empty());
-        assert_eq!(handle_request(&fs, &mut lim, &bytes, &emit, true), Ok(()));
+        assert_eq!(
+            handle_request(&fs, &mut lim, &bytes, &emit, Accepts::ALL),
+            Ok(())
+        );
         assert_eq!(
             ShellEvent::from_bytes(&sent.borrow()[0]).unwrap(),
             ShellEvent::Panel {
@@ -1232,7 +1320,7 @@ mod tests {
                 &mut Limiter::new(1, Duration::from_secs(60)),
                 &bytes,
                 &|_| false,
-                true
+                Accepts::ALL
             ),
             Err(TtError::Gone)
         );
@@ -1256,7 +1344,13 @@ mod tests {
                 mode,
                 path: path.to_owned(),
             };
-            handle_request(&fs, &mut lim, &r.to_bytes(), &emit, panels)
+            handle_request(
+                &fs,
+                &mut lim,
+                &r.to_bytes(),
+                &emit,
+                Accepts { panels, ..OLD },
+            )
         };
         let new = norm(&dir.join("sub").join("neu.txt"));
         assert_eq!(call(OpenMode::Edit, &new, true), Ok(()));
@@ -1312,9 +1406,11 @@ mod tests {
         let mut lim = Limiter::new(1, Duration::from_secs(60));
         if cfg!(unix) {
             let gone = |_b: Vec<u8>| false;
-            let e = handle_request(&fs, &mut lim, &req.to_bytes(), &gone, true).unwrap_err();
+            let e =
+                handle_request(&fs, &mut lim, &req.to_bytes(), &gone, Accepts::ALL).unwrap_err();
             assert_eq!(e, TtError::Gone);
-            let e = handle_request(&fs, &mut lim, &req.to_bytes(), &gone, true).unwrap_err();
+            let e =
+                handle_request(&fs, &mut lim, &req.to_bytes(), &gone, Accepts::ALL).unwrap_err();
             assert_eq!(e, TtError::TooMany);
         }
         let _ = std::fs::remove_dir_all(&dir);

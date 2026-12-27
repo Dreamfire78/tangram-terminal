@@ -15,8 +15,8 @@ There are several ways to open one:
   then shows the home folder there.
 - Use the app menu (☰ in the tab bar): *☰ menu › Open › Directory*.
 - In a terminal, open the block menu (☰ in the block header) and choose **Open directory here**.
-- In a shell, run `tt view <folder>`; see [Remote helper](remote-helper.md). In a shell on a remote host, this opens
-  the folder of that host.
+- In a shell, run `tt view <folder>`; see [Remote helper](remote-helper.md#the-tt-command). In a durable session on an
+  SSH host, this opens the folder of that host.
 
 > **Note**
 > A Directory block on a remote host needs the helper on that host. It is offered when you connect; see
@@ -150,9 +150,9 @@ Double-click a file, or select it and press `Enter`. What happens depends on the
 - Files whose name matches one of the log patterns (`*.log`, `*.out`, `*.err`, and a few more) open in the log
   view. You can change the patterns; see [The log view](editor-and-viewers.md#the-log-view).
 
-By default, the file opens as a tab in the file block of this connection. If there is none yet, a new file block
-opens next to the Directory block. Open another file and it becomes another tab of the same block. All of this is
-described in [Editor and viewers](editor-and-viewers.md).
+By default, the file opens as a tab in the file block of this connection. If there is none yet, a new file block opens
+in the same tab. Open another file and it becomes another tab of the same block. All of this is described in
+[Editor and viewers](editor-and-viewers.md).
 
 If you drag several files from a Directory block onto a file block of the same connection, they open there as tabs
 ("Open 3 files as tabs"). Folders in the selection are left out.
@@ -231,13 +231,15 @@ described in [Run as another user](remote-helper.md#run-as-another-user).
 ## Examples
 
 **Example:** To put a new build on a server, open a Directory block for your build folder (**Directory** in the sidebar)
-and a second one for the web server (right-click **Directory** and choose the connection). Select the files you want in
-the first block and drag them onto the second. If some of them exist already, select **For all further conflicts** and
-choose **Replace**. When the strip at the bottom says "12 files uploaded.", you are done.
+and a second one for the web server (right-click **Directory** and choose the connection). By default, the second block
+opens in the tab of the web server; to see both side by side, merge the two tabs (see
+[Select several tabs](blocks-tabs-windows.md#select-several-tabs)). Select the files you want in the first block and
+drag them onto the second. If some of them exist already, select **For all further conflicts** and choose **Replace**.
+When the strip at the bottom says "12 files uploaded.", you are done.
 
 **Example:** To fetch a log file, right-click `app.log` in the server's Directory block and choose **Download …**.
-Choose a folder on your computer in the file dialog. Or, to only look at the file, double-click it: it opens in the
-log view without being copied.
+Choose a folder on your computer in the file dialog. If you only want to look at the file, double-click it: it
+opens in the log view without being copied.
 
 ## See also
 

@@ -39,7 +39,7 @@ If nothing comes back and no message appeared, check **Restore session** (`windo
 
 Only one Tangram Terminal at a time can save into the same state folder. A second program that starts on the same
 folder works normally but saves nothing when you quit. It says "The state is already used by another instance
-(process …). This instance does not save its state." This happens when
+(process …). This instance does not save its state." This happens when:
 
 - you choose **Second instance (read-only)** for **Start while Tangram Terminal is running** (`window.second_start`),
 - two copies in portable mode run from the same folder, or
@@ -93,13 +93,13 @@ The block names the reason. Common causes:
 |---|---|
 | Sign-in to … refused: no matching key | Check the key with `IdentityFile` in `~/.ssh/config` or in the connection form. With `IdentitiesOnly yes`, only the configured key is offered. Is the public key in `~/.ssh/authorized_keys` on the SSH host? |
 | The SSH agent is not used | On Windows, the service **OpenSSH Authentication Agent** must run and hold your key (`ssh-add`). On Linux, the agent is found through `SSH_AUTH_SOCK`. `IdentityAgent none` turns the agent off for a host. |
-| Wrong password. | The password is asked again. You can delete a remembered password that is no longer valid in *Settings › Secrets*. |
-| Sign-in refused: the user name, password or code was wrong. Try again. | The server rejected the answer in the **Sign-in** dialog; enter it again |
+| Wrong password. | Enter the password again. Delete a remembered password that is no longer valid in *Settings › Secrets*. |
+| Sign-in refused: the user name, password or code was wrong. Try again. | Enter the answer again in the **Sign-in** dialog; the server rejected the last one |
 | The key file … cannot be used: … | The key file could not be read; the sign-in goes on with the next key. For a PuTTY key (`.ppk`), the reason names an unsupported version (only 2 and 3), key type, or encryption, or a damaged file. Convert such a key with PuTTYgen, or use another key. |
 | key file …: wrong passphrase | The passphrase of that key was wrong on every try. Connect again and enter the right one; delete a remembered passphrase that is no longer valid in *Settings › Secrets*. |
 | Encrypted PEM keys (…) are not supported. / The encryption scheme of the PKCS#8 key file is not supported (…). | Convert the key to the OpenSSH format with `ssh-keygen -p -f "<file>"`, as the message suggests |
-| Key file on another computer – … | The key file of a connection from a connection file or an import is on a network path. **Open** only if you know that computer; **Do not open** signs in without this key. See [A key file on another computer](ssh.md#a-key-file-on-another-computer). |
-| Host “…” not found / not reachable | A typo in the name, no DNS, the server is off, or a firewall blocks the port; for jump hosts, the message names the hop |
+| Key file on another computer – … | The key file of a connection from a connection file or an import is on a network path. Choose **Open** only if you know that computer; **Do not open** signs in without this key. See [A key file on another computer](ssh.md#a-key-file-on-another-computer). |
+| Host “…” not found / not reachable | Check the spelling of the name, whether your network can resolve it, whether the server is running, and whether a firewall blocks the port; for jump hosts, the message names the hop |
 
 More messages and what they mean: [SSH](ssh.md#what-the-messages-mean).
 
@@ -138,7 +138,7 @@ Look at the heading of its block in **Manage** and hover over it; it names the p
 | **not reachable**, **not answering**, "The file does not answer (network drive not reachable?)." | Connect the network drive or the VPN. The block keeps the connections read last; the file is read again by itself as soon as it can be reached. |
 | **not found**, "The file does not exist (any more)." | Check the path in *Settings › Connections › Connection files*; the file may have been moved or renamed |
 | **faulty**, "Syntax error in line …, column …: …" | Someone saved the file with an error. Correct it in an editor; the block keeps the connections read last until then. |
-| **n skipped** | Some entries were left out (no name, a wrong value, a repeated name). Hover over the chip to see which and why. |
+| **n skipped** | Hover over the chip to see which entries were left out and why (no name, a wrong value, a repeated name), and correct them in the file |
 
 A connection file never brings passwords. The note "stored passwords are never taken from a connection file" only says
 that such an entry in the file was ignored. Choose a secret with **Edit** instead; if you may change the file, leave
@@ -159,37 +159,45 @@ The bar or the block says why:
 
 | Message | What to do |
 |---|---|
-| Programs may not run in … (probably the home folder is mounted with “noexec”). | The home folder on the SSH host does not allow programs. Ask the administrator; the helper cannot work there. |
-| There is not enough space on … (or the quota is used up). | Free some space in your home folder on the SSH host (the helper needs about 1.4 MB). |
+| Programs may not run in … (probably the home folder is mounted with “noexec”). | Ask the administrator of the SSH host to allow programs in the home folder; the helper cannot work there otherwise |
+| There is not enough space on … (or the quota is used up). | Free some space in your home folder on the SSH host (the helper needs about 1.6 MB). |
 | The folder … cannot be created on … (no permission or no space). | Check the rights of your home folder and of `~/.tangram`. |
-| The helper exists for Linux only (remote host: …). | The remote host does not run Linux. Terminals work; Directory, System, and Processes blocks, `tt`, and durable sessions do not. |
-| There is no helper for the architecture “…”. | Only hosts with x86-64 or ARM64 processors are supported. |
+| The helper exists for Linux only (remote host: …). | Use only terminals on this host. It does not run Linux, so Directory, System, and Processes blocks, `tt`, and durable sessions do not work. |
+| There is no helper for the architecture “…”. | Use only terminals on this host; the helper needs an x86-64 or ARM64 processor |
 
 Without the helper, you can still use the terminal. See [Remote helper](remote-helper.md).
 
 ### `tt` is not found or not connected
 
 - `tt` exists only in shells that Tangram Terminal started itself: in its local terminals, and on an SSH host in
-  terminals of a connection whose helper is installed. A shell you start in another program, or a shell you open
+  [durable sessions](remote-helper.md#durable-sessions). A shell you start in another program, or a shell you open
   with `ssh` inside a terminal, has no `tt`.
+- A normal SSH shell has no `tt`, even if the helper is installed; the shell says that the command is not found.
+  Choose **Turn durable session on** in the block menu. This ends the running shell and starts a new one.
+- A durable session that starts with a command from the **Shell** field of the connection has no `tt` either; see
+  [The SSH form](connections.md#the-ssh-form).
 - "Tangram Terminal is not connected to the helper of this connection": the connection was lost, or the shell was
   not started by Tangram Terminal. Reconnect the block and try again.
 - A WSL terminal has no helper and therefore no `tt` for the distribution.
+- After `sudo -i` or `su -`, and in a terminal opened with **Switch user …**, there is no `tt`. In a durable session,
+  use `tt sudo` or `tt su` instead. For these commands and their messages, see
+  [Switch the user with `tt sudo` and `tt su`](remote-helper.md#switch-the-user-with-tt-sudo-and-tt-su).
 
 See [The `tt` command](remote-helper.md#the-tt-command) for the exit codes and the other messages.
 
 ### Durable sessions cannot be listed or the helper cannot be removed
 
 The menu of an SSH connection in the Connections block (**Show durable sessions**, **End all durable sessions …**,
-and **Remove helper …**) shows a line below the list when it cannot do its work, or asks a question:
+and **Remove helper …**) shows a message when it cannot do its work, or asks a question:
 
 | Message | What to do |
 |---|---|
 | No helper is installed on … | Nothing to do: there are no durable sessions, and there is no helper to remove |
 | The helper is switched off for … (“Never” in the connection settings) | Set the **Helper** field of the connection to another value, as described in [Remote helper](remote-helper.md#install-the-helper) |
 | A different version of the helper is installed on … Update the helper now? | Click **Update**; running sessions are kept. **Cancel** changes nothing. |
-| The helper on … does not start / does not answer | The helper on the SSH host is damaged or blocked. **Remove helper …** deletes it; the next connection offers to install it again. |
+| The helper on … does not start / does not answer | Choose **Remove helper …** and install the helper again at the next connection; the one on the SSH host is damaged or blocked |
 | A durable session is still running on … The helper can only be removed when none is running. | Click **End all and remove** if you can afford to lose what runs in the sessions; otherwise, click **Cancel** |
+| Processes of Tangram Terminal on … could not be ended (PID …). Nothing was deleted. | End the processes with these numbers yourself and try again. For the other messages after removing, see [Remove the helper](remote-helper.md#remove-the-helper). |
 
 ## Files
 

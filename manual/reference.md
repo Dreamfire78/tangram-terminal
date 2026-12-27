@@ -61,12 +61,13 @@ The state folder holds what Tangram Terminal writes by itself. You normally neve
 
 | File | Content |
 |---|---|
-| `session.json` | Windows, tabs, and blocks of the last session, with the text of the terminals; `session.json.bak` is the previous version |
+| `session.json` | Windows, tabs, and blocks of the last session; `session.json.bak` is the previous version |
 | `session.json.broken-<time>` | A session file that could not be read and was set aside (see [Troubleshooting](troubleshooting.md#the-last-session-did-not-come-back)) |
 | `scrollback/` | The text of the terminals of the last session |
 | `crash.log` | Details of a crash, if the program ever ended unexpectedly |
 | `gpu.txt` | The graphics adapter in use, rewritten at every start |
 | `gpu-errors.log` | Errors of the graphics adapter, if there were any |
+| `tt-switch.log` | Why no remembered password was typed in for `tt sudo` or `tt su` (never the password) |
 | `rdp_licenses.toml` | Client licenses that RDP servers handed out |
 
 Other files and folders in it are used internally and are rebuilt when they are missing.
@@ -99,9 +100,9 @@ from the folder the command runs in. Put paths with spaces in quotes.
 
 ## The `tt` command
 
-`tt` works in the shells that Tangram Terminal starts: in local terminals, and in SSH terminals when the
-[helper](remote-helper.md) runs on the SSH host. It always refers to the computer or SSH host whose shell you type it
-in. The full description is in [The `tt` command](remote-helper.md#the-tt-command).
+`tt` works in the shells that Tangram Terminal starts: in local terminals, and in SSH terminals with a
+[durable session](remote-helper.md#durable-sessions). It always refers to the computer or SSH host whose shell you
+type it in. The full description is in [The `tt` command](remote-helper.md#the-tt-command).
 
 | Command | What it does |
 |---|---|
@@ -111,11 +112,14 @@ in. The full description is in [The `tt` command](remote-helper.md#the-tt-comman
 | `tt procs` (or `tt ps`) | Opens the Processes block of that computer or SSH host |
 | `command \| tt view` | Shows the output of a pipe live in a log view |
 | `tt view -- command args …` | Runs the command and shows its output live; `tt` ends with the exit code of the command |
+| `tt sudo [-u <user>]` | Opens a shell as another user with `sudo` (without `-u`: `root`) in which `tt` works; only in durable sessions |
+| `tt su [<user>]` | The same with `su` |
 | `tt help` (also `tt`, `-h`, `--help`, `-?`, `/?`) | Shows the help |
 | `tt --version` (or `-V`) | Shows the version (on an SSH host, the version of the helper) |
 
-Exit codes: `0` opened (or help shown), `1` error (path missing or Tangram Terminal not reachable), `2` wrong use;
-`tt view -- command` ends with the exit code of the command.
+Exit codes: `0` opened (or help shown), `1` error (path missing, Tangram Terminal not reachable, or block closed), `2`
+wrong use; `tt view -- command` ends with the exit code of the command, `tt sudo` and `tt su` with that of the shell
+they opened (`1` if the switch failed).
 
 ## Action names for keyboard shortcuts
 

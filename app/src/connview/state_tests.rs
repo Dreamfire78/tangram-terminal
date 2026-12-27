@@ -16,6 +16,7 @@ fn session(id: &str, title: &str, open: bool) -> SessionRow {
         open,
         ended: false,
         run_as: None,
+        shell: None,
     }
 }
 
@@ -234,6 +235,7 @@ fn the_list_of_sessions_asks_before_ending() {
             open: false,
             ended: false,
             run_as: None,
+            shell: None,
         },
         started: Text::data("x"),
         attached: false,
@@ -1140,4 +1142,38 @@ fn keys_in_open_ignore_the_selection_of_manage() {
     assert!(plain.iter().any(|(cmd, ask)| cmd != "None" || *ask));
     v.set_section(Section::Manage);
     assert!(v.is_multi(), "the selection is kept for Verwalten");
+}
+
+/// "Connect and show" comes with a last known state, after the buttons that are always there.
+#[test]
+fn connect_and_show_appears_with_a_last_state() {
+    let mut fx = Fx::new("");
+    let at = std::time::UNIX_EPOCH;
+    let last = crate::sesslast::LastSessions {
+        seen: at,
+        running: 1,
+        ended: 0,
+        until: None,
+        expired: false,
+        shells: Vec::new(),
+    };
+    let mut view = ConnView {
+        section: Section::Open,
+        ..ConnView::default()
+    };
+    view.open_sel = 1;
+    fx.open[1].link = crate::connview::Link::Down;
+    let acts = |view: &ConnView, fx: &Fx| -> Vec<BtnAct> {
+        view.buttons(&fx.cx()).iter().map(|b| b.act).collect()
+    };
+    let before = acts(&view, &fx);
+    assert!(!before.contains(&BtnAct::ConnectShow));
+    let name = fx.open[1].title.clone();
+    fx.last.insert(crate::sesslast::name_key(&name), last);
+    if let crate::connview::Target::Ssh { name: n, .. } = &mut fx.open[1].target {
+        *n = name;
+    }
+    let after = acts(&view, &fx);
+    assert_eq!(after[..4], before[..4]);
+    assert!(after.contains(&BtnAct::ConnectShow), "{after:?}");
 }

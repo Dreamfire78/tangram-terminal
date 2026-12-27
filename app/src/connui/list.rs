@@ -2,7 +2,9 @@
 //! rows of "Offen"/"Verwalten" (`paint_list`).
 
 use super::*;
+use crate::sesslast::name_key;
 use crate::view::scrollbar::{self, ScrollBar};
+use tangram_config::ConnectionKind;
 
 /// Height below the tabs under which the content scrolls: one list row plus the button rows.
 pub(super) fn scroll_threshold(btn_block: f32, row_h: f32) -> f32 {
@@ -623,14 +625,22 @@ pub(super) fn paint_list(
                 Some(OpenItem::Conn(c)) => {
                     if let Some(row) = cx.open.get(c) {
                         let folded = row_key(row).is_some_and(|k| view.folded.contains(k));
-                        let (tick, cut) = paint_open_row(&lp, r, row, now, folded, idx == sel);
+                        let last = cx.last_of(row);
+                        let (tick, cut, last_at) =
+                            paint_open_row(&lp, r, row, now, folded, idx == sel, last);
                         want_tick |= tick;
-                        menu_act = connection_menu(&resp, row, out);
+                        menu_act = connection_menu(&resp, row, last.is_some(), out);
                         if cut || row.ended > 0 {
                             resp.on_hover_t(row_tooltip(row));
                         }
                         if double && !folded_now {
                             out.cmds.push(ConnCmd::OpenBlock(row.target.clone()));
+                        }
+                        if let (Some(at), Some(l), Target::Ssh { name, .. }) =
+                            (last_at, last, &row.target)
+                        {
+                            let hit_id = Id::unique(("conn-last", id, idx));
+                            last_hit(ui, at.intersect(list), hit_id, name, l, modal, out);
                         }
                     }
                 }
@@ -644,12 +654,16 @@ pub(super) fn paint_list(
                 Some(MRow::Entry { idx: i, depth }) => {
                     if let Some(item) = cx.manage.get(*i) {
                         let check = view.is_multi().then_some(chosen);
-                        let tip =
-                            paint_manage_row(ui, &lp, r, item, *depth, id, idx, (chosen, check));
+                        let last = (item.entry.kind == ConnectionKind::Ssh)
+                            .then(|| cx.last.get(&name_key(&item.entry.id)))
+                            .flatten();
+                        let state = (chosen, check);
+                        let (tip, last_at) =
+                            paint_manage_row(ui, &lp, r, item, *depth, id, idx, state, last);
                         menu_act = if view.is_multi() && chosen {
                             multi_ui::multi_menu(&resp, &view.buttons(cx))
                         } else {
-                            manage_menu(&resp, item, cx.connections, out)
+                            manage_menu(&resp, item, cx.connections, last.is_some(), out)
                         };
                         // A session of PuTTY or SuperPuTTY: what connecting to it leaves out.
                         if let Some(text) = crate::connview::unused_tip(&item.unused) {
@@ -660,6 +674,11 @@ pub(super) fn paint_list(
                         }
                         if double && let Some(t) = item.target() {
                             out.cmds.push(ConnCmd::OpenBlock(t));
+                        }
+                        if let (Some(at), Some(l)) = (last_at, last) {
+                            let hit_id = Id::unique(("conn-last", id, idx));
+                            let name = &item.entry.id;
+                            last_hit(ui, at.intersect(list), hit_id, name, l, modal, out);
                         }
                     }
                 }

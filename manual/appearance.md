@@ -170,7 +170,7 @@ The sidebar is the strip with buttons (widgets) that open new blocks. It is on t
 | Show it again after hiding it | `Ctrl+Shift+B` or turn on **Show sidebar** (`sidebar.visible`) |
 
 Right-click a widget for **Hide labels** (or **Show labels**), **Customize sidebar …**, which opens the widget editor,
-and **Hide**. The sidebar is as wide as its longest label; in a narrow window it shows only the icons until the window
+and **Hide**. The sidebar is as wide as its longest label; in a narrow window, it shows only the icons until the window
 is wide enough again.
 
 ### Sidebar widgets

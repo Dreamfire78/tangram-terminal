@@ -33,7 +33,7 @@ use tangram_remote::term_as::{
 };
 use tangram_remote::{HelperKey, Helpers, PasswordOutcome, RunAsState, SubmitError, Via};
 use tangram_ssh::Secret;
-use tangram_term::{Backend, ExitStatus, TermError, TermSize, Waker};
+use tangram_term::{Backend, ExitStatus, Replay, TermError, TermSize, Waker, split_replay};
 
 use crate::durable::{Durable, DurableStarter, SecretSent};
 use crate::remote::{SshSlot, SshStarter};
@@ -379,6 +379,7 @@ impl tangram_term::Starter for RunAsStarter {
             st.hold_input = false;
         }
         let (tx, rx) = mpsc::sync_channel(OUT_QUEUE);
+        let replay = Arc::new(Replay::default());
         let shared = Arc::new(Shared {
             exit: Mutex::new(None),
             cv: Condvar::new(),
@@ -391,6 +392,7 @@ impl tangram_term::Starter for RunAsStarter {
             shared: Arc::clone(&shared),
             out: Out {
                 tx,
+                replay: Arc::clone(&replay),
                 term: Arc::clone(&self.term),
             },
         };
@@ -420,6 +422,7 @@ impl tangram_term::Starter for RunAsStarter {
                 pending: Vec::new(),
                 pos: 0,
             })),
+            replay,
         }))
     }
 }
@@ -441,14 +444,23 @@ struct Ctx {
 /// Output towards the terminal (bounded).
 struct Out {
     tx: SyncSender<Vec<u8>>,
+    /// Told about every piece before it is sent (the terminal answers no queries of a replay).
+    replay: Arc<Replay>,
     term: Arc<TermAs>,
 }
 
 impl Out {
-    fn send(&self, mut bytes: Vec<u8>) -> bool {
+    /// Live output, or a line of the program.
+    fn send(&self, bytes: Vec<u8>) -> bool {
+        self.send_as(bytes, false)
+    }
+
+    /// `replayed`: old output of the session played again.
+    fn send_as(&self, mut bytes: Vec<u8>, replayed: bool) -> bool {
         if bytes.is_empty() {
             return true;
         }
+        self.replay.announce(bytes.len(), replayed);
         loop {
             match self.tx.try_send(bytes) {
                 Ok(()) => return true,
@@ -1007,18 +1019,22 @@ fn pump(ctx: &Ctx, backend: &Arc<dyn Backend>, filter: &mut MarkerFilter, on: &m
         Err(_) => return,
     };
     let d = lock(&ctx.term.st).cur_durable.clone();
+    // A durable stage says what it plays again; that is passed on to the terminal.
+    let replay = backend.replay();
     let mut buf = vec![0u8; 32 * 1024];
-    loop {
+    'output: loop {
         match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                let (out, found) = filter.feed(&buf[..n]);
-                if !ctx.out.send(out) {
-                    backend.kill();
-                    break;
-                }
-                for m in found {
-                    on(m, backend, d.as_ref());
+                for (piece, replayed) in split_replay(replay.as_deref(), &buf[..n]) {
+                    let (out, found) = filter.feed(piece);
+                    if !ctx.out.send_as(out, replayed) {
+                        backend.kill();
+                        break 'output;
+                    }
+                    for m in found {
+                        on(m, backend, d.as_ref());
+                    }
                 }
             }
         }
@@ -1031,6 +1047,7 @@ pub(crate) struct RunAsBackend {
     term: Arc<TermAs>,
     shared: Arc<Shared>,
     reader: Mutex<Option<OutReader>>,
+    replay: Arc<Replay>,
 }
 
 struct OutReader {
@@ -1067,6 +1084,10 @@ impl RunAsBackend {
 }
 
 impl Backend for RunAsBackend {
+    fn replay(&self) -> Option<Arc<Replay>> {
+        Some(Arc::clone(&self.replay))
+    }
+
     fn take_reader(&self) -> Result<Box<dyn Read + Send>, TermError> {
         lock(&self.reader)
             .take()

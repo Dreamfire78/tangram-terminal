@@ -20,6 +20,7 @@ use tangram_proto::session::{
     MIN_RING, OUTPUT_CHUNK, SessionError, SessionErrorKind, SessionInfo, SessionState,
     valid_session_id,
 };
+use tangram_proto::switch::SwitchVia;
 
 /// A client that returns no credit for this long counts as gone (half-open connection after sleep).
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -63,13 +64,43 @@ pub trait Pty: Send + Sync {
     fn hangup(&self);
     /// [`Output::room`] grew: read again.
     fn wake(&self);
-    /// `SESSION_SECRET`: writes `secret` only once the session's own process group is in the foreground
-    /// of the terminal and reads a line without echo (a password prompt), waiting up to `wait`. `true`: written.
+    /// `SESSION_SECRET` and `SESSION_SWITCH_SECRET`: writes `secret` only once `reader` waits for it at a
+    /// password prompt (a line read without echo), waiting up to `wait`. An error: nothing was written, and why.
     /// Blocks the caller. The default writes nothing (a terminal that cannot tell).
-    fn secret(&self, secret: tangram_proto::SecretBytes, wait: Duration) -> bool {
-        let _ = (secret, wait);
-        false
+    fn secret(
+        &self,
+        secret: tangram_proto::SecretBytes,
+        reader: Reader,
+        wait: Duration,
+    ) -> Result<(), SessionError> {
+        let _ = (secret, reader, wait);
+        Err(err(
+            SessionErrorKind::Unverified,
+            "this terminal cannot tell",
+        ))
     }
+}
+
+/// Who may read a password from the terminal of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reader {
+    /// The session's own process (a terminal as another user).
+    OwnProcess,
+    /// sudo or su, started for this target by our own `tt sudo` / `tt su`.
+    Switch {
+        /// sudo or su.
+        via: SwitchVia,
+        /// The target user as in the command.
+        target: String,
+        /// For sudo: the user it asks, whose password this is; empty for the login user.
+        asker: String,
+    },
+}
+
+/// Whether `secret` is one line and nothing else: a further line would be typed into whatever reads next, and
+/// control characters are keys (Ctrl+C) for the terminal.
+fn is_one_line(secret: &[u8]) -> bool {
+    matches!(secret, [line @ .., b'\n'] if !line.is_empty() && !line.iter().any(u8::is_ascii_control))
 }
 
 /// Starts processes on pseudo-terminals.
@@ -419,13 +450,17 @@ impl Table {
         Ok(())
     }
 
-    /// `SESSION_SECRET`: see [`Pty::secret`]. Blocks up to `wait`; `NoPrompt` when nothing was written.
+    /// See [`Pty::secret`]. Blocks up to `wait`; an error means that nothing was written.
     pub fn secret(
         &self,
         id: &str,
         secret: tangram_proto::SecretBytes,
+        reader: Reader,
         wait: Duration,
     ) -> Result<(), SessionError> {
+        if matches!(reader, Reader::Switch { .. }) && !is_one_line(secret.expose()) {
+            return Err(err(SessionErrorKind::Limit, "not one line"));
+        }
         if secret.is_empty() || secret.len() > tangram_proto::session::MAX_SECRET {
             return Err(err(SessionErrorKind::Limit, "secret length"));
         }
@@ -434,14 +469,7 @@ impl Table {
         if s.out.has_exited() {
             return Err(err(SessionErrorKind::NoPrompt, "the session has ended"));
         }
-        if s.pty.secret(secret, wait.min(max)) {
-            Ok(())
-        } else {
-            Err(err(
-                SessionErrorKind::NoPrompt,
-                "no password prompt of the session's own process",
-            ))
-        }
+        s.pty.secret(secret, reader, wait.min(max))
     }
 
     /// Sets the terminal size of session `id` (at least 1 by 1).
@@ -717,13 +745,22 @@ mod tests {
             self.note("hangup");
         }
         fn wake(&self) {}
-        fn secret(&self, secret: tangram_proto::SecretBytes, _wait: Duration) -> bool {
+        fn secret(
+            &self,
+            secret: tangram_proto::SecretBytes,
+            reader: Reader,
+            _wait: Duration,
+        ) -> Result<(), SessionError> {
             // A fake prompt: only "ok" is "at a prompt"; never echoed into the output.
             let at_prompt = secret.expose()
                 == b"ok
 ";
-            self.note(format!("secret {} bytes", secret.len()));
-            at_prompt
+            self.note(format!("secret {} bytes for {reader:?}", secret.len()));
+            if at_prompt {
+                Ok(())
+            } else {
+                Err(err(SessionErrorKind::NoPrompt, "no prompt"))
+            }
         }
     }
 
@@ -987,43 +1024,71 @@ mod tests {
     #[test]
     fn a_secret_goes_only_to_a_prompt_and_never_into_the_output() {
         use tangram_proto::SecretBytes;
+        const OWN: Reader = Reader::OwnProcess;
         let (t, sp) = table();
         create(&t, 1, 0, None).unwrap();
         let w = Duration::from_millis(10);
         assert!(
-            t.secret(&id(1), SecretBytes::new(b"ok\n".to_vec()), w)
+            t.secret(&id(1), SecretBytes::new(b"ok\n".to_vec()), OWN, w)
                 .is_ok()
         );
         let e = t
-            .secret(&id(1), SecretBytes::new(b"nope\n".to_vec()), w)
+            .secret(&id(1), SecretBytes::new(b"nope\n".to_vec()), OWN, w)
             .unwrap_err();
         assert_eq!(e.kind, SessionErrorKind::NoPrompt);
         // Limits: empty, too long; unknown session.
         let e = t
-            .secret(&id(1), SecretBytes::new(Vec::new()), w)
+            .secret(&id(1), SecretBytes::new(Vec::new()), OWN, w)
             .unwrap_err();
         assert_eq!(e.kind, SessionErrorKind::Limit);
         let long = SecretBytes::new(vec![b'x'; tangram_proto::session::MAX_SECRET + 1]);
         assert_eq!(
-            t.secret(&id(1), long, w).unwrap_err().kind,
+            t.secret(&id(1), long, OWN, w).unwrap_err().kind,
             SessionErrorKind::Limit
         );
         let e = t
-            .secret(&id(2), SecretBytes::new(b"ok\n".to_vec()), w)
+            .secret(&id(2), SecretBytes::new(b"ok\n".to_vec()), OWN, w)
             .unwrap_err();
         assert_eq!(e.kind, SessionErrorKind::NotFound);
         // Nothing of it in the ring.
         let pty = lock(&sp.made)[0].1.clone();
-        assert!(lock(&pty.log).iter().any(|l| l == "secret 3 bytes"));
+        assert!(
+            lock(&pty.log)
+                .iter()
+                .any(|l| l == "secret 3 bytes for OwnProcess")
+        );
         t.input(&id(1), b"marker".to_vec()).unwrap();
         let (_c, rx, _h) = spawn_attach(&t, attach_req(1, None, 8));
         assert!(matches!(next(&rx), Item::SessionStarted(_)));
         let (_, got) = output_until(&rx, b"marker");
         assert_eq!(got, b"marker");
+        // For a switch: one line only, and the kind and target reach the terminal.
+        let switch = || Reader::Switch {
+            via: SwitchVia::Su,
+            target: "oracle".into(),
+            asker: String::new(),
+        };
+        for bad in ["ok", "\n", "ok\nid\n", "ok\r\n", "o\x03k\n", "o\x04\n"] {
+            let e = t
+                .secret(
+                    &id(1),
+                    SecretBytes::new(bad.as_bytes().to_vec()),
+                    switch(),
+                    w,
+                )
+                .unwrap_err();
+            assert_eq!(e.kind, SessionErrorKind::Limit, "{bad:?}");
+        }
+        t.secret(&id(1), SecretBytes::new(b"ok\n".to_vec()), switch(), w)
+            .unwrap();
+        assert_eq!(
+            lock(&pty.log).last().cloned(),
+            Some(format!("secret 3 bytes for {:?}", switch()))
+        );
         // An ended session takes none.
         t.input(&id(1), b"exit\n".to_vec()).unwrap();
         let e = t
-            .secret(&id(1), SecretBytes::new(b"ok\n".to_vec()), w)
+            .secret(&id(1), SecretBytes::new(b"ok\n".to_vec()), OWN, w)
             .unwrap_err();
         assert_eq!(e.kind, SessionErrorKind::NoPrompt);
     }

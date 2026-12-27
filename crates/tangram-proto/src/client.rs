@@ -8,6 +8,8 @@ use crate::msg::{
     Item, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, PathStyle, Reject, RemoteError, Reply, Request,
     Response, Welcome, caps, decode_response, encode_credit,
 };
+use crate::session::{MAX_SECRET_WAIT_MS, SecretBytes, SwitchSecret};
+use crate::switch::SwitchVia;
 use crate::wire::Wire;
 use std::collections::HashMap;
 use std::fmt;
@@ -38,7 +40,8 @@ pub struct ClientOptions {
     /// Time the helper has to complete the handshake (default `HANDSHAKE_TIMEOUT`, 10 s).
     pub handshake_timeout: Duration,
     /// Receives the payload of every `EVENT` message of the helper (commands from the remote shell). Runs
-    /// on the reader thread: it must not block. Without it, events are dropped.
+    /// on the reader thread: it must not block. Without it, events are dropped. An event with an ID (over a
+    /// bridge, [`crate::switch`]) is acknowledged after the sink took it.
     pub on_event: Option<EventSink>,
     /// Notice a silently dropped connection ([`crate::keepalive`]); `None` waits for the end of the
     /// transport as before (and the helper does too).
@@ -48,7 +51,7 @@ pub struct ClientOptions {
     pub accepts: Vec<String>,
 }
 
-type EventFn = Arc<dyn Fn(&[u8]) + Send + Sync>;
+type EventFn = Arc<dyn Fn(u64, &[u8]) -> bool + Send + Sync>;
 
 /// Callback for `EVENT` payloads (see [`ClientOptions::on_event`]).
 #[derive(Clone)]
@@ -57,6 +60,15 @@ pub struct EventSink(pub EventFn);
 impl EventSink {
     /// A sink that calls `f` with the payload of every `EVENT`.
     pub fn new(f: impl Fn(&[u8]) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(move |_, payload| {
+            f(payload);
+            true
+        }))
+    }
+
+    /// A sink that also gets the ID of the event (0: none) and says whether it took it. An event it did not take is
+    /// not acknowledged; the helper sends it again with the same ID.
+    pub fn numbered(f: impl Fn(u64, &[u8]) -> bool + Send + Sync + 'static) -> Self {
         Self(Arc::new(f))
     }
 }
@@ -430,7 +442,14 @@ impl Inner {
             // Helper-initiated messages (commands from the remote shell).
             Kind::Event => {
                 if let Some(sink) = &self.on_event {
-                    (sink.0)(payload);
+                    let taken = (sink.0)(id, payload);
+                    // Only the helper behind a bridge numbers its events; it waits for this. No route: the
+                    // empty answer is dropped.
+                    if taken && id != 0 {
+                        let ack = Request::ShellAck { event: id };
+                        let next = self.next_id.fetch_add(1, Ordering::Relaxed);
+                        self.outbox.send(Kind::Request, next, ack.to_bytes());
+                    }
                 }
             }
             _ => {}
@@ -566,6 +585,50 @@ impl Connection {
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Err(RemoteError::Disconnected("connection dropped".into()))
             }
+        }
+    }
+
+    /// Hands the session daemon a password for the `tt sudo` / `tt su` (`via`, `target`) that waits for one in session
+    /// `id`, waiting up to `wait` for the prompt. The daemon decides whether to write it. Any error means: nothing
+    /// was typed, the user has to. `Unsupported`: helper or daemon is too old (without the capability the password is not even
+    /// sent); `RemoteError::Session` has the daemon's reason. Send it once per switch.
+    ///
+    /// `asker`: for sudo in the shell of another user that user, whose password sudo asks for; `None`: the login user.
+    /// The daemon compares. `password` has no line end.
+    pub fn switch_password(
+        &self,
+        id: &str,
+        password: &SecretBytes,
+        wait: Duration,
+        via: SwitchVia,
+        target: &str,
+        asker: Option<&str>,
+    ) -> Result<(), RemoteError> {
+        let too_old = || RemoteError::Unsupported("password for a switch".into());
+        if !self.has(caps::SESSION_SWITCH_SECRET) {
+            return Err(too_old());
+        }
+        // The whole room at once: growing would leave a copy behind.
+        let mut line = Vec::with_capacity(password.len() + 1);
+        line.extend_from_slice(password.expose());
+        line.push(b'\n');
+        let wait_ms = u32::try_from(wait.as_millis())
+            .unwrap_or(u32::MAX)
+            .min(MAX_SECRET_WAIT_MS);
+        let request = Request::SessionSwitchSecret(SwitchSecret {
+            id: id.to_owned(),
+            secret: SecretBytes::new(line),
+            wait_ms,
+            via,
+            target: target.to_owned(),
+            asker: asker.unwrap_or_default().to_owned(),
+        });
+        let limit = Duration::from_millis(u64::from(wait_ms)) + Duration::from_secs(5);
+        match self.request_timeout(&request, limit) {
+            Ok(_) => Ok(()),
+            // An older daemon behind a new helper does not know the operation.
+            Err(RemoteError::BadRequest(_)) => Err(too_old()),
+            Err(e) => Err(e),
         }
     }
 
@@ -1561,6 +1624,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_password_for_a_switch_needs_a_helper_and_a_daemon_that_know_it() {
+        let pw = SecretBytes::new(b"not-a-real-one".to_vec());
+        let ask = |c: &Connection| {
+            let wait = Duration::from_secs(1);
+            c.switch_password("s", &pw, wait, SwitchVia::Su, "oracle", Some("web"))
+        };
+        // Without the capability nothing is sent: the next message is the ping.
+        let (c, mut f) = pair();
+        assert!(matches!(ask(&c), Err(RemoteError::Unsupported(_))));
+        let c2 = c.clone();
+        let ping = std::thread::spawn(move || c2.request(&Request::Ping));
+        let (id, r) = f.request();
+        assert_eq!(r, Request::Ping);
+        f.respond(id, &Ok(Reply::Unit));
+        ping.join().unwrap().unwrap();
+
+        let mut w = welcome();
+        w.capabilities.push(caps::SESSION_SWITCH_SECRET.into());
+        let (c, mut f) = pair_full(ClientOptions::default(), w);
+        let answers = [
+            Ok(Reply::Unit),
+            // What a daemon says to an operation it does not know.
+            Err(RemoteError::BadRequest("unknown op".into())),
+            Err(RemoteError::Session(crate::SessionError::new(
+                crate::SessionErrorKind::OtherSwitch,
+                "x",
+            ))),
+        ];
+        let daemon = std::thread::spawn(move || {
+            for a in answers {
+                let (id, r) = f.request();
+                let Request::SessionSwitchSecret(s) = r else {
+                    panic!("{r:?}")
+                };
+                assert_eq!(s.secret.expose(), b"not-a-real-one\n");
+                assert_eq!((s.wait_ms, s.via), (1000, SwitchVia::Su));
+                assert_eq!((s.id.as_str(), s.target.as_str()), ("s", "oracle"));
+                assert_eq!(s.asker, "web");
+                f.respond(id, &a);
+            }
+        });
+        assert_eq!(ask(&c), Ok(()));
+        assert!(matches!(ask(&c), Err(RemoteError::Unsupported(_))));
+        assert!(matches!(ask(&c), Err(RemoteError::Session(_))));
+        daemon.join().unwrap();
+    }
+
     fn pair() -> (Connection, Fake) {
         pair_with(ClientOptions::default())
     }
@@ -1608,6 +1719,33 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), b"one");
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), b"two");
         assert!(!conn.is_closed());
+    }
+
+    #[test]
+    fn only_events_with_an_id_are_acknowledged() {
+        let opts = ClientOptions {
+            on_event: Some(EventSink::new(|_| {})),
+            ..ClientOptions::default()
+        };
+        let (conn, mut fake) = pair_with(opts);
+        fake.send(Kind::Event, 0, b"plain");
+        fake.send(Kind::Event, 7, b"numbered");
+        let (id, req) = fake.request();
+        assert_eq!(req, Request::ShellAck { event: 7 });
+        fake.respond(id, &Ok(Reply::Unit));
+        assert!(!conn.is_closed());
+    }
+
+    #[test]
+    fn an_event_the_sink_did_not_take_is_not_acknowledged() {
+        let opts = ClientOptions {
+            on_event: Some(EventSink::numbered(|id, _| id != 7)),
+            ..ClientOptions::default()
+        };
+        let (_conn, mut fake) = pair_with(opts);
+        fake.send(Kind::Event, 7, b"refused");
+        fake.send(Kind::Event, 8, b"taken");
+        assert_eq!(fake.request().1, Request::ShellAck { event: 8 });
     }
 
     #[test]

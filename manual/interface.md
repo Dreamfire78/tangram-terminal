@@ -15,7 +15,12 @@ know them, the other chapters are easy to follow.
 | 4 | Directory block | Another block type: a folder of this computer or of a remote host |
 | 5 | System block | Charts of CPU, memory, network, and disks |
 | 6 | Sidebar | Buttons (widgets) that open new blocks |
-| 7 | Status bar | Open connections, Multiexec, the shell of the active block, and the zoom (when it is not 100%) |
+| 7 | Status bar | Open connections, durable sessions without a block, Multiexec, the shell of the active block, and the zoom (when it is not 100%) |
+
+> **Note**
+> Some pictures in this manual show blocks of different connections side by side in one tab, because one picture can
+> show more that way. By default, each connection gets a tab of its own; see
+> [Always open new blocks in tabs](blocks-tabs-windows.md#always-open-new-blocks-in-tabs).
 
 A window shows one tab at a time. Each tab holds any number of **blocks** side by side, like tiles. You can have
 several windows, and you can take single blocks out into windows of their own. How to arrange all this is described
@@ -63,10 +68,10 @@ tab has a number in its header; `Ctrl+Shift+1` … `Ctrl+Shift+9` jump to the bl
 `Ctrl+Shift`, each block shows its number in large digits. The large digits appear only for numbers that have such a
 key; if you change or remove these keys, they follow.
 
-To open a new block, press `Alt+N` (a terminal next to the current one, on the same connection and, if it is local,
-in the same folder), press `Alt+G` (choose a shell or a connection), or use a button in the [sidebar](#the-sidebar) or
-the **Open** section of the [app menu](#the-app-menu). The new block opens next to the active block, or below it when
-the active block is taller than it is wide.
+To open a new block, press `Alt+N` (a terminal on the same connection and, if it is local, in the same folder), press
+`Alt+G` (choose a shell or a connection), or use a button in the [sidebar](#the-sidebar) or the **Open** section of the
+[app menu](#the-app-menu). The new block opens in the tab of its connection, or in a new tab if there is none yet; see
+[Always open new blocks in tabs](blocks-tabs-windows.md#always-open-new-blocks-in-tabs).
 
 ## The block header
 
@@ -98,7 +103,8 @@ Chips tell you at a glance where a block works and in which state it is. Common 
 | **start failed** | The shell or program of the block could not be started; the block says why, and `Enter` tries again |
 | **waiting for input**, **waiting for Enter** | The block needs you: a password, a confirmation, or `Enter` to connect |
 | **durable** | A durable session that keeps running on the remote host; see [Remote helper](remote-helper.md) |
-| **as root**, **as *user*** | The block runs as another user; see [Remote helper](remote-helper.md) |
+| **as root**, **as *user*** | The block runs as another user, or you switched the user in its shell with `tt sudo` or `tt su`; see [Remote helper](remote-helper.md) |
+| "3 h 12 min" | Only in System blocks: how long the computer has been running; see [System and processes](system.md#how-long-the-computer-has-been-running) |
 | **Administrator** (red) | A shell with administrator rights (Windows only); see [Terminals](terminals.md) |
 | **Multi** | The block takes part in Multiexec; see [Terminals](terminals.md) |
 | **RDP · insecure** | A remote desktop with old, insecure encryption; see [Remote desktop (RDP)](rdp.md) |
@@ -156,7 +162,7 @@ the block headers, and the menus keep their size. Remote desktops are not zoomed
 
 ## The sidebar
 
-The sidebar holds buttons, called widgets, that open new blocks. By default it is on the right and has these
+The sidebar holds buttons, called widgets, that open new blocks. By default, it is on the right and has these
 widgets:
 
 | Widget | Opens |
@@ -183,7 +189,7 @@ Hover over a widget to see what it does. Right-click a widget:
 
 The side (left or right) and whether the labels are shown are settings in *Settings › Sidebar*: **Side of the sidebar**
 (`sidebar.side`) and **Show labels** (`sidebar.labels`). The sidebar is as wide as its longest label. In a narrow
-window (less than about 700 pixels at 100% scaling) it shows only the symbols; the menu then says "Window too narrow:
+window (less than about 700 pixels at 100% scaling), it shows only the symbols; the menu then says "Window too narrow:
 labels are hidden for now", and the setting itself stays as it is.
 
 ## The status bar
@@ -193,6 +199,9 @@ The status bar at the bottom of the window shows current information:
 - **Connections**, on the left: the plug icon is green when connections are open and gray when there are none; the
   chip next to it counts them ("No connection", "1 connection", …). Connections that are being set up are counted
   in yellow. Hover over it for details.
+- **Durable sessions**, next to it: the sign ∞ and the number of durable sessions that are running on the connected
+  hosts without a block. Hover over it for details, or click it to open their list. Without such sessions, nothing is
+  shown. See [Sessions that keep running](remote-helper.md#sessions-that-keep-running).
 - **Multiexec**, next to it, while Multiexec is on in the current tab: how many blocks take part, **Paste to all**,
   and **End**.
 - On the right: the shell or connection of the focused terminal (for example "Windows PowerShell",
@@ -238,8 +247,9 @@ files for **Connections**), with **Open file** and **Open folder**. Every settin
 - **Text fields** have a context menu with **Undo**, **Cut**, **Copy**, **Paste**, **Delete**, and **Select all**.
   You can select text in them with the mouse: drag over it, double-click a word, triple-click to select everything,
   or `Shift`+click to extend the selection.
-- **Pop-up messages** appear at the bottom of the window, for example when a configuration file has an error or a
-  file could not be opened. Close them with the **×**.
+- **Pop-up messages** appear at the bottom of the window, for example when a configuration file has an error or a file
+  could not be opened. Close them with the **×**. Some have a button, such as **Show** for durable sessions that are
+  still running on an SSH host.
 
 Menus and pop-ups lie on top of the blocks: a click or a wheel turn on them never reaches the block below.
 

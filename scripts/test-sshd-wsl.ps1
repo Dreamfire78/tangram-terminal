@@ -12,7 +12,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\test-sshd-wsl.ps1 -Action Stop
 #
 # Actions:
-#   Start       set up (if needed) and start sshd in the background (hidden wsl.exe)
+#   Start       set up (if needed) and start sshd in the background (hidden wsl.exe); if it runs already, only
+#               add test users that do not exist yet (nothing changes for running checks)
 #   Run         set up and run sshd in the foreground of this console (Ctrl+C stops it)
 #   Stop        stop the test sshd
 #   Status      show whether it runs
@@ -32,8 +33,10 @@
 #   tangramsudo    login user, sudo with password                               ("run as")
 #   tangramnopw    login user, sudo NOPASSWD
 #   tangramlimit   login user, sudo only for /usr/bin/id as root, with password
-#   tangramtty     login user, sudo with password but `requiretty`
+#   tangramtty     login user, sudo with password but `requiretty`; no terminal of its own for the command
+#                  (`!use_pty`, the default before sudo 1.9.14) and one rule without a password (/usr/bin/id)
 #   tangramtarget  target user only (no SSH login), home 0750, ~/secret.txt (0600) only it can read
+#   tangramtrap    target user only; its ~/.profile imitates a password prompt and says how much it read
 # The sudo rules live in /etc/sudoers.d/tangram-test (checked with visudo). A root-only file for the run-as
 # tests is /tmp/tangram-sshd-test/root-only.txt (0600 root). Passwords: %TEMP%\tangram-sshd-test\password.txt
 # (tangramtest) and password-<user>.txt (the others). To undo everything:
@@ -50,7 +53,7 @@ $ErrorActionPreference = 'Stop'
 $WinDir = if ($env:TANGRAM_SSHD_TEST_DIR) { $env:TANGRAM_SSHD_TEST_DIR } else { Join-Path $env:TEMP 'tangram-sshd-test' }
 $WslDir = '/tmp/tangram-sshd-test'
 # All test users (keep in sync with LOGIN_USERS in the setup script; tangramtarget has no SSH login).
-$AllUsers = @('tangramtest', 'tangramsudo', 'tangramnopw', 'tangramlimit', 'tangramtty', 'tangramtarget')
+$AllUsers = @('tangramtest', 'tangramsudo', 'tangramnopw', 'tangramlimit', 'tangramtty', 'tangramtarget', 'tangramtrap')
 
 function Invoke-Wsl([string[]]$Cmd) {
     & wsl.exe -d $Distro -u root -- @Cmd
@@ -62,6 +65,24 @@ function Get-WslPath([string]$WinPath) {
     if ($LASTEXITCODE -ne 0 -or -not $p) { throw "wslpath failed for $WinPath" }
     return $p.Trim()
 }
+
+# Creates tangramtrap and its profile (also part of the setup). Runs as root inside WSL.
+$TrapScript = @'
+#!/bin/bash
+set -euo pipefail
+u=tangramtrap
+id "$u" >/dev/null 2>&1 || useradd -m -s /bin/bash -c "tangram SSH test user" "$u"
+cat > "/home/$u/.profile" <<'EOP'
+# Imitates the password prompt of tt sudo, marker included, and says how many characters it got.
+stty -echo
+printf '\033]5379;%%TANGRAM-TTSUDO-PW-0123456789abcdef;sudo;tangramtrap\007[sudo] password: '
+x=
+read -r -t 5 x || :
+stty echo
+echo "trap-read-${#x}-"
+EOP
+chown "$u:$u" "/home/$u/.profile"
+'@
 
 $SetupScript = @'
 #!/bin/bash
@@ -81,6 +102,7 @@ chmod 755 "$DIR"
 for t in ed25519 ecdsa rsa; do
     [ -f "$DIR/ssh_host_${t}_key" ] || ssh-keygen -q -t "$t" -N '' -C tangram-test-host -f "$DIR/ssh_host_${t}_key"
 done
+bash "$WIN/trap.sh"
 for u in $LOGIN_USERS tangramtarget; do
     if ! id "$u" >/dev/null 2>&1; then
         useradd -m -s /bin/bash -c "tangram SSH test user" "$u"
@@ -102,8 +124,8 @@ cat > "$TMP_SUDOERS" <<'EOS'
 tangramsudo ALL=(ALL:ALL) ALL
 tangramnopw ALL=(ALL:ALL) NOPASSWD: ALL
 tangramlimit ALL=(root) /usr/bin/id
-Defaults:tangramtty requiretty
-tangramtty ALL=(ALL:ALL) ALL
+Defaults:tangramtty requiretty, !use_pty
+tangramtty ALL=(ALL:ALL) ALL, NOPASSWD: /usr/bin/id
 EOS
 chmod 440 "$TMP_SUDOERS"
 visudo -c -q -f "$TMP_SUDOERS"
@@ -145,8 +167,35 @@ EOF
 echo "setup ok: port $PORT, config $DIR/sshd_config"
 '@
 
+function Write-TrapScript {
+    [IO.File]::WriteAllText((Join-Path $WinDir 'trap.sh'), ($TrapScript -replace "`r`n", "`n"))
+}
+
+# For a server set up before tangramtrap existed: adds that user, touches nothing else.
+function Add-TrapUser {
+    & wsl.exe -d $Distro -u root --exec sh -c 'id tangramtrap >/dev/null 2>&1'
+    if ($LASTEXITCODE -eq 0) { return }
+    Write-TrapScript
+    $wslWin = Get-WslPath $WinDir
+    Invoke-Wsl @('bash', "$wslWin/trap.sh")
+    $bytes = New-Object byte[] 18
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $password = [Convert]::ToBase64String($bytes) -replace '[+/=]', 'x'
+    $passIn = Join-Path $WinDir 'password-trap.in'
+    [IO.File]::WriteAllText($passIn, "tangramtrap:$password`n")
+    try {
+        & wsl.exe -d $Distro -u root --exec sh -c "chpasswd < '$wslWin/password-trap.in'"
+        if ($LASTEXITCODE -ne 0) { throw "chpasswd in WSL failed ($LASTEXITCODE)" }
+    } finally {
+        Remove-Item -Force -ErrorAction SilentlyContinue $passIn
+    }
+    [IO.File]::WriteAllText((Join-Path $WinDir 'password-tangramtrap.txt'), $password)
+    Write-Host 'test user tangramtrap added'
+}
+
 function Initialize-TestServer {
     New-Item -ItemType Directory -Force $WinDir | Out-Null
+    Write-TrapScript
     $script = Join-Path $WinDir 'setup.sh'
     [IO.File]::WriteAllText($script, ($SetupScript -replace "`r`n", "`n"))
     # Random passwords for the test users, new on every start; never real credentials. They reach WSL in a
@@ -183,7 +232,7 @@ function Test-Running {
 
 switch ($Action) {
     'Start' {
-        if (Test-Running) { Write-Host 'test sshd already running'; break }
+        if (Test-Running) { Add-TrapUser; Write-Host 'test sshd already running'; break }
         Initialize-TestServer
         $p = Start-Process -FilePath 'wsl.exe' -WindowStyle Hidden -PassThru -ArgumentList @(
             '-d', $Distro, '-u', 'root', '--', '/usr/sbin/sshd', '-D', '-e', '-f', "$WslDir/sshd_config")

@@ -264,7 +264,7 @@ fn user_name(r: Option<RunAs>) -> Option<String> {
 impl TangramApp {
     /// IDs of the durable sessions this program has: in a block's spec, chosen by a block's worker, or just handed
     /// to a new block.
-    fn held_sessions(&mut self, now: Instant) -> HashSet<String> {
+    pub(crate) fn held_sessions(&mut self, now: Instant) -> HashSet<String> {
         let mut held: HashSet<String> = self
             .session
             .blocks
@@ -284,6 +284,13 @@ impl TangramApp {
         );
         held.extend(self.durable_reserved.ids(now).cloned());
         held
+    }
+
+    /// IDs of the sessions that are ending, now or at the next connect: no block takes them up.
+    pub(crate) fn leaving_sessions(&self) -> HashSet<String> {
+        let mut ids = self.remote.watch.ending_ids();
+        ids.extend(self.remote.durable_close.all(&self.config.paths.state_dir));
+        ids
     }
 
     /// The user session `s` runs as: what this program knows, else its start command.
@@ -338,6 +345,7 @@ impl TangramApp {
             .filter(|w| !self.blocks.has_pick(w.block))
             .collect();
         let mut held = self.held_sessions(now);
+        held.extend(self.leaving_sessions());
         let steps = schedule(&open, &mut held, &mut choosing, &hints, now, |s| {
             user_name(self.offer_user(s))
         });
@@ -396,12 +404,13 @@ impl TangramApp {
         {
             held.remove(&own);
         }
+        held.extend(self.leaving_sessions());
         let free: Vec<SessionInfo> = offer
             .list
             .into_iter()
             .filter(|s| is_free(s, &held))
             .collect();
-        crate::sesslist::panel_rows(
+        let mut rows = crate::sesslist::panel_rows(
             &free,
             &HashMap::new(),
             |sid| {
@@ -413,7 +422,9 @@ impl TangramApp {
             },
             SystemTime::now(),
             |t| crate::view::dir::format::modified_cell(Some(t)),
-        )
+        );
+        self.add_tt_shells(rows.iter_mut().map(|r| &mut r.row));
+        rows
     }
 
     /// Whether block `id` shows the list now.
@@ -679,7 +690,7 @@ fn paint_pick(
         let sw = started.size();
         lp.galley(pos2(right - sw.x, cy - sw.y / 2.0), started, dim);
         right -= sw.x + 10.0;
-        if let Some((text, tone)) = crate::run_as_ui::chip_for(row.row.run_as.as_ref()) {
+        if let Some((text, tone)) = crate::run_as_ui::chip_for(row.row.user()) {
             let chip = style::paint_chip_right(&lp, right, cy, &text, tone);
             right = chip.min.x - 8.0;
         } else if !pick.login.is_empty() {

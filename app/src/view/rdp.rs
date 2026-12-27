@@ -308,11 +308,13 @@ impl BlockContent for RdpView {
             Chip {
                 label: t::rdp::chip_insecure(),
                 tone: Tone::Warn,
+                tip: None,
             }
         } else {
             Chip {
                 label: t::rdp::chip(),
                 tone: Tone::Info,
+                tip: None,
             }
         })
     }

@@ -14,8 +14,11 @@ use tangram_proto::session::SessionState;
 use tangram_proto::{RemoteError, Reply, Request, SessionInfo};
 use tangram_ssh::ConnectionKey;
 
+use crate::SwitchShells;
+use crate::exec;
 use crate::hub::Helpers;
 use crate::issue::{RemoveError, RemoveKind};
+use crate::script::{self, Removed};
 use crate::state::HelperState;
 
 /// How long one request to the helper may take.
@@ -29,6 +32,9 @@ pub enum ManageError {
     Helper(HelperState),
     /// The helper or the daemon answered with an error (or not in time).
     Remote(String),
+    /// Another session daemon of the user runs shells on the target (another generation, or no socket any more):
+    /// its sessions cannot be listed; or this could not be told ([`Helpers::list_sessions_for_removal`]).
+    OtherDaemon,
 }
 
 impl std::fmt::Display for ManageError {
@@ -36,6 +42,7 @@ impl std::fmt::Display for ManageError {
         match self {
             Self::Helper(s) => write!(f, "helper not available ({s:?})"),
             Self::Remote(e) => write!(f, "{e}"),
+            Self::OtherDaemon => write!(f, "another session daemon runs shells"),
         }
     }
 }
@@ -64,6 +71,33 @@ impl Helpers {
         wait: Duration,
     ) -> Result<Vec<SessionInfo>, ManageError> {
         self.ask_sessions(key, wait).map(|(_, l)| l)
+    }
+
+    /// [`Helpers::list_sessions`] for the question before removing the helper, which ends every daemon of the user:
+    /// [`ManageError::OtherDaemon`] if one with shells runs that the helper cannot ask.
+    pub fn list_sessions_for_removal(
+        &self,
+        key: &ConnectionKey,
+        wait: Duration,
+    ) -> Result<Vec<SessionInfo>, ManageError> {
+        self.ask_all_sessions(key, wait).map(|(_, l)| l)
+    }
+
+    fn ask_all_sessions(
+        &self,
+        key: &ConnectionKey,
+        wait: Duration,
+    ) -> Result<(Option<u32>, Vec<SessionInfo>), ManageError> {
+        let (daemon, list) = self.ask_sessions(key, wait)?;
+        let (exec, dir, _) = self.launch_parts();
+        let ch = exec.exec(key, &script::other_daemons_command(&dir, daemon));
+        let others = exec::run(&ch, None, REQUEST)
+            .ok()
+            .and_then(|out| script::parse_other_daemons(&out));
+        match others {
+            Some(others) if others.is_empty() => Ok((daemon, list)),
+            _ => Err(ManageError::OtherDaemon),
+        }
     }
 
     /// The daemon's PID (`None`: none runs) and its sessions.
@@ -139,9 +173,9 @@ impl Helpers {
         &self,
         key: &ConnectionKey,
         wait: Duration,
-    ) -> Result<(), RemoveError> {
+    ) -> Result<Removed, RemoveError> {
         let host = || key.display_name().to_owned();
-        let (daemon, list) = self.ask_sessions(key, wait).map_err(|_| RemoveError {
+        let (daemon, list) = self.ask_all_sessions(key, wait).map_err(|_| RemoveError {
             host: host(),
             kind: RemoveKind::SessionsUnknown,
         })?;
@@ -154,7 +188,27 @@ impl Helpers {
         }
         let ended: Vec<String> = list.into_iter().map(|s| s.id).collect();
         let _ = self.close_sessions(key, &ended, wait);
-        // The daemon ends with the helper (it would end on its own once its socket is gone).
-        self.remove_helper_with(key, &daemon.into_iter().collect::<Vec<_>>())
+        self.remove_helper_with(
+            key,
+            &daemon.into_iter().collect::<Vec<_>>(),
+            &SwitchShells::default(),
+        )
+    }
+
+    /// Ends all durable sessions, then removes the helper ([`Helpers::remove_helper`]); also what did not end or
+    /// could not be asked. The shells of other users (`tt sudo` / `tt su`) are looked for first: once their
+    /// sessions are gone, they can no longer be told apart.
+    pub fn remove_helper_ending_sessions(
+        &self,
+        key: &ConnectionKey,
+        wait: Duration,
+    ) -> Result<Removed, RemoveError> {
+        let (exec, dir, _) = self.launch_parts();
+        let ch = exec.exec(key, &script::switch_scan_command(&dir));
+        let switched = exec::run(&ch, None, REQUEST)
+            .map(|out| script::parse_switch_scan(&out))
+            .unwrap_or_default();
+        let _ = self.close_all_sessions(key, wait);
+        self.remove_helper_with(key, &[], &switched)
     }
 }

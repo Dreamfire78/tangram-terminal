@@ -7,6 +7,7 @@
 //   help | version | open view <path> | open edit <path> | stream pipe | stream cmd <a|b|c>
 //   panel system | panel processes
 //   usage hint | usage unknown <command> | usage missing-path <view|edit> | usage one-path <view|edit>
+//   switch <sudo|su> <user> | usage switch
 //   usage missing-command | usage no-args <name as typed>
 //
 #[allow(dead_code)]
@@ -76,6 +77,20 @@ const TT_TABLE: &[(&[&str], bool, &str)] = &[
     (&["ps", "x"], false, "usage no-args ps"),
     (&["monitor", "--"], false, "usage no-args monitor"),
     (&["monitor", "-h", "x"], false, "usage no-args monitor"),
+    // Another user.
+    (&["sudo"], false, "switch sudo root"),
+    (&["sudo", "-u", "oracle"], false, "switch sudo oracle"),
+    (&["su"], false, "switch su root"),
+    (&["su", "oracle"], false, "switch su oracle"),
+    (&["sudo", "oracle"], false, "usage switch"),
+    (&["sudo", "-u"], false, "usage switch"),
+    (&["sudo", "-u", ""], false, "usage switch"),
+    (&["sudo", "-u", "-i"], false, "usage switch"),
+    (&["sudo", "-u", "oracle", "id"], false, "usage switch"),
+    (&["sudo", "-h"], false, "usage switch"),
+    (&["su", "-"], false, "usage switch"),
+    (&["su", "help"], false, "usage switch"),
+    (&["su", "oracle", "-c"], false, "usage switch"),
     // Unknown commands (also the start switches of the program, which are no `tt` commands).
     (&["foo"], false, "usage unknown foo"),
     (&["VIEW"], false, "usage unknown VIEW"),

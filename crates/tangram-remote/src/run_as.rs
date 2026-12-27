@@ -430,10 +430,8 @@ fn command(mode: Mode, target: &str, nonce: &str, opts: &LaunchOptions) -> Optio
     ]
     .join(" ");
     let statements = [
-        "LC_ALL=C".to_owned(),
-        "export LC_ALL".to_owned(),
-        "umask 077".to_owned(),
-        format!("t={user}"),
+        // Removing the helper finds this script by its start and the stage marker.
+        format!("{}{user}", crate::script::RUN_AS_SCRIPT_START),
         format!("n={nonce}"),
         format!("T={tool}"),
         format!("H={}/bin/tangram-helper", opts.helper_dir.word()),

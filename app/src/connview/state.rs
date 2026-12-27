@@ -524,6 +524,10 @@ impl ConnView {
                 }
                 v.push(disconnect);
                 v.push(all);
+                // After the fixed ones, so their places do not move when a connection goes down.
+                if row.is_some_and(|r| cx.last_of(r).is_some()) {
+                    v.push(btn(t::sesswatch::connect_show(), BtnAct::ConnectShow, true));
+                }
                 v.extend(spread);
                 v
             }

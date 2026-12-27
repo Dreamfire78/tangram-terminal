@@ -183,6 +183,10 @@ pub(crate) fn remote_error(e: &RemoteError) -> Text {
             SessionErrorKind::Unsafe => t::durable::why_create_unsafe(),
             SessionErrorKind::Daemon => t::durable::why_create_daemon(),
             SessionErrorKind::NoPrompt => t::helper_proto::session_no_prompt(),
+            SessionErrorKind::OtherSwitch => t::helper_proto::session_other_switch(),
+            SessionErrorKind::Unverified => t::helper_proto::session_unverified(),
+            SessionErrorKind::AlreadySent => t::helper_proto::session_already_sent(),
+            SessionErrorKind::OtherAsker => t::helper_proto::session_other_asker(),
             SessionErrorKind::Other => t::helper_proto::session_other(d(s.text.as_str())),
         },
     }
@@ -254,6 +258,11 @@ pub(crate) fn remove_error(e: &RemoveError) -> Text {
         RemoveKind::Symlink { dir } => t::remote::remove_symlink(Text::data(dir.as_str()), h()),
         RemoveKind::NotOwn { dir } => t::remote::remove_not_own(Text::data(dir.as_str()), h()),
         RemoveKind::Left { dir } => t::remote::remove_left(Text::data(dir.as_str()), h()),
+        RemoveKind::Processes { pids } => {
+            let list: Vec<String> = pids.iter().map(u32::to_string).collect();
+            t::remote::remove_processes(h(), Text::data(list.join(", ")))
+        }
+        RemoveKind::Unchecked { dir } => t::remote::remove_unchecked(Text::data(dir.as_str()), h()),
         RemoveKind::Other(end) => t::remote::remove_other(h(), script_end(end)),
         RemoveKind::Busy { sessions } => t::remote::remove_busy(*sessions, h()),
         RemoveKind::SessionsUnknown => t::remote::remove_sessions_unknown(h()),
@@ -414,6 +423,15 @@ mod tests {
         };
         assert!(de(remove_error(&e)).contains("symbolischer Link"));
         assert!(en(remove_error(&e)).contains("symbolic link"));
+        // Names what still runs.
+        let e = RemoveError {
+            host: "web".into(),
+            kind: RemoveKind::Processes {
+                pids: vec![12, 345],
+            },
+        };
+        assert!(de(remove_error(&e)).contains("12, 345"));
+        assert!(en(remove_error(&e)).contains("12, 345"));
     }
 
     #[test]

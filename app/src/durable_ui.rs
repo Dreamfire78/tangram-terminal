@@ -75,6 +75,21 @@ impl CloseLater {
         lock(&self.inner).1.get(name).cloned().unwrap_or_default()
     }
 
+    /// The sessions still to be closed, of every connection.
+    pub fn all(&self, dir: &std::path::Path) -> Vec<String> {
+        self.load(dir);
+        lock(&self.inner).1.values().flatten().cloned().collect()
+    }
+
+    /// No session of connection `name` is left to close.
+    pub fn forget(&self, dir: &std::path::Path, name: &str) {
+        self.load(dir);
+        let mut g = lock(&self.inner);
+        if g.1.remove(name).is_some() {
+            Self::save(&g);
+        }
+    }
+
     pub fn done(&self, name: &str, id: &str) {
         let mut g = lock(&self.inner);
         if let Some(list) = g.1.get_mut(name) {
@@ -232,6 +247,10 @@ impl TangramApp {
             name.to_owned(),
             self.remote.durable_close.clone(),
         );
+        // Also once they are done: a list asked before may still have them.
+        for id in &ids {
+            self.remote.watch.ends(id.clone(), Instant::now());
+        }
         // Not cut off when the last block closes meanwhile.
         let hold = self.hold_connection(&key);
         let _ = std::thread::Builder::new()
@@ -282,6 +301,9 @@ impl TangramApp {
                 && !matches!(d.phase(), Phase::Attached)
             {
                 self.remote.durable_close.add(&dir, &name, id);
+            }
+            if let Some(id) = d.id() {
+                self.remote.watch.ends(id, Instant::now());
             }
             d.close_session();
             // The worker closes the session over the connection: it stays until then, also when this was the

@@ -92,8 +92,10 @@ fn render(cli: &Cli) -> String {
                 Usage::OnePath { mode } => format!("usage one-path {}", mode_name(*mode)),
                 Usage::MissingCommand => "usage missing-command".into(),
                 Usage::NoArguments { command } => format!("usage no-args {command}"),
+                Usage::Switch => "usage switch".into(),
             }
         }
+        Cli::Switch { via, target } => format!("switch {} {target}", via.name()),
         Cli::Gui { open } => format!("gui {open:?}"),
     }
 }

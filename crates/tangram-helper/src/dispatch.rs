@@ -125,6 +125,13 @@ pub(crate) fn handle(s: &Session, id: u64, req: Request, ctl: &Ctl) -> Response 
             window,
         } => read_stream(s, id, ctl, &path, max_bytes, chunk, window),
         Request::ShellStream { stream, window } => shell_stream(s, id, ctl, stream, window),
+        Request::ShellAck { event } => match &s.bridge {
+            Some(b) => {
+                (b.ack)(event);
+                Ok(Reply::Unit)
+            }
+            None => Err(RemoteError::Unsupported("events without an ID".into())),
+        },
         Request::WriteOpen { token, path, mode } => {
             if s.writers().contains_key(&token) {
                 return Err(RemoteError::BadRequest(format!(
@@ -212,7 +219,10 @@ pub(crate) fn handle(s: &Session, id: u64, req: Request, ctl: &Ctl) -> Response 
         | Request::SessionResize { .. }
         | Request::SessionClose { .. }
         | Request::SessionStatus
-        | Request::SessionSecret { .. } => Err(RemoteError::Unsupported("session request".into())),
+        | Request::SessionSecret { .. }
+        | Request::SessionSwitchSecret(_) => {
+            Err(RemoteError::Unsupported("session request".into()))
+        }
         Request::Subscribe { interval } => {
             let interval = interval.max(tangram_sys::MIN_INTERVAL);
             if !s.item(id, &Item::Started) {

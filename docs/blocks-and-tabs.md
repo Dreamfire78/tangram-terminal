@@ -18,8 +18,9 @@ you decide how the space is shared.
 
 ### Always open new blocks in tabs
 
-If you prefer tabs to tiling, turn on **Always open new blocks in tabs** (Settings, *Window*; `window.new_blocks_in_tabs`,
-off by default). New blocks then no longer split the active block. A new block goes to the tab of its connection:
+**Always open new blocks in tabs** (Settings, *Window*; `window.new_blocks_in_tabs`) is on by default: a new block
+does not split the active block but goes to the tab of its connection. If you prefer tiling, turn it off, and new
+blocks open next to the active block. While it is on:
 
 - a tab of the window that already shows a block of that connection (SSH connection, WSL distribution, RDP
   connection, or this computer) takes it, and the tab is arranged automatically;
@@ -147,7 +148,7 @@ Linux this feature does not exist; use `sudo` or `su` in the shell.
   `tt edit` / `tt view`, `tangram view` and opening files in a directory block put a file into such a block as a tab
   if the window has one for the same connection (with several: the one you used last); a file that is open there in
   the same view is only shown (the same file in another view, for example the editor and the Markdown preview, gets a
-  tab of its own). Otherwise a new file block opens next to the active block. The output of `command | tt view` and
+  tab of its own). Otherwise a new file block opens, placed like any new block (see *Always open new blocks in tabs*). The output of `command | tt view` and
   `tt view -- command` also becomes a tab there (each output a tab of its own); closing such a tab while the command
   runs asks first.
 - **Always edit and view in a new block** (Settings, *Window*; `window.files_in_new_block`, on by default): *Open*

@@ -81,6 +81,8 @@ pub(crate) struct WinState {
     pub text_targets: Option<Vec<BlockId>>,
     /// Alt was held on the last key press (its text gets an ESC prefix).
     pub text_alt: bool,
+    /// The field the connection list took the keyboard from, to give it back after Esc.
+    pub picker_focus_return: Option<egui::Id>,
     /// An egui input field or drop-down has the keyboard in this frame (`inputs::field_focus`):
     /// it gets the typed text and the editing keys itself.
     pub field_focus: bool,
@@ -220,6 +222,7 @@ impl WinState {
             key_timing: Default::default(),
             text_targets: None,
             text_alt: false,
+            picker_focus_return: None,
             field_focus: false,
             field_prev: false,
             popup_open: false,
@@ -1353,7 +1356,7 @@ impl TangramApp {
         if let Some(c) = self.win.confirm.take() {
             match a {
                 0 => self.save_then_close(c.plan, &c.unsaved),
-                1 => self.close_now(c.plan),
+                1 => self.close_or_ask_sessions(c.plan),
                 _ => {}
             }
         }
@@ -1367,13 +1370,7 @@ impl TangramApp {
         let Some(c) = &self.win.confirm else {
             return;
         };
-        let n = if c.detached_choice {
-            3
-        } else if c.transfers > 0 || (c.unsaved.is_empty() && c.durable.is_empty()) {
-            2
-        } else {
-            3
-        };
+        let n = c.buttons();
         let before = c.cursor;
         let keyed = self.confirm_keys(ctx, n);
         let Some(c) = &self.win.confirm else {
@@ -1381,6 +1378,14 @@ impl TangramApp {
         };
         let text = c.text.clone();
         let cursor = c.cursor;
+        if let Some(step) = c.quit {
+            let root = c.root.clone();
+            self.confirm_quit_dialog(ctx, (step, text, root, cursor), keyed);
+            if cursor != before {
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+            return;
+        }
         let button = crate::closing::confirm_button(&c.plan);
         if c.detached_choice {
             self.confirm_detached_dialog(ctx, text, cursor, keyed);

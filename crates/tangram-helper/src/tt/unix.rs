@@ -3,9 +3,9 @@
 
 use super::stream::{StreamRequest, Streams, offer_stream};
 use super::{
-    Cli, IO_TIMEOUT, Limiter, PanelRequest, Reply, Request, TtError, UsageText, decode_reply,
-    encode_reply, handle_request, help_text, parse_args_piped, read_message, resolve, version_text,
-    write_message,
+    Accepts, Cli, IO_TIMEOUT, Limiter, PanelRequest, Reply, Request, TtError, UsageText,
+    decode_reply, encode_reply, handle_request, help_text, parse_args_piped, read_message, resolve,
+    version_text, write_message,
 };
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -32,7 +32,7 @@ const RATE_WINDOW: Duration = Duration::from_secs(10);
 const HELPER_NAME: &str = "tangram-helper";
 const LINK_NAME: &str = "tt";
 
-fn euid() -> u32 {
+pub(super) fn euid() -> u32 {
     // SAFETY: geteuid has no preconditions and cannot fail.
     unsafe { libc::geteuid() }
 }
@@ -84,7 +84,8 @@ fn secure_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn peer_uid(s: &UnixStream) -> io::Result<u32> {
+/// uid and pid of the peer (for the client: of the process that listens). pid 0: this system does not tell.
+pub(super) fn peer_cred(s: &UnixStream) -> io::Result<(u32, u32)> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let mut cred = libc::ucred {
@@ -106,7 +107,7 @@ fn peer_uid(s: &UnixStream) -> io::Result<u32> {
         if rc != 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(cred.uid)
+        Ok((cred.uid, u32::try_from(cred.pid).unwrap_or(0)))
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     {
@@ -116,13 +117,13 @@ fn peer_uid(s: &UnixStream) -> io::Result<u32> {
         if unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(uid)
+        Ok((uid, 0))
     }
 }
 
 /// Both ends check that the other one runs as the same user.
 pub(crate) fn check_peer(s: &UnixStream) -> io::Result<()> {
-    let uid = peer_uid(s)?;
+    let (uid, _) = peer_cred(s)?;
     if uid == euid() {
         Ok(())
     } else {
@@ -156,12 +157,11 @@ pub struct Listener {
 impl Listener {
     /// Starts listening if `$HOME` and the folder are fine; any problem is reported on stderr (diagnostics only)
     /// and means "no `tt`", never an error of the helper session. `emit` hands a checked event to the program
-    /// (`false`: the program is gone). `accepts_streams`: the program takes output streams (`shell.stream`).
+    /// (`false`: the program is gone).
     pub fn start(
         fs: Arc<dyn FileSystem>,
         emit: impl Fn(Vec<u8>) -> bool + Send + 'static,
-        accepts_streams: bool,
-        accepts_panels: bool,
+        accepts: Accepts,
         streams: Arc<Streams>,
     ) -> Option<Self> {
         let home = home_dir()?;
@@ -169,15 +169,7 @@ impl Listener {
         match Self::bind(&path) {
             Ok(listener) => {
                 ensure_link();
-                Some(Self::run(
-                    path,
-                    listener,
-                    fs,
-                    emit,
-                    accepts_streams,
-                    accepts_panels,
-                    streams,
-                ))
+                Some(Self::run(path, listener, fs, emit, accepts, streams))
             }
             Err(e) => {
                 eprintln!("tangram-helper: tt socket not available: {e}");
@@ -214,13 +206,12 @@ impl Listener {
         Ok(listener)
     }
 
-    fn run(
+    pub(super) fn run(
         path: PathBuf,
         listener: UnixListener,
         fs: Arc<dyn FileSystem>,
         emit: impl Fn(Vec<u8>) -> bool + Send + 'static,
-        accepts_streams: bool,
-        accepts_panels: bool,
+        accepts: Accepts,
         streams: Arc<Streams>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -245,8 +236,7 @@ impl Listener {
                                 &mut limiter,
                                 &emit,
                                 &my_streams,
-                                accepts_streams,
-                                accepts_panels,
+                                accepts,
                             );
                         }
                     }
@@ -339,8 +329,7 @@ fn serve_one(
     limiter: &mut Limiter,
     emit: &dyn Fn(Vec<u8>) -> bool,
     streams: &Streams,
-    accepts_streams: bool,
-    accepts_panels: bool,
+    accepts: Accepts,
 ) -> io::Result<()> {
     check_peer(&conn)?;
     conn.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -352,7 +341,7 @@ fn serve_one(
                     // The answer goes out on a second handle: the offered connection may already be read.
                     let answer = conn.try_clone()?;
                     let offered = super::stream::unix::conn(conn)?;
-                    let r = offer_stream(streams, accepts_streams, &req, offered, emit);
+                    let r = offer_stream(streams, accepts.streams, &req, offered, emit);
                     conn = answer;
                     r
                 } else {
@@ -362,7 +351,7 @@ fn serve_one(
             Some(Err(e)) => Err(TtError::BadRequest {
                 detail: e.to_string(),
             }),
-            None => handle_request(fs, limiter, &bytes, emit, accepts_panels),
+            None => handle_request(fs, limiter, &bytes, emit, accepts),
         },
         Err(e) => Err(TtError::RequestUnreadable {
             detail: e.to_string(),
@@ -375,15 +364,13 @@ fn serve_one(
 pub fn listen(
     fs: Arc<dyn FileSystem>,
     outbox: Outbox,
-    accepts_streams: bool,
-    accepts_panels: bool,
+    accepts: Accepts,
     streams: Arc<Streams>,
 ) -> Option<Listener> {
     Listener::start(
         fs,
         move |payload| outbox.send(Kind::Event, 0, payload),
-        accepts_streams,
-        accepts_panels,
+        accepts,
         streams,
     )
 }
@@ -421,7 +408,7 @@ pub fn ensure_link() {
 
 /// `tt` and the shell launcher print in the language of the shell they run in (`LC_ALL` / `LC_MESSAGES` /
 /// `LANG`; `TANGRAM_LANG` overrides it for tests), not in that of the program.
-fn use_shell_language() {
+pub(super) fn use_shell_language() {
     tangram_i18n::set_language(tangram_i18n::resolve(tangram_i18n::LangPref::Auto));
 }
 
@@ -435,6 +422,27 @@ fn hostname() -> Option<String> {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let name = String::from_utf8_lossy(&buf[..end]).into_owned();
     (!name.is_empty()).then_some(name)
+}
+
+/// Where `tt` in a shell of `tt sudo` / `tt su` finds the helper of that shell (set by [`super::target`]).
+pub(super) const SOCKET_VAR: &str = "TANGRAM_TT_SOCKET";
+
+/// The socket of a shell of another user, else the one of this user.
+fn client_socket() -> Option<PathBuf> {
+    std::env::var_os(SOCKET_VAR)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| socket_path(&home_dir()?))
+}
+
+/// How long `tt` waits for the answer: the helper of another user's shell may have to ask the program for a new
+/// bridge first.
+pub(super) fn reply_limit() -> Duration {
+    if std::env::var_os(SOCKET_VAR).is_some() {
+        super::target::ANSWER_LIMIT
+    } else {
+        IO_TIMEOUT
+    }
 }
 
 /// `tangram-helper tt …` / `tt …`: exit code 0 opened or help, 1 error, 2 wrong use.
@@ -454,13 +462,14 @@ pub fn run_tt(args: &[String]) -> ExitCode {
             eprintln!("{}", usage.text());
             ExitCode::from(2)
         }
-        Cli::Stream { command } => match home_dir().and_then(|h| socket_path(&h)) {
+        Cli::Stream { command } => match client_socket() {
             Some(socket) => super::stream::unix::run(&socket, command),
             None => {
                 eprintln!("tt: {}", TtError::NoHome.text().resolve());
                 ExitCode::FAILURE
             }
         },
+        Cli::Switch { via, target } => super::switch::run(via, &target),
         Cli::Panel(kind) => match send_panel(kind) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -491,18 +500,24 @@ fn open(mode: OpenMode, arg: &str) -> Result<(), TtError> {
     } else {
         super::check_target(&LocalFs::new(), mode, &path)?;
     }
-    let socket = home_dir()
-        .and_then(|h| socket_path(&h))
-        .ok_or(TtError::NoHome)?;
+    let socket = client_socket().ok_or(TtError::NoHome)?;
     roundtrip(&socket, &Request { mode, path })?
 }
 
 /// `tt monitor|mon|procs|ps`.
 fn send_panel(kind: PanelKind) -> Result<(), TtError> {
-    let socket = home_dir()
-        .and_then(|h| socket_path(&h))
-        .ok_or(TtError::NoHome)?;
+    let socket = client_socket().ok_or(TtError::NoHome)?;
     match roundtrip_bytes(&socket, &PanelRequest { kind }.to_bytes())? {
+        // An older helper does not know the mode byte.
+        Err(TtError::BadRequest { .. } | TtError::Legacy(_)) => Err(TtError::HelperLacksCommand),
+        other => other,
+    }
+}
+
+/// Asks the helper whether the program follows a switch (`tt sudo` / `tt su`).
+pub(super) fn ask_switch() -> Result<(), TtError> {
+    let socket = client_socket().ok_or(TtError::NoHome)?;
+    match roundtrip_bytes(&socket, &super::switch_question())? {
         // An older helper does not know the mode byte.
         Err(TtError::BadRequest { .. } | TtError::Legacy(_)) => Err(TtError::HelperLacksCommand),
         other => other,
@@ -524,7 +539,7 @@ fn roundtrip_bytes(socket: &Path, request: &[u8]) -> Result<Reply, TtError> {
     check_peer(&conn).map_err(|e| TtError::ForeignSocket {
         detail: e.to_string(),
     })?;
-    conn.set_read_timeout(Some(IO_TIMEOUT))
+    conn.set_read_timeout(Some(reply_limit()))
         .and_then(|()| conn.set_write_timeout(Some(IO_TIMEOUT)))
         .map_err(|e| TtError::NoSocket {
             detail: e.to_string(),
@@ -542,7 +557,7 @@ fn roundtrip_bytes(socket: &Path, request: &[u8]) -> Result<Reply, TtError> {
 }
 
 /// The launcher could not start `shell` (stderr, in the terminal of the new shell).
-fn report_not_started(shell: &Path, err: &io::Error) {
+pub(super) fn report_not_started(shell: &Path, err: &io::Error) {
     use_shell_language();
     let text = t::tt::shell_not_started(
         Text::data(err.to_string()),
@@ -554,7 +569,7 @@ fn report_not_started(shell: &Path, err: &io::Error) {
 // ----- the shell launcher ----------------------------------------------------------------------------------
 
 /// The user's shell: `$SHELL` if it is an absolute path to an existing file, else `/bin/sh`.
-fn login_shell() -> PathBuf {
+pub(super) fn login_shell() -> PathBuf {
     std::env::var_os("SHELL")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_file())
@@ -768,15 +783,25 @@ pub fn launch_shell_env() -> ExitCode {
         .or_else(|| std::env::current_exe().ok())
         .unwrap_or_default();
     let shell = login_shell();
-    let mut cmd = Command::new(&shell);
-    cmd.env("PATH", path_for(&exe)).env_remove(EXE_VAR);
-    let hook = rc_hook(&shell);
-    match (hook, own_dir(&exe).and_then(|d| prepare_rc(&d, hook).ok())) {
+    let bin = exe.parent().unwrap_or(Path::new(""));
+    let mut cmd = interactive_shell(&shell, bin, own_dir(&exe).as_deref());
+    let err = cmd.env_remove(EXE_VAR).exec();
+    report_not_started(&shell, &err);
+    ExitCode::FAILURE
+}
+
+/// The interactive `shell` with the folder `bin` at the end of `PATH`, also after its start files. The start files
+/// of the helper go to `<own>/shell` (`None`: none, `PATH` only from here).
+pub(super) fn interactive_shell(shell: &Path, bin: &Path, own: Option<&Path>) -> Command {
+    let mut cmd = Command::new(shell);
+    if !bin.as_os_str().is_empty() {
+        cmd.env("PATH", path_with(std::env::var_os("PATH"), bin));
+    }
+    let hook = rc_hook(shell);
+    match (hook, own.and_then(|d| prepare_rc(d, hook).ok())) {
         (RcHook::None, _) | (_, None) => {}
         (_, Some(rc)) => {
-            if let Some(bin) = exe.parent() {
-                cmd.env(BIN_VAR, bin);
-            }
+            cmd.env(BIN_VAR, bin);
             match hook {
                 RcHook::Bash => {
                     cmd.arg("--rcfile").arg(rc.join(BASH_RC));
@@ -800,9 +825,8 @@ pub fn launch_shell_env() -> ExitCode {
             }
         }
     }
-    let err = cmd.arg("-i").exec();
-    report_not_started(&shell, &err);
-    ExitCode::FAILURE
+    cmd.arg("-i");
+    cmd
 }
 
 /// Where the start files of stage 2 tell the folder to append (removed by them).
@@ -1039,8 +1063,7 @@ mod tests {
             Listener::bind(&path).unwrap(),
             Arc::new(LocalFs::new()),
             move |b| tx.send(b).is_ok(),
-            true,
-            true,
+            Accepts::ALL,
             Arc::new(Streams::new()),
         );
         let mode = std::fs::metadata(l.path()).unwrap().mode() & 0o777;
@@ -1111,8 +1134,7 @@ mod tests {
             Listener::bind(&path).unwrap(),
             Arc::new(LocalFs::new()),
             move |b| tx2.send(b).is_ok(),
-            true,
-            true,
+            Accepts::ALL,
             Arc::new(Streams::new()),
         );
         let req = Request {
@@ -1173,8 +1195,10 @@ mod tests {
                 Listener::bind(&path).unwrap(),
                 Arc::new(LocalFs::new()),
                 move |b| tx.send(b).is_ok(),
-                true,
-                knows,
+                Accepts {
+                    panels: knows,
+                    ..Accepts::ALL
+                },
                 Arc::new(Streams::new()),
             );
             let r1 = roundtrip_bytes(&path, &panel).unwrap();
@@ -1219,8 +1243,7 @@ mod tests {
                 Listener::bind(&path).unwrap(),
                 Arc::new(LocalFs::new()),
                 |_| true,
-                true,
-                true,
+                Accepts::ALL,
                 Arc::new(Streams::new()),
             );
             // The thread is waiting in `poll` now.

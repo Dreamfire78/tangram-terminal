@@ -9,6 +9,7 @@
 //!   "a program runs" is found: [`activity_of`].
 //! - Quitting the program (`app:quit`) ends all windows at once; unlike closing them
 //!   one by one, all of them are restored at the next start.
+//! - Quitting while durable sessions run on their hosts always asks about them, as the last question (`sessquit.rs`).
 //! - Files with unsaved changes are named in the same question, with "Speichern /
 //!   Nicht speichern / Abbrechen"; closing a single block asks only for them.
 //! - Closing a main window also closes its detached windows: those whose block came from one of its tabs ([`owned_detached`]); the last
@@ -58,6 +59,8 @@ pub(crate) struct ClosePlan {
     pub keep_detached: bool,
     /// The question "close all or keep the detached windows?" was answered (it comes once).
     pub detached_asked: bool,
+    /// The question about the durable sessions that run on was asked (only when the program ends; it comes last).
+    pub sessions_asked: bool,
 }
 
 /// A pending "really close?" question in a window.
@@ -82,6 +85,23 @@ pub(crate) struct Confirm {
     pub transfers: usize,
     /// This is the question "Alle Fenster schließen / Abgedockte Fenster offen lassen / Abbrechen".
     pub detached_choice: bool,
+    /// This is the question about durable sessions when the program quits (`sessquit.rs`).
+    pub quit: Option<crate::sessquit::QuitStep>,
+    /// A line of that question that is highlighted: where shells as root run.
+    pub root: Option<Text>,
+}
+
+impl Confirm {
+    /// How many buttons the question has; the last one is the one Esc presses.
+    pub(crate) fn buttons(&self) -> usize {
+        match self.quit {
+            Some(crate::sessquit::QuitStep::Ask) => 3,
+            Some(crate::sessquit::QuitStep::Ending) => 1,
+            None if self.detached_choice => 3,
+            None if self.transfers > 0 || (self.unsaved.is_empty() && self.durable.is_empty()) => 2,
+            None => 3,
+        }
+    }
 }
 
 /// Works out what closing `target` means; `None` if it does not exist (any more).
@@ -134,6 +154,7 @@ pub(crate) fn plan(session: &Session, target: CloseTarget) -> Option<ClosePlan> 
         detached,
         keep_detached: false,
         detached_asked: false,
+        sessions_asked: false,
     })
 }
 
@@ -624,8 +645,8 @@ pub(crate) fn transfer_text(n: usize, plan: &ClosePlan) -> Text {
 }
 
 /// The part of the close question about durable sessions: `titles` of the blocks whose session still
-/// runs on the target. Asked whenever such a block really goes away (not when the program quits: they come back
-/// at the next start), also with `confirm_close_terminal = never`.
+/// runs on the target. Asked whenever such a block really goes away (when the program quits they come back at the
+/// next start: that has its own question, `sessquit.rs`), also with `confirm_close_terminal = never`.
 pub(crate) fn durable_text(titles: &[String], unsaved: bool) -> Text {
     let what = match titles {
         [one] => t::closing::durable_one(plain_title(one)),
@@ -643,7 +664,8 @@ pub(crate) fn durable_text(titles: &[String], unsaved: bool) -> Text {
     t::closing::durable(t::window::end_session(), t::window::keep_running(), what)
 }
 
-/// Whether closing `plan` asks about the durable sessions `live` (never when the program ends).
+/// Whether closing `plan` asks about the durable sessions `live` of its blocks (not when the program ends, which
+/// has its own question).
 pub(crate) fn asks_durable(plan: &ClosePlan, live: &[BlockId]) -> bool {
     !plan.quits && !live.is_empty()
 }

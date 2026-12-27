@@ -14,18 +14,21 @@ You look after a Linux server: you want a shell, its files, its logs, and an eye
 1. **Connect.** Press `Alt+G`, type the name of the server (a host of your `~/.ssh/config` or a connection you created),
    and press `Enter`. The first time, confirm the host key after comparing the fingerprint. See [SSH](ssh.md#connect).
 2. **Install the helper.** When the bar over the terminal offers it, click **Install**. Without the helper, you have a
-   terminal; with it, you also get files, system charts, `tt`, and durable sessions. See
+   terminal; with it, you also get files, system charts, and durable sessions with the `tt` command. See
    [Remote helper](remote-helper.md#install-the-helper).
 3. **Look at the files.** Choose **Open directory here** in the block menu (☰ in the block header). A Directory block of
-   the server opens next to the terminal, in the current folder of the shell. See [Files](files.md).
-4. **Read a log.** Type `tt view /var/log/syslog` in the terminal (or double-click a `.log` file in the Directory
+   the server opens in the same tab, in the current folder of the shell. See [Files](files.md).
+4. **Read a log.** Type `tt view /var/log/syslog` in a durable session (or double-click a `.log` file in the Directory
    block). The file opens in a log view that follows new lines. See [The log view](editor-and-viewers.md#the-log-view).
 5. **Watch the load.** Choose **System of …** and **Processes of …** in the block menu of the SSH terminal (the entries
-   name the server, for example **System of web-01**), or type `tt mon` and `tt ps`. See
-   [System and processes](system.md).
-6. **Work as root.** When you must, choose **Switch user …** in the block menu, then **root**. A new terminal opens as
-   root next to your own; your first terminal keeps running as your own user. See
-   [Run as another user](remote-helper.md#run-as-another-user).
+   name the server, for example **System of web-01**), or type `tt mon` and `tt ps` in a durable
+   session. See [System and processes](system.md).
+6. **Work as `root`.** When you must, type `tt sudo` in a durable session. You get a shell of `root` in the same
+   terminal, the block shows the chip **as root**, and `tt view` and `tt edit` open files as `root`; `exit` takes
+   you back. See
+   [Switch the user with `tt sudo` and `tt su`](remote-helper.md#switch-the-user-with-tt-sudo-and-tt-su). If you would
+   rather keep your own shell and get a second terminal as `root`, choose **Switch user …** in the block menu, then
+   **root**. See [Run as another user](remote-helper.md#run-as-another-user).
 
 > **Tip**
 > Once the tab looks the way you like it, save it with *☰ menu › Save tab as …* (☰ is the app menu in the tab
@@ -60,8 +63,9 @@ If your window fills up with blocks of many connections, **Distribute connection
 
 You want to see what a service writes while you test it, and spot errors at a glance.
 
-- **A log file.** Run `tt view /var/log/nginx/error.log` in a terminal on the server (or locally, in a terminal of your
-  computer). New lines appear at the bottom; scroll up to pause, and click **To end ↓** to follow again.
+- **A log file.** Run `tt view /var/log/nginx/error.log` in a durable session on the server (or, for a local file, in a
+  terminal of your computer). New lines appear at the bottom; scroll up to pause, and click **To end ↓** to follow
+  again.
 - **Output of a command.** Pipe it into `tt view`, for example `journalctl -fu nginx | tt view` on a Linux server
   or `Get-Content -Wait service.log | tt view` in PowerShell. See
   [Command output in a log view](editor-and-viewers.md#command-output-in-a-log-view).
@@ -78,9 +82,10 @@ Log view* (**New rule**, for example the pattern `payment` in orange, whole line
 
 You change a configuration file on a server without copying it back and forth.
 
-1. Open a Directory block of the server (**Open directory here** in the block menu, or `tt view /etc/nginx`).
-2. Files in `/etc` usually belong to root. Choose **Switch user …** in the block menu of the Directory block and
-   pick **root**; the block shows the chip **as root**, and everything you open from it is read and saved as root.
+1. Open a Directory block of the server (**Open directory here** in the block menu, or `tt view /etc/nginx` in a
+   durable session).
+2. Files in `/etc` usually belong to `root`. Choose **Switch user …** in the block menu of the Directory block and
+   pick **root**; the block shows the chip **as root**, and everything you open from it is read and saved as `root`.
 3. Double-click the file. It opens in the editor of a file block. Edit it, then press `Ctrl+S`.
 4. Test and reload the service in a terminal, for example `sudo nginx -t && sudo systemctl reload nginx`.
 
@@ -95,8 +100,9 @@ You manage Windows servers and Linux servers together.
 1. Create an RDP connection: in the Connections block (`Alt+Shift+G`), go to **Manage**, click **+ RDP**, and enter the
    host and the user. See [Create an RDP connection](rdp.md#create-an-rdp-connection).
 2. Open it with `Alt+G` like any other connection. Confirm the certificate of the server the first time, and sign in.
-3. The desktop appears in a block. Give it room with `Alt+M` (magnify) and go back to your terminals with `Alt+M`
-   again. The clipboard is shared: copy text in the remote desktop and paste it into a terminal.
+3. The desktop appears in a block, by default in a tab of its own. If it shares a tab with your terminals, give it room
+   with `Alt+M` (magnify) and go back to the terminals with `Alt+M` again. The clipboard is shared: copy text in the
+   remote desktop and paste it into a terminal.
 4. Give the RDP connection the same tag as the Linux servers of the same customer. Then `#customer` and **Open
    all n matches** in the picker open all of them in one tab.
 5. For a long session on the desktop, press `Ctrl+Alt+Pause` to show it on the whole monitor. To leave full screen,
@@ -112,8 +118,9 @@ You build software in a Linux distribution on your Windows computer and deploy i
 
 1. Press `Alt+G` and choose your distribution in the group **WSL**. A WSL terminal opens in your Linux home folder.
    See [WSL](wsl.md).
-2. Press `Alt+G` again and choose Windows PowerShell for the Windows side of the project; it opens next to the WSL
-   terminal.
+2. Press `Alt+G` again and choose Windows PowerShell for the Windows side of the project; it opens in the tab of this
+   computer. To see both side by side, merge the two tabs; see
+   [Select several tabs](blocks-tabs-windows.md#select-several-tabs).
 3. Tag the distribution and the server of the project with the same tag (`tags = ["project"]` in the `[[wsl]]`
    entry of `connections.toml`, the **Tags** field for the server). Then `#project` and **Open all n matches** in
    the picker open both together.
@@ -135,12 +142,17 @@ the VPN drops.
    to the same shell again.
 4. The shell shows what the job printed in the meantime.
 
+When you quit Tangram Terminal while durable sessions are running, it asks what to do with them. Choose **Keep
+running**, and the job continues.
+
 When you close a durable block, Tangram Terminal asks whether to end the shell (**End**) or keep it running (**Keep
 running**). A shell left running is listed in the **Open** section of the Connections block, below its connection, and
 you can open or end it from there. To see all sessions of a server, right-click the connection and choose **Show durable
-sessions**; **End all durable sessions …** in the same menu ends them. Sessions nobody attaches to end after a day by
-default (**End orphaned session** in the connection form). See
-[Show the durable sessions of a connection](remote-helper.md#show-the-durable-sessions-of-a-connection).
+sessions**; **End all durable sessions …** in the same menu ends them. By default, a session runs until you end it or
+the server restarts. A message when you connect and a chip in the status bar remind you of sessions without a block, and
+the Connections block shows the sessions last seen on servers that are not connected. If you want forgotten sessions to
+end by themselves, set **End orphaned session** in the connection form. See
+[Sessions that keep running](remote-helper.md#sessions-that-keep-running).
 
 ## Carry it on a USB stick or use it in an isolated network
 

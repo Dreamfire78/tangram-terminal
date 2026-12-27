@@ -114,6 +114,7 @@ impl Fx {
     fn cx(&self) -> ListCtx<'_> {
         ListCtx {
             open: &[],
+            last: &crate::sesslast::NONE_SEEN,
             manage: &self.it,
             visible: &self.vis,
             validate: &self.v,

@@ -1,7 +1,10 @@
 //! The rows of the lists of the connections block: the open rows, the session rows, the rows of the
 //! manage view (files, tags, connections), their menus, chips and tooltips.
 
+use std::time::SystemTime;
+
 use super::*;
+use crate::sesslast::LastSessions;
 
 /// Tone of the status chip of an open connection.
 pub(super) fn link_tone(l: Link) -> Tone {
@@ -57,7 +60,8 @@ pub(super) fn paint_open_row(
     now: Instant,
     folded: bool,
     sel: bool,
-) -> (bool, bool) {
+    last: Option<&LastSessions>,
+) -> (bool, bool, Option<Rect>) {
     let cy = r.center().y;
     // On the tinted selected row the secondary colours are lightened so that it stays readable.
     let dim_text = if sel { DIM_SELECTED.c() } else { DIM.c() };
@@ -158,6 +162,15 @@ pub(super) fn paint_open_row(
     let tx = left_min;
     let tw = title.size().x;
     tp.galley(pos2(tx, cy - title.size().y / 2.0), title, TEXT.c());
+    // What was last seen there goes left of the status chip.
+    let last_at = last.and_then(|l| {
+        let detail = Text::data(row.detail.clone());
+        let room = last_room(p, &detail, 12.0, text_right - (tx + tw + sc(8.0)), l);
+        paint_last(p, (text_right, room, cy), l, dim_text)
+    });
+    let detail_right = last_at.map_or(text_right, |r| r.min.x - sc(10.0));
+    let tp =
+        p.with_clip_rect(Rect::from_min_max(clip.min, pos2(detail_right, clip.max.y)).intersect(r));
     tp.text_t(
         pos2(tx + tw + sc(8.0), cy),
         Align2::LEFT_CENTER,
@@ -165,7 +178,7 @@ pub(super) fn paint_open_row(
         font(12.0),
         muted,
     );
-    (ticking, cut)
+    (ticking, cut, last_at)
 }
 
 /// Width of the fold triangle's column in the "Offen" rows.
@@ -178,6 +191,8 @@ pub(super) struct SshMenu<'a> {
     key: Option<&'a ConnectionKey>,
     /// `Some(false)` when the helper is known not to be there (then it cannot be removed).
     installed: Option<bool>,
+    /// The connection is not up and sessions were last seen on it: "show" says that it connects first.
+    seen: bool,
 }
 
 /// The context menu of a connection (a row of "Offen" or an entry of "Verwalten"): first the commands that act
@@ -212,7 +227,12 @@ pub(super) fn row_menu(
             key: ssh.key.cloned(),
             purpose,
         };
-        if ui.button_t(t::conn::menu_show_sessions()).clicked() {
+        let show = if ssh.seen {
+            t::sesswatch::connect_show()
+        } else {
+            t::conn::menu_show_sessions()
+        };
+        if ui.button_t(show).clicked() {
             out.cmds.push(survey(Purpose::Show));
             ui.close();
         }
@@ -242,6 +262,7 @@ pub(super) fn row_menu(
 pub(super) fn connection_menu(
     resp: &egui::Response,
     row: &OpenRow,
+    seen: bool,
     out: &mut Painted,
 ) -> Option<BtnAct> {
     let can_end = row.live && matches!(row.target, Target::Ssh { .. } | Target::Rdp(_));
@@ -255,6 +276,7 @@ pub(super) fn connection_menu(
             name,
             key: key.as_ref(),
             installed: row.helper,
+            seen,
         }),
         _ => None,
     };
@@ -266,6 +288,7 @@ pub(super) fn manage_menu(
     resp: &egui::Response,
     item: &ManageItem,
     connections: &tangram_config::Connections,
+    seen: bool,
     out: &mut Painted,
 ) -> Option<BtnAct> {
     let acts: Vec<(BtnAct, bool)> = item
@@ -284,6 +307,7 @@ pub(super) fn manage_menu(
             name,
             key: key.as_ref(),
             installed: None,
+            seen,
         }),
         out,
     )
@@ -363,7 +387,7 @@ pub(super) fn paint_session_row(
     let open_w = s
         .open
         .then(|| style::chip_width(p, &t::conn::chip_open()) + sc(8.0));
-    let run_as = crate::run_as_ui::chip_for(s.run_as.as_ref());
+    let run_as = crate::run_as_ui::chip_for(s.user());
     let run_as_w = run_as
         .as_ref()
         .map(|(text, _)| style::chip_width(p, text) + sc(8.0));
@@ -587,28 +611,6 @@ pub(crate) fn paint_file_row(
     }
 }
 
-/// Paints the tags as small chips right to left, the right edge at `right`, never further left than `min_x`
-/// (what does not fit is left out). Returns the left edge of what was painted (`right` if nothing).
-pub(crate) fn paint_tag_chips(
-    p: &egui::Painter,
-    right: f32,
-    cy: f32,
-    tags: &[String],
-    min_x: f32,
-) -> f32 {
-    let mut x = right;
-    for tag in tags.iter().rev() {
-        let text = Text::data(tag.clone());
-        let w = style::chip_width(p, &text);
-        if x - w < min_x {
-            break;
-        }
-        let rect = style::paint_chip(p, x - w, cy, &text, Tone::Neutral);
-        x = rect.min.x - sc(4.0);
-    }
-    x
-}
-
 /// How the name and the source chip share a row of "Verwalten": the room for the name and whether the chip is
 /// drawn. `left`/`right`: the free span of the row; the name keeps its whole width, or at least `min_name`, and
 /// the chip only appears where it leaves that much room (a chip never covers the name).
@@ -639,9 +641,84 @@ pub(super) fn manage_row_left(r: Rect, depth: usize) -> f32 {
         }
 }
 
+/// The room for what was last seen, of the `free` width that it shares with the address of the connection: the
+/// address keeps its own width, but at most half; the indicator always gets at least its shortest form.
+fn last_room(p: &egui::Painter, detail: &Text, size: f32, free: f32, last: &LastSessions) -> f32 {
+    // The shortest form of an expired limit is a word, wider than a number.
+    let zoom = crate::view::zscale::get();
+    let shortest = last.variants().pop().map_or(0.0, |t| {
+        16.0 * zoom + p.layout_no_wrap_t(t, font(12.0), Color32::WHITE).size().x
+    });
+    let detail_w = p
+        .layout_no_wrap_t(detail.clone(), font(size), Color32::WHITE)
+        .size()
+        .x;
+    (free - (detail_w + sc(10.0)).min(free * 0.5)).max(free.min(sc(44.0).max(shortest)))
+}
+
+/// Draws what was last seen on a connection that is not up (an icon and a dim text), ending at `right`, with the
+/// longest of its texts that fits into `room`. Returns where it was drawn (for the tooltip and the click), `None`
+/// if nothing fits.
+pub(super) fn paint_last(
+    p: &egui::Painter,
+    (right, room, cy): (f32, f32, f32),
+    last: &LastSessions,
+    color: Color32,
+) -> Option<Rect> {
+    // One redraw when the time limit passes, if nothing else draws before.
+    if let Some(wait) = last.expires_in(SystemTime::now()) {
+        p.ctx().request_repaint_after(wait);
+    }
+    let color = if last.root_shell() {
+        style::chip_colors(Tone::Warn).text
+    } else {
+        color
+    };
+    let zoom = crate::view::zscale::get();
+    let icon = 12.0 * zoom;
+    let lead = icon + 4.0 * zoom;
+    let g = last
+        .variants()
+        .iter()
+        .map(|t| p.layout_no_wrap_t(t.clone(), font(12.0), color))
+        .find(|g| lead + g.size().x <= room)?;
+    let size = vec2(lead + g.size().x, g.size().y);
+    let at = pos2(right - size.x, cy - size.y / 2.0);
+    crate::icons::paint(p, "infinity", pos2(at.x + icon / 2.0, cy), icon, color);
+    p.galley(pos2(at.x + lead, at.y), g, color);
+    Some(Rect::from_min_size(at, size))
+}
+
+/// The tooltip and the click of the indicator drawn at `r` (by [`paint_last`]) for connection `name`: connect and
+/// list the sessions.
+pub(super) fn last_hit(
+    ui: &egui::Ui,
+    r: Rect,
+    id: Id,
+    name: &str,
+    last: &LastSessions,
+    modal: bool,
+    out: &mut Painted,
+) {
+    let resp = ui
+        .interact(r, id, if modal { Sense::hover() } else { Sense::CLICK })
+        .on_hover_t(last.tip());
+    if resp.hovered() && !modal {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        out.cmds.push(ConnCmd::Survey {
+            name: name.to_owned(),
+            key: None,
+            purpose: Purpose::Show,
+        });
+    }
+}
+
 /// A row of "Verwalten": name, detail, tags and the source chip; `(sel, check)`: the row is chosen, and with
-/// several chosen its check box (before the name). Returns the response of the chip (for its tooltip) when it is
-/// drawn.
+/// several chosen its check box (before the name). `last`: the sessions last seen there. Returns the response of
+/// the source chip (for its tooltip) when it is drawn and where the last sessions were drawn. The tooltip of the
+/// chip "+N" of the tags is set here.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_manage_row(
     ui: &egui::Ui,
@@ -652,7 +729,8 @@ pub(super) fn paint_manage_row(
     id: ConnHost,
     idx: usize,
     (sel, check): (bool, Option<bool>),
-) -> Option<egui::Response> {
+    last: Option<&LastSessions>,
+) -> (Option<egui::Response>, Option<Rect>) {
     // On the tinted selected row the secondary colours are lightened so that it stays readable.
     let muted = if sel { DIM_SELECTED.c() } else { MUTED.c() };
     let cy = r.center().y;
@@ -683,9 +761,24 @@ pub(super) fn paint_manage_row(
         chip_hit = Some(ui.interact(chip, Id::unique(("conn-chip", id, idx)), Sense::hover()));
         tags_right = chip.min.x - sc(6.0);
     }
-    // The tags as chips left of it.
-    let tags_left = paint_tag_chips(p, tags_right, cy, &item.entry.tags, left + tw + sc(12.0));
     let detail_x = (left + tw + sc(12.0)).max(r.min.x + r.width() * 0.30);
+    // What was last seen there, between the tags and the chip.
+    let mut last_at = None;
+    if let Some(last) = last {
+        let room = last_room(p, &item.detail, 12.5, tags_right - detail_x, last);
+        last_at = paint_last(p, (tags_right, room, cy), last, muted);
+        if let Some(r) = last_at {
+            tags_right = r.min.x - sc(10.0);
+        }
+    }
+    // The tags as chips left of it.
+    let tags = paint_tag_chips(p, tags_right, cy, &item.entry.tags, left + tw + sc(12.0));
+    if let Some((chip, hidden)) = tags.more {
+        let chip = chip.intersect(p.clip_rect());
+        let id = Id::unique(("conn-tags-more", id, idx));
+        more_tags_tip(ui, chip, id, &item.entry.tags[..hidden]);
+    }
+    let tags_left = tags.left;
     let clip = Rect::from_min_max(pos2(detail_x, r.min.y), pos2(tags_left - sc(8.0), r.max.y));
     // A sliver of the detail is no information: it is left out below a few letters' width.
     if clip.width() >= sc(48.0) {
@@ -697,7 +790,7 @@ pub(super) fn paint_manage_row(
             muted,
         );
     }
-    chip_hit
+    (chip_hit, last_at)
 }
 
 /// The tooltip of the source chip.

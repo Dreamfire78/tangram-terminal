@@ -31,6 +31,13 @@ pub(crate) enum Sub {
     Config,
 }
 
+/// The anchor for a menu with `rows` above `button`: menus open below their anchor.
+pub(crate) fn anchor_above(button: Rect, rows: &[MenuRow]) -> Rect {
+    let height = rows.iter().map(row_h).sum::<f32>() + 8.0;
+    let y = (button.min.y - height - 8.0).max(0.0);
+    Rect::from_min_max(pos2(button.min.x, y), pos2(button.max.x, y))
+}
+
 /// What a menu entry does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuCmd {
@@ -56,6 +63,8 @@ pub(crate) enum MenuCmd {
     OpenProcesses(Option<tangram_layout::BlockId>),
     /// "Dauerhafte Sitzung ein-/ausschalten" of an SSH block.
     DurableToggle(tangram_layout::BlockId),
+    /// A connection in the choice above the status bar: shows its durable sessions no block has.
+    DurableServer(usize),
     /// "Neues Terminal hier als Administrator" of a local terminal block.
     AdminTerminalHere(tangram_layout::BlockId),
     /// A clickable chip in the list of the hidden header chips ("+N"): does what a click on it

@@ -4,6 +4,7 @@ use super::{
     BtnAct, Confirm, ConnCmd, ConnView, EditForm, ImportState, ListCtx, ManageItem,
     OPEN_ALL_ASK_ABOVE, Section, Target, rdp_store_name, tags, team_file, team_form,
 };
+use crate::sessmanage::Purpose;
 use tangram_config::{ConnectionKind, ConnectionSource, TeamKind};
 use tangram_i18n::t;
 
@@ -58,6 +59,7 @@ impl ConnView {
                 .selected_session(cx)
                 .and_then(|(r, s)| Self::session_cmd(r, s)),
             BtnAct::SessionEnd => self.ask_end_session(cx),
+            BtnAct::ConnectShow => self.connect_show(cx),
             BtnAct::New => self.new_ssh_form(cx),
             BtnAct::CopyToFile => {
                 let items: Vec<&ManageItem> = if self.is_multi() {
@@ -99,6 +101,23 @@ impl ConnView {
                     })
             }
         }
+    }
+
+    /// Connects the selected connection and lists its durable sessions.
+    fn connect_show(&mut self, cx: &ListCtx) -> Option<ConnCmd> {
+        let name = match self.section {
+            Section::Open => match &self.selected_open(cx)?.target {
+                Target::Ssh { name, .. } => name.clone(),
+                _ => return None,
+            },
+            Section::Manage => self.selected_manage(cx)?.entry.id.clone(),
+            Section::Secrets => return None,
+        };
+        Some(ConnCmd::Survey {
+            name,
+            key: None,
+            purpose: Purpose::Show,
+        })
     }
 
     /// Opens the form for a copy of the selected own or linked connection.

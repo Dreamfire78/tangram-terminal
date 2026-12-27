@@ -11,9 +11,9 @@ The keys named in this chapter are the defaults; to change them, see [Keyboard s
 
 You can open a terminal in several ways:
 
-- Press `Alt+N` to open a new terminal next to the active block. It starts on the same connection as the active block.
-  Next to a local terminal it starts in the same folder; next to a terminal on an SSH host or in WSL it starts a new
-  shell on that connection in the home folder, because only local shells pass on their folder.
+- Press `Alt+N` to open a new terminal on the same connection as the active block. From a local terminal, it starts
+  in the same folder; from a terminal on an SSH host or in WSL, it starts a new shell on that connection in the home
+  folder, because only local shells pass on their folder.
 - Press `Alt+G` or click **Terminal** in the [sidebar](interface.md#the-sidebar) to choose a shell or a connection from
   a list (see below).
 - Split the active block with `Alt+D` (new block on the right) or `Alt+Shift+D` (new block below). See
@@ -24,8 +24,10 @@ You can open a terminal in several ways:
 
 `Alt+G` opens a list of everything you can start: your local shells, your WSL distributions (Windows), and your SSH and
 RDP connections. Type to filter the list, use `Up` and `Down` to move, and press `Enter` to open the selected entry;
-`Esc` closes the list. A line at the bottom of the list names these keys. The chosen shell opens in a new block next to
-the active one. The default shell is marked **Default**.
+`Esc` closes the list. A line at the bottom of the list names these keys. The chosen shell opens in a new block, by
+default in the tab of its connection; see
+[Always open new blocks in tabs](blocks-tabs-windows.md#always-open-new-blocks-in-tabs). The default shell is marked
+**Default**.
 
 ![The list for choosing a shell, with the local shells, each one also as administrator, and Windows PowerShell marked Default](images/terminals-picker.png)
 
@@ -195,7 +197,7 @@ Turn it on in the active tab with the **Multiexec** widget in the sidebar, with 
 app menu in the tab bar), or with **Multiexec on/off** in the context menu of the tab. You can also bind a key to it
 (action **Multiexec on/off**, no default key).
 
-![A tab with two terminals in Multiexec mode: colored frames, Multi chips in the block headers, and the Multiexec area in the status bar](images/terminals-multiexec.png)
+![A tab with three terminals in Multiexec mode: colored frames, Multi chips in the block headers, and the Multiexec area in the status bar](images/terminals-multiexec.png)
 
 While Multiexec is on:
 
@@ -282,8 +284,8 @@ box-drawing characters.
 ## The `tt` command
 
 In every local terminal, the command `tt` is available. `tt view`, `tt edit`, `tt monitor`, and `tt procs` open a file,
-the system overview, or the process list as a block next to your terminal. They are described in
-[Remote helper](remote-helper.md) and in [Editor and viewers](editor-and-viewers.md).
+the system overview, or the process list in a block. They are described in [Remote helper](remote-helper.md) and in
+[Editor and viewers](editor-and-viewers.md).
 
 ## See also
 

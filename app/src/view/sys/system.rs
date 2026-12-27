@@ -2,7 +2,7 @@
 //! from the shared `tangram_sys::Sampler` (measures only while a block of this kind is open).
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use tangram_i18n::{Text, t};
@@ -14,12 +14,13 @@ use super::disks::{self, ListState};
 use super::format;
 use crate::menu::{Mark, MenuCmd, MenuRow};
 use crate::palette::{AppColor, Tok};
-use crate::style;
+use crate::style::{self, Tone};
 use crate::tiles::BlockGeom;
+use crate::view::dir::format::modified_cell;
 use crate::view::lineedit::text_width;
 use crate::view::source::SourceHandle;
 use crate::view::ui::{self, font};
-use crate::view::{BlockContent, Host, KeyPress, Painted, ViewAction};
+use crate::view::{BlockContent, Chip, Host, KeyPress, Painted, ViewAction};
 
 /// All curves in the order of the legend.
 const ALL: [SysCurve; 9] = [
@@ -472,6 +473,17 @@ impl SystemView {
     }
 }
 
+/// The chip "12 d 3 h" with "Running since …" (local time of this computer) as its tooltip.
+fn uptime_chip(s: &SystemSample) -> Option<Chip> {
+    let up = s.uptime_secs()?;
+    let since = UNIX_EPOCH.checked_add(Duration::from_secs(s.boot_time));
+    Some(Chip {
+        label: format::uptime(up),
+        tone: Tone::Neutral,
+        tip: Some(t::sys::uptime_tip(modified_cell(since))),
+    })
+}
+
 /// The entry of the block menu that opens the curve menu.
 const ITEM_CURVES: u32 = 1000;
 
@@ -482,6 +494,12 @@ impl BlockContent for SystemView {
 
     fn tooltip(&self) -> String {
         t::sys::tooltip_system().resolve()
+    }
+
+    /// The uptime of the measured machine; no chip before the first sample or without a boot
+    /// time (older helper). The sampler repaints with every sample, the chip asks for nothing.
+    fn chip(&self) -> Option<Chip> {
+        uptime_chip(&self.sub.as_ref()?.latest()?)
     }
 
     fn paint(
@@ -1127,6 +1145,25 @@ mod tests {
 
     fn tooltip_text(c: SysCurve, s: &SystemSample, io: Option<&str>) -> String {
         super::tooltip_text(c, s, io).resolve_in(Lang::De)
+    }
+
+    #[test]
+    fn uptime_chip_needs_a_boot_time() {
+        let mut s = SystemSample {
+            timestamp_ms: 1_700_000_000_000,
+            ..SystemSample::default()
+        };
+        assert!(uptime_chip(&s).is_none(), "older helper or unreadable");
+        s.boot_time = 1_700_000_000 - (2 * 86_400 + 5 * 3600);
+        let chip = uptime_chip(&s).expect("chip");
+        assert_eq!(chip.label.resolve_in(Lang::De), "2 T 5 h");
+        assert_eq!(chip.label.resolve_in(Lang::En), "2 d 5 h");
+        let tip = chip.tip.expect("tooltip");
+        assert!(tip.resolve_in(Lang::De).starts_with("Läuft seit "));
+        assert!(
+            tip.resolve_in(Lang::En)
+                .starts_with("Running since 2023-11-")
+        );
     }
 
     #[test]

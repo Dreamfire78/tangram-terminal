@@ -1,0 +1,13 @@
+# Shells of other users from `tt sudo` / `tt su` in durable sessions (app/src/tt_shells.rs).
+
+# Tooltip of the chip for nested switches: the login user, then the shells from the outside to the inside.
+chain = Users in this terminal: {users}
+
+# Addition to the message when connecting, in the status bar and in the question when quitting.
+notice = {text} This includes a shell as {users}.
+server = {text} – with a shell as {users}
+quit-root = A shell as root is running on: {names}
+
+# Connections block, a server that is not connected (app/src/sesslast.rs).
+last = {running} (shell as {users})
+tip-last = Last seen with a shell as {users}

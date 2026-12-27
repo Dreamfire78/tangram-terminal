@@ -15,11 +15,11 @@ use tangram_i18n::{Text, t};
 use tangram_layout::{BlockId, BlockSpec, Connection, RunAs, Via};
 use tangram_proto::session::SessionState;
 use tangram_proto::{Request, SessionInfo};
-use tangram_remote::{HelperState, ManageError, RemoveError};
+use tangram_remote::{HelperState, ManageError, RemoveError, Removed};
 use tangram_ssh::ConnectionKey;
 
 use crate::app::{NoticeSource, TangramApp};
-use crate::connview::{OpenRow, SessionRow, program_title, row_key, since_text};
+use crate::connview::{OpenRow, SHELL_TITLE, SessionRow, program_title, row_key, since_text};
 use crate::remote_text;
 use crate::sessmanage::{Purpose, Survey};
 use crate::sync::lock;
@@ -34,7 +34,7 @@ pub(crate) enum Note {
     HelperRemoved {
         key: ConnectionKey,
         name: String,
-        result: Result<(), RemoveError>,
+        result: Result<Removed, RemoveError>,
     },
     /// The sessions of a target were asked for a menu entry (`sessmanage.rs`).
     Listed {
@@ -47,6 +47,12 @@ pub(crate) enum Note {
     /// "Alle beenden" ended: how many sessions there were, which could not be ended.
     EndedAll {
         block: Option<ConnHost>,
+        name: String,
+        result: Result<(usize, Vec<String>), ManageError>,
+    },
+    /// The sessions of a connection were ended because the program quits (`sessquit.rs`).
+    QuitEnded {
+        run: u64,
         name: String,
         result: Result<(usize, Vec<String>), ManageError>,
     },
@@ -74,9 +80,10 @@ pub(crate) fn tree_rows(
             let ended = matches!(s.state, SessionState::Exited { .. });
             let script = script_run_as(&s.command);
             let title = titles.get(&s.id).cloned().unwrap_or_else(|| {
-                // sudo/su of our own switch in the foreground: the daemon names our script; it is a shell.
-                if script.is_some() {
-                    "Shell".to_owned()
+                // sudo/su of our own switch in the foreground: the daemon names our script; it is a shell. The same
+                // for `tt sudo` / `tt su`, where it names our `tt`.
+                if script.is_some() || s.command == "tt" {
+                    SHELL_TITLE.to_owned()
                 } else {
                     program_title(&s.command)
                 }
@@ -91,6 +98,7 @@ pub(crate) fn tree_rows(
                     open: titles.contains_key(&s.id),
                     ended,
                     run_as: known(&s.id).or(script),
+                    shell: None,
                 },
             )
         })
@@ -155,12 +163,23 @@ impl TangramApp {
         let Some(list) = h.session_list(key) else {
             return Vec::new();
         };
-        tree_rows(
+        let mut rows = tree_rows(
             &list,
             &self.open_titles(),
             |id| self.known_session_user(id),
             SystemTime::now(),
-        )
+        );
+        self.add_tt_shells(&mut rows);
+        rows
+    }
+
+    /// Fills in the users of the shells of `tt sudo` / `tt su`.
+    pub(crate) fn add_tt_shells<'a>(&self, rows: impl IntoIterator<Item = &'a mut SessionRow>) {
+        let shells = self.remote.watch.last.known_shells();
+        for r in rows {
+            r.shell = shells.innermost(&r.id).filter(|_| !r.ended);
+            shells.title_row(r);
+        }
     }
 
     /// The user session `id` was made as by this program: the `run_as` of a block that shows it, else the
@@ -359,10 +378,14 @@ impl TangramApp {
                     name,
                     result,
                 } => self.ended_all(block, name, result),
+                Note::QuitEnded { run, name, result } => {
+                    self.quit_sessions_ended(run, &name, result);
+                }
             }
         }
         self.poll_survey();
         self.poll_session_users();
+        self.note_tt_titles();
     }
 }
 
@@ -421,6 +444,16 @@ mod tests {
             ]
         );
         assert!(rows.iter().all(|r| r.run_as.is_none()));
+    }
+
+    /// While `tt sudo` / `tt su` runs, the daemon names our `tt`: such a row reads as a shell, not "tt".
+    #[test]
+    fn our_tt_in_front_reads_as_a_shell() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let list = [info("a", "tt", 50, false), info("b", "ttyd", 40, false)];
+        let rows = tree_rows(&list, &HashMap::new(), |_| None, now);
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["Shell", "ttyd"]);
     }
 
     /// A session made as another user shows that user (as the block's chip) and attaches as it: known to

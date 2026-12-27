@@ -117,8 +117,8 @@ down, the block shows a bar with the reason and reconnects automatically.
 
 - Switch it per block in the block menu (*Turn durable session off / on*) or per connection with `durable = false` in
   `connections.toml`.
-- A durable session that no block is attached to ends after a time you can choose per connection with
-  `durable_orphan` (`"never"`, `"1d"` (default), `"7d"`, `"30d"`).
+- A durable session that no block is attached to keeps running. With `durable_orphan` you can choose per connection
+  that it ends after a time: `"never"` (default), `"1d"`, `"7d"`, `"30d"`.
 - The sessions of a connection are listed in the session tree of the Connections block.
 - If the server ends all processes of a user at logout (`KillUserProcesses=yes` in systemd-logind), durable sessions
   cannot survive a dropped connection; the program warns about it. Only the administrator can change that setting.

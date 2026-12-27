@@ -3,6 +3,7 @@
 //!
 //! - `ring`, `modes`, `core`, `server`, `router`: platform-neutral (tested on every host): output ring, mode
 //!   track, the daemon's session table, the daemon's protocol side and the helper's forwarding.
+//! - `switch_prompt`: whether a `tt sudo` / `tt su` waits for a password.
 //! - `unix`: PTYs, the socket in `~/.tangram/run/<host>/` with its checks, starting and running the daemon.
 
 pub mod core;
@@ -16,5 +17,7 @@ pub mod ring;
 pub mod router;
 pub mod server;
 
+#[cfg(unix)]
+mod switch_prompt;
 #[cfg(unix)]
 pub mod unix;

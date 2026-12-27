@@ -2,7 +2,7 @@
 //! scripts would (from the values in the command), and starts an in-process `tangram-helper` over pipes.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::{Cursor, PipeWriter, Write};
+use std::io::{Cursor, PipeWriter, Read, Write};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -66,9 +66,23 @@ struct Target {
     daemons: Vec<u16>,
     /// Durable sessions of the started helpers (an in-process daemon).
     sessions: Option<Arc<tangram_helper::durable::fake::FakeDaemon>>,
+    /// What waits behind the bridges of `tt sudo` / `tt su`, in the order they are opened.
+    bridges: Vec<FakeBridge>,
+    bridge_commands: Vec<String>,
+    /// Running bridges.
+    bridged: Vec<Arc<FakeChannel>>,
+    /// IDs of the events the program acknowledged over bridges.
+    acks: Arc<Mutex<Vec<u64>>>,
     /// Removal scripts run and the exit code they answer with.
     removals: Vec<String>,
     remove_exit: u32,
+}
+
+/// The helper of a shell of another user: the line in front of the protocol, and events with their IDs.
+#[derive(Clone)]
+struct FakeBridge {
+    line: &'static str,
+    events: Vec<(u64, Vec<u8>)>,
 }
 
 #[derive(Default)]
@@ -97,10 +111,15 @@ impl FakeChannel {
 
     /// The helper process dies: its output ends and the channel reports the signal.
     fn crash(&self) {
+        self.leave(Exit::Other(ChannelEnd::Signal("SEGV".into())));
+    }
+
+    /// The process ends with `exit`, its output too.
+    fn leave(&self, exit: Exit) {
         if let Some(k) = self.kill.lock().unwrap().take() {
             k.lock().unwrap().take();
         }
-        self.end(Exit::Other(ChannelEnd::Signal("SEGV".into())), "");
+        self.end(exit, "");
     }
 }
 
@@ -287,6 +306,29 @@ impl Exec for FakeExec {
                 Box::new(std::io::sink()),
             ));
             chan.end(Exit::Code(code), "");
+        } else if cmd.contains("tangram-helper bridge ") {
+            t.bridge_commands.push(cmd.to_owned());
+            if t.bridges.is_empty() {
+                *chan.io.lock().unwrap() =
+                    Some((Box::new(std::io::empty()), Box::new(std::io::sink())));
+                chan.end(Exit::Code(12), "");
+                return chan;
+            }
+            let bridge = t.bridges.remove(0);
+            let (mut hin_r, hin_w) = std::io::pipe().unwrap();
+            let (hout_r, hout_w) = std::io::pipe().unwrap();
+            let kill = Arc::new(Mutex::new(Some(hout_w)));
+            *chan.kill.lock().unwrap() = Some(Arc::clone(&kill));
+            t.bridged.push(Arc::clone(&chan));
+            let (mut out, acks) = (KillableWriter(kill), Arc::clone(&t.acks));
+            std::thread::spawn(move || {
+                let mut secret = [0u8; 64];
+                hin_r.read_exact(&mut secret).unwrap();
+                assert_eq!(secret, [b'a'; 64]);
+                let _ = out.write_all(bridge.line.as_bytes());
+                scripted_helper(hin_r, out, &bridge.events, &acks);
+            });
+            *chan.io.lock().unwrap() = Some((Box::new(hout_r), Box::new(hin_w)));
         } else if cmd.starts_with("sh -c 'exec ") {
             t.starts += 1;
             if t.installed.is_some() {
@@ -298,7 +340,8 @@ impl Exec for FakeExec {
                 *chan.kill.lock().unwrap() = Some(Arc::clone(&kill));
                 let out = KillableWriter(kill);
                 let c2 = Arc::clone(&chan);
-                let events = t.events.clone();
+                let events: Vec<_> = t.events.iter().map(|e| (0, e.clone())).collect();
+                let acks = Arc::clone(&t.acks);
                 let sessions = t.sessions.clone().map(|d| tangram_helper::SessionSupport {
                     connector: d,
                     daemon_version: None,
@@ -318,7 +361,7 @@ impl Exec for FakeExec {
                             },
                         );
                     } else {
-                        scripted_helper(hin_r, out, &events);
+                        scripted_helper(hin_r, out, &events, &acks);
                     }
                     c2.end(Exit::Code(0), "");
                 });
@@ -335,8 +378,14 @@ impl Exec for FakeExec {
     }
 }
 
-/// A helper that does the handshake, sends `events` as `EVENT` messages and then waits until its input ends.
-fn scripted_helper(mut input: std::io::PipeReader, mut out: KillableWriter, events: &[Vec<u8>]) {
+/// A helper that does the handshake, sends `events` (ID, payload) as `EVENT` messages and then notes the
+/// acknowledgements until its input ends.
+fn scripted_helper(
+    mut input: std::io::PipeReader,
+    mut out: KillableWriter,
+    events: &[(u64, Vec<u8>)],
+    acks: &Mutex<Vec<u64>>,
+) {
     use tangram_proto::frame::{self, CLIENT_MAGIC, HELPER_MAGIC, Kind, MAX_FRAME, MessageReader};
     use tangram_proto::msg::{PathStyle, Welcome, caps};
     use tangram_proto::wire::Wire;
@@ -362,10 +411,16 @@ fn scripted_helper(mut input: std::io::PipeReader, mut out: KillableWriter, even
         session_warning: None,
     };
     let _ = frame::write_message(&mut out, Kind::Welcome, 0, &welcome.to_bytes(), 1 << 16);
-    for e in events {
-        let _ = frame::write_message(&mut out, Kind::Event, 0, e, 1 << 16);
+    for (id, e) in events {
+        let _ = frame::write_message(&mut out, Kind::Event, *id, e, 1 << 16);
     }
-    while r.read().is_ok() {}
+    while let Ok(m) = r.read() {
+        if let Ok(tangram_proto::Request::ShellAck { event }) =
+            tangram_proto::Request::from_bytes(&m.payload)
+        {
+            acks.lock().unwrap().push(event);
+        }
+    }
 }
 
 /// The helper's stdout; `kill` closes it (the client sees the end, the helper's writes fail).
@@ -879,7 +934,8 @@ fn commands_from_the_shell_arrive_with_the_key_of_their_connection() {
     let mut got = Vec::new();
     while got.len() < 2 && Instant::now() < deadline {
         for ev in h.drain_events() {
-            if let HelperEvent::Shell { key, event } = ev {
+            if let HelperEvent::Shell { key, event, target } = ev {
+                assert_eq!(target, None);
                 got.push((key, event));
             }
         }
@@ -984,7 +1040,7 @@ fn removing_the_helper_leaves_the_not_now_state() {
         let t = t.lock().unwrap();
         assert_eq!(t.removals.len(), 1);
         let script = &t.removals[0];
-        assert!(script.contains(&format!("for p in {pid};")), "{script}");
+        assert!(script.contains(&format!("K=\" {pid} \"")), "{script}");
         assert!(t.installed.is_none());
     }
     assert_eq!(h.state(&key()), HelperState::NeedsInstall { update: false });
@@ -1042,4 +1098,258 @@ fn a_silent_helper_is_given_up_and_started_again() {
     let second = h.connection(&key(), Duration::from_secs(5)).unwrap();
     assert!(!second.is_closed());
     assert_eq!(t.lock().unwrap().starts, 2);
+}
+
+// ----- shells of `tt sudo` / `tt su` ----------------------------------------------------------------------------------
+
+mod target_shells {
+    use super::*;
+    use tangram_proto::shell::{OpenMode, ShellEvent};
+    use tangram_proto::switch::Ready;
+    use tangram_proto::wire::Wire;
+    use tangram_remote::{HelperKey, RunAs, RunAsState, TargetShell, TargetShellChange, Via};
+
+    const ORACLE: &str = "TANGRAM-BRIDGE 1 sudo oracle\n";
+
+    fn ready(n: u8) -> Ready {
+        Ready {
+            socket: format!("/tmp/tangram-tts.{n:016x}/b.sock"),
+            uid: 1001,
+            secret: "a".repeat(64),
+        }
+    }
+
+    fn open(id: u64, path: &str) -> (u64, Vec<u8>) {
+        let event = ShellEvent::Open {
+            mode: OpenMode::View,
+            path: path.to_owned(),
+            is_dir: true,
+            size: 0,
+        };
+        (id, event.to_bytes())
+    }
+
+    fn sid() -> String {
+        "a".repeat(32)
+    }
+
+    /// A connection with one durable session; its bridges answer with `bridges`.
+    fn session(bridges: Vec<FakeBridge>) -> (Helpers, Arc<Mutex<Target>>) {
+        let mut tg = linux();
+        tg.installed = Some(BIN.to_vec());
+        tg.sessions = Some(Arc::new(tangram_helper::durable::fake::FakeDaemon::new()));
+        tg.bridges = bridges;
+        let (h, t) = setup(tg);
+        h.connected(&key(), HelperPolicy::default());
+        assert_eq!(settle(&h), HelperState::Idle);
+        let conn = h.connection(&key(), Duration::from_secs(10)).unwrap();
+        let create = tangram_proto::session::CreateSession {
+            id: sid(),
+            command: None,
+            cwd: None,
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            ring_limit: 1 << 20,
+            orphan_timeout_s: None,
+        };
+        conn.request(&tangram_proto::Request::SessionCreate(create))
+            .unwrap();
+        (h, t)
+    }
+
+    /// Events until `n` of them are there.
+    fn events(h: &Helpers, n: usize) -> Vec<HelperEvent> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = Vec::new();
+        while got.len() < n {
+            assert!(Instant::now() < deadline, "only {got:?}");
+            got.extend(h.drain_events());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        got
+    }
+
+    fn change(e: &HelperEvent) -> (TargetShell, TargetShellChange) {
+        match e {
+            HelperEvent::Target { shell, change, .. } => (shell.clone(), *change),
+            e => panic!("{e:?}"),
+        }
+    }
+
+    /// The path of a command and the shell it came from.
+    fn path(e: &HelperEvent) -> (&str, Option<&TargetShell>) {
+        match e {
+            HelperEvent::Shell {
+                event: ShellEvent::Open { path, .. },
+                target,
+                ..
+            } => (path, target.as_ref()),
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn an_event_that_comes_again_is_carried_out_once() {
+        let bridge = |events| FakeBridge {
+            line: ORACLE,
+            events,
+        };
+        let (h, t) = session(vec![
+            bridge(vec![open(1, "/a"), open(2, "/b"), open(2, "/b")]),
+            // The acknowledgement of 2 got lost; garbage and an event without an ID mean nothing.
+            bridge(vec![
+                open(2, "/b"),
+                (3, b"garbage".to_vec()),
+                open(0, "/zero"),
+                open(4, "/c"),
+            ]),
+            // Another shell has its own count.
+            bridge(vec![open(1, "/other")]),
+        ]);
+        h.shell_switched(&key(), &sid(), ready(1));
+        let got = events(&h, 3);
+        let (shell, up) = change(&got[0]);
+        assert_eq!(up, TargetShellChange::Up);
+        assert_eq!(shell.run_as, RunAs::new("oracle", Via::Sudo));
+        assert_eq!(shell.session, sid());
+        assert_eq!(path(&got[1]), ("/a", Some(&shell)));
+        assert_eq!(path(&got[2]), ("/b", Some(&shell)));
+
+        // A new marker of the same shell: its new bridge replaces the old one without a word about an end.
+        h.shell_switched(&key(), &sid(), ready(1));
+        let got = events(&h, 2);
+        assert_eq!(change(&got[0]), (shell.clone(), TargetShellChange::Up));
+        assert_eq!(path(&got[1]), ("/c", Some(&shell)));
+        assert_eq!(h.target_shells(&key()), std::slice::from_ref(&shell));
+
+        h.shell_switched(&key(), &sid(), ready(2));
+        let got = events(&h, 2);
+        let (other, _) = change(&got[0]);
+        assert_ne!(other.id, shell.id);
+        assert_eq!(path(&got[1]), ("/other", Some(&other)));
+        assert!(h.drain_events().is_empty());
+        let acks = Arc::clone(&t.lock().unwrap().acks);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // Taken, known and useless ones alike: none of them shall come again.
+        while acks.lock().unwrap().len() < 7 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut acks = acks.lock().unwrap().clone();
+        acks.sort_unstable();
+        assert_eq!(acks, [1, 1, 2, 2, 2, 3, 4]);
+    }
+
+    #[test]
+    fn the_user_is_served_by_the_bridge_until_it_ends() {
+        let bridge = FakeBridge {
+            line: ORACLE,
+            events: Vec::new(),
+        };
+        let (h, t) = session(vec![bridge.clone(), bridge]);
+        let user = HelperKey::as_user(key(), RunAs::new("oracle", Via::Sudo));
+        let by_su = HelperKey::as_user(key(), RunAs::new("oracle", Via::Su));
+        h.shell_switched(&key(), &sid(), ready(1));
+        let (shell, _) = change(&events(&h, 1)[0]);
+        assert_eq!(h.run_as_state(&user), RunAsState::Ready { generation: 1 });
+        // Reached another way it is another key, with a password of its own.
+        assert_eq!(h.run_as_state(&by_su), RunAsState::Idle);
+        assert_eq!(h.home_of(&user).as_deref(), Some("/home/u"));
+        assert_eq!(h.home_of(&by_su), None);
+        // The PID is what that helper says: never among those that are ended with the helper.
+        assert!(!h.own_pids(&key()).contains(&1));
+        let command = t.lock().unwrap().bridge_commands[0].clone();
+        assert!(command.contains("/b.sock 1001 1000"), "{command}");
+        assert!(
+            !command.contains("aaaa"),
+            "the secret is on no command line"
+        );
+
+        // The connection ends: the bridge with it, the shell is still known when it comes back.
+        h.disconnected(&key());
+        assert_eq!(
+            change(&events(&h, 1)[0]),
+            (shell.clone(), TargetShellChange::Lost)
+        );
+        assert!(h.target_shells(&key()).is_empty());
+        h.connected(&key(), HelperPolicy::default());
+        assert_eq!(settle(&h), HelperState::Idle);
+        h.shell_switched(&key(), &sid(), ready(1));
+        assert_eq!(
+            change(&events(&h, 1)[0]),
+            (shell.clone(), TargetShellChange::Up)
+        );
+        assert_eq!(h.run_as_state(&user), RunAsState::Ready { generation: 2 });
+
+        // The shell ends.
+        let ch = t.lock().unwrap().bridged.pop().unwrap();
+        ch.leave(Exit::Code(0));
+        assert_eq!(
+            change(&events(&h, 1)[0]),
+            (shell.clone(), TargetShellChange::Ended)
+        );
+        assert_eq!(h.run_as_state(&user), RunAsState::Idle);
+        assert!(
+            h.target_connection(&key(), shell.id, Duration::from_secs(5))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn only_the_newest_prompt_of_a_session_waits_for_the_program() {
+        use tangram_proto::switch::{Prompt, SwitchVia};
+        let (h, _t) = session(Vec::new());
+        let prompt = |nonce: &str| Prompt {
+            nonce: nonce.into(),
+            via: SwitchVia::Su,
+            target: "oracle".into(),
+        };
+        let other = "b".repeat(32);
+        h.password_asked(&key(), &sid(), prompt("01"));
+        h.password_asked(&key(), &other, prompt("02"));
+        h.password_asked(&key(), &sid(), prompt("03"));
+        let got: Vec<_> = events(&h, 2)
+            .into_iter()
+            .map(|e| match e {
+                HelperEvent::Prompt {
+                    session, prompt, ..
+                } => (session, prompt.nonce),
+                e => panic!("{e:?}"),
+            })
+            .collect();
+        assert_eq!(got, [(other, "02".into()), (sid(), "03".into())]);
+    }
+
+    #[test]
+    fn markers_that_lead_nowhere_change_nothing() {
+        let line = |line| FakeBridge {
+            line,
+            events: vec![open(1, "/x")],
+        };
+        let (h, t) = session(vec![
+            line("TANGRAM-BRIDGE 1 sudo -x\n"),
+            line("something else\n"),
+        ]);
+        for n in 1..=3 {
+            h.shell_switched(&key(), &sid(), ready(n));
+        }
+        // A session that does not exist, a connection nobody has, a made-up path.
+        h.shell_switched(&key(), &"b".repeat(32), ready(4));
+        h.shell_switched(
+            &ConnectionKey::new("db", "u", "db.example", 22),
+            &sid(),
+            ready(5),
+        );
+        let mut path = ready(6);
+        path.socket = "/tmp/x; id".into();
+        h.shell_switched(&key(), &sid(), path);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while t.lock().unwrap().bridge_commands.len() < 3 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(t.lock().unwrap().bridge_commands.len(), 3);
+        assert!(h.drain_events().is_empty());
+        assert!(h.target_shells(&key()).is_empty());
+    }
 }

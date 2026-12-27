@@ -159,3 +159,9 @@ err-unknown = unbekannter Fehler
 
 # Entry of the block menu that opens the curve menu
 menu-show = Anzeigen …
+
+# Uptime chip in the header of the System block.
+uptime-days = {days} T {hours} h
+uptime-hours = {hours} h {minutes} min
+uptime-minutes = {minutes} min
+uptime-tip = Läuft seit {time}
